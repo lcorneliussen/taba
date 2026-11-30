@@ -115,12 +115,14 @@ func InspectProject(dir string, repos bool) (ProjectInspection, error) {
 	return result, nil
 }
 
-// inspectRepositories reads the registry that governs location. A collection
-// is opened as every command opens it; a project root reads its own registry
-// or harness snapshot; a legacy root records the snapshot it read in
-// project.Registry.
+// inspectRepositories reads the registry that governs location. An ad-hoc or
+// legacy collection has its own and is opened as every command opens it. A
+// project root and a member collection with a descriptor read the project's
+// registry or harness snapshot the same way, so both report a local project
+// without repos.yml as listing nothing. A legacy root records the snapshot it
+// read in project.Registry.
 func inspectRepositories(location Location, project *LocalProject) ([]Repo, error) {
-	if location.Collection != "" {
+	if location.Collection != "" && (location.Project == nil || location.Project.Mode == "legacy") {
 		c, err := OpenCollection(location.Collection)
 		if err != nil {
 			return nil, err

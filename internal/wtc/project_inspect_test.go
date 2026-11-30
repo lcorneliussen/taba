@@ -92,13 +92,17 @@ func TestInspectLocalProjectRootAndMember(t *testing.T) {
 }
 
 // A local project lists nothing until a repository is added: no registry
-// file is no error.
+// file is no error, from its root or from a member collection.
 func TestInspectLocalProjectWithoutRegistry(t *testing.T) {
 	root := t.TempDir()
 	fixtureFile(t, filepath.Join(root, ProjectDescriptorFile), "schema_version = 1\nmode = 'local'\n", 0644)
-	got, err := inspect(t, root, root, true)
-	if err != nil || got.Location != LocationProject || len(got.Repos) != 0 || got.RegistryError != "" {
-		t.Fatalf("%+v %v", got, err)
+	member := filepath.Join(root, "task")
+	fixtureFile(t, filepath.Join(member, CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n", 0644)
+	for dir, want := range map[string]LocationKind{root: LocationProject, member: LocationCollection} {
+		got, err := inspect(t, root, dir, true)
+		if err != nil || got.Location != want || len(got.Repos) != 0 || got.RegistryError != "" {
+			t.Fatalf("%s: %+v %v", dir, got, err)
+		}
 	}
 }
 
