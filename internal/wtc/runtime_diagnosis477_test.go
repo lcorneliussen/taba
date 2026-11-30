@@ -2,6 +2,8 @@ package wtc
 
 import (
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -26,8 +28,8 @@ func TestRuntimeDiagnosisCauses477(t *testing.T) {
 		{"failed tunnel task", RuntimeItem{Path: "widget/web/tunnel", Kind: "endpoint", State: "failed", Reason: long}, DiagnosisFailed, DiagnosisScopeTask, DiagnosisNextInvestigate, "widget/web/tunnel"},
 		{"exit code", RuntimeItem{Path: "widget/web/server", State: "exited", ExitCode: &one}, DiagnosisFailed, DiagnosisScopeTask, DiagnosisNextInvestigate, "widget/web/server"},
 		{"missing intended tunnel", RuntimeItem{Path: "widget/web/tunnel", Kind: "endpoint", State: "idle", Lifecycle: "tunnel intended on but not running"}, DiagnosisTunnelLifecycle, DiagnosisScopeTask, DiagnosisNextInvestigate, "widget/web/tunnel"},
-		// A reconciliation in flight is inspected, never repeated.
-		{"pending reconciliation", RuntimeItem{Path: "widget/web/tunnel", Kind: "endpoint", State: "pending", Lifecycle: "needs reconciliation"}, DiagnosisTunnelLifecycle, DiagnosisScopeTask, DiagnosisNextInspect, "widget/web/tunnel"},
+		// An operation awaiting reconciliation is inspected, never repeated.
+		{"awaiting reconciliation", RuntimeItem{Path: "widget/web/tunnel", Kind: "endpoint", State: "pending", Lifecycle: "needs reconciliation"}, DiagnosisTunnelLifecycle, DiagnosisScopeTask, DiagnosisNextInspect, "widget/web/tunnel"},
 		{"missing task", RuntimeItem{Path: "widget/web/server", State: "missing"}, DiagnosisTaskMissing, DiagnosisScopeTask, DiagnosisNextInspect, "widget/web/server"},
 	} {
 		d := runtimeDiagnosis(tc.item)
@@ -60,7 +62,7 @@ func TestRuntimeDiagnosisCauses477(t *testing.T) {
 // Runner startup is recorded where the runner was read, and survives into
 // JSON for consumers that never see the in-process flag.
 func TestRuntimeRunnerStartingDiagnosisInJSON477(t *testing.T) {
-	items := runtimeDiagnose(runtimeTaskDiagnostics([]RuntimeItem{
+	items := RuntimeDiagnose(runtimeTaskDiagnostics([]RuntimeItem{
 		{Collection: "sample", Path: "widget/web/server", State: "starting", runnerStarting: true},
 		{Collection: "sample", Path: "widget/api/server", State: "starting", runnerStarting: true},
 	}))
@@ -79,7 +81,7 @@ func TestRuntimeRunnerStartingDiagnosisInJSON477(t *testing.T) {
 		}
 	}
 	// A diagnosis read back from JSON is kept as it is.
-	if again := runtimeDiagnose(decoded); again[0].Diagnosis.Cause != DiagnosisRunnerStarting {
+	if again := RuntimeDiagnose(decoded); again[0].Diagnosis.Cause != DiagnosisRunnerStarting {
 		t.Fatal("recorded diagnosis replaced")
 	}
 }
@@ -116,4 +118,56 @@ func TestRecordedTunnelExposureFollowsDeclaredAccess477(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Refused configuration names its owner: the repository whose declarations
+// were refused, or the collection for its own settings, never a placeholder.
+func TestRuntimeDeclarationErrorTargetsItsOwner477(t *testing.T) {
+	c := runtimeFixture(t)
+	collection := filepath.Base(c.Collection)
+	for dir, want := range map[string]string{"widget": "widget", "": collection} {
+		item := c.runtimeDeclarationError(dir, errors.New("synthetic refusal"))
+		d := RuntimeDiagnose([]RuntimeItem{item})[0].Diagnosis
+		if d == nil || d.Cause != DiagnosisDeclaration || d.Next != DiagnosisNextEdit || d.Target != want || d.Detail != "synthetic refusal" {
+			t.Errorf("dir %q: %+v, want target %q", dir, d, want)
+		}
+	}
+}
+
+// The status reads attach diagnoses: the collection's own read and the
+// workspace sweep both carry the runner's failed task with its cause.
+func TestRuntimeStatusReadsAttachDiagnoses477(t *testing.T) {
+	c := runtimeFixture(t)
+	fixtureFile(t, c.Config.Runtime.Binary, `#!/bin/sh
+if [ "$1" = --version ]; then echo 'dekit 0.10.0'; exit; fi
+shift 3
+case "$*" in
+ 'runner status') echo '{"status":"running"}' ;;
+ 'ls') echo '{"tasks":[{"path":"existing/web/main","state":"failed","exit_code":17,"reason":"synthetic exit"}]}' ;;
+ *) exit 99 ;;
+esac
+`, 0755)
+	task := runtimeTask{RuntimeItem: RuntimeItem{Collection: filepath.Base(c.Collection), Dir: "existing", Repo: "existing", Path: "existing/web/main", Group: "existing/web", Kind: "service"}}
+	task.Log = filepath.Join(c.runtimeRoot(), "logs", "existing", "web", "main.log")
+	data, err := json.Marshal(runtimeManifest{Schema: 1, Root: c.runtimeRoot(), Binary: c.Config.Runtime.Binary, Tasks: []runtimeTask{task}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, filepath.Join(c.runtimeRoot(), "manifest.json"), string(data), 0600)
+	check := func(source string, items []RuntimeItem) {
+		t.Helper()
+		for _, item := range items {
+			if item.Path == "existing/web/main" {
+				if d := item.Diagnosis; d == nil || d.Cause != DiagnosisFailed || d.Next != DiagnosisNextInvestigate || d.Target != item.Path || !strings.Contains(d.Detail, "synthetic exit") {
+					t.Fatalf("%s: failed task not diagnosed: %+v", source, item)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s: failed task missing: %+v", source, items)
+	}
+	check("collection read", c.RuntimeStatus())
+	var snapshot StatusSnapshot
+	c.statusRuntime(&snapshot, true)
+	check("workspace sweep", snapshot.Runtime)
 }

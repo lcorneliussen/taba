@@ -228,7 +228,9 @@ observation time. They also list every service and tunnel with its address,
 exposure and log command, and recommend the narrowest step. For a runner
 problem, that means inspecting the runner's evidence, which does not mean a
 restart is needed. Expired logins point to the provider's own login flow,
-refused declarations to the file to edit, and no-answer to the task's log. For
+refused declarations to the repository (or, for the collection's own settings,
+the collection) whose configuration to fix where the evidence points, and
+no-answer to the task's log. For
 a failure with no safe known fix, Enter asks the owning collection's agent to
 investigate the captured target and evidence with the overridable
 `svc.investigate` prompt. The view rereads the services first and sends nothing

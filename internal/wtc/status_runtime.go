@@ -59,7 +59,7 @@ func (c *Context) statusRuntime(snapshot *StatusSnapshot, all bool) {
 	if snapshot.RuntimeObservedAt.IsZero() {
 		snapshot.RuntimeObservedAt = time.Now()
 	}
-	snapshot.Runtime = runtimeDiagnose(snapshot.Runtime)
+	snapshot.Runtime = RuntimeDiagnose(snapshot.Runtime)
 	for i := range snapshot.Repos {
 		row := &snapshot.Repos[i]
 		counts := map[string]int{}

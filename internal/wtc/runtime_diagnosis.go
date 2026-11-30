@@ -65,10 +65,11 @@ type RuntimeDiagnosis struct {
 	Target string `json:"target,omitempty"`
 }
 
-// runtimeDiagnose fills in the diagnosis of each item that has a problem. An
-// item that already carries one keeps it: runner-level causes are recorded
-// where the runner was read.
-func runtimeDiagnose(items []RuntimeItem) []RuntimeItem {
+// RuntimeDiagnose fills in the diagnosis of each item that has a problem, as
+// status does; it also serves items read back from recorded output. An item
+// that already carries one keeps it: runner-level causes are recorded where
+// the runner was read.
+func RuntimeDiagnose(items []RuntimeItem) []RuntimeItem {
 	for i := range items {
 		if items[i].Diagnosis == nil {
 			items[i].Diagnosis = runtimeDiagnosis(items[i])
@@ -112,7 +113,8 @@ func runtimeDiagnosis(item RuntimeItem) *RuntimeDiagnosis {
 	case item.State == "missing":
 		d.Cause, d.Next = DiagnosisTaskMissing, DiagnosisNextInspect
 	case item.Lifecycle != "" && item.Lifecycle != "disabled":
-		// A pending reconciliation is in flight: inspect, do not repeat it.
+		// A recorded operation awaits reconciliation: inspect it, do not
+		// repeat it.
 		d.Cause, d.Next = DiagnosisTunnelLifecycle, DiagnosisNextInvestigate
 		if item.State == "pending" {
 			d.Next = DiagnosisNextInspect

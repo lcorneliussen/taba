@@ -362,7 +362,7 @@ func (c *Context) RuntimeStatusObserved() ([]RuntimeItem, time.Time) {
 	observedAt := time.Now()
 	// Ready non-tunnel application addresses can be checked for answering.
 	runtimeAnswering(items, runtimeAnswerCheck)
-	return runtimeDiagnose(c.WithStatusContext(ctx).runtimeWithDeclarations(items)), observedAt
+	return RuntimeDiagnose(c.WithStatusContext(ctx).runtimeWithDeclarations(items)), observedAt
 }
 
 // runtimeStatusOnly is the runner's view, without looking at addresses: what

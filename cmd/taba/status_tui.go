@@ -111,34 +111,36 @@ type statusTUIModel struct {
 	selectedNext      int
 	showDetails       bool // service details: problems, evidence, next steps
 	selectedDetail    int
-	selectedDetailKey string // the selected problem, followed across refreshes
-	detailRunning     bool
-	detailNotice      string
-	detailPending     map[string]bool
-	detailCancel      context.CancelFunc
-	nextRunning       bool
-	nextNotice        string
-	nextSelected      map[string]wtc.StatusRepo
-	nextPreview       []wtc.StatusRepo
-	nextPending       map[string]bool
-	nextCancel        context.CancelFunc
-	progressLog       []string
-	progressStep      string
-	progressKey       string
-	devAllowed        bool
-	devCollection     string
-	devChecking       bool
-	devCheckAt        time.Time
-	devMessage        string
-	devError          bool
-	devRestart        *statusDevRestart
-	devAutoExit       bool
-	devResume         *statusTUIPresentation
-	startedAt         time.Time
-	errorText         string
-	hover             string
-	press             statusTUIPress
-	mouseCapture      bool // --mouse: in-app wheel, click targets and hover text
+	// The selected problem's identity and evidence, followed across refreshes.
+	selectedDetailIdentity string
+	selectedDetailEvidence string
+	detailRunning          bool
+	detailNotice           string
+	detailPending          map[string]bool
+	detailCancel           context.CancelFunc
+	nextRunning            bool
+	nextNotice             string
+	nextSelected           map[string]wtc.StatusRepo
+	nextPreview            []wtc.StatusRepo
+	nextPending            map[string]bool
+	nextCancel             context.CancelFunc
+	progressLog            []string
+	progressStep           string
+	progressKey            string
+	devAllowed             bool
+	devCollection          string
+	devChecking            bool
+	devCheckAt             time.Time
+	devMessage             string
+	devError               bool
+	devRestart             *statusDevRestart
+	devAutoExit            bool
+	devResume              *statusTUIPresentation
+	startedAt              time.Time
+	errorText              string
+	hover                  string
+	press                  statusTUIPress
+	mouseCapture           bool // --mouse: in-app wheel, click targets and hover text
 }
 
 // statusTUIPress is a left-button press waiting for its release. Targets act
@@ -1156,8 +1158,8 @@ const statusTUIRefreshTarget = "\x00refresh-log"
 const statusTUIDetailsTarget = "\x00details\x00"
 
 // pointerTarget is what a completed click at a cell would act on: the
-// refresh-log marker, an ordinary TUI link, or nothing, with the logical row
-// that owns it.
+// refresh-log marker, the details target of a service row or the details
+// line, an ordinary TUI link, or nothing, with the logical row that owns it.
 func (m statusTUIModel) pointerTarget(x, y int) (string, string) {
 	header := m.headerLine()
 	refreshIndex := strings.Index(header, "refreshing")

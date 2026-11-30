@@ -98,7 +98,16 @@ func statusRuntimeRecommendation(p statusRuntimeProblem, interactive ...bool) st
 		}
 		return "log in with " + provider + "'s own flow, as the evidence says; status does not log in or change accounts"
 	case wtc.DiagnosisNextEdit:
-		return "edit " + d.Target + ", then refresh"
+		// The target is the refused file when the reader knew it, else the
+		// repository or the collection that owns the configuration.
+		item := p.items[0]
+		switch {
+		case item.Source != "" && d.Target == item.Source:
+			return "edit " + d.Target + ", then refresh"
+		case d.Target == item.Dir:
+			return "fix repo " + d.Target + "'s service declarations where the evidence points, then refresh"
+		}
+		return "fix collection " + d.Target + "'s runtime configuration (declaration settings, tunnel policy or recorded tunnel state) where the evidence points, then refresh"
 	case wtc.DiagnosisNextInvestigate:
 		if len(interactive) > 0 && !interactive[0] {
 			return "no safe fix is known; ask collection " + p.collection + "'s agent to investigate this target and evidence"
@@ -389,27 +398,21 @@ func (m *statusTUIModel) revealDetailNotice() {
 	}
 }
 
-// statusRuntimeProblemKey names one listed problem, evidence included.
-func statusRuntimeProblemKey(p statusRuntimeProblem) string {
-	return p.identity() + "\x00" + p.diagnosis.Detail
-}
-
 // selectDetail selects problem i and remembers which problem that is, so a
 // refresh that reorders the list does not move Enter to another problem.
 // The notice answered a key on the previous problem: selecting another one
 // clears it, unless an investigation is still in flight.
 func (m *statusTUIModel) selectDetail(i int) {
 	problems := statusRuntimeProblems(m.snapshot.Runtime)
-	previous := m.selectedDetailKey
-	m.selectedDetail, m.selectedDetailKey = min(max(0, i), max(0, len(problems)-1)), ""
-	same := false
+	previous := m.selectedDetailIdentity
+	m.selectedDetail = min(max(0, i), max(0, len(problems)-1))
+	m.selectedDetailIdentity, m.selectedDetailEvidence = "", ""
 	if m.selectedDetail < len(problems) {
 		p := problems[m.selectedDetail]
-		m.selectedDetailKey = statusRuntimeProblemKey(p)
-		// Newer evidence for the same problem keeps its notice.
-		same = strings.HasPrefix(previous, p.identity()+"\x00")
+		m.selectedDetailIdentity, m.selectedDetailEvidence = p.identity(), p.diagnosis.Detail
 	}
-	if !same && !m.detailRunning {
+	// Newer evidence for the same problem keeps its notice.
+	if m.selectedDetailIdentity != previous && !m.detailRunning {
 		m.detailNotice = ""
 	}
 }
@@ -418,20 +421,17 @@ func (m *statusTUIModel) selectDetail(i int) {
 // problem, or the same cause and target with newer evidence. When it cleared,
 // the nearest remaining problem is selected and the notice says so.
 func (m *statusTUIModel) followDetail() {
-	key := m.selectedDetailKey
-	if key == "" {
+	if m.selectedDetailIdentity == "" {
 		m.selectDetail(m.selectedDetail)
 		return
 	}
 	problems := statusRuntimeProblems(m.snapshot.Runtime)
 	found := -1
 	for i, p := range problems {
-		if statusRuntimeProblemKey(p) == key {
-			found = i
-			break
+		if p.identity() != m.selectedDetailIdentity {
+			continue
 		}
-		// The key starts with the identity's fixed number of fields.
-		if found < 0 && strings.HasPrefix(key, p.identity()+"\x00") {
+		if found < 0 || p.diagnosis.Detail == m.selectedDetailEvidence {
 			found = i
 		}
 	}

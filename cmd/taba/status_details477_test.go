@@ -19,29 +19,30 @@ const statusDetails477LongError = "synthetic upstream refused the connection whi
 
 // statusDetails477Fixture is a synthetic collection with every problem the
 // issue names: shared runner startup, a long error, expired login, refused
-// configuration, no answer and a failed tunnel task.
+// configuration, no answer and a failed tunnel task. Diagnoses come from the
+// same code status uses; runner startup is recorded where the runner is read,
+// as its JSON carries it.
 func statusDetails477Fixture() []wtc.RuntimeItem {
 	starting := func(path, group, kind string) wtc.RuntimeItem {
 		return wtc.RuntimeItem{Collection: "task", Repo: "widget", Dir: "widget", Path: path, Group: group, Kind: kind, State: "checking",
 			Reason:    "runner reports starting; task state is unavailable",
 			Diagnosis: &wtc.RuntimeDiagnosis{Cause: wtc.DiagnosisRunnerStarting, Scope: wtc.DiagnosisScopeRunner, Detail: "runner reports starting; task state is unavailable", Next: wtc.DiagnosisNextInspect, Target: "task"}}
 	}
-	diagnosed := func(item wtc.RuntimeItem, cause, scope, next, target string) wtc.RuntimeItem {
+	item := func(item wtc.RuntimeItem) wtc.RuntimeItem {
 		item.Collection, item.Repo, item.Dir = "task", "widget", "widget"
-		detail := strings.Trim(strings.Join([]string{item.Reason, item.Error, item.Login, item.AnswerDetail}, " "), " ")
-		item.Diagnosis = &wtc.RuntimeDiagnosis{Cause: cause, Scope: scope, Detail: detail, Next: next, Target: target}
 		return item
 	}
-	return []wtc.RuntimeItem{
+	return wtc.RuntimeDiagnose([]wtc.RuntimeItem{
 		starting("widget/web/server", "widget/web", "service"),
 		starting("widget/web/tunnel-preview", "widget/web", "endpoint"),
 		starting("widget/docs/server", "widget/docs", "service"),
-		diagnosed(wtc.RuntimeItem{Path: "widget/api/server", Group: "widget/api", Kind: "service", State: "ready", URL: "http://127.0.0.1:3100", Answering: "no", AnswerDetail: "HTTP 502"}, wtc.DiagnosisNoAnswer, wtc.DiagnosisScopeTask, wtc.DiagnosisNextInspect, "widget/api/server"),
-		diagnosed(wtc.RuntimeItem{Path: "widget/api/tunnel-share", Group: "widget/api", Kind: "endpoint", Provider: "tailscale", Exposure: wtc.ExposureTailnet, State: "ready", URL: "https://node.synthetic.ts.net", Login: "synthetic key expired; run the provider's login"}, wtc.DiagnosisLogin, wtc.DiagnosisScopeProvider, wtc.DiagnosisNextLogin, "tailscale"),
-		diagnosed(wtc.RuntimeItem{Path: "widget/admin/tunnel-public", Group: "widget/admin", Kind: "endpoint", Provider: "cloudflare", Exposure: wtc.ExposurePublic, State: "failed", Error: statusDetails477LongError}, wtc.DiagnosisFailed, wtc.DiagnosisScopeTask, wtc.DiagnosisNextInvestigate, "widget/admin/tunnel-public"),
-		{Collection: "task", Repo: "widget", Dir: "widget", Path: "widget/admin/server", Group: "widget/admin", Kind: "service", State: "ready", URL: "http://127.0.0.1:3200", Answering: "yes"},
-		diagnosed(wtc.RuntimeItem{Path: "widget/@declarations", Group: "widget", Kind: "configuration", State: "unknown", Error: "unsupported desired tunnel access"}, wtc.DiagnosisDeclaration, wtc.DiagnosisScopeConfiguration, wtc.DiagnosisNextEdit, "widget/.harness/dekit.tasks.yaml"),
-	}
+		item(wtc.RuntimeItem{Path: "widget/api/server", Group: "widget/api", Kind: "service", State: "ready", URL: "http://127.0.0.1:3100", Answering: "no", AnswerDetail: "HTTP 502"}),
+		item(wtc.RuntimeItem{Path: "widget/api/tunnel-share", Group: "widget/api", Kind: "endpoint", Provider: "tailscale", Exposure: wtc.ExposureTailnet, State: "ready", URL: "https://node.synthetic.ts.net", Login: "synthetic key expired; run the provider's login"}),
+		item(wtc.RuntimeItem{Path: "widget/admin/tunnel-public", Group: "widget/admin", Kind: "endpoint", Provider: "cloudflare", Exposure: wtc.ExposurePublic, State: "failed", Error: statusDetails477LongError}),
+		item(wtc.RuntimeItem{Path: "widget/admin/server", Group: "widget/admin", Kind: "service", State: "ready", URL: "http://127.0.0.1:3200", Answering: "yes"}),
+		// A repository's refused declarations, as discovery reports them.
+		{Collection: "task", Dir: "widget", Path: "widget/@declarations", Group: "widget", Kind: "configuration", State: "unknown", Error: "unsupported desired tunnel access"},
+	})
 }
 
 func statusDetails477Services(t *testing.T, lines []string) []string {
@@ -145,7 +146,8 @@ func TestStatusRuntimeDetailsDeduplicateAndRecommend477(t *testing.T) {
 			"inspect the runner's evidence", "does not show that a restart is needed",
 			"svc logs widget/api/server",
 			"log in with tailscale's own flow",
-			"edit widget/.harness/dekit.tasks.yaml",
+			"fix repo widget's service declarations where the evidence points",
+			"not answering now: HTTP 502",
 			"Enter asks collection task's agent to investigate",
 			"https://node.synthetic.ts.net", "tailnet only",
 			"never restarts a service",
@@ -311,6 +313,12 @@ func TestStatusRuntimeInvestigateRevalidates477(t *testing.T) {
 	d.Detail = "synthetic newer evidence"
 	fresh[5].Diagnosis = &d
 	run.read = func(*wtc.Context) []wtc.RuntimeItem { return fresh }
+	// Cancelled, as quitting does: nothing is sent.
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if done := statusRuntimeInvestigate(cancelled, c, failed, run)().(statusDetailsDoneMsg); done.err == nil || prompt != "" || done.pending != "" {
+		t.Fatalf("cancelled investigation sent: %+v %q", done, prompt)
+	}
 	done := statusRuntimeInvestigate(context.Background(), c, failed, run)().(statusDetailsDoneMsg)
 	if done.err != nil || done.pending != failed.identity() || !strings.Contains(done.text, "Sent to task / codex (author)") {
 		t.Fatalf("current problem not sent: %+v", done)
@@ -491,5 +499,24 @@ func TestStatusRuntimeDetailsNoticeFollowsProblem477(t *testing.T) {
 	m.openDetails("task", "widget/api")
 	if !strings.Contains(m.detailNotice, "Rechecking") {
 		t.Fatalf("in-flight notice dropped: %q", m.detailNotice)
+	}
+}
+
+// A refused declaration names the repository or collection that owns it,
+// and a file only when the reader knew it.
+func TestStatusRuntimeDeclarationRecommendation477(t *testing.T) {
+	for _, tc := range []struct {
+		item wtc.RuntimeItem
+		want string
+	}{
+		{wtc.RuntimeItem{Collection: "task", Dir: "widget", Path: "widget/@declarations", Kind: "configuration", State: "unknown", Error: "synthetic refusal"}, "fix repo widget's service declarations"},
+		{wtc.RuntimeItem{Collection: "task", Dir: "runtime", Path: "runtime/@declarations", Kind: "configuration", State: "unknown", Error: "synthetic refusal",
+			Diagnosis: &wtc.RuntimeDiagnosis{Cause: wtc.DiagnosisDeclaration, Scope: wtc.DiagnosisScopeConfiguration, Next: wtc.DiagnosisNextEdit, Target: "task", Detail: "synthetic refusal"}}, "fix collection task's runtime configuration"},
+		{wtc.RuntimeItem{Collection: "task", Dir: "widget", Path: "widget/@declarations", Kind: "configuration", State: "unknown", Error: "synthetic refusal", Source: "widget/tasks.yaml"}, "edit widget/tasks.yaml, then refresh"},
+	} {
+		problems := statusRuntimeProblems(wtc.RuntimeDiagnose([]wtc.RuntimeItem{tc.item}))
+		if len(problems) != 1 || !strings.Contains(statusRuntimeRecommendation(problems[0]), tc.want) {
+			t.Errorf("%s: %+v", tc.want, problems)
+		}
 	}
 }

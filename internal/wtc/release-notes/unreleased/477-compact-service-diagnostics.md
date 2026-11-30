@@ -9,8 +9,9 @@
   details that list each problem once with the services it affects. Each
   problem has its full evidence, exact target, observation time and log
   command, and the details recommend the narrowest step. Inspect the runner
-  instead of restarting, use the provider's own login flow, edit the refused
-  file, or, for a failure with no known fix, press Enter to ask the
+  instead of restarting, use the provider's own login flow, fix the refused
+  configuration in the repository or collection the evidence points to, or,
+  for a failure with no known fix, press Enter to ask the
   collection's agent to investigate. That request is rechecked against a fresh
   read before it is sent, and it is not repeated while it is pending. Status
   itself never restarts, logs in or widens access. Plain status lists the same
