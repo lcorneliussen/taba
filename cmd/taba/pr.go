@@ -57,7 +57,7 @@ func addPRCommands(root *cobra.Command, asJSON *bool) {
 	pr.AddCommand(list)
 	var branch, url, title string
 	enlist := &cobra.Command{Use: "enlist <repo> <number>", Short: "Record a pull request in this collection", Args: cobra.ExactArgs(2)}
-	enlist.Long = "Record a pull request in this collection. The PR is read from its forge: an explicit\n--branch must be its head branch, or a local branch tracking that head, and omitted\n--branch, --url and --title are filled in from it. When the forge cannot be read, the\nentry is recorded unverified with a warning; omitted values then keep what is already\nrecorded, the URL is derived from the repository remote, and --branch defaults to the\nchecked-out branch."
+	enlist.Long = "Record a pull request in this collection. The PR is read from its forge: an explicit\n--branch must be its head branch, or a local branch tracking that head, and omitted\n--branch, --url and --title are filled in from it. When the forge cannot be read, the\nentry is recorded unverified with a warning: an omitted --url or --title keeps what is\nalready recorded (a missing URL is derived from the repository remote), and --branch\ndefaults to the checked-out branch."
 	enlist.Flags().StringVar(&branch, "branch", "", "PR head branch, never its base (defaults to the forge's head branch, or the checked-out branch when it tracks that head)")
 	enlist.Flags().StringVar(&url, "url", "", "Pull request URL (defaults to the forge's, else the recorded or derived URL)")
 	enlist.Flags().StringVar(&title, "title", "", "Pull request title (defaults to the forge's)")

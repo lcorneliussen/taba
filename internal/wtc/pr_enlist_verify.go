@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"taba.sh/taba/internal/gitref"
 )
 
 // prForgeHead is what a forge reports about one PR for enlistment: the head
@@ -77,9 +79,10 @@ func enlistParseBitbucket(raw []byte, number string) (prForgeHead, error) {
 
 // EnlistPRVerified enlists a PR after reading its head branch from the forge.
 // An explicit branch that is neither the PR's head nor a local branch tracking
-// it is refused. Omitted branch, URL and title are filled from the forge.
-// When the forge cannot be read the PR is enlisted as EnlistPR would, and the
-// returned warning says the entry is unverified.
+// it is refused. An omitted branch is the checked-out branch when that is or
+// tracks the head, otherwise the forge's head; an omitted URL or title comes
+// from the forge. When the forge cannot be read the PR is enlisted as EnlistPR
+// would, and the returned warning says the entry is unverified.
 func (c *Context) EnlistPRVerified(r PRRecord) (PRRecord, string, error) {
 	r.Repo, r.Number = cleanPRField(r.Repo), cleanPRField(r.Number)
 	r.Branch, r.URL, r.Title = cleanPRField(r.Branch), cleanPRField(r.URL), cleanPRField(r.Title)
@@ -176,14 +179,11 @@ func (c *Context) enlistBranchIsHead(dir, branch, head string) bool {
 	if dir == "" {
 		return false
 	}
-	upstream, err := gitOutputContext(c.resourceContext(), "-C", filepath.Join(c.Collection, dir), "for-each-ref", "--format=%(upstream)", "refs/heads/"+branch)
+	upstream, err := gitOutputContext(c.resourceContext(), "-C", filepath.Join(c.Collection, dir), "for-each-ref", "--format=%(upstream)", gitref.LocalBranch(branch).String())
 	if err != nil {
 		return false
 	}
-	remoteBranch, ok := strings.CutPrefix(strings.TrimSpace(upstream), "refs/remotes/")
-	if !ok {
-		return false
-	}
-	_, name, ok := strings.Cut(remoteBranch, "/")
-	return ok && name == head
+	ref, err := gitref.Parse(strings.TrimSpace(upstream))
+	// Branch is "" for a tag; a local upstream is not the forge's head.
+	return err == nil && !ref.IsLocalBranch() && ref.Branch() == head
 }
