@@ -9,9 +9,10 @@
 // Bitbucket repositories use the logins of the Bitbucket plugin
 // (openclaw-bitbucket) when it is installed.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { registerPublicationBridge } from "./publication.js";
+import { registerCheckoutRestore } from "./restore.js";
 import { startSandboxGit } from "./sandbox-git.js";
 
 const PLUGIN_ID = "wtc";
@@ -57,6 +58,34 @@ function worktreeRecovery(entry, sessionKey, records) {
   return { state: "restorable", key, removedAt: r.removedAt };
 }
 
+// Gateway PATH evidence only: runtime tunnel policy may select a different
+// executable, Node helper or socket. Never execute a client to probe it.
+const pathAvailability = (program) => {
+  const dirs = String(process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  let state = dirs.length ? "missing" : "unknown";
+  for (const dir of dirs) {
+    const candidate = path.join(dir, program);
+    let regular = false;
+    try {
+      if (!statSync(candidate).isFile()) {
+        if (state !== "unknown") state = "unusable";
+        continue;
+      }
+      regular = true;
+      accessSync(candidate, constants.X_OK);
+      return { state: "available", scope: "gateway-path" };
+    } catch (err) {
+      let next;
+      if (err.code === "ENOENT" || err.code === "ENOTDIR") {
+        // A dangling symlink exists but cannot be executed.
+        try { next = lstatSync(candidate).isSymbolicLink() ? "unusable" : "unknown"; }
+        catch (lookup) { next = ["ENOENT", "ENOTDIR"].includes(lookup.code) ? "missing" : "unknown"; }
+      } else next = regular && ["EACCES", "EPERM"].includes(err.code) ? "unusable" : "unknown";
+      if (next === "unknown" || next === "unusable" && state !== "unknown") state = next;
+    }
+  }
+  return { state, scope: "gateway-path" };
+};
 const onPath = (program) => String(process.env.PATH ?? "").split(path.delimiter).some((dir) => dir && existsSync(path.join(dir, program)));
 
 const warnedEnvConflicts = new Set();
@@ -233,15 +262,60 @@ export function pullRequestWatch(file, now = Date.now) {
       const c = (seen[key] ??= { agentId, sessionKey, repos: {} });
       c.at = now();
       const lines = [];
+      c.refusals ??= {};
+      c.observed ??= {};
       for (const r of repos) {
         if (!r.path || r.error) continue;
+        const name = r.repo ?? r.project ?? path.basename(r.path);
+        // A result older than one already seen for this checkout (a read
+        // still in flight when a newer one finished) is not news (#471).
+        // Instants are compared, not strings (RFC 3339 fractions vary in
+        // width); a fence later than now (the clock stepped back) is dropped.
+        // pullRequestRead is set for every completed Bitbucket read: a pull
+        // request, a refusal, or none found.
+        const observedAt = Date.parse(r.pullRequestRead?.observedAt ?? r.pullRequestRefusal?.observedAt ?? r.pullRequest?.observedAt ?? "");
+        const fresh = Number.isFinite(observedAt);
+        if (fresh) {
+          const fence = c.observed[r.path];
+          if (Number.isFinite(fence) && fence <= Date.now() && observedAt < fence) continue;
+          c.observed[r.path] = observedAt;
+        }
+        // A refused read is news once per read identity and cause (#471):
+        // the conversation can explain it instead of taking the pull request
+        // for unenlisted. Another read identity (a rotated or switched
+        // credential) is news again; an unknown identity never merges with a
+        // known one. A transient failure (network, timeout, rate limit,
+        // provider error) is no news and does not reset that; a successful
+        // read after a refusal is news once. Only the identity's digest and
+        // the cause are kept, never a credential.
+        const refusal = r.pullRequestRefusal;
+        if (refusal) {
+          const key = `${refusal.readIdentity ?? ""}|${refusal.cause}`;
+          // An entry kept by an older version holds only the cause.
+          const seen = c.refusals[r.path] === key || (c.refusals[r.path] === refusal.cause && !String(c.refusals[r.path]).includes("|"));
+          if (refusal.access && !seen) {
+            lines.push(`${name}: its pull request cannot be read — ${refusal.message}. Its state is unknown until that is fixed.`);
+          }
+          if (refusal.access) c.refusals[r.path] = key;
+          continue;
+        }
+        if (c.refusals[r.path]) {
+          // Only a read known to be newer clears a refusal: a result without
+          // its completion time could be older than the refusal.
+          if (!fresh) continue;
+          delete c.refusals[r.path];
+          lines.push(`${name}: its pull request can be read again.`);
+        }
         const prev = c.repos[r.path];
         const cur = prFacts(r.pullRequest);
+        // Checks that could not be read this time are not a change: keep
+        // what was seen, so a later read does not announce it again.
+        if (cur && cur.checks === "unknown") cur.checks = prev?.number === cur.number ? prev.checks : "none";
         // A pull request does not go away: none after one was seen means
         // the forge could not be asked this time. (wtc status reports both
         // that and no pull request yet as none.)
         if (!cur && prev) continue;
-        lines.push(...pullRequestChanges(r.repo ?? r.project ?? path.basename(r.path), prev, cur));
+        lines.push(...pullRequestChanges(name, prev, cur));
         c.repos[r.path] = cur;
       }
       save();
@@ -475,37 +549,18 @@ export default {
       }
       return recoveryCache.value;
     };
-    const restoring = new Set();
+    // Restoration runs as an authenticated Gateway method (restore.js). A tab
+    // loaded before that still calls this action: it explains instead of
+    // starting a native CLI under the gateway host's own credentials.
     api.session.controls.registerSessionAction({
       id: "restore-checkout",
-      description: "Restore one evicted collection checkout from its native snapshot, preserving its recorded owner and destination.",
+      description: "Superseded by the wtc.checkout.restore Gateway method; reload the Collection view.",
       requiredScopes: ["operator.admin"],
-      async handler(action) {
-        const { ownerSessionKey, key } = action.payload ?? {};
-        if (!action.agentId || !action.sessionKey || typeof ownerSessionKey !== "string" || typeof key !== "string") return { ok: false, error: "A collection checkout and recovery key are required" };
-        const { children } = await collectionOf(action.agentId, action.sessionKey);
-        const { collectionName, task } = collectionIdentity(children);
-        const child = children.find(c => c.sessionKey === ownerSessionKey && collectionName(c.entry) === task);
-        if (!child?.entry.worktree?.id) return { ok: false, error: "The checkout is no longer in this collection" };
-        const entry = child.entry, id = entry.worktree.id;
-        if (restoring.has(id)) return { ok: false, error: "This checkout is already being restored" };
-        restoring.add(id);
-        try {
-          if (existsSync(path.join(worktreeOf(entry), ".git"))) return { ok: false, error: "The checkout is already present; refresh the collection" };
-          const current = worktreeRecovery(entry, ownerSessionKey, await recoveryRecords(true));
-          if (current.state !== "restorable" || current.key !== key) return { ok: false, error: "Recovery changed; refresh the collection before restoring" };
-          const fresh = await getSessionEntry({ agentId: action.agentId, sessionKey: ownerSessionKey });
-          if (!fresh || fresh.parentSessionKey !== entry.parentSessionKey || fresh.worktree?.id !== id || worktreeOf(fresh) !== worktreeOf(entry) || fresh.worktree?.repoRoot !== entry.worktree.repoRoot || fresh.worktree?.branch !== entry.worktree.branch) return { ok: false, error: "The checkout owner changed; refresh before restoring" };
-          if (fresh.hasActiveRun || fresh.hasActiveSubagentRun || fresh.activeRunIds?.length) return { ok: false, error: "Wait for this checkout's active run to finish before restoring" };
-          const result = await run(["openclaw", "worktrees", "restore", id, "--json"], { timeoutMs: 300000 });
-          if (result.code !== 0) return { ok: false, error: (result.stderr || result.stdout).trim().slice(-600) || "Native restore failed; refresh and inspect the saved snapshot" };
-          const restored = JSON.parse(result.stdout);
-          if (restored.id !== id || restored.path !== worktreeOf(entry) || restored.ownerId !== ownerSessionKey || restored.branch !== entry.worktree.branch || restored.removedAt != null || !existsSync(path.join(worktreeOf(entry), ".git"))) return { ok: false, error: "Native restore returned an unexpected result; inspect the checkout before retrying" };
-          return { ok: true, result: { message: "Checkout restored from its saved snapshot" } };
-        } catch (err) { return { ok: false, error: String(err?.message ?? err) }; }
-        finally { restoring.delete(id); recoveryCache = null; }
+      async handler() {
+        return { ok: false, error: "Reload the Collection view: checkout restore now runs as an authenticated gateway request" };
       },
     });
+    const checkoutRestore = registerCheckoutRestore(api, { collectionOf, collectionIdentity, getSessionEntry, worktreeOf, worktreeRecovery, run, onSettled: () => { recoveryCache = null; } });
 
     const stateDir = api.runtime.state.resolveStateDir(process.env);
     const publications = registerPublicationBridge(api,{run,getSessionEntry,stateDir});
@@ -664,9 +719,12 @@ export default {
         repos: [],
         warnings: [],
       };
-      // The tunnel providers whose client the gateway has, and whether its
-      // tailnet is the team's, so that a Tailscale tunnel is worth offering.
-      result.tunnelProviders = Object.keys(TUNNEL_PROGRAMS).filter((p) => onPath(TUNNEL_PROGRAMS[p]));
+      // Every provider gets gateway lookup evidence; only available clients
+      // appear in the badge list.
+      result.tunnelProviderAvailability = Object.fromEntries(Object.entries(TUNNEL_PROGRAMS).map(([provider, program]) => [provider, pathAvailability(program)]));
+      result.tunnelProviders = Object.keys(TUNNEL_PROGRAMS).filter((p) => result.tunnelProviderAvailability[p].state === "available");
+      // Whether the gateway's tailnet is the team's, so that a Tailscale
+      // tunnel is worth offering.
       result.teamTailnet = api.pluginConfig?.teamTailnet === true;
       // Whether a portal gets an address beyond the gateway's own: a
       // wildcard domain or Tailscale run by the gateway.
@@ -727,7 +785,13 @@ export default {
       if (missing.length) {
         try {
           const records = await recoveryRecords();
-          for (const row of missing) row.recovery = worktreeRecovery(children.find(c => c.sessionKey === row.sessionKey).entry, row.sessionKey, records);
+          // A recorded snapshot is not a promise that this gateway can restore it.
+          const execution = checkoutRestore.capability();
+          for (const row of missing) {
+            const recovery = worktreeRecovery(children.find(c => c.sessionKey === row.sessionKey).entry, row.sessionKey, records);
+            row.recovery = recovery.state === "restorable" && execution.state === "unavailable"
+              ? { state: "snapshot-only", reason: `A recovery snapshot is recorded. ${execution.reason}.`, removedAt: recovery.removedAt } : recovery;
+          }
         } catch { for (const row of missing) row.recovery = { state: "unknown", reason: "Native recovery status unavailable" }; }
       }
       // Each sub-session with its checkouts, and per checkout how it stands
@@ -853,7 +917,7 @@ export default {
       if (group && (!(op === "logs" ? /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+$/ : /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/).test(group) || group.length > 512 || group.split("/").some(part => part === "." || part === ".."))) return { ok: false, error: "name a service as <repo>/<service>" };
       if (op === "logs" && !group) return { ok: false, error: "name the service whose logs to read" };
       if (op === "tunnel" && !group) return { ok: false, error: "name the service to tunnel to" };
-      if (op === "tunnel" && !TUNNEL_PROGRAMS[provider]) return { ok: false, error: `the provider is one of ${Object.keys(TUNNEL_PROGRAMS).join(", ")}` };
+      if (op === "tunnel" && !Object.hasOwn(TUNNEL_PROGRAMS, provider)) return { ok: false, error: `the provider is one of ${Object.keys(TUNNEL_PROGRAMS).join(", ")}` };
       if (!action.sessionKey || !action.agentId) return { ok: false, error: "sessionKey and agentId are required" };
       const { children } = await collectionOf(action.agentId, action.sessionKey);
       const name = op === "logs" ? collectionIdentity(children).task : children.map((c) => String(c.entry.worktree?.branch ?? "").replace(/^openclaw\//, "")).find(Boolean);
@@ -868,7 +932,10 @@ export default {
         // This click approves potential public exposure for this exact
         // definition. It never grants project policy or global credentials.
         if (payload.public && ["start", "register"].includes(tunnelAction)) argv.push("--public");
-        if (payload.add) return { ok: true, result: { setup: true, message: `Configure a collection-local ${provider} entry in .config/tunnels.toml with explicit receiving credential files or an authorized socket. Use: taba svc tunnel ${group} --name preview --action configure --definition /absolute/entry.toml. The definition file contains one [tunnels.<registered-repo>.<service>.preview] table; see the runtime instructions for provider fields. This action has not installed, logged into, or started a provider, and grants no project-default authority.` } };
+        if (payload.add) {
+          const availability = pathAvailability(TUNNEL_PROGRAMS[provider]);
+          return { ok: true, result: { setup: true, availability, message: `Gateway PATH lookup: ${availability.state}. This does not establish collection runtime capability; check the executable, helper or socket selected by the collection policy before installing anything. Configure a collection-local ${provider} entry in .config/tunnels.toml with explicit receiving credential files or an authorized socket. Use: taba svc tunnel ${group} --name preview --action configure --definition /absolute/entry.toml. The definition file contains one [tunnels.<registered-repo>.<service>.preview] table; see the runtime instructions for provider fields. This action has not installed, logged into, or started a provider, and grants no project-default authority.` } };
+        }
       }
       const cwd = collectionFolder(stateDir, name);
       if (!cwd) return { ok: false, error: `collection ${name} has no folder yet: wtc status ${name} makes it` };

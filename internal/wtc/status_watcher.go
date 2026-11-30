@@ -1,6 +1,8 @@
 package wtc
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"taba.sh/taba/internal/retry"
 )
 
 const statusWatcherDir = ".wtc-status-watchers"
@@ -23,14 +26,18 @@ var statusWatcherDirs = []string{statusWatcherDir, ".taba-status-watchers"}
 // A removed or replaced lease also cancels the view. No persisted PID is
 // trusted, so stale leases cannot signal a reused process.
 func (c *Context) RegisterStatusWatcher(stop func()) (func(), error) {
+	return c.RegisterStatusWatcherContext(context.Background(), stop)
+}
+
+func (c *Context) RegisterStatusWatcherContext(ctx context.Context, stop func()) (func(), error) {
 	if RetiredFolder(c.Collection) {
 		return nil, retiredFolderError(c.Collection)
 	}
 	var cleanup func()
-	err := c.withStatusWatcherLock(func() error {
+	err := c.withStatusWatcherLockContext(ctx, func() error {
 		// Retirement holds this same lock through folder removal. Reopen after
 		// acquiring it so an already-discovered context cannot revive a retire.
-		if _, err := OpenCollection(c.Collection); err != nil {
+		if _, err := OpenCollectionContext(ctx, c.Collection); err != nil {
 			return err
 		}
 		var err error
@@ -41,6 +48,10 @@ func (c *Context) RegisterStatusWatcher(stop func()) (func(), error) {
 }
 
 func (c *Context) registerStatusWatcher(stop func()) (func(), error) {
+	return c.registerStatusWatcherWithEvents(stop, statusResourceLeaseEvents)
+}
+
+func (c *Context) registerStatusWatcherWithEvents(stop func(), watch func(*os.File) (<-chan struct{}, func())) (func(), error) {
 	dir := filepath.Join(c.Collection, statusWatcherDir)
 	if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
 		return nil, err
@@ -64,35 +75,50 @@ func (c *Context) registerStatusWatcher(stop func()) (func(), error) {
 		_ = f.Close()
 		return nil, err
 	}
+	events, closeEvents := watch(f)
 	done := make(chan struct{})
 	var once sync.Once
 	cleanup := func() {
 		once.Do(func() {
 			close(done)
+			closeEvents()
 			if current, err := os.Lstat(f.Name()); err == nil && os.SameFile(identity, current) {
 				_ = os.Remove(f.Name())
 			}
 			_ = f.Close()
 			// Release the lease before taking the watcher lock: retirement
 			// may own that lock while it waits for this watcher to stop.
-			_ = c.withStatusWatcherLock(func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+			defer cancel()
+			_ = c.withStatusWatcherLockContext(ctx, func() error {
 				_ = os.Remove(dir) // Only remove an empty registry.
 				return nil
 			})
 		})
 	}
 	go func() {
-		ticker := time.NewTicker(50 * time.Millisecond)
+		every := 500 * time.Millisecond
+		if events != nil {
+			every = 5 * time.Second
+		}
+		ticker := time.NewTicker(every) //nolint:forbidigo // Re-checks the lease on a schedule; repeats no attempt.
 		defer ticker.Stop()
 		for {
+			// Also check immediately after installing the notifications, so
+			// a change during registration cannot be lost.
+			current, err := os.Lstat(f.Name())
+			if err != nil || !os.SameFile(identity, current) || current.Size() != 0 {
+				stop()
+				return
+			}
 			select {
 			case <-done:
 				return
 			case <-ticker.C:
-				current, err := os.Lstat(f.Name())
-				if err != nil || !os.SameFile(identity, current) || current.Size() != 0 {
-					stop()
-					return
+			case _, ok := <-events:
+				if !ok {
+					events = nil
+					ticker.Reset(500 * time.Millisecond)
 				}
 			}
 		}
@@ -163,23 +189,17 @@ func stopStatusWatcherLease(f *os.File, path string) error {
 	if err := f.Truncate(1); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			if current, err := os.Lstat(path); err == nil && os.SameFile(identity, current) {
-				return os.Remove(path)
-			}
-			return nil // A stale lease never signals a process.
-		}
-		if err != unix.EWOULDBLOCK && err != unix.EAGAIN {
-			return err
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("status watcher did not stop before retirement")
-		}
-		time.Sleep(25 * time.Millisecond)
+	err = retry.Poll(context.Background(), retry.Policy{Every: 25 * time.Millisecond, Within: 5 * time.Second}, flockAttempt(int(f.Fd())))
+	if errors.Is(err, retry.ErrExhausted) {
+		return fmt.Errorf("status watcher did not stop before retirement")
 	}
+	if err != nil {
+		return err
+	}
+	if current, err := os.Lstat(path); err == nil && os.SameFile(identity, current) {
+		return os.Remove(path)
+	}
+	return nil // A stale lease never signals a process.
 }
 
 // This lock covers only watcher registration, cleanup and retirement. Service
@@ -194,6 +214,10 @@ func (c *Context) withStatusWatcherLock(fn func() error) error {
 }
 
 func (c *Context) lockStatusWatchers() (func(), error) {
+	return c.lockStatusWatchersContext(context.Background())
+}
+
+func (c *Context) lockStatusWatchersContext(ctx context.Context) (func(), error) {
 	path := filepath.Join(c.Collection, ".wtc-status-watchers.lock")
 	fd, err := unix.Open(path, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0600)
 	if err != nil {
@@ -210,19 +234,28 @@ func (c *Context) lockStatusWatchers() (func(), error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("status watcher lock must be a regular file")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			locked = true
-			return func() { _ = f.Close() }, nil // Close releases the flock.
-		}
-		if err != unix.EWOULDBLOCK && err != unix.EAGAIN {
-			return nil, err
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("status watcher lifecycle is busy")
-		}
-		time.Sleep(25 * time.Millisecond)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
+	err = retry.Poll(ctx, retry.Policy{Every: 25 * time.Millisecond, Within: 5 * time.Second}, flockAttempt(fd))
+	if errors.Is(err, retry.ErrExhausted) {
+		return nil, fmt.Errorf("status watcher lifecycle is busy")
+	}
+	if err != nil {
+		return nil, err
+	}
+	locked = true
+	return func() { _ = f.Close() }, nil // Close releases the flock.
+}
+
+func (c *Context) withStatusWatcherLockContext(ctx context.Context, fn func() error) error {
+	unlock, err := c.lockStatusWatchersContext(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn()
 }

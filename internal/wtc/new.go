@@ -4,21 +4,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
-	"taba.sh/taba/internal/branding"
+
+	"taba.sh/taba/internal/forgecli"
+	"taba.sh/taba/internal/gitref"
+	"taba.sh/taba/internal/prompts"
 )
 
 type NewOptions struct {
-	Slug    string
-	Repos   []string
-	Issue   string
-	Tracker string
-	PR      string
-	Branch  string
+	RepoBases  map[string]string
+	BaseReason string
+	Slug       string
+	Repos      []string
+	Issue      string
+	Tracker    string
+	PR         string
+	Branch     string
 	// Review makes a PR collection review-only: pushing from the PR worktree
 	// is disabled and the author's review steps refuse to run.
 	Review bool
@@ -39,6 +43,9 @@ var githubSlugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9
 
 func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 	result := NewResult{}
+	if err := validateNewBaseInputs(opt); err != nil {
+		return result, err
+	}
 	if _, err := c.ValidateControlRoot(); err != nil {
 		return result, err
 	}
@@ -48,6 +55,11 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		}
 		return c.newAdHoc(opt)
 	}
+	// Record the owners this creation fetches on a private copy, so the
+	// caller's context and any later command keep fetching normally.
+	scoped := *c
+	scoped.ownerFetches = &ownerFetches{}
+	c = &scoped
 	if (opt.Issue != "" && opt.Tracker != "") || (opt.PR != "" && (opt.Issue != "" || opt.Tracker != "")) {
 		return result, fmt.Errorf("choose one source: issue, tracker, or PR")
 	}
@@ -71,12 +83,15 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		if err != nil {
 			return result, err
 		}
+		if c.harnessProvisioned && repo.Name == harnessRepo {
+			return result, fmt.Errorf("a harness PR collection is created from a collection, not from the project root")
+		}
 		url := prURL(repo.Remote, parts[1])
 		if !strings.HasPrefix(url, "https://github.com/") {
 			return result, fmt.Errorf("PR collection requires a GitHub repository remote")
 		}
 		slug := strings.TrimSuffix(strings.TrimPrefix(url, "https://github.com/"), "/pull/"+parts[1])
-		output, err := exec.Command("gh", "pr", "view", parts[1], "--repo", slug, "--json", "headRefName,headRefOid,headRepository,isCrossRepository,title").Output()
+		output, err := forgecli.Command("gh", "pr", "view", parts[1], "--repo", slug, "--json", "headRefName,headRefOid,headRepository,isCrossRepository,title").Output()
 		if err != nil {
 			return result, fmt.Errorf("resolve PR head: %w", err)
 		}
@@ -168,7 +183,11 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		}
 	}
 	result.Collection = filepath.Join(c.Workspace, result.Collection)
-	if _, err := os.Lstat(result.Collection); err == nil {
+	if c.harnessProvisioned {
+		if !sameCanonicalPath(result.Collection, c.Collection) {
+			return result, fmt.Errorf("collection name changed during root creation")
+		}
+	} else if _, err := os.Lstat(result.Collection); err == nil {
 		return result, fmt.Errorf("collection already exists: %s", result.Collection)
 	} else if !os.IsNotExist(err) {
 		return result, err
@@ -187,18 +206,38 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 			return result, err
 		}
 	}
+	if err := c.validateNewBases(opt, result.Repositories); err != nil {
+		return result, err
+	}
 	values := map[string]string{"collection": result.Collection, "source": result.Source, "branch": result.IntendedBranch}
 	if err := c.RunHook("new.pre", values); err != nil {
 		return result, err
 	}
-	if err := os.Mkdir(result.Collection, 0755); err != nil {
+	if !c.harnessProvisioned {
+		if err := os.Mkdir(result.Collection, 0755); err != nil {
+			return result, err
+		}
+	}
+	if err := c.writeNewBases(opt, result.Collection); err != nil {
 		return result, err
 	}
+	// Keep the chosen creation registry throughout bootstrap: a freshly checked
+	// out harness may predate a rename already visible in the invoking registry.
+	// The receiver's local base file remains the only override input.
+	creating := *c
+	creating.Collection = result.Collection
+	// Fetch the independent existing owners concurrently. The checkouts below
+	// stay in order and skip any owner this creation already fetched from its
+	// current origin.
+	c.prefetchOwners(result.Repositories)
 	// Preserve the shell command's ordering: harness first, then the primary
 	// issue/PR repository, then explicit siblings.
 	for _, name := range result.Repositories {
 		directory, branch := name, opt.Branch
 		if name == harnessRepo {
+			if c.harnessProvisioned {
+				continue // Checked out at the project source before creation.
+			}
 			directory = "harness"
 		}
 		if name == primary {
@@ -219,7 +258,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 				result.Review = err == nil
 			}
 		} else {
-			err = c.AddWorktree(name, directory, result.Collection, branch)
+			err = creating.AddWorktree(name, directory, result.Collection, branch)
 		}
 		if err != nil {
 			return result, fmt.Errorf("add %s: %w (partial collection at %s)", name, err, result.Collection)
@@ -229,6 +268,23 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 	if err != nil {
 		return result, err
 	}
+	// New explicit intent must also be meaningful to the completed receiver.
+	for selector, ref := range opt.RepoBases {
+		name := selector
+		if name == "harness" {
+			name = harnessRepo
+		}
+		repo, _ := baseRepository(c.Registry, name) // validated before creation
+		base, err := target.RepositoryBase(repo.Name)
+		if err != nil {
+			return result, fmt.Errorf("receiving registry cannot resolve requested base: %w (partial collection at %s)", err, result.Collection)
+		}
+		expected, _ := normalizeRepoBase(ref)
+		if base.Source != "collection" || base.EffectiveRef != expected {
+			return result, fmt.Errorf("receiving registry does not apply requested base for %q (partial collection at %s)", repo.Name, result.Collection)
+		}
+	}
+
 	// Resolve the target permission independently of the creating collection.
 	if _, err := target.ValidateControlRoot(); err != nil {
 		return result, err
@@ -291,19 +347,27 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		target.runRepoLifecycle(path, "init")
 	}
 	_, _ = target.AgentToolchainPath(true) // A bare agent shell can fill this later.
-	var branchNote string
+	ctx := target.Prompts()
+	var branchNote prompts.Text
 	switch {
 	case opt.Review:
-		branchNote = fmt.Sprintf(branding.Text("**Review-only collection.** You review someone else's PR; the result is a verdict and nothing else.\nProduce and post the review only: `{{command}} review bundle`, `{{command}} review run`, `{{command}} review post`.\nNo commits, no pushes, no thread resolution, no `{{command}} review ready`; those belong to the author.\nPushing from `%s` is disabled. When the author pushes again, `{{command}} review bundle` moves to the new head for the next round.\n\nOther siblings start detached at the tip."), primaryDir(primary, harnessRepo))
+		branchNote, err = prompts.Render(ctx, "launch.branch-review", map[string]string{"primary_dir": primaryDir(primary, harnessRepo)})
 	case opt.PR != "":
-		branchNote = fmt.Sprintf("The primary sibling is on a local branch at the exact PR head. Push review work with:\n\n    git -C %s push %s %s\n\nOther siblings start detached at the tip.", shellQuote(primaryDir(primary, harnessRepo)), shellQuote(result.PushRemote), shellQuote("HEAD:refs/heads/"+result.IntendedBranch))
+		push := "git -C " + shellQuote(primaryDir(primary, harnessRepo)) + " push " + shellQuote(result.PushRemote) + " " + shellQuote("HEAD:"+gitref.LocalBranch(result.IntendedBranch).String())
+		branchNote, err = prompts.Render(ctx, "launch.branch-pr", map[string]string{"push_command": push})
 	case opt.Branch != "":
-		branchNote = "All siblings are already on the explicitly requested branch. Commit on that branch; do not create it again."
+		branchNote, err = prompts.Render(ctx, "launch.branch-explicit", nil)
 	default:
-		branchNote = fmt.Sprintf("Worktrees start **detached at the development tip** — no branch exists yet.\nCreate one at your first commit:\n\n    git switch -c %s\n\n(that is the expected name; adjust it if the work turns out to be something else).", result.IntendedBranch)
+		branchNote, err = prompts.Render(ctx, "launch.branch-detached", map[string]string{"branch": result.IntendedBranch})
 	}
-	handoff := fmt.Sprintf(branding.Text("# wtc: %s — launch note (EPHEMERAL)\n\n**Goal:** %s\n\nFirst agent on this wtc: read this, turn anything durable into issues /\ncommits / PRs, then **delete this file as your very first action**\n(harness/AGENTS.md → \"State lives in git\").\n\n%s Collection env: `.env.collection` (inherited via `mise.toml`).\nRetire with `{{command}} retire .` from this collection's Herdr workspace, or `{{command}} retire %s` from another collection.\n"), filepath.Base(result.Collection), defaultSource(result.Source), branchNote, filepath.Base(result.Collection))
-	if err := os.WriteFile(filepath.Join(result.Collection, "HANDOFF.md"), []byte(handoff), 0644); err != nil {
+	if err != nil {
+		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+	}
+	handoff, err := prompts.Render(ctx, "launch.handoff", map[string]string{"collection": filepath.Base(result.Collection), "goal": defaultSource(result.Source), "branch_note": branchNote.String()})
+	if err != nil {
+		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+	}
+	if err := writeLaunchNote(result.Collection, handoff); err != nil {
 		return result, err
 	}
 	if prID != "" {

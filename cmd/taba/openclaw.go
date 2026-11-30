@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
+	"taba.sh/taba/internal/gitref"
 	"taba.sh/taba/internal/openclaw"
 	"taba.sh/taba/internal/wtc"
 )
@@ -197,7 +198,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 	}
 	// A base names a branch: of origin, or for a worker also one that exists
 	// only in the gateway's clone, such as another worker's.
-	baseFlag := strings.TrimPrefix(baseRef, "origin/")
+	baseFlag := gitref.OriginBranch(baseRef)
 	// A worker works in a collection of its own, task--worker, through the
 	// task's harness but without a worktree of it.
 	task, target := worktree, worktree
@@ -213,17 +214,39 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 			return err
 		}
 	}
+	// Resolve local collection ambiguity before harnessRepos reads a binding.
+	// Sandbox metadata has its own authenticated visibility and permissions.
+	localFolder := ""
+	if !sandbox {
+		var err error
+		if localFolder, err = plannerCollectionFolder(gatewayStateDir(), target); err != nil {
+			return err
+		}
+		if task != target {
+			if _, err := plannerCollectionFolder(gatewayStateDir(), task); err != nil {
+				return err
+			}
+		}
+	}
 	adds, harness, err := harnessRepos(repos, task, baseFlag, harnessFlag, adHoc, worker != "")
 	if err != nil {
 		return err
+	}
+	// Check all retained repository links, including the harness, before a
+	// selected repository can record a base or produce even a partial plan.
+	if localFolder != "" {
+		if err := checkRetainedPlannerLinks(gatewayStateDir(), localFolder); err != nil {
+			return err
+		}
 	}
 	var intents []openclaw.Intent
 	var projects []string
 	for _, add := range adds {
 		arg, branch := add.arg, add.branch
+		// The gateway takes a base by its short name.
 		base := ""
 		if branch != "" {
-			base = "origin/" + branch
+			base = gitref.RemoteBranch("origin", branch).Short()
 		}
 		repo, project, gitURL, err := openclaw.ProjectSource(arg)
 		if err != nil {
@@ -301,7 +324,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 					if err := openclaw.RecordBase(dir, target, taskBase); err != nil {
 						return fmt.Errorf("recording %s as the base of %s: %w", taskBase, repo, err)
 					}
-					base = "origin/" + taskBase
+					base = gitref.RemoteBranch("origin", taskBase).Short()
 				}
 				if openclaw.HasBranch(dir, openclaw.Branch(task)) {
 					base = openclaw.Branch(task)
@@ -341,6 +364,135 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 	return printPlan(plan)
 }
 
+// plannerCollectionFolder refuses ambiguous local evidence instead of choosing
+// the first folder. It does not establish native ownership or recovery state.
+func plannerCollectionFolder(stateDir, name string) (string, error) {
+	candidates := []string{filepath.Join(stateDir, "wtc-collections", name)}
+	if err := plannerObservationWithin(stateDir, filepath.Join(stateDir, "wtc")); err != nil {
+		return "", err
+	}
+	projects, err := os.ReadDir(filepath.Join(stateDir, "wtc"))
+	if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("cannot inspect gateway collection: %w", err)
+	}
+	for _, project := range projects {
+		if !project.IsDir() && project.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		candidates = append(candidates, filepath.Join(stateDir, "wtc", project.Name(), name))
+	}
+	var found string
+	for _, candidate := range candidates {
+		if err := plannerObservationWithin(stateDir, candidate); err != nil {
+			return "", err
+		}
+		info, err := os.Stat(candidate)
+		if os.IsNotExist(err) {
+			if _, linkErr := os.Lstat(candidate); linkErr == nil {
+				return "", errors.New("cannot inspect gateway collection: retained folder link is unavailable; ownership and recovery availability are unknown")
+			} else if !os.IsNotExist(linkErr) {
+				return "", fmt.Errorf("cannot inspect gateway collection: %w", linkErr)
+			}
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("cannot inspect gateway collection: %w", err)
+		}
+		if !info.IsDir() {
+			return "", errors.New("cannot inspect gateway collection: expected a directory")
+		}
+		if found != "" {
+			return "", errors.New("gateway collection is ambiguous: several local folders have this name; inspect the existing collection before adding repositories")
+		}
+		found = candidate
+	}
+	return found, nil
+}
+
+// Resolve existing ancestors as well as dangling targets: a missing leaf must
+// not hide a symlink that escapes the state directory, or an observation error.
+func plannerObservationWithin(stateDir, path string) error {
+	var resolve func(string) (string, error)
+	resolve = func(p string) (string, error) {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return "", err
+		}
+		real, err := filepath.EvalSymlinks(abs)
+		if !os.IsNotExist(err) {
+			return real, err
+		}
+		if info, statErr := os.Lstat(abs); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			target, readErr := os.Readlink(abs)
+			if readErr != nil {
+				return "", readErr
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(abs), target)
+			}
+			return resolve(target)
+		} else if statErr != nil && !os.IsNotExist(statErr) {
+			return "", statErr
+		}
+		parent, err := resolve(filepath.Dir(abs))
+		return filepath.Join(parent, filepath.Base(abs)), err
+	}
+	root, err := resolve(stateDir)
+	if err != nil {
+		return fmt.Errorf("cannot inspect gateway state directory: %w", err)
+	}
+	resolved, err := resolve(path)
+	if err != nil {
+		return fmt.Errorf("cannot inspect retained checkout location: %w", err)
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("cannot inspect retained checkout: link or collection folder escapes the gateway state directory; ownership and recovery availability are unknown")
+	}
+	return nil
+}
+
+func checkRetainedPlannerLinks(stateDir, folder string) error {
+	c, err := wtc.OpenCollection(folder)
+	if err != nil {
+		return fmt.Errorf("cannot inspect retained collection links: %w", err)
+	}
+	for _, repo := range c.Registry.Repos {
+		link := filepath.Join(folder, repo.Name)
+		info, err := os.Lstat(link)
+		if os.IsNotExist(err) {
+			continue // No retained link: this check makes no ownership claim.
+		}
+		if err != nil {
+			return fmt.Errorf("cannot inspect retained repository link: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		target, err := os.Readlink(link)
+		if err != nil {
+			return fmt.Errorf("cannot inspect retained repository link: %w", err)
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(folder, target)
+		}
+		if err := plannerObservationWithin(stateDir, target); err != nil {
+			return err
+		}
+		checkout, err := os.Stat(link)
+		if os.IsNotExist(err) {
+			return fmt.Errorf("repository %s has a retained link to a missing checkout; ownership and recovery availability are unknown. Do not rerun add-repo as a repair: inspect the existing collection's native controls or ask an authorized gateway operator", repo.Name)
+		}
+		if err != nil {
+			return fmt.Errorf("cannot inspect retained checkout: %w", err)
+		}
+		if !checkout.IsDir() {
+			return errors.New("cannot inspect retained checkout: repository link does not point to a directory; ownership and recovery availability are unknown")
+		}
+	}
+	return nil
+}
+
 // workerTask is what a worker's session is told: the part of the task it
 // takes, and how it hands its work back.
 func workerTask(worktree, repo, work string) string {
@@ -358,11 +510,13 @@ type repoToAdd struct {
 	resolved    bool
 }
 
-// harnessRepos chooses the collection's harness and resolves the
-// repositories through it: a name in its registry becomes that entry's
-// remote, based on its default_ref unless --base says otherwise. When the
-// collection has no worktree of the harness yet, it comes first, except for
-// a worker.
+// harnessRepos resolves requested repositories through the chosen harness.
+// For an omitted base, a registered repository with a native receiving folder
+// uses its effective development base; project-bound sandbox entries use their
+// recorded destination. Automatic harness bootstrap uses its configured ref
+// natively and the recorded destination for a project-bound sandbox.
+// An override cannot grant publication authority. A missing harness is added
+// first, except for a worker.
 func harnessRepos(repos []string, worktree, branch, flag string, adHoc, worker bool) ([]repoToAdd, *openclaw.Harness, error) {
 	plain := func() []repoToAdd {
 		var adds []repoToAdd
@@ -414,7 +568,14 @@ func harnessRepos(repos []string, worktree, branch, flag string, adHoc, worker b
 	}
 	var adds []repoToAdd
 	if !reg.hasHarnessWorktree() && !worker {
-		adds = append(adds, repoToAdd{arg: h.Remote, branch: h.Ref, resolved: true, project: reg.projectID, destination: reg.destination})
+		harnessBase := h.Ref
+		if openclaw.GatewayFromEnv(os.Getenv) != nil && reg.projectID != "" {
+			if reg.destination == "" {
+				return nil, nil, fmt.Errorf("harness needs a gateway base record; prepare this add-repo plan in the gateway collection session")
+			}
+			harnessBase = reg.destination
+		}
+		adds = append(adds, repoToAdd{arg: h.Remote, branch: harnessBase, resolved: true, project: reg.projectID, destination: reg.destination})
 	}
 	var unlisted []string
 	for _, r := range repos {
@@ -430,7 +591,36 @@ func harnessRepos(repos []string, worktree, branch, flag string, adHoc, worker b
 			add.project = reg.projectIDs[entry.Name]
 			add.destination = reg.destinations[entry.Name]
 			if add.branch == "" {
-				add.branch = strings.TrimPrefix(entry.DefaultRef, "origin/")
+				branch := gitref.OriginBranch(entry.DefaultRef)
+				if openclaw.GatewayFromEnv(os.Getenv) != nil && add.project != "" {
+					if add.destination == "" {
+						return nil, nil, fmt.Errorf("%s needs a gateway base record; prepare this add-repo plan in the gateway collection session", entry.Name)
+					}
+					branch = add.destination
+				}
+				if openclaw.GatewayFromEnv(os.Getenv) == nil {
+					folder, err := plannerCollectionFolder(gatewayStateDir(), worktree)
+					if err != nil {
+						return nil, nil, err
+					}
+					if folder != "" {
+						// The selected receiving harness registry owns names/aliases;
+						// linked folder registries can still contain only added repos.
+						base, err := wtc.ResolveRepositoryBase(folder, wtc.Registry{Repos: reg.repos}, entry.Name)
+						if err != nil {
+							return nil, nil, err
+						}
+						if base.Source == "collection" {
+							projectDir := openclaw.GatewayProjectDir(gatewayStateDir(), openclaw.ParseOrigin(entry.Remote))
+							desired := gitref.OriginBranch(base.EffectiveRef)
+							if worker || projectDir == "" || openclaw.RecordedBase(projectDir, worktree) != desired {
+								return nil, nil, fmt.Errorf("local development base cannot change a gateway publication destination; prepare the destination explicitly in the receiving gateway collection before adding this repository")
+							}
+						}
+						branch = gitref.OriginBranch(base.EffectiveRef)
+					}
+				}
+				add.branch = branch
 			}
 		}
 		url := add.arg
@@ -655,7 +845,7 @@ func readHarnessRegistry(h openclaw.Harness, worktree string) harnessRegistry {
 			r.err = fmt.Errorf("the harness of wtc project %s is not on the gateway yet. Ask the person to add %s with Add repository in the Collection panel, then run this again", h.Name, h.Remote)
 			return r
 		}
-		if data, r.err = openclaw.FileAt(dir, "origin/"+h.Ref, ".harness-repos.yml"); r.err != nil {
+		if data, r.err = openclaw.FileAt(dir, gitref.RemoteBranch("origin", h.Ref).String(), ".harness-repos.yml"); r.err != nil {
 			data, r.err = openclaw.FileAt(dir, h.Ref, ".harness-repos.yml")
 		}
 	}
@@ -748,21 +938,22 @@ func catchUpSummary(result openclaw.CatchUp) string {
 		}
 		return fmt.Sprintf("%s %s", result.Branch, result.Note)
 	}
+	dest := gitref.RemoteBranch("origin", result.Dest).Short()
 	switch {
 	case result.ReturnedToTip:
-		return fmt.Sprintf("returned to origin/%s's tip, detached; %s", result.Dest, result.Note)
+		return fmt.Sprintf("returned to %s's tip, detached; %s", dest, result.Note)
 	case result.Branch == "" && result.Merged:
-		return fmt.Sprintf("detached at origin/%s's tip again: no work of its own, nothing to publish", result.Dest)
+		return fmt.Sprintf("detached at %s's tip again: no work of its own, nothing to publish", dest)
 	case result.Branch == "":
 		return fmt.Sprintf("detached, %s", result.Note)
 	case result.Merged && result.FastForward && result.From == "":
-		return fmt.Sprintf("%s is at origin/%s again: nothing of its own on it, nothing to publish", result.Branch, result.Dest)
+		return fmt.Sprintf("%s is at %s again: nothing of its own on it, nothing to publish", result.Branch, dest)
 	case result.Merged && result.From != "":
 		return fmt.Sprintf("merged %s into %s; the person publishes it with ↑ when the task is ready", result.From, result.Branch)
 	case result.Merged && result.Worker:
-		return fmt.Sprintf("merged origin/%s into %s; it reaches the forge through the task", result.Dest, result.Branch)
+		return fmt.Sprintf("merged %s into %s; it reaches the forge through the task", dest, result.Branch)
 	case result.Merged:
-		return fmt.Sprintf(branding.Text("merged origin/%s into %s; publish to send the merge ({{command}} publish)"), result.Dest, result.Branch)
+		return fmt.Sprintf(branding.Text("merged %s into %s; publish to send the merge ({{command}} publish)"), dest, result.Branch)
 	}
 	return fmt.Sprintf("%s %s", result.Branch, result.Note)
 }
@@ -953,7 +1144,7 @@ func linkGatewayFolder(name string, repos []openclaw.CheckoutStatus) (string, []
 		}
 		base := r.Base
 		if base == "" {
-			base = "origin/main"
+			base = gitref.RemoteBranch("origin", "main").Short()
 		}
 		linked = append(linked, wtc.LinkedRepo{Name: r.Repo, Remote: strings.TrimSpace(string(remote)), DefaultRef: base, Path: r.Path})
 	}

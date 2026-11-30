@@ -1,6 +1,7 @@
 package wtc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"taba.sh/taba/internal/branding"
+	"taba.sh/taba/internal/forgecli"
+	"taba.sh/taba/internal/gitref"
 )
 
 type ReviewBundleOptions struct {
@@ -26,23 +29,33 @@ type ReviewBundleOptions struct {
 }
 
 type ReviewManifest struct {
-	Repo       string `json:"repo"`
-	PR         string `json:"pr"`
-	Forge      string `json:"forge"`
-	Slug       string `json:"slug"`
-	URL        string `json:"url"`
-	BaseRef    string `json:"base_ref"`
-	BaseSHA    string `json:"base_sha"`
-	HeadSHA    string `json:"head_sha"`
-	HeadBranch string `json:"head_branch"`
-	Round      int    `json:"round"`
-	RepoDir    string `json:"repo_dir"`
-	Collection string `json:"collection"`
-	Public     bool   `json:"public"`
-	Audience   string `json:"audience"`
-	ModeReason string `json:"mode_reason"`
-	Downstream string `json:"downstream,omitempty"`
-	Upstream   string `json:"upstream,omitempty"`
+	// ConfigRoot is the control root of the collection handling the bundle,
+	// so every Bitbucket read and write of one review resolves the same
+	// client selection (#471). It is never stored in the bundle.
+	ConfigRoot      string          `json:"-"`
+	DevelopmentBase *RepositoryBase `json:"development_base,omitempty"`
+	ObservedPRBase  string          `json:"observed_pr_base,omitempty"`
+	Repo            string          `json:"repo"`
+	PR              string          `json:"pr"`
+	Forge           string          `json:"forge"`
+	Slug            string          `json:"slug"`
+	// RepositoryID is the forge's immutable repository ID observed when the
+	// bundle was built; empty when none was recorded (older bundles, or a
+	// failed lookup at build time). See review_identity.go.
+	RepositoryID string `json:"repository_id,omitempty"`
+	URL          string `json:"url"`
+	BaseRef      string `json:"base_ref"`
+	BaseSHA      string `json:"base_sha"`
+	HeadSHA      string `json:"head_sha"`
+	HeadBranch   string `json:"head_branch"`
+	Round        int    `json:"round"`
+	RepoDir      string `json:"repo_dir"`
+	Collection   string `json:"collection"`
+	Public       bool   `json:"public"`
+	Audience     string `json:"audience"`
+	ModeReason   string `json:"mode_reason"`
+	Downstream   string `json:"downstream,omitempty"`
+	Upstream     string `json:"upstream,omitempty"`
 }
 
 type ReviewBundle struct {
@@ -74,14 +87,15 @@ func checkoutReviewBranch(worktree, branch string) error {
 	if _, err := reviewGit(worktree, "fetch", "origin", branch); err != nil {
 		fmt.Fprintf(os.Stderr, branding.Text("{{command}}: warning: could not fetch PR branch %s before checkout\n"), branch)
 	}
-	if _, err := reviewGit(worktree, "show-ref", "--verify", "refs/heads/"+branch); err == nil {
+	if _, err := reviewGit(worktree, "show-ref", "--verify", gitref.LocalBranch(branch).String()); err == nil {
 		_, err = reviewGit(worktree, "switch", "--merge", branch)
 		return err
 	}
-	if _, err := reviewGit(worktree, "show-ref", "--verify", "refs/remotes/origin/"+branch); err != nil {
+	remote := gitref.RemoteBranch("origin", branch)
+	if _, err := reviewGit(worktree, "show-ref", "--verify", remote.String()); err != nil {
 		return fmt.Errorf("PR branch is not available locally")
 	}
-	_, err := reviewGit(worktree, "switch", "--merge", "-c", branch, "--track", "origin/"+branch)
+	_, err := reviewGit(worktree, "switch", "--merge", "-c", branch, "--track", remote.String())
 	return err
 }
 
@@ -100,6 +114,13 @@ func (c *Context) BuildReviewBundle(opt ReviewBundleOptions) (ReviewBundle, erro
 	worktree, slug, forge, err := c.ReviewRepo(opt.Repo)
 	if err != nil {
 		return ReviewBundle{}, err
+	}
+	// Validate receiving-local state before any PR checkout or catch-up. It is
+	// resolved again after catch-up, which can refresh the receiving registry.
+	if repo, ok := c.reviewRegistryRepo(opt.Repo); ok {
+		if _, err := ResolveRepositoryBase(c.Collection, c.Registry, repo.Name); err != nil {
+			return ReviewBundle{}, err
+		}
 	}
 	reviewOnly := reviewOnlyWorktree(worktree)
 	if reviewOnly {
@@ -132,9 +153,9 @@ func (c *Context) BuildReviewBundle(opt ReviewBundleOptions) (ReviewBundle, erro
 	if opt.PR != "" {
 		var raw []byte
 		if forge == "github" {
-			raw, err = exec.Command("gh", "pr", "view", opt.PR, "--repo", slug, "--json", "title,body,baseRefName,headRefOid,headRefName,url").Output()
+			raw, err = forgecli.Command("gh", "pr", "view", opt.PR, "--repo", slug, "--json", "title,body,baseRefName,headRefOid,headRefName,url").Output()
 		} else {
-			raw, err = reviewBitbucketCommand(ReviewManifest{RepoDir: worktree, Slug: slug}, []string{"pr", "view", opt.PR, "--json"}, nil)
+			raw, err = bitbucketReadPRWith(bitbucketReadOperation(context.Background(), c.ConfigRoot), slug, opt.PR, reviewBBPRArgs(slug, opt.PR))
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: warning: PR #%s metadata unavailable; bundle will use local refs\n"), opt.PR)
@@ -231,7 +252,7 @@ func (c *Context) BuildReviewBundle(opt ReviewBundleOptions) (ReviewBundle, erro
 		}
 		prURL = "https://" + host + "/" + slug + "/" + suffix + opt.PR
 	}
-	audience := reviewRepositoryAudience(worktree, forge, slug)
+	audience := reviewRepositoryAudience(c.ConfigRoot, worktree, forge, slug)
 	public, reason := c.reviewBundleMode(opt, forge, slug, audience)
 	opt.Public = public
 	headSHA, err := reviewRef(worktree, opt.Head)
@@ -246,23 +267,39 @@ func (c *Context) BuildReviewBundle(opt ReviewBundleOptions) (ReviewBundle, erro
 	}
 	baseRef := opt.Base
 	if baseRef == "" && prBase != "" {
-		baseRef = "origin/" + prBase
+		baseRef = gitref.RemoteBranch("origin", prBase).Short()
 	}
-	if baseRef == "" {
-		baseRef = "origin/main"
-		for _, r := range c.Registry.Repos {
-			if r.Answers(opt.Repo) || opt.Repo == "harness" && r.Name == c.Config.Harness.Name {
-				if r.DefaultRef != "" {
-					baseRef = r.DefaultRef
+
+	var developmentBase *RepositoryBase
+	if repo, ok := c.reviewRegistryRepo(opt.Repo); ok {
+		resolved, err := ResolveRepositoryBase(c.Collection, c.Registry, repo.Name)
+		if err != nil {
+			return ReviewBundle{}, err
+		}
+		if baseRef == "" {
+			baseRef = resolved.EffectiveRef
+		}
+		if resolved.Source == "collection" {
+			if opt.Public {
+				// Public bundles carry only development facts justified by their public
+				// diff target. Local registry/deployment policy and human prose stay local.
+				if resolved.EffectiveRef == baseRef && (prBase != "" || opt.Base != "") {
+					resolved = RepositoryBase{EffectiveRef: resolved.EffectiveRef, Source: resolved.Source, Reason: "Collection-local reason redacted", ReasonRedacted: true}
+					developmentBase = &resolved
 				}
-				break
+			} else {
+				developmentBase = &resolved
 			}
 		}
 	}
-	if _, err := reviewRef(worktree, baseRef); err != nil {
+	if baseRef == "" {
+		baseRef = gitref.RemoteBranch("origin", "main").Short()
+	}
+
+	if _, err := reviewRef(worktree, gitref.Revision(baseRef)); err != nil {
 		return ReviewBundle{}, fmt.Errorf("base ref %q not found: %w", baseRef, err)
 	}
-	baseBytes, err := reviewGit(worktree, "merge-base", baseRef, headSHA)
+	baseBytes, err := reviewGit(worktree, "merge-base", gitref.Revision(baseRef), headSHA)
 	if err != nil {
 		return ReviewBundle{}, err
 	}
@@ -326,7 +363,10 @@ func (c *Context) BuildReviewBundle(opt ReviewBundleOptions) (ReviewBundle, erro
 	if err := os.MkdirAll(filepath.Join(dir, "concerns"), 0755); err != nil {
 		return ReviewBundle{}, err
 	}
-	manifest := ReviewManifest{Repo: opt.Repo, PR: opt.PR, Forge: forge, Slug: slug, URL: prURL, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA, HeadBranch: branch, Round: round, RepoDir: worktree, Collection: filepath.Base(c.Collection), Public: opt.Public, Audience: audience, ModeReason: reason}
+	manifest := ReviewManifest{Repo: opt.Repo, PR: opt.PR, Forge: forge, Slug: slug, URL: prURL, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA, HeadBranch: branch, Round: round, RepoDir: worktree, ConfigRoot: c.ConfigRoot, Collection: filepath.Base(c.Collection), Public: opt.Public, Audience: audience, ModeReason: reason, DevelopmentBase: developmentBase, ObservedPRBase: prBase}
+	if forge == "github" && opt.PR != "" {
+		manifest.RepositoryID = reviewRecordedRepositoryID(worktree, slug, opt.PR)
+	}
 	prText := fmt.Sprintf("# %s\n\n%s\n", prTitle, prBody)
 	if opt.PR == "" {
 		prText = fmt.Sprintf("# %s\n\n(branch-only review)\n", branch)
@@ -416,6 +456,16 @@ func writeReviewManifest(dir string, m ReviewManifest) error {
 		return err
 	}
 	fields := [][2]string{{"REPO", m.Repo}, {"PR", m.PR}, {"FORGE", m.Forge}, {"SLUG", m.Slug}, {"URL", m.URL}, {"BASE_REF", m.BaseRef}, {"BASE_SHA", m.BaseSHA}, {"HEAD_SHA", m.HeadSHA}, {"HEAD_BRANCH", m.HeadBranch}, {"ROUND", strconv.Itoa(m.Round)}, {"REPO_DIR", m.RepoDir}, {"COLLECTION", m.Collection}, {"PUBLIC", strconv.FormatBool(m.Public)}, {"REVIEW_MODE", m.Mode()}, {"AUDIENCE", m.Audience}, {"MODE_REASON", m.ModeReason}, {"DOWNSTREAM", m.Downstream}, {"UPSTREAM", m.Upstream}}
+	if m.DevelopmentBase != nil {
+		base := m.DevelopmentBase
+		fields = append(fields, [][2]string{{"DEVELOPMENT_BASE_REF", base.EffectiveRef}, {"DEVELOPMENT_BASE_SOURCE", base.Source}, {"DEVELOPMENT_BASE_REASON", base.Reason}, {"DEVELOPMENT_BASE_REASON_REDACTED", strconv.FormatBool(base.ReasonRedacted)}}...)
+		if !m.Public {
+			fields = append(fields, [][2]string{{"REGISTRY_DEFAULT_REF", base.RegistryRef}, {"PRODUCTION_REF", base.ProductionRef}, {"RELEASE_REF", base.ReleaseRef}}...)
+		}
+	}
+	if m.ObservedPRBase != "" {
+		fields = append(fields, [2]string{"OBSERVED_PR_BASE", m.ObservedPRBase})
+	}
 	var b strings.Builder
 	b.WriteString("# review bundle manifest (sourceable)\n")
 	for _, field := range fields {
@@ -547,4 +597,27 @@ func matchReviewGlob(pattern, file string) bool {
 	}
 	b.WriteByte('$')
 	return regexp.MustCompile(b.String()).MatchString(file)
+}
+
+// bitbucketControlRoot is the control root whose Bitbucket client selection
+// a review's reads and writes use: the one the handling collection set, else
+// the root of the collection that holds the reviewed worktree, so a review
+// path that only has the stored manifest still uses that collection's
+// selection rather than whatever the process environment names (#471).
+func (m ReviewManifest) bitbucketControlRoot() string {
+	if m.ConfigRoot != "" {
+		return m.ConfigRoot
+	}
+	if m.RepoDir == "" {
+		return ""
+	}
+	root := FindCollectionRoot(m.RepoDir)
+	if root == "" {
+		return ""
+	}
+	c, err := OpenCollection(root)
+	if err != nil {
+		return ""
+	}
+	return c.ConfigRoot
 }

@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"taba.sh/taba/internal/retry"
 )
 
 type openWorkspaceInfo struct {
@@ -31,8 +33,33 @@ type openTabInfo struct {
 	ID    string `json:"tab_id"`
 }
 
+type openAgentInfo struct {
+	Name             string `json:"name"`
+	Kind             string `json:"agent"`
+	Pane             string `json:"pane_id"`
+	Terminal         string `json:"terminal_id"`
+	Workspace        string `json:"workspace_id"`
+	Cwd              string `json:"cwd"`
+	ForegroundCwd    string `json:"foreground_cwd"`
+	Status           string `json:"agent_status"`
+	InteractiveReady bool   `json:"interactive_ready"`
+	LaunchPending    bool   `json:"launch_pending"`
+}
+
+type openHerdrError struct {
+	Code  string
+	Cause error
+}
+
+func (e *openHerdrError) Error() string { return e.Cause.Error() }
+func (e *openHerdrError) Unwrap() error { return e.Cause }
+
 type openHerdrResponse struct {
+	Error struct {
+		Code string `json:"code"`
+	} `json:"error"`
 	Result struct {
+		Agent       openAgentInfo       `json:"agent"`
 		Workspaces  []openWorkspaceInfo `json:"workspaces"`
 		Panes       []openPaneInfo      `json:"panes"`
 		Tabs        []openTabInfo       `json:"tabs"`
@@ -81,7 +108,16 @@ func openHerdr(session string, args ...string) (openHerdrResponse, error) {
 	command := exec.CommandContext(ctx, "herdr", append([]string{"--session", session}, args...)...)
 	out, err := command.CombinedOutput()
 	if err != nil {
-		return result, fmt.Errorf("herdr %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		// Server error codes are structured protocol data, never inferred from
+		// arbitrary terminal text or a diagnostic mentioning a known code.
+		start := strings.IndexByte(string(out), '{')
+		if start >= 0 {
+			var parsed openHerdrResponse
+			if json.Unmarshal(out[start:], &parsed) == nil {
+				result = parsed
+			}
+		}
+		return result, &openHerdrError{Code: result.Error.Code, Cause: fmt.Errorf("herdr %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))}
 	}
 	start := strings.IndexByte(string(out), '{')
 	if start < 0 {
@@ -121,13 +157,12 @@ func openEnsureSession(session string) error {
 		return err
 	}
 	_ = cmd.Process.Release()
-	for i := 0; i < 60; i++ {
-		if openSessionRunning(session) {
-			return nil
-		}
-		time.Sleep(250 * time.Millisecond)
+	if err := retry.Poll(context.Background(), retry.Policy{Every: 250 * time.Millisecond, Attempts: 60}, func(context.Context) (bool, error) {
+		return openSessionRunning(session), nil
+	}); err != nil {
+		return fmt.Errorf("herdr session %q did not start", session)
 	}
-	return fmt.Errorf("herdr session %q did not start", session)
+	return nil
 }
 
 func openWorkspaces(session string) ([]openWorkspaceInfo, error) {
@@ -276,47 +311,44 @@ func openShellCommand(argv []string) bool {
 	return false
 }
 
-func openWaitIdle(session, pane string, budget time.Duration) bool {
-	deadline := time.Now().Add(budget)
+// openSettlePause, when set, replaces the second between settle samples;
+// tests count it instead of sleeping.
+var openSettlePause func(context.Context) error
+
+func openPaneIdle(session, pane string) bool {
+	argv, err := openPaneCommand(session, pane)
+	return err == nil && openShellCommand(argv)
+}
+
+// openSettled reports whether idle held for three samples in a row, a second
+// apart, within ten seconds.
+func openSettled(idle func() bool) bool {
 	steady := 0
-	for {
-		argv, err := openPaneCommand(session, pane)
-		if err == nil && openShellCommand(argv) {
+	return retry.Poll(context.Background(), retry.Policy{Every: time.Second, Within: 10 * time.Second, Pause: openSettlePause}, func(context.Context) (bool, error) {
+		if idle() {
 			steady++
-			if budget == 0 || steady >= 3 {
-				return true
-			}
 		} else {
 			steady = 0
 		}
-		if !time.Now().Before(deadline) {
-			return false
-		}
-		time.Sleep(time.Second)
-	}
+		return steady >= 3, nil
+	}) == nil
+}
+
+func openWaitIdle(session, pane string) bool {
+	return openSettled(func() bool { return openPaneIdle(session, pane) })
 }
 
 func openWaitWorkspaceIdle(session, workspace string) {
-	deadline := time.Now().Add(10 * time.Second)
-	steady := 0
-	for time.Now().Before(deadline) {
+	openSettled(func() bool {
 		panes, err := openPanes(session, workspace)
-		all := err == nil && len(panes) > 0
+		if err != nil || len(panes) == 0 {
+			return false
+		}
 		for _, pane := range panes {
-			argv, err := openPaneCommand(session, pane.ID)
-			if err != nil || !openShellCommand(argv) {
-				all = false
-				break
+			if !openPaneIdle(session, pane.ID) {
+				return false
 			}
 		}
-		if all {
-			steady++
-		} else {
-			steady = 0
-		}
-		if steady >= 3 {
-			return
-		}
-		time.Sleep(time.Second)
-	}
+		return true
+	})
 }

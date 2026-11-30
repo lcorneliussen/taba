@@ -1,6 +1,7 @@
 package wtc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,9 +16,12 @@ import (
 
 // Status talks to Bitbucket and GitHub from every open status pane. Those
 // forges bill the calls to one user. A shared cache, one in-flight fetch per
-// record, and a shared allowance keep the panes from spending the hour on
-// the first few minutes. A rate-limit response pauses that forge and status
-// keeps showing the last saved record.
+// record, and one token bucket per forge keep the panes from spending the
+// hour on the first few minutes. Every status provider read takes one token:
+// a background read without one is refused, and an explicit refresh waits for
+// the next refill, within one refill interval (statusTakeForegroundToken).
+// Nothing is reserved. A rate-limit response pauses that forge for its
+// Retry-After and status keeps showing the last saved record.
 
 const (
 	statusForgeCoolDefault = 15 * time.Minute
@@ -78,85 +82,168 @@ func statusForgeStatePath(prefix, forge string) string {
 	return statusForgeEntryPath(prefix, forge, "", "")
 }
 
-func statusForgeCooling(forge string) bool {
+// statusForgeNow is the clock of the shared bucket and cooldown; tests drive it.
+var statusForgeNow = time.Now
+
+func statusForgeCoolingUntil(forge string) time.Time {
 	raw, err := os.ReadFile(statusForgeStatePath("cool", forge))
 	if err != nil {
-		return false
+		return time.Time{}
 	}
 	until, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
-	return err == nil && time.Now().Before(time.Unix(0, until))
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(0, until)
 }
 
 func statusForgeCool(forge string, retry time.Duration) {
+	_, _ = statusForgeCoolContext(context.Background(), forge, retry)
+}
+
+// Return the actual provider cooldown even if cancellation prevents recording
+// it. Computing the deadline before waiting avoids dating a delayed write as a
+// new provider observation. Existing callers retain their compatibility entry.
+func statusForgeCoolContext(ctx context.Context, forge string, retry time.Duration) (time.Time, error) {
 	if retry <= 0 {
 		retry = statusForgeCoolDefault
 	}
+	until := statusForgeNow().Add(retry)
 	path := statusForgeStatePath("cool", forge)
-	if !statusSecureCacheDir(statusForgeCacheDir()) {
-		return
-	}
-	_ = os.WriteFile(path, []byte(strconv.FormatInt(time.Now().Add(retry).UnixNano(), 10)), 0600)
-}
-
-func statusTakeForgeToken(forge string) bool {
-	return statusTakeForgeTokenFor(forge, "")
-}
-
-func statusTakeForgeTokenFor(forge, confirmation string) bool {
-	burst, every := statusForgeAllowance(forge)
-	if burst >= 1<<30 {
-		return true
-	}
-	path := statusForgeStatePath("budget", forge)
-	unlock, err := statusLockCache(path)
+	unlock, err := statusLockCacheContext(ctx, path)
 	if err != nil {
-		return true
+		return until, err
 	}
 	defer unlock()
-	now := time.Now()
-	queue := statusReadPendingConfirmations(forge, now)
-	admitted := len(queue) == 0 || queue[0].Key == confirmation
-	if confirmation != "" {
-		queue = statusQueueConfirmation(queue, confirmation, now)
+	if existing := statusForgeCoolingUntil(forge); existing.After(until) {
+		return existing, nil
 	}
-	tokens, updated := statusReadForgeBudget(path, burst, every, now)
-	// Released clients honor this existing lock but do not know the FIFO.
-	// Keep its next refill for the head confirmation, bounded by the standard
-	// Bitbucket interval. Provider I/O starts only after this lock is released.
-	if forge == "bitbucket.org" && confirmation != "" && admitted && tokens == 0 && !statusForgeCooling(forge) {
-		delay := updated.Add(every).Sub(now)
-		if delay > 0 && delay <= statusBitbucketEvery {
-			statusSavePendingConfirmations(forge, queue)
-			// Wait at most statusBitbucketEvery while holding the budget lock;
-			// provider I/O must stay outside this wait.
-			timer := time.NewTimer(delay)
-			<-timer.C
-			now = time.Now()
-			tokens, updated = statusReadForgeBudget(path, burst, every, now)
-			if statusForgeCooling(forge) {
-				return false
-			}
-		}
+	if err := ctx.Err(); err != nil {
+		return until, err
 	}
-	// Keep one token per queued confirmation; spare burst capacity remains
-	// available to ordinary reads while confirmations retain FIFO order.
-	if confirmation == "" && tokens > len(queue) {
-		admitted = true
+	if !statusWriteForgeEntryObservedContext(ctx, "cool", forge, "", "", []byte(strconv.FormatInt(until.UnixNano(), 10)), time.Time{}) {
+		return until, errors.New("provider cooldown publication failed")
 	}
-	if tokens < 1 || !admitted {
-		statusSavePendingConfirmations(forge, queue)
-		return false
-	}
-	if confirmation != "" && len(queue) > 0 && queue[0].Key == confirmation {
-		queue = queue[1:]
-	}
-	statusSavePendingConfirmations(forge, queue)
-	tokens--
-	return os.WriteFile(path, []byte(fmt.Sprintf("%d %d\n", tokens, updated.UnixNano())), 0600) == nil
+	// A completed atomic write remains valid after late cancellation.
+	return until, nil
 }
 
-// Caller holds the existing budget lock; re-reading after a wait retains the
-// released two-field protocol and revalidates capacity before admission.
+// statusTakeForgeToken debits one token from forge's shared bucket. It
+// returns nil when admitted and a *statusAdmissionError, with the retry time,
+// while the forge cools down or the bucket is empty. A cancelled context or a
+// failed lock admits nothing and is returned as is.
+func statusTakeForgeToken(ctx context.Context, forge string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if until := statusForgeCoolingUntil(forge); statusForgeNow().Before(until) {
+		return &statusAdmissionError{cause: errForgeCooling, retry: until}
+	}
+	burst, every := statusForgeAllowance(forge)
+	if burst >= 1<<30 {
+		return nil
+	}
+	path := statusForgeStatePath("budget", forge)
+	unlock, err := statusLockCacheContext(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	tokens, updated := statusReadForgeBudget(path, burst, every, statusForgeNow())
+	if tokens < 1 {
+		return &statusAdmissionError{cause: errForgeBudget, retry: updated.Add(time.Duration(1-tokens) * every)}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(fmt.Sprintf("%d %d\n", tokens-1, updated.UnixNano())), 0600)
+}
+
+// statusTakeForegroundToken admits an explicit refresh from the same bucket.
+// When the bucket is empty it waits for the next refill, at most one standard
+// provider interval at a time, until its request deadline. It holds no
+// reservation: a background read can take that refill first.
+func statusTakeForegroundToken(ctx context.Context, forge string) error {
+	ctx, cancel := statusRefreshContext(ctx)
+	defer cancel()
+	if forge != "github.com" && forge != "bitbucket.org" {
+		return errors.New("unsupported forge")
+	}
+	limit := statusGitHubEvery
+	if forge == "bitbucket.org" {
+		limit = statusBitbucketEvery
+	}
+	for {
+		err := statusTakeForgeToken(ctx, forge)
+		var refused *statusAdmissionError
+		if !errors.Is(err, errForgeBudget) || !errors.As(err, &refused) {
+			return err
+		}
+		// A custom interval longer than a provider refill defers honestly
+		// instead of waiting minutes.
+		delay := refused.retry.Sub(statusForgeNow())
+		if delay > limit {
+			return err
+		}
+		if err := statusWaitRefresh(ctx, max(0, delay)); err != nil {
+			return err
+		}
+	}
+}
+
+func statusWaitRefresh(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return ctx.Err()
+	}
+}
+
+// Context-aware acquisition keeps cancellation finite while another process
+// holds the lock. A failed lock is never permission for an unaccounted
+// foreground request.
+func statusLockCacheContext(ctx context.Context, path string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if unlock, handled, err := statusAuthMemoryLock(ctx, path); handled {
+		return unlock, err
+	}
+	if !statusSecureCacheDir(statusForgeCacheDir()) {
+		return nil, errors.New("forge cache")
+	}
+	fd, err := unix.Open(path+".lock", unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), path+".lock")
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		file.Close()
+		return nil, errors.New("forge cache lock")
+	}
+	for {
+		err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return func() { _ = unix.Flock(fd, unix.LOCK_UN); _ = file.Close() }, nil
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) {
+			file.Close()
+			return nil, err
+		}
+		if err := statusWaitRefresh(ctx, 25*time.Millisecond); err != nil {
+			file.Close()
+			return nil, err
+		}
+	}
+}
+
+// Caller holds the budget lock. The file keeps the two-field format
+// "<tokens> <refilled-unix-nanos>" that released clients read and write under
+// the same lock.
 func statusReadForgeBudget(path string, burst int, every time.Duration, now time.Time) (int, time.Time) {
 	tokens, updated := burst, now
 	if raw, err := os.ReadFile(path); err == nil {
@@ -203,67 +290,142 @@ func statusLockCache(path string) (func(), error) {
 }
 
 func statusWithForgeBudget(forge string, stale []byte, fetch func() ([]byte, error)) (body []byte, live bool, err error) {
-	return statusWithForgeBudgetKey(forge, "", stale, fetch)
+	body, live, _, err = statusWithForgeAdmissionContext(context.Background(), StatusRefreshBackground, forge, stale, fetch)
+	return body, live, err
 }
 
-func statusWithForgeBudgetKey(forge, confirmation string, stale []byte, fetch func() ([]byte, error)) (body []byte, live bool, err error) {
-	// GitHub identity recovery already schedules its ordinary and repair reads.
-	// Reserve admission only for Bitbucket omission confirmations.
-	if forge != "bitbucket.org" {
-		confirmation = ""
+// statusRefusal records why a provider read produced no usable result (not
+// admitted, cooling, rate limited or cancelled), so a caller serving older
+// bytes can say so instead of reporting an unknown deferral.
+type statusRefusal struct {
+	reason string
+	retry  time.Time
+}
+
+func (r statusRefusal) apply(detail statusPRDetail) statusPRDetail {
+	if r.reason == "" {
+		return detail
 	}
-	if statusForgeCooling(forge) {
-		if len(stale) > 0 {
-			return stale, false, nil
-		}
-		return nil, false, errForgeCooling
+	detail.Freshness, detail.Reason, detail.RetryAt = "deferred", r.reason, ""
+	if !r.retry.IsZero() {
+		detail.RetryAt = r.retry.UTC().Format(time.RFC3339Nano)
 	}
-	if !statusTakeForgeTokenFor(forge, statusConfirmationKey(confirmation)) {
-		if len(stale) > 0 {
-			return stale, false, nil
+	return detail
+}
+
+func statusRefusalFor(err error) statusRefusal {
+	outcome := statusObservationFailure(err)
+	if outcome.Freshness != "deferred" {
+		return statusRefusal{}
+	}
+	refusal := statusRefusal{reason: outcome.Reason}
+	refusal.retry, _ = time.Parse(time.RFC3339Nano, outcome.RetryAt)
+	return refusal
+}
+
+// An explicit refresh waits for the next refill (statusTakeForegroundToken);
+// background reads take a token or are refused.
+func statusWithForgeAdmissionContext(ctx context.Context, intent StatusRefreshIntent, forge string, stale []byte, fetch func() ([]byte, error)) (body []byte, live bool, refused statusRefusal, err error) {
+	ctx = statusAuthOperation(ctx)
+	selected := statusAuthForContext(ctx, forge)
+	take := statusTakeForgeToken
+	if intent == StatusRefreshForeground {
+		take = statusTakeForegroundToken
+	}
+	if err := take(ctx, forge); err != nil {
+		if ctx.Err() != nil {
+			return nil, false, statusRefusalFor(ctx.Err()), ctx.Err()
 		}
-		return nil, false, errForgeBudget
+		refused = statusRefusalFor(err)
+		if refused.reason == "" {
+			// A budget that cannot be accounted (an unsafe lock) admits nothing.
+			refused.reason, err = "shared-budget", errForgeBudget
+		}
+		if len(stale) > 0 {
+			return stale, false, refused, nil
+		}
+		return nil, false, refused, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, statusRefusalFor(err), err
 	}
 	raw, err := fetch()
+	if selected != statusResolveAuthContext(forge) {
+		return nil, false, refused, errors.New("forge credential context changed")
+	}
+	if ctx.Err() != nil {
+		return nil, false, statusRefusalFor(ctx.Err()), ctx.Err()
+	}
 	if err != nil {
 		if statusRateLimited(err) {
-			statusForgeCool(forge, statusRetryAfter(err))
+			until, _ := statusForgeCoolContext(ctx, forge, statusRetryAfter(err))
+			refused = statusRefusal{reason: "provider-cooldown", retry: until}
 			if len(stale) > 0 {
-				return stale, false, nil
+				return stale, false, refused, nil
 			}
 		}
-		return nil, false, err
+		return nil, false, refused, err
 	}
-	return raw, true, nil
+	return raw, true, refused, nil
 }
 
 func statusSingleFlight(kind, forge, slug, key string, fetch func() ([]byte, error)) ([]byte, error) {
-	raw, _, err := statusFetchShared(kind, forge, slug, key, fetch)
+	return statusSingleFlightContext(context.Background(), kind, forge, slug, key, fetch)
+}
+
+func statusSingleFlightContext(ctx context.Context, kind, forge, slug, key string, fetch func() ([]byte, error)) ([]byte, error) {
+	raw, _, err := statusFetchSharedContext(ctx, kind, forge, slug, key, fetch)
 	return raw, err
 }
 
 func statusFetchShared(kind, forge, slug, key string, fetch func() ([]byte, error)) ([]byte, bool, error) {
-	if data, ok := statusReadForgeEntry(kind, forge, slug, key); ok {
-		return data, false, nil
+	return statusFetchSharedContext(context.Background(), kind, forge, slug, key, fetch)
+}
+
+func statusFetchSharedContext(ctx context.Context, kind, forge, slug, key string, fetch func() ([]byte, error)) ([]byte, bool, error) {
+	raw, live, _, err := statusFetchSharedAdmissionContext(ctx, kind, forge, slug, key, fetch)
+	return raw, live, err
+}
+
+// statusFetchSharedAdmissionContext is statusFetchSharedContext that also
+// reports why a read was refused when older bytes are served instead.
+func statusFetchSharedAdmissionContext(ctx context.Context, kind, forge, slug, key string, fetch func() ([]byte, error)) ([]byte, bool, statusRefusal, error) {
+	ctx = statusAuthOperation(ctx)
+	if !statusAuthSelectionMatches(ctx, forge) {
+		return nil, false, statusRefusal{}, errors.New("forge credential context changed")
 	}
-	stale, _ := statusReadForgeEntryAny(kind, forge, slug, key)
-	unlock, lockErr := statusLockCache(statusForgeEntryPath(kind, forge, slug, key))
-	if lockErr == nil {
-		defer unlock()
-		if data, ok := statusReadForgeEntry(kind, forge, slug, key); ok {
-			return data, false, nil
+	if err := ctx.Err(); err != nil {
+		return nil, false, statusRefusalFor(err), err
+	}
+	if data, ok := statusReadForgeEntryContext(ctx, kind, forge, slug, key); ok {
+		return data, false, statusRefusal{}, nil
+	}
+	stale, _ := statusReadForgeEntryAnyContext(ctx, kind, forge, slug, key)
+	unlock, lockErr := statusLockCacheContext(ctx, statusForgeEntryPathContext(ctx, kind, forge, slug, key))
+	if lockErr != nil {
+		refused := statusRefusalFor(lockErr)
+		if refused.reason == "" {
+			refused.reason = "cache-lock"
 		}
+		return nil, false, refused, lockErr
+	}
+	defer unlock()
+	if data, ok := statusReadForgeEntryContext(ctx, kind, forge, slug, key); ok {
+		return data, false, statusRefusal{}, nil
 	}
 	started := time.Now()
-	raw, live, err := statusWithForgeBudget(forge, stale, fetch)
+	raw, live, refused, err := statusWithForgeAdmissionContext(ctx, StatusRefreshBackground, forge, stale, fetch)
 	if err != nil {
-		return nil, false, err
+		return nil, false, refused, err
 	}
-	if live && !statusWriteForgeEntrySince(kind, forge, slug, key, raw, started) {
-		if winner, ok := statusReadForgeEntryAny(kind, forge, slug, key); ok {
-			return winner, false, nil
+	if live && !statusResourceWriteSince(ctx, kind, forge, slug, key, raw, started) {
+		if err := ctx.Err(); err != nil {
+			return nil, false, statusRefusalFor(err), err
 		}
-		return nil, false, errors.New("superseding forge observation is unavailable")
+		if winner, ok := statusReadForgeEntryAnyContext(ctx, kind, forge, slug, key); ok {
+			return winner, false, statusRefusal{}, nil
+		}
+		return nil, false, statusRefusal{}, errors.New("superseding forge observation is unavailable")
 	}
-	return raw, live, nil
+	return raw, live, refused, ctx.Err()
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,8 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
+	"taba.sh/taba/internal/prompts"
+	"taba.sh/taba/internal/retry"
 	"taba.sh/taba/internal/wtc"
 )
 
@@ -23,6 +25,7 @@ func openCollection(source *wtc.Context, name string, opt openOptions, desired s
 		return item
 	}
 	workspaces := []openWorkspaceInfo{}
+	fresh := false
 	if running {
 		workspaces, err = openWorkspaces(opt.Session)
 		if err != nil {
@@ -68,7 +71,8 @@ func openCollection(source *wtc.Context, name string, opt openOptions, desired s
 			item.Error = err.Error()
 			return item
 		}
-		openWaitWorkspaceIdle(opt.Session, item.Workspace)
+		// Settled below, once tool panes have been split from these shells.
+		fresh = true
 		item.Actions = append(item.Actions, "workspace created ("+desired+")")
 	} else {
 		current, panes, err := openLayoutState(opt.Session, item.Workspace)
@@ -129,8 +133,14 @@ func openCollection(source *wtc.Context, name string, opt openOptions, desired s
 		return item
 	}
 	added, err := openEnsureTools(opt.Session, item.Workspace, target.Collection, item.Layout, opt.Tools)
-	for _, pane := range added {
-		openWaitIdle(opt.Session, pane, 10*time.Second)
+	if fresh {
+		// Tool panes are split after the layout shells, so settle once after
+		// the split: the guard then covers every pane, the new ones included.
+		openWaitWorkspaceIdle(opt.Session, item.Workspace)
+	} else {
+		for _, pane := range added {
+			openWaitIdle(opt.Session, pane)
+		}
 	}
 	if len(added) > 0 {
 		item.Actions = append(item.Actions, fmt.Sprintf("%d tool pane(s) added", len(added)))
@@ -310,7 +320,10 @@ func openStartPanes(item *openItem, target *wtc.Context, panes []openPaneInfo, o
 			}
 			if err := openStartAgent(target, opt, pane.ID); err != nil {
 				failures = append(failures, fmt.Errorf("agent: %w", err))
-				if strings.Contains(err.Error(), "first prompt") {
+				var pending *openAgentStartedError
+				if errors.As(err, &pending) {
+					item.Actions = append(item.Actions, err.Error())
+				} else if strings.Contains(err.Error(), "first prompt") {
 					item.Actions = append(item.Actions, "agent started; "+err.Error())
 				} else {
 					item.Actions = append(item.Actions, "agent start failed: "+err.Error())
@@ -352,7 +365,7 @@ func openStartPanes(item *openItem, target *wtc.Context, panes []openPaneInfo, o
 				}
 				item.Actions = append(item.Actions, detail)
 			}
-			if !openWaitIdle(opt.Session, pane.ID, 0) {
+			if !openPaneIdle(opt.Session, pane.ID) {
 				item.Actions = append(item.Actions, label+" busy — left alone")
 				continue
 			}
@@ -406,18 +419,41 @@ func openStartAgent(target *wtc.Context, opt openOptions, pane string) error {
 		command = append(command, "--")
 		command = append(command, strings.Fields(args)...)
 	}
-	var last error
-	for attempt := 0; attempt < 15; attempt++ {
-		if _, err := openHerdr(opt.Session, command...); err == nil {
-			last = nil
-			break
-		} else {
-			last = err
+	start := func(context.Context) (retry.Outcome, error) {
+		_, err := openHerdr(opt.Session, command...)
+		var failure *openHerdrError
+		switch {
+		case err == nil:
+			return retry.Applied, nil
+		case !errors.As(err, &failure):
+			return retry.Unknown, err
+		case failure.Code == "agent_not_ready":
+			err = openReconcileStartedAgent(target, opt.Session, command[2], kind, pane, err)
+			var started *openAgentStartedError
+			if errors.As(err, &started) {
+				return retry.Applied, err
+			}
+			return retry.Unknown, err
+		case failure.Code == "agent_pane_busy" && openPaneIdle(opt.Session, pane):
+			return retry.Busy, err // A busy shell can settle during cold startup.
+		case failure.Code == "agent_pane_busy", failure.Code == "agent_name_taken", failure.Code == "agent_start_failed":
+			return retry.Refused, err
 		}
-		time.Sleep(time.Second)
+		return retry.Unknown, err
 	}
-	if last != nil {
-		return last
+	marker := filepath.Join(target.Collection, ".wtc-agent-start.pending")
+	occupied := func() (bool, error) {
+		argv, err := openPaneCommand(opt.Session, pane)
+		return err == nil && !openShellCommand(argv), err
+	}
+	err := retry.Intent{Marker: marker, Done: occupied}.Do(context.Background(), retry.Policy{Every: time.Second, Attempts: 15}, start)
+	switch {
+	case errors.Is(err, retry.ErrUnresolved):
+		return fmt.Errorf("an agent start in this collection is in progress or has no confirmed outcome; when no taba open is running, inspect pane %s, then remove %s to allow another start", pane, marker)
+	case errors.Is(err, retry.ErrDone):
+		return fmt.Errorf("another open started a process in pane %s meanwhile; no agent start sent", pane)
+	case err != nil:
+		return err
 	}
 	if opt.NoFirstPrompt {
 		return nil
@@ -425,19 +461,75 @@ func openStartAgent(target *wtc.Context, opt openOptions, pane string) error {
 	if _, err := os.Stat(filepath.Join(target.Collection, "HANDOFF.md")); err != nil {
 		return nil
 	}
-	prompt := firstAgentPrompt(target.Collection, kind)
-	if _, err := openHerdr(opt.Session, "agent", "prompt", pane, prompt, "--wait", "--until", "working", "--timeout", "20000"); err == nil {
+	prompt, err := firstAgentPrompt(target.Prompts(), target.Collection, kind)
+	if err != nil {
+		return fmt.Errorf("agent started, but first prompt was not rendered: %w", err)
+	}
+	return openPromptAgent(opt.Session, pane, prompt)
+}
+
+func openPromptAgent(session, pane string, prompt prompts.Text) error {
+	if _, err := openHerdr(session, "agent", "prompt", pane, prompt.String(), "--wait", "--until", "working", "--timeout", "20000"); err == nil {
 		return nil
 	} else if !strings.Contains(err.Error(), "agent_prompt_stalled") {
 		return fmt.Errorf("agent started, but first prompt was not taken: %w", err)
 	}
-	if _, err := openHerdr(opt.Session, "agent", "send-keys", pane, "enter"); err != nil {
+	if _, err := openHerdr(session, "agent", "send-keys", pane, "enter"); err != nil {
 		return fmt.Errorf("first prompt was not taken: %w", err)
 	}
-	if _, err := openHerdr(opt.Session, "agent", "wait", pane, "--until", "working", "--timeout", "10000"); err != nil {
+	if _, err := openHerdr(session, "agent", "wait", pane, "--until", "working", "--timeout", "10000"); err != nil {
 		return fmt.Errorf("first prompt was not taken: %w", err)
 	}
 	return nil
+}
+
+// A verified partial launch remains incomplete. Never submit the initial task
+// after an interrupted startup: the owner must inspect and finish its UI first.
+type openAgentStartedError struct{ State string }
+
+func (e *openAgentStartedError) Error() string {
+	return "agent started; " + e.State + "; inspect the agent pane, finish startup manually, and submit the initial task when ready (no first prompt sent)"
+}
+
+func openReconcileStartedAgent(target *wtc.Context, session, name, kind, pane string, startErr error) error {
+	byName, err := openHerdr(session, "agent", "get", name)
+	if err != nil {
+		return fmt.Errorf("%w; live startup identity lookup failed: %v", startErr, err)
+	}
+	byPane, err := openHerdr(session, "agent", "get", pane)
+	if err != nil {
+		return fmt.Errorf("%w; live startup pane lookup failed: %v", startErr, err)
+	}
+	a, b := byName.Result.Agent, byPane.Result.Agent
+	workspaces, err := openWorkspaces(session)
+	if err != nil {
+		return fmt.Errorf("%w; live startup workspace lookup failed: %v", startErr, err)
+	}
+	workspace := ""
+	for _, w := range workspaces {
+		if w.Label == filepath.Base(target.Collection) {
+			if workspace != "" {
+				return fmt.Errorf("%w; ambiguous startup workspace", startErr)
+			}
+			workspace = w.ID
+		}
+	}
+	matches := func(a openAgentInfo) bool {
+		return a.Name == name && a.Kind == kind && a.Pane == pane &&
+			a.Terminal != "" && workspace != "" && a.Workspace == workspace &&
+			a.Cwd == target.Collection && a.ForegroundCwd == target.Collection
+	}
+	if !matches(a) || !matches(b) || a.Terminal != b.Terminal {
+		return fmt.Errorf("%w; live startup identity could not be verified; inspect the intended pane before retrying", startErr)
+	}
+	state := "not ready (" + b.Status + ")"
+	if b.Status == "blocked" {
+		state = "waiting for input"
+	}
+	if (b.Status == "idle" || b.Status == "done") && b.InteractiveReady && !b.LaunchPending {
+		state = "now ready after interrupted startup"
+	}
+	return &openAgentStartedError{State: state}
 }
 
 // startSkill is the orientation skill this collection's pinned CLI rendered:
@@ -475,14 +567,17 @@ func renderedSkill(collection, name string) string {
 
 // firstAgentPrompt starts the agent of a new collection on its launch note,
 // and says so up front when the collection only reviews someone else's PR.
-func firstAgentPrompt(collection, kind string) string {
-	skill := startSkill(collection)
-	prompt := "Run the " + skill + " skill (.agents/skills/" + skill + "/SKILL.md): read HANDOFF.md at the collection root, then start."
+func firstAgentPrompt(ctx prompts.Context, collection, kind string) (prompts.Text, error) {
+	skill := map[string]string{"skill": startSkill(collection)}
+	prompt, err := prompts.Render(ctx, "launch.first-agent", skill)
 	if kind == "claude" {
-		prompt = "/" + skill
+		prompt, err = prompts.Render(ctx, "launch.first-agent-slash", skill)
+	}
+	if err != nil {
+		return prompt, err
 	}
 	if _, ok := wtc.ReadReviewMode(collection); ok {
-		prompt += branding.Text(" This collection is review-only: produce and post the review, nothing else. No commits, pushes, thread resolution or `{{command}} review ready`.")
+		return prompts.Render(ctx, "launch.first-agent-review", map[string]string{"start": prompt.String()})
 	}
-	return prompt
+	return prompt, nil
 }

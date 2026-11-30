@@ -29,7 +29,8 @@ the view does not run them on every refresh.
 - `wtc doctor` checks the collection registry and local tool availability. Under [OpenClaw](openclaw.md), or with `--openclaw`, it checks the gateway instead: Git 2.42+, `gh`, the wtc plugin and its version, custom Control UI plugins, and that each agent's `AGENTS.md` mentions wtc (`wtc docs openclaw-AGENTS.md` is the section to add). It fails when a required check does. In a collection it also reports the [wtc conventions](conventions.md) still in use in the collection, its harness and your user directories, each with its migration step; these never fail it during 0.2.x. `--all` checks every collection in the workspace and also works from the workspace root.
 - `wtc conventions` lists every wtc convention with its taba name, what this release supports and how to migrate (`--json` for data).
 - `wtc commands --json` lists the command surface for agents.
-- `taba eject 'skills/taba-*'` copies selected embedded defaults into the harness so they can be customized. Existing files are never overwritten.
+- `taba eject 'skills/taba-*'` copies selected embedded defaults into the harness so they can be customized. Existing files are never overwritten. Ejecting a prompt (`taba eject 'prompts/launch/*'`) also records the full default text at `harness/prompts/.base/<path>`.
+- `taba prompts list` lists every prompt Taba sends to agents (launch note, first-agent prompt, next-step prompts, review check and hosted-review instructions) with its effective source: `project` for a `harness/prompts/<path>` override, otherwise `embedded`. `taba prompts show <id>` prints the effective template. `taba prompts explain <id>` shows the file used, the declared inputs, the embedded version, and the base recorded at eject, including whether the embedded default changed since. All three accept `--json`.
 - `wtc pr path|list|enlist|unlist` manages the collection-local `.wtc-prs` file used by status and catch-up.
 - `wtc registry refresh` regenerates the local bare-owner map and reports registry mismatches.
 - `wtc mcp render [--dry-run]` renders the harness MCP registry into Claude, Cursor, and Codex config files for this collection.
@@ -42,7 +43,7 @@ the view does not run them on every refresh.
 - `wtc init [directory]` makes an empty folder an ad-hoc collection without a harness repository. Its local registry is `.wtc/config/repos.yml`; generic guidance comes from the embedded defaults. Nothing is cloned until `add-repo`.
 - `wtc new [slug] [repo ...]` creates a collection from a slug, issue, tracker key, or GitHub PR head, then prepares its environment and runs repository init hooks. From an ad-hoc collection it creates a sibling ad-hoc folder; named repositories keep their registration, and `--issue` / `--pr` are unavailable. `--pr <repo>#<n> --review` creates a review-only collection for someone else's PR; see `wtc review start`.
 - `wtc open [collection ...]` opens or repairs herdr workspaces with agent and status panes. `--add browse` or `--add shell` adds a tool pane on demand, and `--full` (or `WTC_PANES=full`) opens both every time. `--trim` closes idle browse and shell panes, never agent or status. Use `--list` or `--dry-run` to inspect workspaces, `--wide` or `--narrow` to set the layout, and `--all` only when intentionally opening or trimming every collection. `wtc open` and `wtc doctor` warn when the machine is close to its pseudo-terminal cap. `wtc new --open` uses this native command.
-- `wtc status` opens the live TUI in an interactive terminal. `--no-watch` prints one pass, with `--silent` suppressing collector progress. `--json`, `--md`, `--ansi`, `--cached`, previews, and piped output remain one-shot. The TUI shows the current step while refreshing; click “refreshing” or press `l` to inspect its refresh log. Repository names, branches, PR numbers, and build references are colored terminal hyperlinks (modifier-click in terminals that use mouse reporting); ordinary clicks also open them unless `--no-click` is set. TEST and PROD columns follow the newest build of each repository's `default_ref` and `production_ref` from GitHub checks or Bitbucket Pipelines, and merged PRs are followed until both tiers pass with the merge in them; `harness/hooks/wtc/status.build.sh` can replace or refine that provider (`wtc customize`). Active PR details use a 90-second forge cache. On first seeing a merge, status records its merge time and final check result in `.wtc-prs` and skips that PR on later forge refreshes; old merged entries appear under the `a` archive toggle after the configured cutoff. `WTC_FORGE_CACHE_AGE` overrides the live cache age.
+- `wtc status` opens the live TUI in an interactive terminal. `--no-watch` prints one pass, with `--silent` suppressing collector progress. `--json`, `--md`, `--ansi`, `--cached`, previews, and piped output remain one-shot. The TUI paints a loading frame before discovery and shows validated saved observations with their original ages. Unknown/idle focus uses background cadence; unchanged service declarations reuse local inventory, and manual `r` remains immediate under shared provider limits. The TUI shows the current step while refreshing; press `l` to inspect its refresh log. Repository names, branches, PR numbers, and build references are colored terminal hyperlinks (modifier-click). By default the TUI leaves the mouse to the terminal, so ordinary drag selects the visible rows and `v` shows the full output for selecting beyond them; `--mouse` captures the mouse for in-app wheel, hover text and ordinary click targets (click “refreshing” for the log) unless `--no-click` is set. See [status](status.md#mouse-selection-and-copying). TEST and PROD columns follow the newest build of each repository's effective development base and registry-owned production ref from GitHub checks or Bitbucket Pipelines, and merged PRs are followed until both tiers pass with the merge in them; `harness/hooks/wtc/status.build.sh` can replace or refine that provider (`wtc customize`). Active PR facts come from the repository's shared open-PR list, and a PR that leaves the list is read once to learn how it ended. On first seeing a merge, status records its merge time and final check result in `.wtc-prs` and skips that PR on later forge refreshes; a Bitbucket decline is recorded there too and skipped until the repository's open list shows the PR again; old completed entries appear under the `a` archive toggle after the configured cutoff. Confirmed unmerged closed/declined PRs retain their textual state and use strikethrough as soon as the closure is confirmed, archived or not; a checked-out branch keeps its orphan warning and remains unarchived. The shared open-PR list is reused for 90 seconds on GitHub and 180 seconds on Bitbucket. `WTC_FORGE_CACHE_AGE` overrides the live cache age for every forge.
 - `wtc dev install|status|uninstall` builds the collection's wtc-cli checkout into `.wtc/dev/wtc`. Any `wtc` started inside the collection hands over to that build while it is the same version or newer; see [development](development.md). `WTC_DEV_BUILD=off` skips the handover for one command.
 - `wtc add-repo <repo> [repo ...]` adds detached worktrees to the current collection, prepares secrets and generated files, and runs each new repository's init hook. `--collection NAME` explicitly selects another collection; ad-hoc collections refuse it. In an ad-hoc collection `add-repo` also accepts a clone URL or a path to an existing checkout, registering the repository locally and per user; `--target <branch>` sets its development branch and PR target (asked interactively otherwise) and `--name` overrides the derived name.
 - `wtc openclaw install` installs the OpenClaw plugin embedded in this `wtc` on the gateway: the collection card, the Collection panel and the agents' main `taba` skill and its `wtc` compatibility alias ([install](openclaw.md#install)), and reloads it in the running gateway. Running it again after upgrading `wtc` [upgrades](openclaw.md#upgrade) the plugin. `--dir <path>` only writes it.
@@ -55,7 +56,7 @@ the view does not run them on every refresh.
 - `wtc review activity <repo> [pr-number]` inspects current-head Copilot/Cursor reports, active requests/checks and all unresolved hosted threads on GitHub. It never requests review or treats a submitted report as approval.
 - `wtc review status <repo> [pr-number] [--trusted-local]` reads the newest local review status comment and checks whether it covers the current PR head.
 - `wtc review bundle <repo> [pr-number]` checks out the PR branch and catches up the current collection when a PR is known (a review-only collection instead skips catch-up and follows the PR head; see `wtc review start`), then builds a review bundle with an automatically selected public/private mode. Branch-only reviews use the current local refs. `--no-catch-up` skips the PR catch-up; `--public` forces target-only inputs; `--private` explicitly includes harness context. See [review audiences](review-audiences.md) for defaults, rule ownership, and publication refusal. Public rounds keep prior context from public bundles only. Inspect the exact bundle before giving it to an external reviewer or posting its summary.
-- `wtc review run <bundle-dir>` launches separate concern agents, runs a lead agent, and writes a verdict and summary into the bundle. GitHub PR runs defer while Copilot/Cursor are active or have open threads; `--hosted-first=false` explicitly permits overlap. Hosted reports never replace the local pass. Failed or missing local coverage yields `error`; configured agent chains try the next provider on quota limits. `--post` posts a progress comment before the run and updates it with the result; inspect public review output before posting.
+- `wtc review run <bundle-dir>` launches separate concern agents, runs a lead agent, and writes a verdict and summary into the bundle. GitHub PR runs defer while Copilot/Cursor are active or have open threads; `--hosted-first=false` explicitly permits overlap. Hosted reports never replace the local pass. Failed or missing local coverage yields `error`; configured agent chains try the next provider on quota limits. A public bundle runs its agents in a fresh temporary directory with a read-only snapshot of the reviewed head and an allowlisted environment, audits their writes, and records `execution-context.json`; public review supports `claude:` specs or a custom launcher and refuses codex and grok. `--post` posts a progress comment before the run and updates it with the result; inspect public review output before posting. Interrupting the run (Ctrl-C, `SIGTERM` or `SIGHUP`) stops it before the command exits: no further reviewer starts, each running reviewer's process group gets `SIGTERM` and, after a five-second grace, `SIGKILL`, a public run's temporary directory is removed after its reviewers have stopped, and the bundle keeps no summary or verdict for the interrupted run (with `--post`, the progress comment is marked failed). A process that leaves its reviewer's process group is not stopped, and a signal ignored when the command starts, as under `nohup`, stays ignored. A private run's reviewers work in a per-run copy of the bundle, including its prompts, logs and statistics (`.taba-run-*/<bundle name>` inside it), whose changes return to the bundle once they have stopped, so what such a process writes later to the paths it was given never becomes a result of that run or a later one; this is not a sandbox, and the process can still write wherever its permissions allow.
 - `wtc review post <bundle-dir>` posts or updates the review comment, records a local receipt, and adds deduplicated inline findings. GitHub summaries show a verdict mark and exact-head source links, with secondary sections folded; open findings stay visible. Bitbucket receives plain Markdown.
 - `wtc review resolve <bundle-dir>` replies to and resolves inline review threads; without filters, it resolves every unresolved thread in the bundle. It refuses in a review-only collection.
 - `wtc review ready <pr-number> [--repo NAME]` promotes a draft only after a current, locally posted passing review (or an explicit user override). It refuses in a review-only collection, override included.
@@ -64,7 +65,7 @@ the view does not run them on every refresh.
 
 - `wtc harness init <directory> --remote <git-remote> --cli-version <version>` scaffolds six project-owned files, without Git initialization, network access, installs, or hooks. Existing output files are never overwritten; use `--dry-run` to preview.
 - `wtc docs [path]` lists or prints the guidance embedded in the installed binary, even outside a collection. Inside a collection, read `.wtc/instructions/` for the effective guidance including harness overrides.
-- `wtc upgrade [--version X] [--dry-run]` moves a harness to a newer wtc release: it bumps `.wtc-cli-version` and the `wtc.toml` compatibility range together, refreshes the collection's mise config, runs `mise install`, and prints the new release's notes since the old pin. It commits nothing. `--dry-run` writes nothing and reads the published GitHub release notes. `wtc upgrade --rollout [--dry-run]`, after the harness change merged, is `wtc catch-up --all --harness-only --clean-only --idle-only --install-tools`: collections with a dirty harness, a conflicting branch or a working or blocked herdr agent are reported `needs-owner` and left alone. See [release notes and upgrades](release-notes.md#upgrade-a-harness).
+- `wtc upgrade [--version X] [--dry-run]` moves a harness to a newer wtc release: it bumps `.wtc-cli-version` and the `wtc.toml` compatibility range together, refreshes the collection's mise config, runs `mise install`, and prints the new release's notes since the old pin. It commits nothing. `--dry-run` writes nothing and reads the published GitHub release notes. `wtc upgrade --rollout [--dry-run]`, after the harness change merged, is `wtc catch-up --all --harness-only --clean-only --idle-only --install-tools`: collections with a dirty harness, a conflicting branch or a working or blocked herdr agent are reported `needs-owner` and left alone. After a real upgrade, and in each collection the rollout updated and installed, the installed target release runs its read-only `doctor` and its findings are reported as advice (`doctor` in the JSON result, a `doctor` row in the rollout report); they never undo or fail the upgrade. A pin changed by hand or merged without `--rollout` is not observed; run `wtc doctor` with the new release in each affected collection. See [release notes and upgrades](release-notes.md#upgrade-a-harness).
 - `wtc release-notes [version|unreleased]` reads embedded Markdown offline, defaulting to the latest numbered release. `--since <old-pin>` reads newer numbered releases in upgrade order; `--list` lists available versions. Use the target binary when preparing a harness upgrade. See [release notes and upgrades](release-notes.md).
 
 In `wtc status --tui`, press `n` for next actions, Space to select a repository,
@@ -76,6 +77,68 @@ dispatches. Unchanged handoffs cannot be sent twice in the current view; check
 the conversation before using `x` to allow an explicit retry. Agent tasks in one collection are combined into one sequential
 handoff; check that conversation for completion. Publication authority is not
 broadened by a selection, and follow-up steps require a new selection.
+
+## Share a local preview with a selected reviewer
+
+For a one-off browser review, you can use qURL with a development service
+that Taba already runs. Approval controls the reviewer's access through this
+qURL share; it does not protect other routes to the app. Local publication needs
+no qURL account or API key, but creates and stores a device identity. This uses the
+qURL CLI alongside Taba; Taba does not manage the share or observe its policy.
+
+1. Start the preview with `wtc up <name>`. Check its assigned port in
+   `wtc svc status` or the service log. Use a preview with test data. Share
+   only the app port, and keep the Taba control panel and admin APIs local.
+2. Install the [qURL CLI](https://github.com/layervai/qurl-integrations/releases),
+   checked version 4.4.4. Replace `3000` with the preview port. Choose a new
+   local ID for this review. The example uses `taba-review-1`:
+
+   ```sh
+   qurl publish http://127.0.0.1:3000 --id taba-review-1 --name "Taba preview" --allow-requests --foreground -o json
+   ```
+
+   Keep this terminal and the preview running.
+3. Check for `status: serving`, `found_existing: false`, `private: true`, and
+   `access_requests: true` in the JSON, and require and retain its full `crid`
+   and `resource_url`. Missing fields fail these checks. Setup failure can return
+   a resource identity for recovery; that is not a successful share. Stop on
+   failure or a reused resource.
+   Retain the identity for recovery, close only your owned foreground publisher,
+   and do not approve or delete a resource as though it were newly created.
+   Do not reuse the port until recovery is reconciled.
+   Send the returned `resource_url` to one reviewer. In their own browser,
+   they choose **Request access**, save a passkey and give you the six-digit
+   code on their screen through a conversation you trust. A typed name is
+   not proof of identity. In another terminal, approve only the code from your
+   intended reviewer:
+
+   ```sh
+   qurl approve '<CRID>' '<CODE>'
+   ```
+
+4. Ask the approved reviewer to choose **Open** and confirm that the app and
+   one agreed action work. Use a separate browser identity for the unapproved
+   check: it must not load the app through this share. Watch the app log before
+   approval, distinguishing those attempts from local visits and health checks.
+   Record actual requests rather than assuming zero. Keep the app's sign-in,
+   Host and Origin checks. For a dev-server rejection, use its documented
+   exact-host or exact-origin setting instead of disabling the check.
+5. Check that `<CRID>` is the exact resource this review created with
+   `found_existing: false`, then run `qurl delete '<CRID>' --yes -o json`.
+   `--yes` confirms permanent deletion. Require `deleted: true` and an `id`
+   matching that CRID; exit status zero alone or missing fields are not confirmation.
+   Before reusing the port, verify fresh access is revoked: in the checked flow,
+   `qurl get '<CRID>' --file -` must fail with `Resource Revoked`, not return app
+   bytes. A network error alone does not confirm revocation. Then stop the owned
+   foreground publisher and, if no longer needed, the Taba development service.
+   If deletion fails or remains unconfirmed, close the owned foreground publisher,
+   retain the resource identity for recovery, and do not reuse the port until
+   cleanup is reconciled. Taba stopping or retiring a collection does not clean
+   up this manually managed share.
+
+[Checked 4.4.4 browser-code walkthrough](https://github.com/layervai/qurl-integrations/blob/5c7a7dad83bdcb3a1dfe492bbbfa5f5c178189ed/docs/approval-first-demo/README.md).
+This uses `--allow-requests` and browser-code approval, not the separate
+`--access review` consumer-policy flow; do not combine `--access` and `--allow-requests`.
 
 ## Retirement readiness
 
@@ -92,3 +155,13 @@ The dry run performs no status refresh, hooks, handoff or cleanup. Real `retire`
 still requires an explicit collection name and retains its existing fresh
 execution checks; this slice does not add a new approval or automation policy.
 See [retirement readiness](retirement.md) for source coverage and limits.
+
+Repository development bases: `taba repo base set|show|clear` and
+`new --repo-base` provide explicit receiving-local overrides. See
+[collection-local repository bases](repository-bases.md).
+
+In the collection status view, `r` forces active enlisted PR metadata reads past
+TTL/open-list reuse, with the existing shared budget and cooldown. Repeated keys
+coalesce. Compact `s:age`/`d:age`/`u:age` marks keep freshness out of PR titles;
+`?` help and `l` log show original observation times and known deferral reasons.
+This does not change startup or promise cancellation of the full collector.

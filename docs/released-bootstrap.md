@@ -2,8 +2,7 @@
 
 This is the populated-harness path, including v0.1.38. The
 [minimal scaffold](getting-started.md#minimal-harness) is available from
-v0.1.39. Start with your own harness repository adapted from the optional
-[reference harness](https://github.com/lcorneliussen/taba-boilerplate).
+v0.1.39. Start with your own populated harness repository.
 
 Git and WTC are required. Authenticate Git for your forge before cloning.
 Mise is useful for version pins and environment loading. Herdr, Neovim, an
@@ -45,7 +44,9 @@ wtc skills render --seed-scope
 ```
 
 With mise, run `mise install`. WTC generates the collection-root `mise.toml`
-from the committed CLI pin and harness tool configuration. Local environment
+from the committed CLI pin and harness tool configuration. To run the same
+release from the project root as well, run `taba env root` in the collection;
+see [project-root CLI selection](project-root-version.md). Local environment
 overrides belong in `.env.collection.local` and survive environment refreshes.
 
 ## Add repos and tasks

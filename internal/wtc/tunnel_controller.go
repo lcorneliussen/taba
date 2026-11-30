@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"reflect"
-	"strings"
 )
 
 func tunnelOperationID() (string, error) {
@@ -197,7 +196,7 @@ func (c *Context) runManagedTunnel(ctx context.Context, opt TunnelOptions, actio
 		}
 		return c.executeRetainedTunnel(ctx, old, action, p)
 	}
-	plan, _, err := c.runtimePlanWithTunnels("dekit", false)
+	plan, err := c.namedTunnelPlan()
 	if err != nil {
 		return err
 	}
@@ -319,5 +318,3 @@ func (c *Context) cleanupManagedTunnels(ctx context.Context) error {
 	}
 	return c.refuseTunnelObligations()
 }
-
-func tunnelItemService(item RuntimeItem) string { return strings.TrimPrefix(item.Group, item.Dir+"/") }

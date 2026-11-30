@@ -37,7 +37,7 @@ class Node {
     });
   }
   append(...kids) { this.children.push(...this.#adopt(kids)); }
-  insertBefore(node, next) { node.remove(); const at = next ? this.children.indexOf(next) : this.children.length; node.parentNode = this; this.children.splice(at, 0, node); return node; }
+  insertBefore(node, next) { if (next && next.parentNode !== this) throw new DOMException("Reference node is not a child", "NotFoundError"); node.remove(); const at = next ? this.children.indexOf(next) : this.children.length; node.parentNode = this; this.children.splice(at, 0, node); return node; }
   prepend(...kids) { this.children.unshift(...this.#adopt(kids)); }
   replaceChildren(...kids) {
     for (const c of this.children) if (typeof c === "object") c.parentNode = null;
@@ -148,6 +148,8 @@ const hostRequest = async (method, params) => {
       return { ok: true, result: bitbucket ? { status: "needs_confirmation", requestId: "bb-1", confirmation: { account: bitbucket.user, name: bitbucket.name, requestDigest: "bd1", branch: "openclaw/test", head: "abcdef0123", dest: "main", uncommitted: 0, title: params.payload?.title, description: bitbucketDropDescription ? undefined : params.payload?.description } } : { status: "not_connected" } };
     }
     if (params.actionId === "publish-confirm") return { ok: true, result: bitbucketConfirmResult ?? { status: "published", created: true, url: "https://bitbucket.org/ws/hooks/pull-requests/3" } };
+    if (params.actionId === "pr-writes") return { ok: true, result: { status: "needs_confirmation", requestId: "w-1", confirmation: { account: bitbucket.user, name: bitbucket.name, requestDigest: "wd1", pr: 7, head: "abcdef0123", operations: [{ op: "comment.create", text: "Summary" }, { op: "comment.create", text: "x", inline: { path: "a.go", to: 3 } }, { op: "pr.ready" }] } } };
+    if (params.actionId === "pr-writes-confirm") return { ok: true, result: { status: "done", receipt: { results: [{ status: "done" }, { status: "done" }, { status: "done" }] } } };
   }
   if (method === "wtc.bitbucket.confirm") {
     calls.push({method,...params});
@@ -174,7 +176,7 @@ const hostRequest = async (method, params) => {
   if (method === "plugins.sessionAction" && params.actionId === "svc-logs") return typeof serviceLogsResult === "function" ? serviceLogsResult(params) : serviceLogsResult;
   if (method === "plugins.sessionAction" && params.actionId === "catch-up") return catchUpResult;
   if (method === "plugins.sessionAction" && params.actionId === "next") return typeof nextResult === "function" ? nextResult(params) : nextResult;
-  if (method === "plugins.sessionAction" && params.actionId === "restore-checkout") return typeof restoreResult === "function" ? restoreResult(params) : restoreResult;
+  if (method === "wtc.checkout.restore") return typeof restoreResult === "function" ? restoreResult(params) : restoreResult;
   if (method === "sessions.delete" && controlledDelete) return controlledDelete;
   if (method === "sessions.delete") return { ok: true, key: params.key, deleted: true, archived: [], ...(preserved[params.key] ? { worktreePreserved: preserved[params.key] } : {}) };
   if (method === "wtc.github.publish") return typeof githubPublishResult === "function" ? githubPublishResult(params) : githubPublishResult;
@@ -193,8 +195,9 @@ async function reviewAction(host) {
   let action = [...host.all()].find(n => n.tagName === "BUTTON" && n.textContent === "Review PR text");
   if (action) return action;
   const trigger = [...host.all()].find(n => n.className?.includes("wtc-header-feedback"));
-  assert.ok(trigger, "publication outcome opens its sidebar details");
-  trigger.onclick({ preventDefault() {}, stopPropagation() {} });
+  assert.ok(trigger, "publication outcome renders its diagnostic control");
+  titled(host, "More collection actions").click();
+  [...host.all()].find(n => n.ariaLabel === "Activity" && n.role === "menuitem").click();
   const [, props] = openedPanels.at(-1);
   assert.equal(props.focus, "activity");
   const ctx = contexts.get(host);
@@ -267,11 +270,12 @@ test("panel: no collection yet says what one is, not the conversation's label", 
   assert.ok(all.some((t) => /^A collection is this conversation's worktrees of a taba project's repositories/.test(t ?? "")));
   assert.ok(all.includes("Add a repository"));
   assert.ok(!all.some((t) => /heartbeat poll|^null$|0 repositories|None running/.test(t ?? "")));
-  assert.ok(all.includes("plugin 0.1.50-dev+g317ca2a.20261023.0912, wtc 0.1.50-dev+g317ca2a.20261023.0912"));
+  assert.ok(all.includes("Taba 0.1.50-dev+g317ca2a.20261023.0912, plugin 0.1.50-dev+g317ca2a.20261023.0912"));
   view.dispose();
   // Without versions, no footer, and no "null" for it.
   const bare = await mount("panel", collection([]));
-  assert.ok(!texts(bare.host).some((t) => t === "null" || /^plugin /.test(t ?? "")));
+  assert.ok(!texts(bare.host).some((t) => t === "null" || /^(Taba |plugin )/.test(t ?? "")));
+  assert.ok([...bare.host.all()].some(n => n.className === "wtc-brand-suffix" && n.textContent === "Collection"));
   bare.view.dispose();
 });
 
@@ -289,8 +293,28 @@ test("the branded link names the plugin's and gateway's versions in both views",
     await settle();
     const brandLink = [...host.all()].find((n) => n.tagName === "A" && n.ariaLabel === "taba home");
     assert.equal(brandLink.href, "https://taba.sh/");
-    assert.match(brandLink.title, /\nplugin 1\.2\.3, wtc 1\.2\.4-dev\+gabc1234$/);
+    assert.match(brandLink.title, /\nTaba 1\.2\.4-dev\+gabc1234, plugin 1\.2\.3$/);
     view.dispose();
+  }
+});
+
+test("running gateway version is visible in both headers, including partial observations", async () => {
+  for (const kind of ["composer", "panel"]) for (const [version, label] of [
+    [{ plugin: "1.2.3", wtc: "1.2.4" }, "v1.2.4"],
+    [{ plugin: "1.2.3", wtc: "v1.2.4" }, "v1.2.4"],
+    [{ plugin: "1.2.3", wtc: "1.2.4-dev+gabc1234" }, "v1.2.4-dev+gabc1234"],
+    [{ plugin: "1.2.3", wtc: "dev" }, "dev"],
+    [{ plugin: "1.2.3", wtc: null }, "version ?"],
+    [{ plugin: null, wtc: "1.2.4" }, "v1.2.4"],
+  ]) {
+    const { host, view } = await mount(kind, { ...busy, version });
+    try {
+      const badge = [...host.all()].find(n => n.className === "wtc-brand-version");
+      assert.equal(badge?.textContent, label);
+      assert.equal(badge.title, `Running gateway CLI: Taba ${version.wtc || "unknown"}\nLoaded plugin: ${version.plugin || "unknown"}`);
+      assert.equal(badge.parentNode.className, "wtc-brand wtc-brand-versioned");
+      assert.ok(![...host.all()].some(n => n.className === "wtc-brand-suffix"), "reported versions replace the Collection suffix");
+    } finally { view.dispose(); }
   }
 });
 
@@ -1074,6 +1098,55 @@ test("panel: a portal of the gateway beside its service", async () => {
   open.view.dispose();
 });
 
+test("panel: HTTP(S) service ports use scheme defaults for loopback display", async (t) => {
+  for (const [url, port] of [
+    ["http://localhost/", 80],
+    ["http://localhost:80/", 80],
+    ["https://localhost/", 443],
+    ["https://localhost:443/", 443],
+    ["http://127.0.0.1:8080/preview", 8080],
+    ["https://127.0.0.1:9443/preview", 9443],
+    ["http://[::1]/", 80],
+    ["http://[::1]:80/", 80],
+    ["https://[::1]/", 443],
+    ["https://[::1]:443/", 443],
+    ["https://[::1]:9443/preview", 9443],
+  ]) await t.test(url, async () => {
+    const web = { group: "api/web", path: "api/web/main", repo: "api", kind: "service", label: "preview", state: "ready", url };
+    const { host, view } = await mount("panel", collection([repo("api")], [web]));
+    try {
+      const hint = [...host.all()].find(n => n.title === `${url} on the gateway: open a tunnel to reach it from here`);
+      assert.equal(hint?.textContent, `:${port}`);
+    } finally { view.dispose(); }
+  });
+});
+
+test("panel: HTTP(S) service ports associate only the matching gateway portal", async (t) => {
+  for (const [url, port] of [
+    ["http://localhost/", 80],
+    ["http://localhost:80/", 80],
+    ["https://localhost/", 443],
+    ["https://localhost:443/", 443],
+    ["https://localhost:9443/preview", 9443],
+    ["http://[::1]/", 80],
+    ["https://[::1]:443/", 443],
+    ["https://[::1]:9443/preview", 9443],
+    ["https://localhost:0/", null],
+    ["http://localhost:99999/", null],
+    ["not a URL", null],
+    ["ftp://localhost:443/", null],
+    ["ws://localhost:80/", null],
+  ]) await t.test(url, async () => {
+    portals = [80, 443, 9443].map(port => ({ id: `port-${port}`, port, publicUrl: `https://localhost:14443/preview/${port}`, url: `https://localhost:14443/preview/${port}` }));
+    const web = { group: "api/web", path: "api/web/main", repo: "api", kind: "service", label: "preview", state: "ready", url };
+    const { host, view } = await mount("panel", collection([repo("api")], [web]));
+    try {
+      const links = [...host.all()].filter(n => n.tagName === "A" && n.href?.startsWith("https://localhost:14443/preview/"));
+      assert.deepEqual(links.map(n => n.href), port ? [`https://localhost:14443/preview/${port}`] : []);
+    } finally { view.dispose(); portals = []; }
+  });
+});
+
 test("composer: collapsed, the same facts summed", async () => {
   const { host, view } = await mount("composer", busy);
   const card = [...host.all()].find((n) => n.className === "wtc-collection-card");
@@ -1438,9 +1511,9 @@ test("composer: a catch-up that fails reads as a failure, without wtc's prefix",
   await [...card.all()].find((n) => n.tagName === "BUTTON" && /^3 new on main\. Catch up/.test(n.title)).onclick();
   catchUpResult = { ok: true, result: { code: 0, json: { summary: "merged" } } };
   const note = [...card.all()].find(n => n.className?.includes("wtc-header-feedback"));
-  assert.equal(note.role, "alert");
+  assert.equal(note.tagName, "BUTTON");
   assert.match(note.ariaLabel, /api: cannot fetch main from origin: exit status 128/);
-  assert.match(note.style.cssText, /color:var\(--danger/);
+  assert.match(note.style.color, /var\(--danger/);
   assert.match([...host.all()].find(n => n.className?.startsWith("wtc-toolbar-primary")).textContent, /Failed/, "failure remains visible in the fixed primary slot at narrow widths");
   view.dispose();
 });
@@ -1815,13 +1888,19 @@ test("collapsed card exposes the top action without expanding for local work", a
   await clickText(summary, "Catch up 2");
   assert.equal(card.open, false, "local execution keeps the one-line card collapsed");
   assert.equal(calls.filter(c => c.actionId === "next").length, 1);
+  controlledCollection = () => ({ ok:false, error:"Synthetic batch refresh failure" });
+  await [...summary.all()].find(n => n.className === "wtc-refresh-control").onclick({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(titled(host, "More collection actions"), undefined, "batch cancellation occupies the menu slot");
+  titled(host, "Open Activity in the taba Collection panel").click();
+  assert.equal(openedPanels.at(-1)[1].focus, "activity", "Activity stays reachable during a batch diagnostic");
+  controlledCollection = undefined;
   await clickText(summary, "Cancel queued");
   release({ ok: true, result: { performed: true, repo: rows[0], code: 0 } });
   for (let i = 0; i < 6; i++) await settle();
   assert.equal(card.open, false);
   await clickText(summary, "Choose steps…");
   assert.equal(card.open, true, "opening the chooser reveals its controls");
- } finally { view.dispose(); nextResult = undefined; }
+ } finally { controlledCollection = undefined; view.dispose(); nextResult = undefined; }
 });
 
 test("collapsed PR update uses the existing personal preparation and confirmation", async () => {
@@ -2618,6 +2697,150 @@ for(const mode of ["hidden","aborted","workers"])test(`unchanged ${mode} compose
 });
 
 
+const cancelledRefreshRow = host => {
+ const row=[...host.all()].find(n=>n.className==="wtc-activity-item"&&n.children[0].textContent.includes("Collection · Refresh"));
+ assert.ok(row,"the read observation remains in activity history");
+ assert.match(row.children[0].textContent,/Cancelled/);
+ assert.doesNotMatch(row.children[0].textContent,/Unconfirmed|Done/);
+ assert.ok(!buttons(row).includes("Ask agent for help"),"ended read observations do not escalate to an agent");
+ return row;
+};
+
+for (const failure of [false, true]) test(`manual refresh coalesces card/panel reads and activity (${failure ? "failure" : "success"})`, async () => {
+ const data=collection([repo("api")]),card=await mount("composer",data);
+ const panelHost=container(),panel=mounts.panel(panelHost,card.context);
+ const click=host=>[...host.all()].find(n=>n.className==="wtc-refresh-control").onclick({preventDefault(){},stopPropagation(){}});
+ let reads=0;const pending=[];
+ controlledCollection=()=>{reads++;return new Promise(resolve=>pending.push(resolve));};
+ try {
+  const clicks=[click(card.host),click(card.host),click(panelHost)];await settle();
+  assert.equal(reads,1);
+  assert.equal(panelHost.textContent.split("Collection · Refresh").length-1,1,"one shared activity");
+  pending.shift()({ok:!failure,...(failure?{error:"Synthetic refresh failure"}:{result:data})});
+  for(let i=0;i<4;i++)await settle();
+  assert.equal(reads,1,"manual clicks never queue a second read");
+  await Promise.all(clicks);
+  assert.match(readable(card.host),failure?/Refresh failed/:/Collection status refreshed/);
+  assert.match(readable(panelHost),failure?/Synthetic refresh failure/:/Collection status refreshed/);
+  const next=click(panelHost);await settle();assert.equal(reads,2,"settled operation permits a fresh manual read");
+  pending.shift()({ok:true,result:data});await next;
+ } finally {controlledCollection=undefined;for(const resolve of pending)resolve({ok:true,result:data});panel.dispose();card.view.dispose();}
+});
+
+test("manual refresh joins a background read without queuing another",async t=>{
+ const timers=[],original=globalThis.setInterval;
+ t.mock.method(globalThis,"setInterval",(fn,ms,...args)=>{if(ms===30000)timers.push(fn);return original(fn,ms,...args);});
+ const data=collection([repo("api")]),panel=await mount("panel",data);let reads=0,release;
+ controlledCollection=()=>{reads++;return new Promise(resolve=>release=resolve);};
+ try{
+  timers[0]();await settle();
+  const refresh=[...panel.host.all()].find(n=>n.className==="wtc-refresh-control").onclick({preventDefault(){},stopPropagation(){}});
+  await settle();assert.equal(reads,1);release({ok:true,result:data});
+  for(let i=0;i<4;i++)await settle();assert.equal(reads,1);await refresh;
+ }finally{controlledCollection=undefined;release?.({ok:true,result:data});panel.view.dispose();}
+});
+
+for(const transition of ["one-view-dispose","last-view-remount","session-change","aborted"])test(`manual refresh late failure is safe after ${transition}`,async()=>{
+ const data=collection([repo("api")]),card=await mount("composer",data);
+ const panelHost=container(),panel=mounts.panel(panelHost,card.context);let release;
+ controlledCollection=()=>new Promise(resolve=>release=resolve);
+ let remount;
+ try{
+  const refresh=[...card.host.all()].find(n=>n.className==="wtc-refresh-control").onclick({preventDefault(){},stopPropagation(){}});await settle();
+  if(transition==="one-view-dispose")card.view.dispose();
+  if(transition==="last-view-remount"){card.view.dispose();panel.dispose();controlledCollection=undefined;remount=await mount("panel",data,undefined,card.context.props.sessionKey);}
+  if(transition==="session-change"){
+   controlledCollection=undefined;const key=`agent:main:changed:${++sessions}`;collections.set(key,collection([repo("other")]));
+   const ctx={...card.context,props:{...card.context.props,sessionKey:key}};card.view.update(ctx);panel.update(ctx);await settle();
+  }
+  if(transition==="aborted")card.abort();
+  release({ok:false,error:"Late synthetic failure"});await refresh;await settle();
+  if(transition==="one-view-dispose")assert.match(readable(panelHost),/Late synthetic failure/);
+  if(transition==="last-view-remount"){assert.doesNotMatch(readable(remount.host),/Late synthetic failure|Collection status refreshed/);assert.match(cancelledRefreshRow(remount.host).textContent,/Refresh observation ended when the collection view closed/);}
+  if(transition==="session-change")assert.doesNotMatch(readable(card.host)+readable(panelHost),/Late synthetic failure|Collection status refreshed/);
+  if(transition==="aborted")assert.doesNotMatch(readable(card.host),/Refresh failed|Collection status refreshed/);
+ }finally{controlledCollection=undefined;release?.({ok:true,result:data});remount?.view.dispose();panel.dispose();card.view.dispose();}
+});
+
+for(const result of [undefined,{cancelled:true}])test(`manual refresh cannot complete an absent or cancelled result (${result ? "cancelled" : "absent"})`,async()=>{
+ const panel=await mount("panel",collection([repo("api")]));controlledCollection=()=>({ok:true,result});
+ try{await [...panel.host.all()].find(n=>n.className==="wtc-refresh-control").onclick({preventDefault(){},stopPropagation(){}});await settle();assert.doesNotMatch(readable(panel.host),/Collection status refreshed/);}
+ finally{controlledCollection=undefined;panel.view.dispose();}
+});
+
+test("manual refresh does not consume the forced reload after a service action",async()=>{
+ const data=collection([repo("api")],[{group:"api/web",path:"api/web/main",repo:"api",kind:"service",label:"preview",state:"absent"}]);
+ const panel=await mount("panel",data);let reads=0;const pending=[];
+ controlledCollection=()=>{reads++;return new Promise(resolve=>pending.push(resolve));};
+ try{
+  const refresh=[...panel.host.all()].find(n=>n.className==="wtc-refresh-control").onclick({preventDefault(){},stopPropagation(){}});await settle();
+  const action=titled(panel.host,"preview: absent. Start it").onclick({preventDefault(){},stopPropagation(){}});await settle();
+  assert.equal(reads,1);pending.shift()({ok:true,result:data});
+  for(let i=0;i<4;i++)await settle();assert.equal(reads,2,"service completion still forces a post-action read");
+  assert.doesNotMatch(readable(panel.host),/Collection status refreshed/,"old read cannot announce completion while forced read is pending");
+  assert.match(readable(panel.host),/Refresh was superseded by a collection action or a newer status read/);
+  assert.doesNotMatch(readable(panel.host),/Refreshing collection status…/);
+  cancelledRefreshRow(panel.host);
+  assert.equal(pending.length,1,"the forced host read remains pending");
+  pending.shift()({ok:true,result:data});await action;await refresh;
+ }finally{controlledCollection=undefined;for(const resolve of pending)resolve({ok:true,result:data});panel.view.dispose();}
+});
+
+for(const mismatch of ["host","agent"])for(const source of ["manual","background"])test(`manual refresh reports ${mismatch} mismatch during ${source} read`,async t=>{
+ const timers=[],original=globalThis.setInterval;
+ t.mock.method(globalThis,"setInterval",(fn,ms,...args)=>{if(ms===30000)timers.push(fn);return original(fn,ms,...args);});
+ const data=collection([repo("api")]),card=await mount("composer",data),panelHost=container();
+ const ctx={...card.context,...(mismatch==="host"?{host:{...card.context.host}}:{props:{...card.context.props,agentId:"other"}})};
+ const panel=mounts.panel(panelHost,ctx);let reads=0,release;
+ controlledCollection=()=>{reads++;return new Promise(resolve=>release=resolve);};
+ const click=host=>[...host.all()].find(n=>n.className==="wtc-refresh-control").onclick({preventDefault(){},stopPropagation(){}});let first;
+ try{
+  if(source==="manual")first=click(card.host);else timers[0]();await settle();
+  await click(panelHost);assert.equal(reads,1);assert.match(readable(panelHost),/Refresh was not started: another host or agent context/);
+  assert.doesNotMatch(readable(panelHost),/Collection status refreshed/);
+  assert.equal(panelHost.textContent.split("Collection · Refresh").length-1,source==="manual"?1:0);
+  release({ok:true,result:data});await first;await settle();assert.equal(reads,1);
+ }finally{controlledCollection=undefined;release?.({ok:true,result:data});panel.dispose();card.view.dispose();}
+});
+
+test("manual refresh during publication reads but cannot complete the paused generation",async()=>{
+ const data=collection([repo("api",{unpublished:1})]);personal={state:"connected",account:{login:"demo"},generation:"g1"};
+ const card=await mount("composer",data),panelHost=container(),panel=mounts.panel(panelHost,card.context);let finishPublish,reads=0;const pending=[];
+ try{
+  await [...card.host.all()].find(n=>n.tagName==="BUTTON"&&/^1 commit to push/.test(n.title)).onclick();
+  githubConfirmResult=()=>new Promise(resolve=>finishPublish=resolve);
+  const publication=[...card.host.all()].find(n=>n.tagName==="BUTTON"&&n.textContent==="Confirm push").onclick({preventDefault(){},stopPropagation(){}});await settle();assert.ok(finishPublish);
+  controlledCollection=()=>{reads++;return new Promise(resolve=>pending.push(resolve));};
+  const refresh=[...card.host.all()].find(n=>n.className==="wtc-refresh-control").onclick({preventDefault(){},stopPropagation(){}});await settle();
+  assert.equal(reads,1,"manual click remains admitted while publication is paused");
+  pending.shift()({ok:true,result:data});await refresh;assert.doesNotMatch(readable(card.host),/Collection status refreshed/);
+  assert.match(readable(panelHost),/Refresh was superseded by a collection action or a newer status read/);
+  assert.doesNotMatch(readable(panelHost),/Refreshing collection status…/);
+  cancelledRefreshRow(panelHost);
+  finishPublish({status:"published",created:false,url:"https://github.com/octo/api/pull/7"});
+  for(let i=0;i<4;i++)await settle();assert.equal(reads,2,"publication still requires a fresh read");
+  pending.shift()({ok:true,result:data});await publication;assert.equal(reads,2);
+ }finally{controlledCollection=undefined;for(const resolve of pending)resolve({ok:true,result:data});finishPublish?.({status:"blocked"});githubConfirmResult=undefined;personal=null;panel.dispose();card.view.dispose();}
+});
+
+for(const result of [undefined,{cancelled:true}])test(`background refresh rejects missing or cancelled status (${result ? "cancelled" : "missing"})`,async t=>{
+ const timers=[],original=globalThis.setInterval;
+ t.mock.method(globalThis,"setInterval",(fn,ms,...args)=>{if(ms===30000)timers.push(fn);return original(fn,ms,...args);});
+ const card=await mount("composer",collection([repo("api")]));controlledCollection=()=>({ok:true,result});
+ try{timers[0]();await settle();assert.match(readable(card.host),/Refresh failed: Collection status refresh did not return a result/);assert.doesNotMatch(readable(card.host),/Collection status refreshed/);}
+ finally{controlledCollection=undefined;card.view.dispose();}
+});
+
+test("ended refresh observations leave ordinary unconfirmed action help intact",async()=>{
+ const data=collection([repo("site",{dirty:1})]),card=await mount("composer",data),panelHost=container(),panel=mounts.panel(panelHost,card.context);
+ try{
+  calls.length=0;failing.add("sessions.send");await localChangeButton(card.host).onclick();await settle();failing.delete("sessions.send");
+  const row=[...panelHost.all()].find(n=>n.className==="wtc-activity-item"&&n.children[0].textContent.includes("site"));
+  assert.ok(row);assert.match(row.children[0].textContent,/Unconfirmed/);assert.ok(buttons(row).includes("Ask agent for help"));
+  assert.equal(calls.filter(c=>c.method==="sessions.send").length,0,"the synthetic failed handoff sends no real notification");
+ }finally{failing.delete("sessions.send");panel.dispose();card.view.dispose();}
+});
+
 test("panel feedback renders once and keeps its refreshed stamp for later host updates",async()=>{
  const {host,view,context}=await mount("panel",collection([repo("api")]));
  try{
@@ -2665,14 +2888,17 @@ for (const kind of ["composer", "panel"]) test(`native checkout recovery from ${
     assert.ok(texts(host).some(t=>t.includes("Evicted")));
     const button=()=>[...host.all()].find(n=>n.tagName==="BUTTON"&&n.textContent==="Restore"&&n.title.startsWith("Restore api from"));
     assert.ok(button());
-    let finish;restoreResult=new Promise(resolve=>{finish=resolve});
+    let fail;restoreResult=new Promise((resolve,reject)=>{fail=reject});
     button().click();await settle();
     assert.ok(buttons(host).includes("Restoring…"));
-    assert.equal(calls.at(-1).actionId,"restore-checkout");
-    assert.deepEqual(calls.at(-1).payload,{ownerSessionKey:r.sessionKey,key:"recovery-key"});
-    finish({ok:false,error:"missing scope: operator.admin"});await settle();await settle();
-    assert.ok(readable(host).includes("operator.admin"),"permission failure remains accessible in result details");
-    restoreResult=()=>{collections.set(key,collection([repo("api")]));return {ok:true,result:{message:"Checkout restored from its saved snapshot"}}};
+    const sent=calls.at(-1);
+    assert.equal(sent.method,"wtc.checkout.restore","restore is an authenticated gateway method, not a session action");
+    assert.deepEqual({sessionKey:sent.sessionKey,ownerSessionKey:sent.ownerSessionKey,key:sent.key},{sessionKey:key,ownerSessionKey:r.sessionKey,key:"recovery-key"});
+    fail(Object.assign(new Error("missing scope: operator.admin"),{gatewayCode:"FORBIDDEN",details:{code:"MISSING_SCOPE"}}));await settle();await settle();
+    assert.ok(readable(host).includes("requires gateway admin permission"),"permission denial is named as such");
+    {const log=await mount("panel",collections.get(key),undefined,key,{focus:"activity"});
+    try{assert.ok(readable(log.host).includes("operator.admin"),"permission failure remains accessible in result details");}finally{log.view.dispose();}}
+    restoreResult=()=>{collections.set(key,collection([repo("api")]));return {status:"restored",message:"Checkout restored from its saved snapshot",mutation:"applied"}};
     button().click();await settle();await settle();
     assert.ok(!texts(host).some(t=>t==="Evicted"));
     assert.ok(!button(),"the refreshed row no longer offers recovery");
@@ -2699,13 +2925,13 @@ test("collapsed restore-all stays sequential, records partial failure and cancel
     assert.ok(queued?.disabled,"waiting target is visibly queued and disabled");
     await all.onclick();assert.equal(requests.length,1,"stale second click dispatches nothing");
     assert.ok(readable(host).includes("already running"));
-    finish({ok:false,error:"Snapshot unavailable"});await settle();await settle();
+    finish({status:"failed",kind:"snapshot",message:"The saved snapshot is no longer available; the checkout was not restored",mutation:"none"});await settle();await settle();
     assert.equal(requests.length,2,"second target starts only after first result and refresh");
-    assert.equal(requests[1].payload.ownerSessionKey,"agent:main:owner:web");
-    finish({ok:true,result:{message:"restored"}});await settle();await settle();
+    assert.equal(requests[1].ownerSessionKey,"agent:main:owner:web");
+    finish({status:"restored",message:"restored",mutation:"applied"});await settle();await settle();
     assert.ok(!readable(host).includes("Restoring…"));
     const log=await mount("panel",collections.get(key),undefined,key,{focus:"activity"});
-    try{assert.ok(readable(log.host).includes("api: restore failed"));assert.ok(readable(log.host).includes("web: restored"));}finally{log.view.dispose();}
+    try{assert.ok(readable(log.host).includes("api: not restored — The saved snapshot is no longer available"));assert.ok(readable(log.host).includes("web: restored"));}finally{log.view.dispose();}
   }finally{view.dispose();restoreResult=undefined;}
   const other=await mount("composer",collection([missing("api"),missing("web")]),undefined,"agent:main:restore-switch");
   requests.length=0;
@@ -2714,10 +2940,43 @@ test("collapsed restore-all stays sequential, records partial failure and cancel
     [...other.host.all()].find(n=>n.tagName==="BUTTON"&&n.textContent==="Restore all").click();await settle();
     collections.set("agent:main:replacement",collection([repo("docs")]));
     other.context.props.sessionKey="agent:main:replacement";other.view.update(other.context);await settle();
-    finish({ok:true,result:{message:"restored"}});await settle();await settle();
+    finish({status:"restored",message:"restored",mutation:"applied"});await settle();await settle();
     assert.equal(requests.length,1,"switch cancels the second captured target");
     assert.ok(!readable(other.host).includes("api: restored"),"old result cannot appear in new conversation");
   }finally{other.view.dispose();restoreResult=undefined;}
+});
+
+test("a recorded snapshot the gateway cannot restore is not offered as Restore", async () => {
+  const reason="A recovery snapshot is recorded. This gateway cannot restore checkouts from Collection: this OpenClaw has no plugin Gateway methods.";
+  const key="agent:main:restore-snapshot-only";
+  const {host,view}=await mount("panel",collection([repo("api",{error:"checkout unavailable",recovery:{state:"snapshot-only",reason,removedAt:1000}})]),undefined,key);
+  try{
+    for (const b of [...host.all()].filter(n=>n.tagName==="BUTTON"&&/^Restore/.test(n.textContent))) b.click();
+    await settle();
+    assert.ok(![...host.all()].some(n=>n.tagName==="BUTTON"&&!n.disabled&&/^Restore/.test(n.textContent)),"no enabled Restore promises recovery");
+    assert.ok([...host.all()].some(n=>(n.title??"").includes("cannot restore checkouts from Collection")),"the row says why");
+    assert.ok(texts(host).some(t=>t.includes("Snapshot saved")),"a saved snapshot is not labelled as a missing checkout");
+    assert.ok(!texts(host).some(t=>t==="No checkout"));
+    assert.ok(!calls.some(c=>c.method==="wtc.checkout.restore"&&c.sessionKey===key),"nothing is dispatched");
+  }finally{view.dispose();}
+});
+
+for (const [name,outcome,expect,state] of [
+  ["missing capability",()=>{throw Object.assign(new Error("unknown method: wtc.checkout.restore"),{gatewayCode:"INVALID_REQUEST"});},"cannot restore checkouts from Collection","failed"],
+  ["connection authentication",()=>{throw Object.assign(new Error("unauthorized"),{gatewayCode:"INVALID_REQUEST",details:{code:"AUTH_UNAUTHORIZED"}});},"connection authentication failed","failed"],
+  ["lost reply",()=>{throw new Error("gateway request timed out");},"restore unconfirmed","unknown"],
+  ["ambiguous native result",()=>({status:"failed",kind:"unknown",message:"Restore outcome unknown; inspect the checkout and refresh before retrying",mutation:"unknown"}),"restore unconfirmed","unknown"],
+]) test(`checkout restore reports ${name} distinctly`, async () => {
+  const key=`agent:main:restore-class-${name.replace(/\W+/g,"-")}`;
+  const {host,view}=await mount("panel",collection([repo("api",{error:"checkout unavailable",recovery:{state:"restorable",key:"k"}})]),undefined,key);
+  restoreResult=outcome;
+  try{
+    [...host.all()].find(n=>n.tagName==="BUTTON"&&n.textContent==="Restore").click();await settle();await settle();
+    assert.ok(readable(host).includes(expect),`${name}: ${readable(host).replace(/[^]*\}\s*/,"").slice(-600)}`);
+    const log=await mount("panel",collections.get(key),undefined,key,{focus:"activity"});
+    try{assert.ok(readable(log.host).includes(expect));}finally{log.view.dispose();}
+    assert.equal(calls.filter(c=>c.method==="wtc.checkout.restore"&&c.sessionKey===key).length,1,"never retried automatically");
+  }finally{view.dispose();restoreResult=undefined;}
 });
 
 test("evicted rows do not hide a prepared publication in the header", async () => {
@@ -3647,4 +3906,164 @@ test("offered provider setup and named/declared controls reach the scoped gatewa
   const forged=await actions.get("svc").handler({sessionKey,agentId:"main",payload:{op:"tunnel",group:"api/web",provider:"ngrok",name:"preview",action:"start",public:true,project:true,expectedDefinition:desired}});
   assert.equal(forged.ok,false);assert.equal(commands.length,count);
  }finally{svcResult=previous;rmSync(state,{recursive:true,force:true})}
+});
+
+const diagnosticControl = host => [...host.all()].find(n => n.className?.split(" ").includes("wtc-header-feedback"));
+const diagnosticError = "Synthetic transport failure: <img src=x onerror=alert(1)>\n" + "complete diagnostic detail ".repeat(200) + "END";
+async function failedDiagnostic() {
+  const mounted = await mount("composer", collection([repo("api")]));
+  controlledCollection = () => ({ ok: false, error: diagnosticError });
+  await titled(mounted.host, "Updated just now. Refresh").onclick({ preventDefault() {}, stopPropagation() {} });
+  await settle();
+  return mounted;
+}
+
+test("diagnostic click copies the full synthetic error without opening Activity", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const copied = [];
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async text => copied.push(text) } } });
+  const { host, view } = await failedDiagnostic();
+  try {
+    const opened = openedPanels.length;
+    await diagnosticControl(host).onclick({ preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(copied, ["Refresh failed: " + diagnosticError]);
+    assert.equal(openedPanels.length, opened);
+    assert.match(host.textContent, /Copied/);
+  } finally {
+    controlledCollection = undefined; view.dispose();
+    if (previous) Object.defineProperty(globalThis, "navigator", previous); else delete globalThis.navigator;
+  }
+});
+
+test("diagnostic keeps its connected focused node through a delayed repeated failure", async () => {
+  const { host, view } = await failedDiagnostic();
+  let release;
+  try {
+    const note = diagnosticControl(host); note.focus();
+    controlledCollection = () => new Promise(resolve => { release = resolve; });
+    const refresh = [...host.all()].find(n => n.className === "wtc-refresh-control");
+    const pending = refresh.onclick({ preventDefault() {}, stopPropagation() {} });
+    await settle();
+    assert.equal(diagnosticControl(host), note);
+    release({ ok: false, error: diagnosticError }); await pending; await settle();
+    assert.equal(diagnosticControl(host), note);
+    assert.equal(note.isConnected, true);
+    assert.equal(document.activeElement, note);
+  } finally { release?.({ ok: false, error: diagnosticError }); controlledCollection = undefined; view.dispose(); }
+});
+
+for (const clipboard of [undefined, { writeText: async () => { throw new Error("denied"); } }]) test(`diagnostic ${clipboard ? "denied" : "unavailable"} clipboard exposes full manual-copy text`, async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable:true, value:{ clipboard } });
+  const { host, view } = await failedDiagnostic();
+  try {
+    const note = diagnosticControl(host); note.focus();
+    const status = [...host.all()].find(n => n.role === "status" && n.ariaLive === "polite");
+    const exposed = () => { for (let n = status; n; n = n.parentNode) if (n.hidden) return false; return status.isConnected; };
+    const initiallyExposed = exposed(), mutations = [];
+    const text = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
+    Object.defineProperty(status, "textContent", { get() { return text.get.call(this); }, set(value) {
+      if (value) mutations.push({ text:value, exposed:exposed() });
+      text.set.call(this, value);
+    } });
+    await note.onclick({ preventDefault() {}, stopPropagation() {} });
+    const manual = [...host.all()].find(n => n.tagName === "TEXTAREA");
+    assert.equal(manual.value, "Refresh failed: " + diagnosticError);
+    assert.equal(manual.readOnly, true); assert.equal(manual.parentNode.hidden, false);
+    assert.match(host.textContent, /Could not copy/); assert.doesNotMatch(host.textContent, /Copied/);
+    assert.equal(document.activeElement, note);
+    assert.deepEqual(mutations, [{ text:"Could not copy. Select the full diagnostic below and copy it manually.", exposed:true }], "failure is written into an already exposed live region");
+    assert.equal(initiallyExposed, true, "empty live status is exposed before the clipboard attempt");
+    view.update(contexts.get(host));
+    assert.equal(manual.value, "Refresh failed: " + diagnosticError);
+    assert.equal([...host.all()].find(n => n.role === "status" && n.ariaLive === "polite"), status);
+  } finally {
+    controlledCollection = undefined; view.dispose();
+    if (previous) Object.defineProperty(globalThis, "navigator", previous); else delete globalThis.navigator;
+  }
+});
+
+for (const change of ["message", "session", "hidden", "abort", "dispose"]) for (const denied of [false, true]) test(`diagnostic ignores late ${denied ? "failure" : "success"} after ${change}`, async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  let resolve, reject;
+  Object.defineProperty(globalThis, "navigator", { configurable:true, value:{ clipboard:{ writeText: () => new Promise((yes, no) => { resolve = yes; reject = no; }) } } });
+  const { host, view, context, abort } = await failedDiagnostic();
+  try {
+    const note = diagnosticControl(host); note.focus();
+    const status = [...host.all()].find(n => n.role === "status" && n.ariaLive === "polite");
+    const pending = note.onclick({ preventDefault() {}, stopPropagation() {} });
+    if (change === "message") {
+      controlledCollection = () => ({ ok:false, error:"Different synthetic failure" });
+      await [...host.all()].find(n => n.className === "wtc-refresh-control").onclick({ preventDefault() {}, stopPropagation() {} });
+      assert.equal(diagnosticControl(host), note);
+      assert.match(note.title, /Different synthetic failure/);
+      assert.equal(document.activeElement, note);
+    } else if (change === "session") {
+      controlledCollection = undefined;
+      const nextKey = `agent:main:diagnostic:${++sessions}`;
+      collections.set(nextKey, collection([repo("web")]));
+      view.update({ ...context, props:{ ...context.props, sessionKey:nextKey } }); await settle();
+    } else if (change === "hidden") view.update({ ...context, presented:false });
+    else if (change === "abort") abort();
+    else view.dispose();
+    const focused = document.activeElement;
+    denied ? reject(new Error("denied")) : resolve(); await pending;
+    assert.equal(document.activeElement, focused, "stale completion cannot steal focus");
+    if (change === "dispose") assert.equal(status.isConnected, false, "persistent live status is disposed too");
+    assert.doesNotMatch(host.textContent, /Copied|Could not copy/);
+    const manual = [...host.all()].find(n => n.tagName === "TEXTAREA");
+    if (manual) assert.equal(manual.parentNode.hidden, true);
+  } finally {
+    controlledCollection = undefined; view.dispose();
+    if (previous) Object.defineProperty(globalThis, "navigator", previous); else delete globalThis.navigator;
+  }
+});
+
+test("composer restores diagnostic header controls after a suggestion in the same mount", async () => {
+  const { host, view, context } = await mount("composer", collection([]), [{ role:"user", content:"work on the site" }]);
+  await settle();
+  try {
+    assert.ok([...host.all()].some(n => n.tagName === "BUTTON" && n.textContent === "Start"));
+    const nextKey = `agent:main:diagnostic:${++sessions}`;
+    collections.set(nextKey, collection([repo("api")]));
+    view.update({ ...context, props:{ ...context.props, sessionKey:nextKey } }); await settle();
+    assert.ok([...host.all()].some(n => n.className === "wtc-refresh-control"), "collection refresh control is connected again");
+    assert.ok(titled(host, "Open the taba Collection panel"));
+    controlledCollection = () => ({ ok:false, error:diagnosticError });
+    await [...host.all()].find(n => n.className === "wtc-refresh-control").onclick({ preventDefault() {}, stopPropagation() {} });
+    assert.ok(diagnosticControl(host));
+    assert.ok(titled(host, "Open Activity in the taba Collection panel"));
+  } finally { controlledCollection = undefined; view.dispose(); }
+});
+
+test("a Bitbucket checkout's waiting pull request writes are shown and confirmed through the plugin (#471)", async () => {
+  const before = bitbucket;
+  bitbucket = { user: "ada@example.com", name: "Ada" };
+  const { host, view } = await mount("panel", collection([repo("hooks", { forge: "bitbucket", bitbucketWrites: "pending" }), repo("site", { forge: "bitbucket" })]));
+  try {
+    const options = [...host.all()].filter((n) => n.tagName === "BUTTON" && n.textContent === "Confirm Bitbucket writes…");
+    assert.equal(options.length, 1, "only the checkout with waiting writes offers them");
+    calls.length = 0;
+    await options[0].onclick({ preventDefault() {}, stopPropagation() {} });
+    await settle();
+    assert.deepEqual(calls.map((c) => c.actionId), ["pr-writes"]);
+    assert.match(readable(host), /hooks: confirm to write to pull request #7 \(abcdef0\) as Ada \(ada@example.com\): 2× comment, mark ready for review\./);
+    const confirm = [...host.all()].find((n) => n.tagName === "BUTTON" && n.textContent === "Confirm writes");
+    assert.ok(confirm, "the confirmation offers to confirm");
+    calls.length = 0;
+    await confirm.onclick({ preventDefault() {}, stopPropagation() {} });
+    await settle();
+    assert.deepEqual(calls.map((c) => [c.actionId, c.payload?.requestId, c.payload?.requestDigest]), [["pr-writes-confirm", "w-1", "wd1"]]);
+    assert.match(readable(host), /hooks: 3 of 3 writes made\. Ask the conversation to run its command again to record them\./);
+  } finally { view.dispose(); bitbucket = before; }
+});
+
+test("a refused Bitbucket pull request read is shown on the row, not as no pull request (#471)", async () => {
+  const refusal = { cause: "not-visible", status: 404, access: true, message: "Bitbucket read refused (404): the host's API token cannot see this repository; grant it read access" };
+  const { host, view } = await mount("panel", collection([repo("hooks", { forge: "bitbucket", pullRequestRefusal: refusal }), repo("site", { forge: "bitbucket", pullRequestRefusal: { cause: "network", access: false, message: "Bitbucket could not be reached" } })]));
+  try {
+    const nodes = [...host.all()];
+    assert.ok(nodes.some((n) => n.textContent === "⚠ PR read refused" && n.title === refusal.message), "the access refusal is visible with its cause");
+    assert.ok(nodes.some((n) => n.textContent === "PR read failed" && n.title === "Bitbucket could not be reached"), "a transient failure is shown as such");
+  } finally { view.dispose(); }
 });

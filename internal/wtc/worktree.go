@@ -2,15 +2,19 @@ package wtc
 
 import (
 	"bufio"
+	"context"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
+	"taba.sh/taba/internal/gitref"
 )
 
 func gitOutput(args ...string) (string, error) {
@@ -20,6 +24,20 @@ func gitOutput(args ...string) (string, error) {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+func gitOutputContext(ctx context.Context, args ...string) (string, error) {
+	return statusResourceGit(ctx, args, func() (string, error) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		if ctx.Done() != nil {
+			cmd.WaitDelay = 200 * time.Millisecond
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return strings.TrimSpace(string(out)), nil
+	})
 }
 
 func (c *Context) Repository(name string) (Repo, error) {
@@ -64,6 +82,10 @@ func (c *Context) WorktreeDir(name string) string {
 // HarnessRepoName resolves the registry identity of harness/, which need not
 // be named harness in a downstream registry. An ad-hoc collection has none.
 func (c *Context) HarnessRepoName() (string, error) {
+	return c.harnessRepoNameContext(context.Background())
+}
+
+func (c *Context) harnessRepoNameContext(ctx context.Context) (string, error) {
 	if c.AdHoc {
 		return "", nil
 	}
@@ -73,14 +95,14 @@ func (c *Context) HarnessRepoName() (string, error) {
 		}
 		return name, nil
 	}
-	owner, err := gitOutput("-C", c.Harness, "rev-parse", "--git-common-dir")
+	owner, err := gitOutputContext(ctx, "-C", c.Harness, "rev-parse", "--git-common-dir")
 	if err == nil {
 		name := strings.TrimSuffix(filepath.Base(owner), ".git")
 		if _, err := c.Repository(name); err == nil {
 			return name, nil
 		}
 	}
-	remote, err := gitOutput("-C", c.Harness, "remote", "get-url", "origin")
+	remote, err := gitOutputContext(ctx, "-C", c.Harness, "remote", "get-url", "origin")
 	if err == nil {
 		for _, repo := range c.Registry.Repos {
 			if repo.Remote == remote {
@@ -194,7 +216,7 @@ func (c *Context) ensureBare(repo Repo) (string, error) {
 		if _, err := gitOutput("clone", "--bare", repo.Remote, bare); err != nil {
 			return "", err
 		}
-		if _, err := gitOutput("--git-dir="+bare, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+		if _, err := gitOutput("--git-dir="+bare, "config", "remote.origin.fetch", gitref.RemoteBranch("origin", "*").FetchSpec()); err != nil {
 			return "", err
 		}
 	} else if err != nil {
@@ -208,32 +230,139 @@ func (c *Context) ensureBare(repo Repo) (string, error) {
 			fmt.Fprintf(os.Stderr, "%s: origin now follows the registry remote %s\n", repo.Name, repo.Remote)
 		}
 	}
+	if c.ownerFetches.current(bare) {
+		return bare, nil
+	}
 	if _, err := gitOutput("--git-dir="+bare, "fetch", "--prune", "origin"); err != nil {
 		return "", err
 	}
+	c.ownerFetches.fetched(bare)
 	return bare, nil
+}
+
+// ownerFetches remembers which shared owners one collection creation already
+// fetched, and from which origin. Creation fetches its existing owners
+// together, then checks out each repository in order without fetching the same
+// owner again. Any other caller has no record and always fetches.
+type ownerFetches struct {
+	mu      sync.Mutex
+	origins map[string]string
+}
+
+func ownerOrigin(bare string) (string, error) {
+	return gitOutput("--git-dir="+bare, "remote", "get-url", "origin")
+}
+
+// fetched records a successful fetch of bare from its current origin.
+func (f *ownerFetches) fetched(bare string) {
+	if f == nil {
+		return
+	}
+	origin, err := ownerOrigin(bare)
+	if err != nil {
+		return
+	}
+	f.record(bare, origin)
+}
+
+func (f *ownerFetches) record(bare, origin string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.origins == nil {
+		f.origins = map[string]string{}
+	}
+	f.origins[filepath.Clean(bare)] = origin
+}
+
+// current reports whether bare was fetched during this creation from the
+// origin it has now. An origin moved since (a forge rename) fetches again.
+func (f *ownerFetches) current(bare string) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	origin, ok := f.origins[filepath.Clean(bare)]
+	f.mu.Unlock()
+	if !ok {
+		return false
+	}
+	now, err := ownerOrigin(bare)
+	return err == nil && now == origin
+}
+
+// prefetchOwners fetches the existing shared owners of names concurrently,
+// each once. It only saves network wall time: a failure is not recorded, so
+// the ordered checkout fetches that owner again and reports the error at the
+// same point as before. Missing owners are left to the ordered clone.
+func (c *Context) prefetchOwners(names []string) {
+	if c.ownerFetches == nil || c.AdHoc {
+		return
+	}
+	type owner struct{ bare, origin string }
+	var owners []owner
+	seen := map[string]bool{}
+	for _, name := range names {
+		bare, err := c.bareFor(name)
+		if err != nil || seen[filepath.Clean(bare)] || c.ownerFetches.current(bare) {
+			continue
+		}
+		seen[filepath.Clean(bare)] = true
+		if info, err := os.Stat(bare); err != nil || !info.IsDir() {
+			continue
+		}
+		origin, err := ownerOrigin(bare)
+		if err != nil {
+			continue
+		}
+		owners = append(owners, owner{bare, origin})
+	}
+	if len(owners) < 2 {
+		return // Nothing to overlap; the ordered checkout fetches as before.
+	}
+	var wg sync.WaitGroup
+	for _, o := range owners {
+		wg.Add(1)
+		go func(o owner) {
+			defer wg.Done()
+			if _, err := gitOutput("--git-dir="+o.bare, "fetch", "--prune", "origin"); err == nil {
+				c.ownerFetches.record(o.bare, o.origin)
+			}
+		}(o)
+	}
+	wg.Wait()
 }
 
 // AddWorktree checks out the current development tip without claiming a branch.
 // An explicit branch is used for a PR head or the uncommon -b override.
 func (c *Context) AddWorktree(name, directory, destination, branch string) error {
-	repo, err := c.Repository(name)
-	if err != nil {
-		return err
-	}
 	if !validRepoName.MatchString(directory) {
 		return fmt.Errorf("invalid worktree directory %q", directory)
 	}
-	bare, err := c.ensureBare(repo)
+	receiver, err := c.worktreeReceiver(destination)
 	if err != nil {
 		return err
 	}
-	ref := repo.DefaultRef
-	if ref == "" {
-		ref = "origin/main"
+	repo, err := baseRepository(receiver.Registry, name)
+	if err != nil {
+		return err
 	}
-	if _, err := gitOutput("--git-dir="+bare, "rev-parse", "--verify", ref); err != nil {
-		return fmt.Errorf("%s development tip %s is unavailable: %w", name, ref, err)
+	base, err := ResolveRepositoryBase(destination, receiver.Registry, repo.Name)
+	if err != nil {
+		return err
+	}
+	bare, err := receiver.ensureBare(repo)
+	if err != nil {
+		return err
+	}
+	ref, err := gitref.Parse(base.EffectiveRef)
+	if err != nil {
+		return fmt.Errorf("%s development tip: %w", name, err)
+	}
+	requireBase := func() error {
+		if _, err := gitOutput("--git-dir="+bare, "rev-parse", "--verify", ref.String()); err != nil {
+			return fmt.Errorf("%s development tip %s is unavailable: %w", name, ref.Short(), err)
+		}
+		return nil
 	}
 	path := filepath.Join(destination, directory)
 	if _, err := os.Lstat(path); err == nil {
@@ -243,17 +372,23 @@ func (c *Context) AddWorktree(name, directory, destination, branch string) error
 	}
 	args := []string{"--git-dir=" + bare, "worktree", "add"}
 	if branch == "" {
-		args = append(args, "--detach", path, ref)
+		if err := requireBase(); err != nil {
+			return err
+		}
+		args = append(args, "--detach", path, ref.String())
 	} else {
 		if _, err := gitOutput("check-ref-format", "--branch", branch); err != nil {
 			return fmt.Errorf("invalid branch %q: %w", branch, err)
 		}
-		if _, err := gitOutput("--git-dir="+bare, "rev-parse", "--verify", "refs/heads/"+branch); err == nil {
+		if _, err := gitOutput("--git-dir="+bare, "rev-parse", "--verify", gitref.LocalBranch(branch).String()); err == nil {
 			args = append(args, path, branch)
-		} else if _, err := gitOutput("--git-dir="+bare, "rev-parse", "--verify", "refs/remotes/origin/"+branch); err == nil {
-			args = append(args, "-b", branch, path, "origin/"+branch)
+		} else if remote := gitref.RemoteBranch("origin", branch); gitRefExists(bare, remote) {
+			args = append(args, "-b", branch, path, remote.String())
 		} else {
-			args = append(args, "-b", branch, path, ref)
+			if err := requireBase(); err != nil {
+				return err
+			}
+			args = append(args, "-b", branch, path, ref.String())
 		}
 	}
 	if _, err := gitOutput(args...); err != nil {
@@ -290,7 +425,7 @@ func (c *Context) AddPRWorktree(name, directory, destination, branch, number, ex
 	if err != nil {
 		return result, err
 	}
-	ref := "refs/remotes/wtc-pr/" + number
+	ref := gitref.RemoteBranch("wtc-pr", number).String()
 	if _, err := gitOutput("--git-dir="+bare, "fetch", "origin", "+refs/pull/"+number+"/head:"+ref); err != nil {
 		return result, fmt.Errorf("fetch PR head #%s: %w", number, err)
 	}
@@ -310,11 +445,11 @@ func (c *Context) AddPRWorktree(name, directory, destination, branch, number, ex
 			return result, err
 		}
 	}
-	trackingRef := "refs/remotes/" + remote + "/" + branch
-	if _, err := gitOutput("--git-dir="+bare, "fetch", remote, "+refs/heads/"+branch+":"+trackingRef); err != nil {
+	tracking := gitref.RemoteBranch(remote, branch)
+	if _, err := gitOutput("--git-dir="+bare, "fetch", remote, tracking.FetchSpec()); err != nil {
 		return result, fmt.Errorf("fetch pushable PR branch from %s: %w", remote, err)
 	}
-	trackingHead, err := gitOutput("--git-dir="+bare, "rev-parse", "--verify", trackingRef)
+	trackingHead, err := gitOutput("--git-dir="+bare, "rev-parse", "--verify", tracking.String())
 	if err != nil || !strings.EqualFold(trackingHead, expectedSHA) {
 		return result, fmt.Errorf("PR source branch changed while creating collection; expected %s, fetched %s", expectedSHA, trackingHead)
 	}
@@ -328,8 +463,8 @@ func (c *Context) AddPRWorktree(name, directory, destination, branch, number, ex
 	if err != nil {
 		return result, err
 	}
-	branchOccupied := strings.Contains("\n"+occupied+"\n", "\nbranch refs/heads/"+branch+"\n")
-	localHead, localErr := gitOutput("--git-dir="+bare, "rev-parse", "--verify", "refs/heads/"+branch)
+	branchOccupied := strings.Contains("\n"+occupied+"\n", "\nbranch "+gitref.LocalBranch(branch).String()+"\n")
+	localHead, localErr := gitOutput("--git-dir="+bare, "rev-parse", "--verify", gitref.LocalBranch(branch).String())
 	useAlternate := branchOccupied || localErr == nil && !strings.EqualFold(localHead, expectedSHA)
 	if useAlternate {
 		// A branch may be checked out in only one worktree. Keep the review
@@ -341,7 +476,7 @@ func (c *Context) AddPRWorktree(name, directory, destination, branch, number, ex
 			if suffix > 0 {
 				candidate = fmt.Sprintf("%s-%d", base, suffix+1)
 			}
-			if _, err := gitOutput("--git-dir="+bare, "rev-parse", "--verify", "refs/heads/"+candidate); err != nil {
+			if !gitRefExists(bare, gitref.LocalBranch(candidate)) {
 				result.LocalBranch = candidate
 				break
 			}
@@ -351,7 +486,7 @@ func (c *Context) AddPRWorktree(name, directory, destination, branch, number, ex
 	if localErr == nil && !useAlternate {
 		args = append(args, path, branch)
 	} else {
-		args = append(args, "-b", result.LocalBranch, path, remote+"/"+branch)
+		args = append(args, "-b", result.LocalBranch, path, tracking.String())
 	}
 	if _, err := gitOutput(args...); err != nil {
 		return result, err

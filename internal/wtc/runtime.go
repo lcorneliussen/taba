@@ -1,6 +1,7 @@
 package wtc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // RuntimeItem is a repository-owned dekit task. Ready means its startup probe
@@ -23,24 +25,35 @@ type RuntimeItem struct {
 	DefinitionID        string `json:"definition_id,omitempty"`
 	// runnerStarting distinguishes runner readiness from an observed task state.
 	runnerStarting bool
+	// nativeDeclaration marks a planned task from the dekit.yaml tree.
+	nativeDeclaration bool
 
-	Collection string `json:"collection"`
-	Repo       string `json:"repo"`
-	Dir        string `json:"dir"`
-	Path       string `json:"path"`
-	Group      string `json:"group"`
-	Kind       string `json:"kind"`
-	Label      string `json:"label,omitempty"`
-	URL        string `json:"url,omitempty"`
+	Collection string   `json:"collection"`
+	Repo       string   `json:"repo"`
+	Dir        string   `json:"dir"`
+	Path       string   `json:"path"`
+	Group      string   `json:"group"`
+	Kind       string   `json:"kind"`
+	Label      string   `json:"label,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
+	URL        string   `json:"url,omitempty"`
+	// HealthURL is the configured health path at a service's port-derived
+	// URL. Status's answering check looks at it; readiness uses the same URL
+	// through the rendered ready.http.
+	HealthURL string `json:"health_url,omitempty"`
 	// Provider is the tunnel client of an endpoint, such as tailscale.
 	Provider string `json:"provider,omitempty"`
 	// Exposure is how far an endpoint reaches (Exposure* constants), and
 	// ExposureBasis how wtc knows it.
 	Exposure      string `json:"exposure,omitempty"`
 	ExposureBasis string `json:"exposure_basis,omitempty"`
-	// Source is the task file the task comes from: the repo's committed one or
-	// this collection's local one.
+	// Source is the absolute file the task comes from: a repository
+	// declaration file (a configured one, a dekit.yaml or a fragment it loads),
+	// this collection's svc/<repo>.yaml or, for a managed tunnel, its policy.
 	Source string `json:"source,omitempty"`
+	// Declaration is the declaring file, relative to its repository or
+	// collection; unlike Source, it never names a tunnel policy.
+	Declaration *RuntimeDeclaration `json:"declaration,omitempty"`
 	// PortEnv names the variable holding a service's local port.
 	PortEnv string `json:"port_env,omitempty"`
 	// Type is what a resource is, such as postgres.
@@ -110,6 +123,8 @@ type runtimeManifest struct {
 	Tasks         []runtimeTask                  `json:"tasks"`
 	Resources     []runtimeResource              `json:"resources,omitempty"`
 	Declared      []runtimeDeclaredResource      `json:"declared,omitempty"`
+	// envResolved records that url_env and port_env were read for this plan.
+	envResolved bool
 }
 
 type RuntimeResult struct {
@@ -323,18 +338,31 @@ func runtimeTaskPath(path string) bool {
 	return true
 }
 
+const runtimeObservationTimeout = 5 * time.Second
+
 // RuntimeStatus reads recorded tunnel facts and the existing runner. Provider
 // credentials, accounts and daemon state are never probed by a read/status.
-func (c *Context) RuntimeStatus() []RuntimeItem {
-	items := runtimeTaskDiagnostics(c.runtimeStatusOnly())
+func (c *Context) RuntimeStatus() []RuntimeItem { items, _ := c.RuntimeStatusObserved(); return items }
+
+// RuntimeStatusObserved dates service facts when the runner read finishes,
+// before a slower declaration inventory or address probe can delay delivery.
+func (c *Context) RuntimeStatusObserved() ([]RuntimeItem, time.Time) {
+	ctx, cancel := context.WithTimeout(c.resourceContext(), runtimeObservationTimeout)
+	defer cancel()
+	items := runtimeTaskDiagnostics(c.runtimeStatusOnlyContext(ctx))
+	observedAt := time.Now()
 	// Ready non-tunnel application addresses can be checked for answering.
 	runtimeAnswering(items, runtimeAnswerCheck)
-	return c.runtimeWithDeclarations(items)
+	return c.WithStatusContext(ctx).runtimeWithDeclarations(items), observedAt
 }
 
 // runtimeStatusOnly is the runner's view, without looking at addresses: what
 // up's own wait loop polls, with its own reachability check and deadline.
 func (c *Context) runtimeStatusOnly() []RuntimeItem {
+	return c.runtimeStatusOnlyContext(context.Background())
+}
+
+func (c *Context) runtimeStatusOnlyContext(ctx context.Context) []RuntimeItem {
 	m, err := c.runtimeManifest()
 	if err != nil {
 		return []RuntimeItem{{Collection: filepath.Base(c.Collection), Path: "runtime", State: "unknown", Error: err.Error()}}
@@ -342,7 +370,7 @@ func (c *Context) runtimeStatusOnly() []RuntimeItem {
 	if m == nil {
 		return nil
 	}
-	return c.runtimeStatus(m)
+	return c.runtimeStatusContext(ctx, m)
 }
 
 // RuntimeEnlisted lists recorded tasks as checking and newly discovered tasks
@@ -418,10 +446,20 @@ func runtimeTaskDiagnostics(items []RuntimeItem) []RuntimeItem {
 }
 
 func (c *Context) runtimeStatus(m *runtimeManifest) []RuntimeItem {
+	return c.runtimeStatusContext(context.Background(), m)
+}
+
+func (c *Context) runtimeStatusObservation(m *runtimeManifest) []RuntimeItem {
+	ctx, cancel := context.WithTimeout(c.resourceContext(), runtimeObservationTimeout)
+	defer cancel()
+	return c.runtimeStatusContext(ctx, m)
+}
+
+func (c *Context) runtimeStatusContext(ctx context.Context, m *runtimeManifest) []RuntimeItem {
 	items := make([]RuntimeItem, len(m.Tasks))
 	items = append(items, c.runtimeResourceItems(m, false)...)
 	defer func() { runtimeTunnelLifecycle(items) }()
-	state, err := runtimeRunnerState(m)
+	state, err := runtimeRunnerStateContext(ctx, m)
 	for i, task := range m.Tasks {
 		items[i] = task.RuntimeItem
 		if items[i].Kind == "endpoint" && !items[i].ManagedTunnel && items[i].DefinitionID == "" {
@@ -444,7 +482,7 @@ func (c *Context) runtimeStatus(m *runtimeManifest) []RuntimeItem {
 			}
 		}
 	}()
-	data, err := runtimeCommand(m, false, "ls")
+	data, err := runtimeCommandContext(ctx, m, false, "ls")
 	var response struct {
 		Tasks []RuntimeItem `json:"tasks"`
 	}

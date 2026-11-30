@@ -1,6 +1,7 @@
 package wtc
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -104,6 +105,7 @@ func prIdentityGitHubReady() bool {
 }
 
 func (c *Context) prIdentityOrdinary(records []PRRecord, indices []int, state *prIdentitySchedule) (bool, error) {
+	ctx := statusAuthOperation(c.resourceContext())
 	repos := c.prRepositories()
 	for _, i := range prIdentityOrder(records, indices, state.OrdinaryAfter) {
 		record := records[i]
@@ -111,13 +113,13 @@ func (c *Context) prIdentityOrdinary(records []PRRecord, indices []int, state *p
 		if err != nil || forge != "github.com" {
 			continue
 		}
-		unlock, err := statusLockCache(statusForgeCachePath(forge, slug, record.Number))
+		unlock, err := statusLockCacheContext(ctx, statusForgeEntryPathContext(ctx, "pr", forge, slug, record.Number))
 		if err != nil {
 			return false, err
 		}
-		raw, fresh := statusReadForgeCache(forge, slug, record.Number)
+		raw, fresh := statusReadForgeCacheContext(ctx, forge, slug, record.Number)
 		detail, parseErr := statusParseForgeDetail(forge, raw, record)
-		if fresh && parseErr == nil && detail.State != "" && detail.State != "UNKNOWN" && !statusFullRefreshDue(forge, slug, record.Number) {
+		if fresh && parseErr == nil && detail.State != "" && detail.State != "UNKNOWN" {
 			unlock()
 			continue
 		}
@@ -127,21 +129,42 @@ func (c *Context) prIdentityOrdinary(records []PRRecord, indices []int, state *p
 		}
 		issued := false
 		started := time.Now()
-		raw, err = statusFetchPRRawWithRequest(record, slug, forge, func() { issued = true })
+		raw, err = statusFetchPRRawWithRequestContext(ctx, record, slug, forge, func() { issued = true })
 		if issued {
 			state.OrdinaryAfter = prIdentityKey(record)
 			state.Repair = true
 		}
 		if err == nil {
 			if _, parseErr := statusParseForgeDetail(forge, raw, record); parseErr == nil {
-				statusWriteForgeEntrySince("pr", forge, slug, record.Number, raw, started)
-				statusMarkFullRefresh(forge, slug, record.Number)
+				statusResourceWriteSince(ctx, "pr", forge, slug, record.Number, raw, started)
 			}
 		}
 		unlock()
 		return issued, err
 	}
 	return false, nil
+}
+
+// statusFetchPRRawWithRequestContext takes one shared token and reads the PR.
+// onRequest runs once the request is about to be sent.
+func statusFetchPRRawWithRequestContext(ctx context.Context, record PRRecord, slug, forge string, onRequest func()) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if forge != "github.com" && forge != "bitbucket.org" {
+		return nil, fmt.Errorf("unsupported forge")
+	}
+	if err := statusTakeForgeToken(ctx, forge); err != nil {
+		return nil, err
+	}
+	if onRequest != nil {
+		onRequest()
+	}
+	raw, err := statusFetchPRContext(ctx, record, slug, forge)
+	if err != nil && statusRateLimited(err) {
+		_, _ = statusForgeCoolContext(ctx, forge, statusRetryAfter(err))
+	}
+	return raw, err
 }
 
 func (c *Context) prIdentityRepair(records []PRRecord, indices []int, state *prIdentitySchedule) (bool, error) {
@@ -247,12 +270,12 @@ func (c *Context) repairPRReferences(records []PRRecord) {
 	if state.Repair {
 		issued, err = c.prIdentityRepair(records, repair, &state)
 		if !issued && err == nil {
-			issued, err = c.prIdentityOrdinary(records, ordinary, &state)
+			issued, _ = c.prIdentityOrdinary(records, ordinary, &state)
 		}
 	} else {
 		issued, err = c.prIdentityOrdinary(records, ordinary, &state)
 		if !issued && err == nil {
-			issued, err = c.prIdentityRepair(records, repair, &state)
+			issued, _ = c.prIdentityRepair(records, repair, &state)
 		}
 	}
 	if issued && state != before {

@@ -70,6 +70,11 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 		if result.NotInstalled {
 			fmt.Printf("mise not found: wtc %s is pinned but not installed\n", result.To)
 		}
+		if result.RootSelectionError != "" {
+			fmt.Printf(branding.Text("project root selection not updated: %s (see `{{command}} env root --check`)\n"), result.RootSelectionError)
+		} else if result.RootSelection != nil && result.RootSelection.Source != nil {
+			fmt.Printf("project root selects %s from %s; it follows the harness default ref after the upgrade merges\n", result.RootSelection.Source.Version, result.RootSelection.Source.Ref)
+		}
 		if result.NotesError != "" {
 			fmt.Printf(branding.Text("release notes unavailable (%s); read them with the new binary: {{command}} release-notes --since %s\n"), result.NotesError, result.From)
 		} else {
@@ -81,10 +86,31 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 			}
 			fmt.Print(strings.TrimRight(note.Content, "\n") + "\n")
 		}
+		printUpgradeDoctor(result.Doctor)
 		if !result.DryRun {
 			fmt.Println(branding.Text("\nNext: decide what to adapt or adopt from these notes, commit the harness change on a branch, open its PR,\nand after it merges run `{{command}} upgrade --rollout`."))
 		}
 		return nil
 	}
 	root.AddCommand(cmd)
+}
+
+// printUpgradeDoctor reports the target release's diagnostics as advice,
+// after the notes. After a real upgrade the transition has completed and the
+// findings cannot change it; on a dry run it only says what would run.
+func printUpgradeDoctor(d *wtc.UpgradeDoctor) {
+	if d == nil {
+		return
+	}
+	fmt.Printf("\ndiagnostics (advisory) with wtc %s doctor: %s", d.Version, d.Status)
+	if d.Reason != "" {
+		fmt.Printf(" — %s", d.Reason)
+	}
+	fmt.Println()
+	for _, finding := range d.Findings {
+		fmt.Printf("  %-15s %s\n", finding.Name, finding.Detail)
+	}
+	if d.Truncated > 0 {
+		fmt.Printf("  … %d more; run the doctor in this collection for all of them\n", d.Truncated)
+	}
 }

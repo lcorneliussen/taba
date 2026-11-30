@@ -2,22 +2,26 @@ package wtc
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"taba.sh/taba/internal/branding"
 	"time"
+
+	"taba.sh/taba/internal/branding"
+	"taba.sh/taba/internal/forgecli"
+	"taba.sh/taba/internal/retry"
 )
 
 type ReviewPostOptions struct {
@@ -65,14 +69,14 @@ func readReviewManifest(bundle string) (ReviewManifest, error) {
 }
 
 func reviewForgeCommand(worktree, name string, args []string, input []byte) ([]byte, error) {
-	cmd := exec.Command(name, args...)
+	cmd := forgecli.Command(name, args...)
 	cmd.Dir = worktree
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if input != nil {
 		cmd.Stdin = bytes.NewReader(input)
 	}
-	out, err := forgeOutput(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return out, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
@@ -95,7 +99,7 @@ func reviewPRHead(manifest ReviewManifest) (string, error) {
 	if manifest.Forge == "github" {
 		out, err = reviewForgeCommand(manifest.RepoDir, "gh", []string{"pr", "view", manifest.PR, "--repo", manifest.Slug, "--json", "headRefOid"}, nil)
 	} else if manifest.Forge == "bitbucket" {
-		out, err = reviewBitbucketCommand(manifest, []string{"pr", "view", manifest.PR, "--json"}, nil)
+		out, err = bitbucketReadPRWith(bitbucketReadOperation(context.Background(), manifest.bitbucketControlRoot()), manifest.Slug, manifest.PR, reviewBBPRArgs(manifest.Slug, manifest.PR))
 	} else {
 		return "", fmt.Errorf("unknown forge %q", manifest.Forge)
 	}
@@ -131,6 +135,7 @@ func (c *Context) PostReviewBundle(bundle string, opt ReviewPostOptions) (Review
 	if err != nil {
 		return ReviewPostResult{}, err
 	}
+	manifest.ConfigRoot = c.ConfigRoot
 	worktree, slug, forge, err := c.ReviewRepo(manifest.Repo)
 	if err != nil {
 		return ReviewPostResult{}, err
@@ -139,6 +144,11 @@ func (c *Context) PostReviewBundle(bundle string, opt ReviewPostOptions) (Review
 		return ReviewPostResult{}, fmt.Errorf("bundle repository does not match this collection")
 	}
 	if err := reviewPublicationAllowed(manifest); err != nil {
+		return ReviewPostResult{}, err
+	}
+	// Verify where writes go before any intent marker or write exists.
+	target, err := reviewWriteTarget(manifest)
+	if err != nil {
 		return ReviewPostResult{}, err
 	}
 	mode := opt.Mode
@@ -211,38 +221,60 @@ func (c *Context) PostReviewBundle(bundle string, opt ReviewPostOptions) (Review
 		body = fmt.Sprintf("⏳ **Local review: posting findings**\n\nRound %d, head `%s`.\n\n`wtc-review v1 head=%s verdict=pending blockers=0 round=%d lead=pending`\n", manifest.Round, manifest.HeadSHA[:7], manifest.HeadSHA, manifest.Round)
 	}
 	body = reviewModeBody(body, manifest)
+	if manifest.Forge == "bitbucket" && bitbucketGateway() {
+		// The person writes on a gateway (#471): one confirmed request with
+		// the final summary and the inline comments; progress and failure
+		// notes are not written there.
+		if mode != "summary" {
+			return ReviewPostResult{}, errBitbucketBrokered
+		}
+		return c.postReviewBrokered(target, bundle, cid, finalBody)
+	}
+	var posted ReviewPostResult
 	createPending := filepath.Join(bundle, "comment.create-pending")
 	if cid == "" {
-		// Record intent before sending: a lost response or interrupted process
-		// must not turn the next invocation into another uncertain create.
-		pending, err := os.OpenFile(createPending, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return ReviewPostResult{}, fmt.Errorf("cannot start review comment create; reconcile any prior uncertain create (comment.create-pending): %w", err)
+		// A lost response or an interrupted process must not turn the next
+		// invocation into another uncertain create.
+		create := retry.Intent{
+			Marker: createPending,
+			Done: func() (bool, error) {
+				id, _ := os.ReadFile(idPath)
+				return strings.TrimSpace(string(id)) != "", nil
+			},
+			Record: func() error { return os.WriteFile(idPath, []byte(posted.CommentID+"\n"), 0644) },
 		}
-		if err := pending.Close(); err != nil {
-			return ReviewPostResult{}, err
-		}
-	}
-	posted, err := postReviewComment(manifest, cid, body)
-	if err != nil {
-		// A failed update is not evidence that the original comment is absent.
-		// Keep the saved ID and let an explicit retry update the same comment.
-		return ReviewPostResult{}, err
-	}
-	if posted.CommentID != "" {
-		if err := os.WriteFile(idPath, []byte(posted.CommentID+"\n"), 0644); err != nil {
+		err := create.Do(context.Background(), retry.Policy{Attempts: 1}, func(context.Context) (retry.Outcome, error) {
+			var err error
+			if posted, err = postReviewComment(target, "", body); err != nil {
+				return retry.Unknown, err
+			}
+			return retry.Applied, nil
+		})
+		switch {
+		case errors.Is(err, retry.ErrUnresolved):
+			return ReviewPostResult{}, fmt.Errorf("cannot start review comment create: another review post may be running, or an earlier create is uncertain; when no review post is running, reconcile any prior uncertain create (comment.create-pending): %w", err)
+		case errors.Is(err, retry.ErrDone):
+			return ReviewPostResult{}, fmt.Errorf("another review post created the comment meanwhile; post again to update it")
+		case err != nil:
 			return posted, err
 		}
+	} else {
+		// A failed update is not evidence that the original comment is absent.
+		// Keep the saved ID and let an explicit retry update the same comment.
+		if posted, err = postReviewComment(target, cid, body); err != nil {
+			return ReviewPostResult{}, err
+		}
+		// The saved ID settles a create whose marker a crash left behind.
 		if err := os.Remove(createPending); err != nil && !os.IsNotExist(err) {
 			return posted, err
 		}
 	}
 	if mode == "summary" {
-		posted.InlinePosted, posted.InlineFailed, posted.InlineSkipped = postReviewInline(manifest, bundle)
+		posted.InlinePosted, posted.InlineFailed, posted.InlineSkipped = postReviewInline(target, bundle)
 		if posted.InlineFailed != 0 {
 			return posted, fmt.Errorf("%d inline comments failed to post; review remains pending at %s", posted.InlineFailed, posted.URL)
 		}
-		finalPost, err := postReviewComment(manifest, posted.CommentID, finalBody)
+		finalPost, err := postReviewComment(target, posted.CommentID, finalBody)
 		if err != nil {
 			return posted, err
 		}
@@ -269,7 +301,7 @@ func postReviewComment(m ReviewManifest, cid, body string) (ReviewPostResult, er
 			method = "PATCH"
 			endpoint = fmt.Sprintf("repos/%s/issues/comments/%s", m.Slug, cid)
 		}
-		out, err := reviewForgeCommand(m.RepoDir, "gh", []string{"api", "-X", method, endpoint, "--input", "-"}, payload)
+		out, err := reviewGitHubAPI(m.RepoDir, []string{"-X", method, endpoint, "--input", "-"}, payload)
 		if err != nil {
 			return ReviewPostResult{}, err
 		}
@@ -281,6 +313,16 @@ func postReviewComment(m ReviewManifest, cid, body string) (ReviewPostResult, er
 			return ReviewPostResult{}, fmt.Errorf("GitHub comment response has no id: %v", err)
 		}
 		return ReviewPostResult{CommentID: strconv.FormatInt(result.ID, 10), URL: result.HTMLURL}, nil
+	}
+	switch route, err := selectedBitbucketWrite(m.bitbucketControlRoot(), true); {
+	case err != nil:
+		return ReviewPostResult{}, err
+	case route == bitbucketWriteBroker:
+		return ReviewPostResult{}, errBitbucketBrokered
+	case route == bitbucketWriteTWG && cid == "":
+		return twgCommentCreate(m, body, "", 0, "")
+	case route == bitbucketWriteTWG:
+		return twgCommentUpdate(m, cid, body)
 	}
 	if result, ok, err := bitbucketReviewCommentAPI(m, cid, body, "", 0, ""); ok {
 		return result, err
@@ -301,21 +343,77 @@ func postReviewComment(m ReviewManifest, cid, body string) (ReviewPostResult, er
 	if cid != "" {
 		return ReviewPostResult{CommentID: cid, URL: m.URL}, nil
 	}
-	var result struct {
-		ID    int64 `json:"id"`
+	return parseBitbucketCreatedComment(out, m.PR, "")
+}
+
+// parseBitbucketCreatedComment reads the comment a Bitbucket write returned:
+// the REST comment itself ({"id", "links"}), or bb's --json envelope
+// ({"success": true, "pullRequestId", "comment": {...}}, bb 1.8.3 and 2.2.1).
+// The id is kept as exact decimal text. Any error, refusal, other PR, or two
+// ids that disagree is an error, so an uncertain create stays pending.
+// want, when set, is the id an update targeted; the response must name it.
+func parseBitbucketCreatedComment(out []byte, pr, want string) (ReviewPostResult, error) {
+	type rawComment struct {
+		ID    json.RawMessage `json:"id"`
 		Links struct {
 			HTML struct {
 				Href string `json:"href"`
 			} `json:"html"`
 		} `json:"links"`
 	}
-	if err := json.Unmarshal(out, &result); err != nil {
-		return ReviewPostResult{}, err
+	var envelope struct {
+		rawComment
+		Type          string          `json:"type"`
+		Error         json.RawMessage `json:"error"`
+		Success       json.RawMessage `json:"success"`
+		PullRequestID json.RawMessage `json:"pullRequestId"`
+		Comment       *rawComment     `json:"comment"`
 	}
-	if result.ID == 0 {
+	decoder := json.NewDecoder(bytes.NewReader(out))
+	if err := decoder.Decode(&envelope); err != nil {
+		return ReviewPostResult{}, fmt.Errorf("Bitbucket comment response: %w", err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return ReviewPostResult{}, fmt.Errorf("Bitbucket comment response has data after its JSON object")
+	}
+	if envelope.Type == "error" || len(envelope.Error) != 0 && string(envelope.Error) != "null" {
+		return ReviewPostResult{}, fmt.Errorf("Bitbucket comment response is an error: %s", strings.TrimSpace(string(out[:min(400, len(out))])))
+	}
+	if len(envelope.Success) != 0 && string(envelope.Success) != "true" {
+		return ReviewPostResult{}, fmt.Errorf("Bitbucket comment response is not successful")
+	}
+	if len(envelope.PullRequestID) != 0 {
+		if got, err := reviewCommentIDText(envelope.PullRequestID); err != nil || got != pr {
+			return ReviewPostResult{}, fmt.Errorf("Bitbucket comment response names pull request %s, not %s", envelope.PullRequestID, pr)
+		}
+	}
+	top, err := reviewCommentIdentity("bitbucket", envelope.ID, envelope.Links.HTML.Href)
+	if err != nil {
+		return ReviewPostResult{}, fmt.Errorf("Bitbucket comment response: %w", err)
+	}
+	id, link := top, envelope.Links.HTML.Href
+	if envelope.Comment != nil {
+		nested, err := reviewCommentIdentity("bitbucket", envelope.Comment.ID, envelope.Comment.Links.HTML.Href)
+		if err != nil {
+			return ReviewPostResult{}, fmt.Errorf("Bitbucket comment response: %w", err)
+		}
+		if top != "" && nested != "" && top != nested {
+			return ReviewPostResult{}, fmt.Errorf("Bitbucket comment response has conflicting ids %s and %s", top, nested)
+		}
+		if nested != "" {
+			id = nested
+		}
+		if envelope.Comment.Links.HTML.Href != "" {
+			link = envelope.Comment.Links.HTML.Href
+		}
+	}
+	if id == "" {
 		return ReviewPostResult{}, fmt.Errorf("Bitbucket comment response has no id")
 	}
-	return ReviewPostResult{CommentID: strconv.FormatInt(result.ID, 10), URL: result.Links.HTML.Href}, nil
+	if want != "" && id != want {
+		return ReviewPostResult{}, fmt.Errorf("Bitbucket updated comment %s, not %s", id, want)
+	}
+	return ReviewPostResult{CommentID: id, URL: link}, nil
 }
 
 func bitbucketReviewCommentAPI(m ReviewManifest, cid, body, inlineFile string, inlineLine int, parent string) (ReviewPostResult, bool, error) {
@@ -367,21 +465,8 @@ func bitbucketReviewCommentAPI(m ReviewManifest, cid, body, inlineFile string, i
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return ReviewPostResult{}, true, fmt.Errorf("Bitbucket comment API returned %s: %s", response.Status, strings.TrimSpace(string(raw[:min(400, len(raw))])))
 	}
-	var result struct {
-		ID    int64 `json:"id"`
-		Links struct {
-			HTML struct {
-				Href string `json:"href"`
-			} `json:"html"`
-		} `json:"links"`
-	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return ReviewPostResult{}, true, err
-	}
-	if result.ID == 0 {
-		return ReviewPostResult{}, true, fmt.Errorf("Bitbucket comment response has no id")
-	}
-	return ReviewPostResult{CommentID: strconv.FormatInt(result.ID, 10), URL: result.Links.HTML.Href}, true, nil
+	result, err := parseBitbucketCreatedComment(raw, m.PR, cid)
+	return result, true, err
 }
 
 func inlineReviewKey(concern, path string, line int, title string) string {
@@ -439,19 +524,34 @@ func priorReviewInlineKeys(m ReviewManifest, bundle string) map[string]bool {
 			keys[match[1]] = true
 		}
 	} else {
-		out, err := reviewBitbucketCommand(m, []string{"pr", "comments", "list", m.PR, "--all", "--json"}, nil)
+		comments, err := readBitbucketReviewComments(m)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: read prior Bitbucket inline comments: %v\n"), err)
 			return nil
 		}
-		for _, match := range reviewInlineMarker.FindAllStringSubmatch(string(out), -1) {
-			keys[match[1]] = true
+		for _, comment := range comments {
+			for _, match := range reviewInlineMarker.FindAllStringSubmatch(comment.Content.Raw, -1) {
+				keys[match[1]] = true
+			}
 		}
 	}
 	return keys
 }
 
 func postReviewInline(m ReviewManifest, bundle string) (posted, failed, skipped int) {
+	return postReviewInlineWith(m, bundle, nil)
+}
+
+// reviewInlineWrite is one inline comment a brokered review post asks for.
+type reviewInlineWrite struct {
+	Row  ReviewInlineRecord
+	Body string
+}
+
+// postReviewInlineWith is postReviewInline; with queue set, Bitbucket inline
+// comments are collected for a brokered write instead of being posted, and
+// their records are left for the receipt to complete.
+func postReviewInlineWith(m ReviewManifest, bundle string, queue *[]reviewInlineWrite) (posted, failed, skipped int) {
 	prior := priorReviewInlineKeys(m, bundle)
 	if prior == nil {
 		fmt.Fprintln(os.Stderr, branding.Text("{{command}}: could not read prior inline comments; review remains pending"))
@@ -535,9 +635,13 @@ func postReviewInline(m ReviewManifest, bundle string) (posted, failed, skipped 
 				body += "\nSuggestion: " + f.Suggestion + "\n"
 			}
 			body += fmt.Sprintf("\nRound %d.\n\n`wtc-review-inline v1 key=%s concern=%s file=%s line=%d`\n", m.Round, key, file.Concern, f.File, f.Line)
+			if queue != nil && m.Forge == "bitbucket" {
+				*queue = append(*queue, reviewInlineWrite{Row: row, Body: body})
+				continue
+			}
 			if m.Forge == "github" {
 				payload, _ := json.Marshal(map[string]any{"body": body, "commit_id": m.HeadSHA, "path": f.File, "line": f.Line, "side": "RIGHT"})
-				out, err := reviewForgeCommand(m.RepoDir, "gh", []string{"api", "-X", "POST", fmt.Sprintf("repos/%s/pulls/%s/comments", m.Slug, m.PR), "--input", "-"}, payload)
+				out, err := reviewGitHubAPI(m.RepoDir, []string{"-X", "POST", fmt.Sprintf("repos/%s/pulls/%s/comments", m.Slug, m.PR), "--input", "-"}, payload)
 				if err == nil {
 					var result struct {
 						ID      int64  `json:"id"`
@@ -559,6 +663,21 @@ func postReviewInline(m ReviewManifest, bundle string) (posted, failed, skipped 
 						}
 					}
 				}
+			} else if route, routeErr := selectedBitbucketWrite(m.bitbucketControlRoot(), true); routeErr != nil || route == bitbucketWriteBroker || route == bitbucketWriteTWG {
+				var result ReviewPostResult
+				err := routeErr
+				switch {
+				case err != nil:
+				case route == bitbucketWriteBroker:
+					err = errBitbucketBrokered
+				default:
+					result, err = twgCommentCreate(m, body, f.File, f.Line, "")
+				}
+				if err == nil {
+					row.ID, row.URL = result.CommentID, result.URL
+				} else {
+					row.Error = err.Error()
+				}
 			} else {
 				if result, ok, err := bitbucketReviewCommentAPI(m, "", body, f.File, f.Line, ""); ok {
 					if err == nil {
@@ -569,11 +688,10 @@ func postReviewInline(m ReviewManifest, bundle string) (posted, failed, skipped 
 				} else if len(body) <= 8192 && !strings.HasPrefix(body, "-") {
 					out, err := reviewBitbucketCommand(m, []string{"pr", "comments", "add", m.PR, body, "--file", f.File, "--line-to", strconv.Itoa(f.Line), "--json"}, nil)
 					if err == nil {
-						var result struct {
-							ID int64 `json:"id"`
-						}
-						if json.Unmarshal(out, &result) == nil && result.ID != 0 {
-							row.ID = strconv.FormatInt(result.ID, 10)
+						if result, err := parseBitbucketCreatedComment(out, m.PR, ""); err == nil {
+							row.ID, row.URL = result.CommentID, result.URL
+						} else {
+							row.Error = err.Error()
 						}
 					} else {
 						row.Error = err.Error()

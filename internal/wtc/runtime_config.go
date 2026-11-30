@@ -110,7 +110,29 @@ func (c *Context) runtimePlan(binary string) (*runtimeManifest, []byte, error) {
 
 // Native declarations are sufficient to resolve target identity and approve a
 // replacement. Rendering remains stricter and refuses retained old obligations.
+// Only a plan for an absolute runtime binary resolves the collection env here;
+// see runtimePlanResolving.
 func (c *Context) runtimePlanWithTunnels(binary string, managed bool) (*runtimeManifest, []byte, error) {
+	return c.runtimePlanResolving(binary, managed, filepath.IsAbs(binary))
+}
+
+// namedTunnelPlan is the plan an explicit named tunnel action reads. The
+// action targets this receiving collection's own service, so it resolves
+// url_env and port_env the way rendering does: the target, and with it the
+// definition digest, then matches the rendered runtime. The plan is never
+// rendered, so it names the default "dekit" without looking up or running a
+// binary, and it plans no managed hosts.
+func (c *Context) namedTunnelPlan() (*runtimeManifest, error) {
+	plan, _, err := c.runtimePlanResolving("dekit", false, true)
+	return plan, err
+}
+
+// runtimePlanResolving reads x-wtc url_env and port_env only with resolveEnv.
+// Reading them sources the collection env files, which are receiver-owned
+// shell code. Plans for an absolute binary (rendering, svc add validation,
+// legacy tunnel actions) and namedTunnelPlan set it; discovery, dry runs,
+// the svc add duplicate check and removal leave those URLs empty.
+func (c *Context) runtimePlanResolving(binary string, managed, resolveEnv bool) (*runtimeManifest, []byte, error) {
 	if err := c.runtimePathsSafe(); err != nil {
 		return nil, nil, err
 	}
@@ -121,7 +143,14 @@ func (c *Context) runtimePlanWithTunnels(binary string, managed bool) (*runtimeM
 	if err != nil {
 		return nil, nil, err
 	}
-	m := &runtimeManifest{Schema: 1, Root: c.runtimeRoot(), Binary: binary, Tasks: []runtimeTask{}}
+	m := &runtimeManifest{Schema: 1, Root: c.runtimeRoot(), Binary: binary, Tasks: []runtimeTask{}, envResolved: resolveEnv}
+	// The health path only shapes readiness taba makes from a resolved port.
+	healthPath := ""
+	if resolveEnv {
+		if healthPath, err = c.runtimeHealthPath(); err != nil {
+			return nil, nil, err
+		}
+	}
 	native := map[string]any{}
 	// The resolved port of each service, by group, for its tasks' env.
 	ports := map[string][2]string{}
@@ -136,28 +165,23 @@ func (c *Context) runtimePlanWithTunnels(binary string, managed bool) (*runtimeM
 		if identity != nil {
 			canonicalRepo = identity.name
 		}
-		// The repo's committed tasks, then this collection's own additions.
+		// The repo's native dekit.yaml tree and committed tasks, then this
+		// collection's own additions; a path in two of them is an error.
+		sources, err := c.runtimeRepoSources(repo.path, dir, false)
+		if err != nil {
+			return nil, nil, err
+		}
 		tasks := map[string]map[string]any{}
 		source := map[string]string{}
-		for _, path := range []string{runtimeSharedFragment(repo.path), c.runtimeLocalFragment(dir)} {
-			if err := runtimeRegular(path); os.IsNotExist(err) {
-				continue
-			} else if err != nil {
-				return nil, nil, err
-			}
-			fragment, err := runtimeReadFragment(path)
-			if err != nil {
-				return nil, nil, err
-			}
-			for name, task := range fragment.Tasks {
-				if _, dup := tasks[name]; dup {
-					return nil, nil, fmt.Errorf("%s/%s is defined in both %s and %s", dir, name, source[name], path)
-				}
-				tasks[name], source[name] = task, path
-			}
-			for name, resource := range fragment.Resources {
+		declaration := map[string]RuntimeDeclaration{}
+		nativeTask := map[string]bool{}
+		for name, task := range sources.tasks {
+			tasks[name], source[name], declaration[name], nativeTask[name] = task.spec, task.source, task.decl, task.native
+		}
+		for _, file := range sources.resources {
+			for name, resource := range file.fragment.Resources {
 				if !runtimeResourceName.MatchString(name) || resource.Mark != "" && !regexp.MustCompile(`^[A-Za-z0-9]$`).MatchString(resource.Mark) {
-					return nil, nil, fmt.Errorf("%s: invalid resource %q", path, name)
+					return nil, nil, fmt.Errorf("%s: invalid resource %q", file.path, name)
 				}
 				m.Declared = append(m.Declared, runtimeDeclaredResource{Dir: dir, Repo: canonicalRepo, Name: name, Type: resource.Type, Mark: resource.Mark, Label: resource.Label})
 			}
@@ -173,6 +197,10 @@ func (c *Context) runtimePlanWithTunnels(binary string, managed bool) (*runtimeM
 			}
 			item.Label, _ = task["label"].(string)
 			item.Source = source[local]
+			if decl, ok := declaration[local]; ok {
+				item.Declaration = &decl
+			}
+			item.nativeDeclaration = nativeTask[local]
 			if metadata, ok := task["x-wtc"].(map[string]any); ok {
 				for key := range metadata {
 					if key != "url" && key != "url_env" && key != "url_log" && key != "public" && key != "mark" && key != "tunnel" && key != "port_env" {
@@ -208,7 +236,7 @@ func (c *Context) runtimePlanWithTunnels(binary string, managed bool) (*runtimeM
 					if !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`).MatchString(name) {
 						return nil, nil, fmt.Errorf("%s: invalid URL variable", full)
 					}
-					if filepath.IsAbs(binary) {
+					if resolveEnv {
 						value, err := runtimeURLFromEnv(c.Collection, name)
 						if err != nil {
 							return nil, nil, err
@@ -221,19 +249,32 @@ func (c *Context) runtimePlanWithTunnels(binary string, managed bool) (*runtimeM
 						return nil, nil, fmt.Errorf("%s: invalid port variable", full)
 					}
 					item.PortEnv = name
-					if filepath.IsAbs(binary) {
+					if resolveEnv {
 						if port, err := runtimeEnvValue(c.Collection, name); err == nil && regexp.MustCompile(`^[0-9]{1,5}$`).MatchString(port) {
-							if item.URL == "" {
+							derived := item.URL == ""
+							if derived {
 								item.URL = "http://127.0.0.1:" + port
 							}
-							// Ready once the port accepts connections. The port is
+							// Ready once the port accepts connections, or once the
+							// configured health path answers there. The port is
 							// resolved here: a runner started before the variable
-							// existed would not see it.
+							// existed would not see it. Explicit readiness is kept.
+							probe := map[string]any{"tcp": "127.0.0.1:" + port}
+							if healthPath != "" {
+								probe = map[string]any{"http": "http://127.0.0.1:" + port + healthPath}
+							}
+							made := true
 							if ready, set := task["ready"].(map[string]any); !set {
-								task["ready"] = map[string]any{"tcp": "127.0.0.1:" + port, "timeout": "60s"}
+								probe["timeout"] = "60s"
+								task["ready"] = probe
 							} else if len(ready) == 1 && ready["timeout"] != nil {
 								// wtc svc add --ready-timeout without --ready-log.
-								ready["tcp"] = "127.0.0.1:" + port
+								maps.Copy(ready, probe)
+							} else {
+								made = false
+							}
+							if made && derived && healthPath != "" {
+								item.HealthURL = probe["http"].(string)
 							}
 							ports[dir+"/"+strings.Split(local, "/")[0]] = [2]string{name, port}
 						}
@@ -257,12 +298,8 @@ func (c *Context) runtimePlanWithTunnels(binary string, managed bool) (*runtimeM
 			} else if _, exists := task["x-wtc"]; exists {
 				return nil, nil, fmt.Errorf("%s: x-wtc must be an object", full)
 			}
-			if tags, ok := task["tags"].([]any); ok {
-				for _, tag := range tags {
-					if tag == "endpoint" || tag == "accessory" {
-						item.Kind = tag.(string)
-					}
-				}
+			if err := runtimeTags(&item.RuntimeItem, task); err != nil {
+				return nil, nil, err
 			}
 			if ready, ok := task["ready"].(map[string]any); ok {
 				item.Ready = true
@@ -353,7 +390,7 @@ func (c *Context) runtimePlanWithTunnels(binary string, managed bool) (*runtimeM
 		}
 	}
 	if len(m.Tasks) == 0 {
-		return nil, nil, fmt.Errorf("no opted-in repositories (.harness/dekit.tasks.yaml)")
+		return nil, nil, fmt.Errorf("no opted-in repositories (dekit.yaml or .harness/dekit.tasks.yaml)")
 	}
 	for _, task := range m.Tasks {
 		for _, dep := range task.Deps {
@@ -530,7 +567,11 @@ func (c *Context) renderRuntime() (*runtimeManifest, error) {
 		if state == "running" {
 			// Apply the change live: a reload adds and redefines tasks but
 			// keeps removed ones, so remove those first, and restart a
-			// running task whose definition changed.
+			// running task whose definition changed. Refuse before writing
+			// or removing anything when the runner cannot take the change.
+			if err := runtimeReloadPreflight(m); err != nil {
+				return nil, err
+			}
 			kept := map[string]string{}
 			for _, task := range m.Tasks {
 				kept[task.Path] = task.Spec
@@ -572,6 +613,12 @@ func (c *Context) renderRuntime() (*runtimeManifest, error) {
 		// The tunnel intent journal is committed before the forward fence.
 		// It is managed state even when first render was interrupted. Never
 		// accept or remove unrelated files merely because this path exists.
+		if err := runtimeRegular(c.tunnelJournalPath()); err != nil {
+			if os.IsNotExist(err) {
+				return nil, fmt.Errorf("unmanaged runtime directory already exists")
+			}
+			return nil, err
+		}
 		if _, err := c.readTunnelJournal(); err != nil {
 			return nil, err
 		}
@@ -579,7 +626,14 @@ func (c *Context) renderRuntime() (*runtimeManifest, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(entries) != 1 || entries[0].Name() != "tunnels.json" {
+		owned := len(entries) == 1 && entries[0].Name() == "tunnels.json"
+		// A policy-only action may have left an empty advisory notification.
+		// Recover it only beside the validated receiving-owned journal above.
+		if len(entries) == 2 && entries[0].Name() == "services-changed" && entries[1].Name() == "tunnels.json" {
+			info, err := os.Lstat(c.statusSignalPath())
+			owned = err == nil && info.Mode().IsRegular() && info.Size() == 0
+		}
+		if !owned {
 			return nil, fmt.Errorf("unmanaged runtime directory already exists")
 		}
 	} else if !os.IsNotExist(err) {
@@ -624,11 +678,78 @@ func (c *Context) renderRuntime() (*runtimeManifest, error) {
 
 func runtimeReloadConfig(m *runtimeManifest) error {
 	_, err := runtimeCommand(m, false, "reload", "--yes")
-	if err != nil && strings.Contains(err.Error(), "unknown command or unsupported file: `reload`") {
+	if err != nil && runtimeReloadUnsupported(err) {
 		// Dekit 0.10.0 imports configuration by restarting its runner.
+		// This runs after rendering saved the new config; there is no
+		// rollback, so say only that the runner did not take it.
+		if err := runtimeLegacyRestartImports(m); err != nil {
+			return fmt.Errorf("the new runtime config was written but the runner did not take it: %w. Running tasks keep their previous definitions, and a later render does not retry this change", err)
+		}
 		_, err = runtimeCommand(m, false, "runner", "restart")
 	}
 	return err
+}
+
+func runtimeReloadUnsupported(err error) bool {
+	return strings.Contains(err.Error(), "unknown command or unsupported file: `reload`")
+}
+
+// runtimeReloadPreflight detects, read-only, a pinned client without reload
+// and then checks whether the running runner would import the change on
+// restart. A reload without --yes only shows the plan. Any other reload
+// error passes through, as before, and the later reload --yes reports it
+// after the write.
+func runtimeReloadPreflight(m *runtimeManifest) error {
+	if _, err := runtimeCommand(m, false, "reload"); err == nil || !runtimeReloadUnsupported(err) {
+		// Supported, or failing for another reason the reload will report.
+		return nil
+	}
+	if err := runtimeLegacyRestartImports(m); err != nil {
+		return fmt.Errorf(branding.Text("changed runtime config was not applied and not written: %w. Run {{command}} down, then start the services again"), err)
+	}
+	return nil
+}
+
+// runtimeLegacyRestartVersions are the runner versions verified to import
+// dekit.yaml on `runner restart`. Dekit 0.10.3 was observed to restart with
+// its tasks as they were and read nothing from the file; other versions are
+// unverified and refused.
+var runtimeLegacyRestartVersions = map[string]bool{"0.10.0": true}
+
+var runtimeRunnerVersion = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
+
+// runtimeLegacyRestartImports allows the reload-less client's runner restart
+// only when the runner reports a version verified to import config on
+// restart. The reported version is the gate: the same-file check only
+// confirms the runner's binary path points at the pinned file now, and
+// cannot show what the runner loaded if that file was replaced. Anything
+// else fails closed: such a restart may succeed and apply nothing, as
+// observed with 0.10.3, and other versions are unverified.
+// Callers say what was or was not written.
+func runtimeLegacyRestartImports(m *runtimeManifest) error {
+	data, err := runtimeCommand(m, false, "runner", "status")
+	if err != nil {
+		return fmt.Errorf("runner status: %w", err)
+	}
+	var runner struct {
+		Binary  string `json:"binary"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(data, &runner); err != nil {
+		return fmt.Errorf("unreadable runner status")
+	}
+	if runtimeLegacyRestartVersions[runner.Version] && runner.Binary != "" {
+		running, runErr := os.Stat(runner.Binary)
+		pinned, pinErr := os.Stat(m.Binary)
+		if runErr == nil && pinErr == nil && os.SameFile(running, pinned) {
+			return nil
+		}
+	}
+	version := "unrecognized version"
+	if runtimeRunnerVersion.MatchString(runner.Version) {
+		version = "version " + runner.Version
+	}
+	return fmt.Errorf("the pinned dekit has no reload command, and restarting the running dekit runner (%s) is not known to import a changed config", version)
 }
 
 func runtimeSaveManifest(m *runtimeManifest) error {
@@ -732,11 +853,15 @@ func (c *Context) runtimeLocalFragment(dir string) string {
 }
 
 func runtimeReadFragment(path string) (runtimeFragment, error) {
-	var fragment runtimeFragment
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fragment, err
+		return runtimeFragment{}, err
 	}
+	return runtimeDecodeFragment(path, data)
+}
+
+func runtimeDecodeFragment(path string, data []byte) (runtimeFragment, error) {
+	var fragment runtimeFragment
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&fragment); err != nil && err != io.EOF {

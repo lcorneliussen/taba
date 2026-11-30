@@ -1,16 +1,18 @@
 package wtc
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"taba.sh/taba/internal/gitref"
 )
 
 // The built-in build providers answer the same question as a harness
@@ -20,13 +22,17 @@ import (
 const statusGHBuildQuery = `query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){target{... on Commit{oid statusCheckRollup{state contexts(first:50){nodes{__typename ... on CheckRun{checkSuite{workflowRun{runNumber url}}} ... on StatusContext{targetUrl}}}}}}}}}`
 
 func statusGHBuild(slug, branch string) (*StatusBuild, error) {
+	return statusGHBuildContext(context.Background(), slug, branch)
+}
+
+func statusGHBuildContext(ctx context.Context, slug, branch string) (*StatusBuild, error) {
 	parts := strings.SplitN(slug, "/", 2)
 	if len(parts) != 2 {
 		return nil, fmt.Errorf("invalid GitHub repository slug")
 	}
-	raw, err := statusSingleFlight("build", "github.com", slug, branch, func() ([]byte, error) {
-		return statusJSON("gh", "api", "graphql", "-f", "query="+statusGHBuildQuery,
-			"-f", "owner="+parts[0], "-f", "name="+parts[1], "-f", "ref=refs/heads/"+branch)
+	raw, err := statusSingleFlightContext(ctx, "build", "github.com", slug, branch, func() ([]byte, error) {
+		return statusJSONContext(ctx, "gh", "api", "graphql", "-f", "query="+statusGHBuildQuery,
+			"-f", "owner="+parts[0], "-f", "name="+parts[1], "-f", "ref="+gitref.LocalBranch(branch).String())
 	})
 	if err != nil {
 		return nil, err
@@ -93,8 +99,38 @@ func statusParseGHBuild(raw []byte, slug, branch string) (*StatusBuild, error) {
 // statusBBAPI is the Bitbucket REST root; tests point it at a local server.
 var statusBBAPI = "https://api.bitbucket.org/2.0"
 
+// errBitbucketNoREST reports that a Bitbucket host has no REST credential, so
+// it reads through its CLI only and has no open-PR list to read.
+var errBitbucketNoREST = errors.New("no Bitbucket API credentials")
+
+// bitbucketRESTCredentials returns the credential for one repository's REST
+// reads in this operation. With a host read credential (#471) it is that
+// repository's token as a bearer token: user is empty and pass holds it, for
+// that request only. Otherwise it is bitbucketCredentials. err explains a
+// missing credential without naming any value.
+func bitbucketRESTCredentials(ctx context.Context, slug string) (user, pass string, err error) {
+	workspace, repo, err := splitBitbucketSlug(slug)
+	if err != nil {
+		return "", "", err
+	}
+	hostUser, token, host, err := bitbucketReadFor(ctx).restCredential(ctx, workspace, repo)
+	if err != nil {
+		return "", "", err
+	}
+	if host {
+		// An empty user sends token as a bearer token.
+		return hostUser, token, nil
+	}
+	user, pass = bitbucketCredentials()
+	if user == "" || pass == "" {
+		return "", "", fmt.Errorf("%w (set BB_USERNAME and BB_API_TOKEN, or opt this host into %s=git-credential)", errBitbucketNoREST, bitbucketReadCredentialVariable)
+	}
+	return user, pass, nil
+}
+
 // bitbucketCredentials reads the API user and token from the environment
-// first, then from the bb CLI's own login, so a working `bb` is enough.
+// first, then from the bb CLI's config file (read as a file; bb itself is not
+// run or required).
 func bitbucketCredentials() (string, string) {
 	for _, pair := range [][2]string{{"BB_API_USER", "BB_API_PASS"}, {"BB_USERNAME", "BB_API_TOKEN"}, {"ATLASSIAN_ACCOUNT_EMAIL", "ATLASSIAN_API_TOKEN"}} {
 		if user, pass := os.Getenv(pair[0]), os.Getenv(pair[1]); user != "" && pass != "" {
@@ -120,28 +156,33 @@ func bitbucketCredentials() (string, string) {
 }
 
 func statusBBBuild(slug, branch string) (*StatusBuild, error) {
+	return statusBBBuildContext(context.Background(), slug, branch)
+}
+
+func statusBBBuildContext(ctx context.Context, slug, branch string) (*StatusBuild, error) {
+	ctx = statusAuthOperation(ctx)
 	parts := strings.SplitN(slug, "/", 2)
 	if len(parts) != 2 {
 		return nil, fmt.Errorf("invalid Bitbucket repository slug")
 	}
-	user, pass := bitbucketCredentials()
-	if user == "" || pass == "" {
-		return nil, fmt.Errorf("no Bitbucket API credentials (log in with bb, or set BB_USERNAME and BB_API_TOKEN)")
+	user, pass, err := bitbucketRESTCredentials(ctx, slug)
+	if err != nil {
+		return nil, err
 	}
 	var started time.Time
-	raw, live, err := statusFetchShared("pipelines", "bitbucket.org", slug, "recent", func() ([]byte, error) {
+	raw, live, err := statusFetchSharedContext(ctx, "pipelines", "bitbucket.org", slug, "recent", func() ([]byte, error) {
 		started = time.Now()
-		return statusBBPipelines(parts[0], parts[1], "", user, pass)
+		return statusBBPipelinesContext(ctx, parts[0], parts[1], "", user, pass)
 	})
 	if err != nil {
 		return nil, err
 	}
 	if live {
-		statusSaveLivePipelinePage(slug, raw, started)
+		statusSaveLivePipelinePageContext(ctx, slug, raw, started)
 	}
-	if pageSince, ok := statusForgeEntrySince("pipelines", "bitbucket.org", slug, "recent"); ok {
-		if buildSince, ok := statusForgeEntrySince("build", "bitbucket.org", slug, branch); ok && buildSince.After(pageSince) {
-			if saved, ok := statusReadForgeEntryAny("build", "bitbucket.org", slug, branch); ok {
+	if pageSince, ok := statusForgeEntrySinceContext(ctx, "pipelines", "bitbucket.org", slug, "recent"); ok {
+		if buildSince, ok := statusForgeEntrySinceContext(ctx, "build", "bitbucket.org", slug, branch); ok && buildSince.After(pageSince) {
+			if saved, ok := statusReadForgeEntryAnyContext(ctx, "build", "bitbucket.org", slug, branch); ok {
 				raw = saved
 			}
 		}
@@ -151,78 +192,46 @@ func statusBBBuild(slug, branch string) (*StatusBuild, error) {
 		return nil, err
 	}
 	if build != nil {
-		if audited, found := statusPreferAuditedBuild(slug, branch, build); found {
-			return audited, nil
-		}
-		return statusConfirmFullBuild(slug, branch, build, "page", user, pass), nil
+		return build, nil
 	}
-	if saved, ok := statusReadForgeEntryAny("build", "bitbucket.org", slug, branch); ok {
-		savedBuild, parseErr := statusParseBBBuild(saved, slug, branch)
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		return statusConfirmFullBuild(slug, branch, savedBuild, "saved", user, pass), nil
+	if saved, ok := statusReadForgeEntryAnyContext(ctx, "build", "bitbucket.org", slug, branch); ok {
+		return statusParseBBBuild(saved, slug, branch)
 	}
-	raw, err = statusSingleFlight("build", "bitbucket.org", slug, branch, func() ([]byte, error) {
-		return statusBBPipelines(parts[0], parts[1], branch, user, pass)
+	raw, err = statusSingleFlightContext(ctx, "build", "bitbucket.org", slug, branch, func() ([]byte, error) {
+		return statusBBPipelinesContext(ctx, parts[0], parts[1], branch, user, pass)
 	})
 	if err != nil {
 		return nil, err
 	}
-	build, err = statusParseBBBuild(raw, slug, branch)
-	if err != nil {
-		return nil, err
-	}
-	statusMarkFullRefresh("bitbucket.org", slug, "build:"+branch)
-	return build, nil
+	return statusParseBBBuild(raw, slug, branch)
 }
 
-func statusBBPipelines(workspace, repo, branch, user, pass string) ([]byte, error) {
+func statusBBPipelinesContext(ctx context.Context, workspace, repo, branch, user, pass string) ([]byte, error) {
 	query := url.Values{"sort": {"-created_on"}, "pagelen": {"30"}}
 	if branch != "" {
 		query.Set("target.branch", branch)
 	}
 	endpoint := statusBBAPI + "/repositories/" + url.PathEscape(workspace) + "/" + url.PathEscape(repo) + "/pipelines/?" + query.Encode()
-	request, err := http.NewRequest(http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.SetBasicAuth(user, pass)
-	request.Header.Set("Accept", "application/json")
-	response, err := (&http.Client{Timeout: 15 * time.Second}).Do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
-	if err != nil {
-		return nil, err
-	}
-	if response.StatusCode == http.StatusNotFound {
-		// Pipelines are not enabled. Save an empty page so the next refresh
-		// does not spend another request on the same answer.
-		return []byte(`{"values":[]}`), nil
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		body := strings.TrimSpace(string(raw))
-		if len(body) > 200 {
-			body = body[:200]
-		}
-		return nil, fmt.Errorf("Bitbucket pipelines API returned %s: %s", response.Status, body)
-	}
-	return raw, nil
+	// The outer admission pays the first hop; redirects spend the same bucket.
+	return statusBBGETWithOptionsContext(ctx, StatusRefreshBackground, endpoint, user, pass, true)
 }
 
 func statusSaveLivePipelinePage(slug string, raw []byte, started time.Time) {
+	statusSaveLivePipelinePageContext(context.Background(), slug, raw, started)
+}
+
+func statusSaveLivePipelinePageContext(ctx context.Context, slug string, raw []byte, started time.Time) {
+	ctx = statusAuthOperation(ctx)
 	for _, branch := range statusPipelinePageBranches(raw) {
-		unlock, lockErr := statusLockCache(statusForgeEntryPath("build", "bitbucket.org", slug, branch))
+		unlock, lockErr := statusLockCacheContext(ctx, statusForgeEntryPathContext(ctx, "build", "bitbucket.org", slug, branch))
+		if lockErr != nil {
+			return
+		}
 		build, err := statusParseBBBuild(raw, slug, branch)
-		if err == nil && build != nil && !statusPageAuditApplies(slug, branch, build) {
-			statusWriteForgeEntrySince("build", "bitbucket.org", slug, branch, raw, started)
+		if err == nil && build != nil {
+			statusResourceWriteSince(ctx, "build", "bitbucket.org", slug, branch, raw, started)
 		}
-		if lockErr == nil {
-			unlock()
-		}
+		unlock()
 	}
 }
 
@@ -258,14 +267,6 @@ func statusPipelinePageBranches(raw []byte) []string {
 		branches = append(branches, name)
 	}
 	return branches
-}
-
-func statusPageAuditApplies(slug, branch string, pageBuild *StatusBuild) bool {
-	if pageBuild == nil {
-		return false
-	}
-	raw, ok := statusReadForgeEntryAny("full", "bitbucket.org", slug, "build:"+branch)
-	return ok && string(raw) == statusBuildFingerprint(pageBuild)
 }
 
 func statusParseBBBuild(raw []byte, slug, branch string) (*StatusBuild, error) {
@@ -322,11 +323,15 @@ func statusParseBBBuild(raw []byte, slug, branch string) (*StatusBuild, error) {
 }
 
 func statusForgeBuild(forge, slug, branch string) (*StatusBuild, error) {
+	return statusForgeBuildContext(context.Background(), forge, slug, branch)
+}
+
+func statusForgeBuildContext(ctx context.Context, forge, slug, branch string) (*StatusBuild, error) {
 	switch forge {
 	case "github.com":
-		return statusGHBuild(slug, branch)
+		return statusGHBuildContext(ctx, slug, branch)
 	case "bitbucket.org":
-		return statusBBBuild(slug, branch)
+		return statusBBBuildContext(ctx, slug, branch)
 	}
 	return nil, nil
 }

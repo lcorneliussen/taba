@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"taba.sh/taba/internal/branding"
+	"taba.sh/taba/internal/gitref"
 )
 
 func reviewDownstreamNames(repo Repo) []string {
@@ -156,9 +157,9 @@ func (c *Context) snapshotReviewRepository(dir, kind, name string) (bool, error)
 		oldRef = repo.DefaultRef
 	}
 	if oldRef == "" {
-		oldRef = "origin/main"
+		oldRef = gitref.RemoteBranch("origin", "main").Short()
 	}
-	oldSHA, err := reviewBareRef(owner, oldRef)
+	oldSHA, err := reviewBareRef(owner, gitref.Revision(oldRef))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, branding.Text("{{command}}: warning: %s %s ref %s unavailable; snapshot skipped\n"), kind, name, oldRef)
 		return false, nil
@@ -170,10 +171,11 @@ func (c *Context) snapshotReviewRepository(dir, kind, name string) (bool, error)
 	refs := fmt.Sprintf("old=%s %s\n", oldRef, oldSHA)
 	if _, err := os.Stat(filepath.Join(worktree, ".git")); err == nil {
 		head, headErr := reviewRef(worktree, "HEAD")
-		defaultRef := repo.DefaultRef
-		if defaultRef == "" {
-			defaultRef = "origin/main"
+		resolved, err := ResolveRepositoryBase(c.Collection, c.Registry, repo.Name)
+		if err != nil {
+			return false, err
 		}
+		defaultRef := resolved.EffectiveRef
 		branch, branchErr := reviewGit(worktree, "branch", "--show-current")
 		label := strings.TrimSpace(string(branch))
 		if headErr == nil && branchErr == nil && c.reviewBranchIsEnlisted(name, label) {
@@ -210,7 +212,7 @@ func archiveReviewCommit(owner, sha, dest string) error {
 	}
 	abort := func(err error) error {
 		pipe.Close()
-		cmd.Wait()
+		_ = cmd.Wait()
 		return err
 	}
 	reader := tar.NewReader(pipe)
@@ -237,7 +239,7 @@ func archiveReviewCommit(owner, sha, dest string) error {
 			if err := os.MkdirAll(path, 0755); err != nil {
 				return abort(err)
 			}
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 			file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, os.FileMode(header.Mode)&0777)
 			if err != nil {
 				return abort(err)
@@ -306,10 +308,11 @@ func (c *Context) copyRelatedReviewPatches(dir, reviewed, number string) (int, e
 		if !ok {
 			continue
 		}
-		defaultRef := repo.DefaultRef
-		if defaultRef == "" {
-			defaultRef = "origin/main"
+		resolved, err := ResolveRepositoryBase(c.Collection, c.Registry, repo.Name)
+		if err != nil {
+			return count, err
 		}
+		defaultRef := resolved.EffectiveRef
 		mergeBase, err := reviewGit(worktree, "merge-base", defaultRef, "HEAD")
 		if err != nil {
 			continue

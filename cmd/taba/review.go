@@ -1,16 +1,20 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
+	"taba.sh/taba/internal/forgecli"
 	"taba.sh/taba/internal/wtc"
 )
 
@@ -148,7 +152,13 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 				fmt.Fprintln(os.Stderr, "Review progress could not be confirmed; continuing locally without further posting:", err)
 			}
 		}
-		result, runErr := c.RunReviewBundle(args[0], wtc.ReviewRunOptions{Strong: strong, Standard: standard, Fast: fast, Lead: lead, Parallel: parallel, Timeout: time.Duration(timeout) * time.Second, Only: ids})
+		// While reviewers run, an interrupt, termination or hangup stops
+		// them and their process groups before this command returns. A
+		// further signal during that bounded stop is absorbed; once the run
+		// has returned, signals take their default action again.
+		runCtx, stopSignals := reviewRunSignalContext(cmd.Context())
+		result, runErr := c.RunReviewBundleContext(runCtx, args[0], wtc.ReviewRunOptions{Strong: strong, Standard: standard, Fast: fast, Lead: lead, Parallel: parallel, Timeout: time.Duration(timeout) * time.Second, Only: ids})
+		stopSignals()
 		var finalPostErr error
 		// A failed progress write may have succeeded remotely without returning an
 		// ID. Do not risk creating another comment or publishing a passing receipt.
@@ -305,18 +315,22 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 				return fmt.Errorf("review gate closed for %s #%s: %s %s", name, args[0], state.State, state.Verdict)
 			}
 		}
-		var action *exec.Cmd
-		if forge == "github" {
-			action = exec.Command("gh", "pr", "ready", args[0], "--repo", slug)
-		} else {
-			action = exec.Command("bb", "pr", "ready", args[0])
-			action.Dir = worktree
+		if forge != "github" {
+			if err := wtc.BitbucketMarkReady(c.ConfigRoot, worktree, slug, args[0], state.PRHead); err != nil {
+				return err
+			}
+			if *asJSON {
+				return emit(envelope{OK: true, Data: map[string]any{"repo": name, "pr": args[0], "override": authorization != ""}, Summary: "PR marked ready"}, true)
+			}
+			return nil
 		}
-		if !*asJSON {
-			action.Stdout = os.Stdout
-		}
+		action := forgecli.Command("gh", "pr", "ready", args[0], "--repo", slug)
 		action.Stderr = os.Stderr
-		if err := action.Run(); err != nil {
+		var progress *os.File
+		if !*asJSON {
+			progress = os.Stdout
+		}
+		if err := action.Run(progress); err != nil {
 			return err
 		}
 		if *asJSON {
@@ -326,6 +340,25 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 	}
 	review.AddCommand(ready)
 	root.AddCommand(review)
+}
+
+// reviewRunSignals are the signals that end a review run early. A signal the
+// process started with ignored stays ignored: a run under nohup still survives
+// a hangup, and one a non-interactive shell started in the background still
+// ignores interrupts.
+var reviewRunSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+
+func reviewRunSignalContext(parent context.Context) (context.Context, context.CancelFunc) {
+	var watched []os.Signal
+	for _, sig := range reviewRunSignals {
+		if !signal.Ignored(sig) {
+			watched = append(watched, sig)
+		}
+	}
+	if len(watched) == 0 {
+		return context.WithCancel(parent)
+	}
+	return signal.NotifyContext(parent, watched...)
 }
 
 func reviewReadyAllowed(state wtc.ReviewStatus) bool {

@@ -40,6 +40,8 @@ case "$*" in
   *'--json headRefOid') printf '{"headRefOid":"%s"}\n' "$REVIEW_HEAD" ;;
   'pr view 7 --json') printf '{"source":{"commit":{"hash":"%s"}}}\n' "$REVIEW_HEAD" ;;
   *'--paginate --slurp'|'pr comments list 7 --all --json') echo '[]' ;;
+  'api graphql '*'nameWithOwner'*) echo '{"data":{"repository":{"id":"R_app","nameWithOwner":"example/app","pullRequest":{"number":7,"baseRepository":{"id":"R_app","nameWithOwner":"example/app"}}}}}' ;;
+  'pr comments list 7 --limit 1000 --json') echo '{"count":0,"comments":[]}' ;;
   *)
     printf '%s\n' "$*" >> "$REVIEW_WRITES"
     case "$*" in
@@ -147,7 +149,7 @@ func TestReviewAudienceForgeParsing(t *testing.T) {
 		{"bitbucket", `{"is_private":"false"}`, "unknown"},
 	} {
 		t.Setenv("AUDIENCE_JSON", tc.raw)
-		if got := reviewRepositoryAudience(c.Collection, tc.forge, "example/app"); got != tc.want {
+		if got := reviewRepositoryAudience(c.ConfigRoot, c.Collection, tc.forge, "example/app"); got != tc.want {
 			t.Fatalf("%s %s: %s", tc.forge, tc.raw, got)
 		}
 	}

@@ -6,7 +6,37 @@ Build with Go 1.27 or newer:
 go build -o wtc ./cmd/taba
 go test ./...
 go vet ./...
+golangci-lint run   # v2.15.0, as CI runs it; linters in .golangci.yml
 ```
+
+Tests see the environment CI gives them, also from a collection shell. Every
+test package's `TestMain` calls `testenv.Main` from `internal/testenv`. It
+removes your shell's `WTC_*`, `TABA_*` and `GIT_*` variables, except test
+settings and `GIT_TRACE*`. Git then reads no system configuration, and a
+global configuration that holds only a fixture identity. Name a new test
+setting `WTC_TEST_*` or `TABA_TEST_*` so that it reaches the tests.
+
+## Dense status tables
+
+The repository, PR and service tables in `taba status` are dense fact tables.
+Rows compete for the same screen space, so new features must follow these rules:
+
+- One item takes one physical line at every width, styled or plain. A row
+  renderer returns a single string (see `statusTUIRepoRow`), never lines.
+- Reasons, errors, policy sources, evidence and recovery guidance do not go
+  under or inside a row. A row shows at most a short state or marker. The full
+  text goes on an explicit detail surface reachable by keyboard (`?` help,
+  `l` log, next actions); Markdown and JSON keep it complete.
+- Names and titles are names and titles, not diagnostic text.
+- A marker must not turn unknown or failure into success, and must have a
+  legend and a plain-text form.
+- A global notice outside a table gets a fixed budget (for example one line in
+  plain output), not one paragraph per item.
+- Metadata must not change row geometry, row-to-item mapping or link targets.
+  `assertStatusDenseSection` in `cmd/taba/repo_base_status_test.go` checks
+  item and line counts and width bounds. Test with many items, long repeated
+  text, narrow, normal and wide widths, and styled and plain output, and check
+  how many items fit the actual viewport.
 
 ## Running a development build in a collection
 
@@ -154,13 +184,22 @@ CI verifies the dekit archive checksum and uses a pinned Postgres image digest.
 Actual Azure provisioning and connectivity across machines remain onboarding
 checks for the project using them.
 
+## Formal models
+
+`tools/formal/forge-cache-order/check.sh` model-checks the order in which status
+writers publish a forge cache entry. It needs Java 11 or later and runs in the
+`formal` CI job. Before you change a writer of a pr or build cache entry, read
+[the verify skill](formal/verify-forge-cache-order/SKILL.md): it says when the
+check applies, how to read a counterexample, and how to update the model.
+
 [Release notes](release-notes.md) are committed and embedded separately from
 generated harness guidance. A change that affects behaviour adds its own
 fragment, `internal/wtc/release-notes/unreleased/<issue>-<slug>.md`; it never
 edits a shared file, so concurrent branches do not conflict over notes. Before
 tagging, `go run ./tools/release-notes cut <version>` turns the fragments into
 the numbered note; the release workflow publishes that exact file as the
-GitHub release body and fails while fragments remain.
+GitHub release body. Candidate cuts retain fragments. Stable publication
+requires that the stable cut has consumed them. See [release notes](release-notes.md).
 
 [Public demos](demos/README.md) record actual collection and bootstrap commands
 against synthetic local repositories. They need no forge account or agent.

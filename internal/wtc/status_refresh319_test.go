@@ -1,6 +1,7 @@
 package wtc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,11 +13,10 @@ import (
 
 func TestStatus319RetainedMergeRejectsActiveWriters(t *testing.T) {
 	for _, forge := range []string{"github.com", "bitbucket.org"} {
-		for _, writer := range []string{"list", "view", "full-audit", "shared-fetch"} {
+		for _, writer := range []string{"list", "view", "shared-fetch"} {
 			t.Run(forge+"/"+writer, func(t *testing.T) {
 				t.Setenv("TMPDIR", t.TempDir())
 				t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-				t.Setenv("WTC_FORGE_FULL_REFRESH", "60")
 				record, slug := PRRecord{Number: "7"}, "example/widget"
 				merged := []byte(`{"number":7,"id":7,"state":"MERGED"}`)
 				active := []byte(`{"number":7,"id":7,"state":"OPEN"}`)
@@ -36,9 +36,7 @@ func TestStatus319RetainedMergeRejectsActiveWriters(t *testing.T) {
 				case "list":
 					got, _, _ = statusDetailFromOpenItem(record, slug, forge, statusOpenPR{Number: "7", Fingerprint: "changed", Raw: active, Started: time.Now()})
 				case "view":
-					got = statusViewPRWithLive(record, slug, forge, true, true, nil)
-				case "full-audit":
-					got = statusConfirmFullPR(record, slug, forge, before, "merged-cache")
+					got = statusReadUnlistedContext(context.Background(), StatusRefreshBackground, record, slug, forge, time.Now())
 				case "shared-fetch":
 					raw, live, err := statusFetchShared("pr", forge, slug, "7", func() ([]byte, error) { return active, nil })
 					if err != nil || live {
@@ -52,18 +50,13 @@ func TestStatus319RetainedMergeRejectsActiveWriters(t *testing.T) {
 				if writer != "shared-fetch" && got.ObservedAt != before.ObservedAt {
 					t.Fatalf("merge observation redated: before=%+v after=%+v", before, got)
 				}
-				if writer == "view" || writer == "full-audit" {
+				if writer == "view" {
 					if got.Freshness != "unavailable" {
 						t.Fatalf("conflicting response claimed confirmed: %+v", got)
 					}
 				}
 				if saved, _ := statusReadForgeEntryAny("pr", forge, slug, "7"); string(saved) != string(merged) {
 					t.Fatalf("merge cache replaced: %s", saved)
-				}
-				for _, kind := range []string{"omit", "full"} {
-					if _, ok := statusReadForgeEntryAny(kind, forge, slug, "7"); ok {
-						t.Fatalf("losing response published %s marker", kind)
-					}
 				}
 			})
 		}
@@ -100,7 +93,7 @@ func TestStatus319OmittedObservationIsDeferred(t *testing.T) {
 			if err := os.Chtimes(statusForgeCachePath(forge, slug, "7"), past, past); err != nil {
 				t.Fatal(err)
 			}
-			if !statusTakeForgeToken(forge) {
+			if statusTakeForgeToken(context.Background(), forge) != nil {
 				t.Fatal("initial token")
 			}
 			got := statusEnrichRecordMetadata(PRRecord{Number: "7"}, slug, forge)
@@ -117,35 +110,25 @@ func TestStatus319OmittedObservationIsDeferred(t *testing.T) {
 			if got.State != want {
 				t.Fatalf("cached fact lost: %+v", got)
 			}
-			if _, ok := statusReadForgeEntry("omit", forge, slug, "7"); ok {
-				t.Fatal("deferred confirmation marked complete")
-			}
+			// The deferred read observed nothing: the next admitted pass reads.
+			status319ReadsAgain(t, forge, slug)
 		})
 	}
 }
 
-func TestStatus319CompetingPanesEventuallyConfirm(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-	forge, slug := "bitbucket.org", "example/widget"
-	raw, _ := statusEncodeOpenPRs(nil, false, time.Now())
-	statusWriteForgeEntry("openprs", forge, slug, "open", raw)
-	statusWriteForgeCache(forge, slug, "7", []byte(`{"id":7,"state":"OPEN","draft":true}`))
+// status319ReadsAgain admits one more read of PR 7, now declined, and
+// requires the next pass to make it: a failed or deferred read is no
+// observation that would stand in for it.
+func status319ReadsAgain(t *testing.T, forge, slug string) {
+	t.Helper()
+	fixtureFile(t, statusForgeStatePath("cool", forge), "0", 0600)
+	status319Refill(t, forge)
 	dir := t.TempDir()
-	fixtureFile(t, dir+"/bb", "#!/bin/sh\nprintf '%s' '{\"id\":7,\"state\":\"MERGED\",\"merged_on\":\"2026-11-04T10:01:00Z\"}'\n", 0700)
+	fixtureFile(t, dir+"/bb", "#!/bin/sh\nprintf '%s' '{\"id\":7,\"state\":\"DECLINED\"}'\n", 0700)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for tick := 0; tick < 3; tick++ {
-		// A competing pane attempts admission before confirmation on each interval.
-		if err := os.WriteFile(statusForgeStatePath("budget", forge), []byte("1 "+fmt.Sprint(time.Now().UnixNano())), 0600); err != nil {
-			t.Fatal(err)
-		}
-		_, _ = statusSingleFlight("openprs", forge, fmt.Sprintf("example/competitor%d", tick), "open", func() ([]byte, error) { return []byte(`{"prs":[]}`), nil })
-		got := statusEnrichRecordMetadata(PRRecord{Number: "7"}, slug, forge)
-		if got.State == "MERGED" {
-			return
-		}
+	if got := statusEnrichRecordMetadata(PRRecord{Number: "7"}, slug, forge); got.State != "DECLINED" {
+		t.Fatalf("the next admitted pass did not read the PR: %+v", got)
 	}
-	t.Fatal("omitted draft starved behind competing panes for every replenished token")
 }
 
 func status319Refill(t *testing.T, forge string) {
@@ -157,138 +140,21 @@ func status319Refill(t *testing.T, forge string) {
 	}
 }
 
-func TestStatus319FIFOAndAbandonedPane(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-	forge := "bitbucket.org"
-	if !statusTakeForgeToken(forge) {
-		t.Fatal("initial token")
-	}
-	keys := []string{statusConfirmationKey("example/widget#7"), statusConfirmationKey("example/widget#8")}
-	for _, key := range keys {
-		if statusTakeForgeTokenFor(forge, key) {
-			t.Fatal("ceiling bypass")
-		}
-	}
-	// A retry of the first pane must keep its place without adding another reservation.
-	if statusTakeForgeTokenFor(forge, keys[0]) {
-		t.Fatal("spent token reused")
-	}
-	for _, key := range keys {
-		status319Refill(t, forge)
-		if statusTakeForgeToken(forge) {
-			t.Fatal("ordinary pane stole reserved token")
-		}
-		if key == keys[0] && statusTakeForgeTokenFor(forge, keys[1]) {
-			t.Fatal("later confirmation jumped queue")
-		}
-		if !statusTakeForgeTokenFor(forge, key) || statusTakeForgeToken(forge) {
-			t.Fatal("FIFO or ceiling failed")
-		}
-	}
-	status319Refill(t, forge)
-	if !statusTakeForgeToken(forge) {
-		t.Fatal("ordinary traffic did not resume")
-	}
-	if statusTakeForgeTokenFor(forge, keys[0]) {
-		t.Fatal("spent token reused")
-	}
-	queue := statusReadPendingConfirmations(forge, time.Now())
-	queue[0].Seen = time.Now().Add(-statusPendingLifetime - time.Second)
-	statusSavePendingConfirmations(forge, queue)
-	status319Refill(t, forge)
-	if !statusTakeForgeToken(forge) {
-		t.Fatal("abandoned pane blocked ordinary traffic")
-	}
-}
-
-func TestStatus319GitHubIgnoresBitbucketReservations(t *testing.T) {
-	for _, present := range []bool{false, true} {
-		t.Run(fmt.Sprint(present), func(t *testing.T) {
-			t.Setenv("TMPDIR", t.TempDir())
-			t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-			forge := "github.com"
-			path := statusForgeStatePath("pending", forge)
-			raw, _ := json.Marshal([]statusPendingConfirmation{{Key: statusConfirmationKey("example/widget#7"), Seen: time.Now()}})
-			if present {
-				statusWriteForgeEntry("pending", forge, "", "", raw)
-			}
-			if !statusTakeForgeToken(forge) || statusTakeForgeToken(forge) {
-				t.Fatal("GitHub admission changed or request ceiling exceeded")
-			}
-			got, err := os.ReadFile(path)
-			if present {
-				if err != nil || string(got) != string(raw) {
-					t.Fatalf("unrelated pending state changed: %s %v", got, err)
-				}
-			} else if !os.IsNotExist(err) {
-				t.Fatalf("GitHub token take created a queue file: %s %v", got, err)
-			}
-		})
-	}
-}
-
-func TestStatus319QueueIsBoundedAndDoesNotFollowSymlinks(t *testing.T) {
-	for _, mode := range []string{"corrupt", "oversize", "directory", "symlink", "too-many", "future"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Setenv("TMPDIR", t.TempDir())
-			t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-			forge := "bitbucket.org"
-			if !statusSecureCacheDir(statusForgeCacheDir()) {
-				t.Fatal("cache directory")
-			}
-			path := statusForgeStatePath("pending", forge)
-			victim := t.TempDir() + "/victim"
-			fixtureFile(t, victim, "unchanged", 0600)
-			switch mode {
-			case "corrupt":
-				fixtureFile(t, path, "{bad", 0600)
-			case "oversize":
-				fixtureFile(t, path, strings.Repeat(" ", 65537), 0600)
-			case "directory":
-				if err := os.Mkdir(path, 0700); err != nil {
-					t.Fatal(err)
-				}
-			case "symlink":
-				if err := os.Symlink(victim, path); err != nil {
-					t.Fatal(err)
-				}
-			case "too-many":
-				queue := make([]statusPendingConfirmation, statusPendingLimit+1)
-				for i := range queue {
-					queue[i] = statusPendingConfirmation{Key: statusConfirmationKey(fmt.Sprint(i)), Seen: time.Now()}
-				}
-				statusSavePendingConfirmations(forge, queue)
-			case "future":
-				statusSavePendingConfirmations(forge, []statusPendingConfirmation{{Key: statusConfirmationKey("future"), Seen: time.Now().Add(time.Hour)}})
-			}
-			if !statusTakeForgeToken(forge) {
-				t.Fatal("invalid queue blocked ordinary request")
-			}
-			raw, err := os.ReadFile(victim)
-			if err != nil || string(raw) != "unchanged" {
-				t.Fatal("queue write followed symlink")
-			}
-			if mode != "directory" {
-				info, err := os.Lstat(path)
-				if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-					t.Fatal("queue is not a private regular file")
-				}
-			}
-		})
-	}
-}
-
 func TestStatus319ConfirmationFailuresPreserveFacts(t *testing.T) {
 	for _, mode := range []string{"error", "malformed", "identity", "cooling", "rate-limit"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
 			t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
 			forge, slug := "bitbucket.org", "example/widget"
-			list, _ := statusEncodeOpenPRs(nil, false, time.Now())
-			statusWriteForgeEntry("openprs", forge, slug, "open", list)
 			original := []byte(`{"id":7,"state":"OPEN","draft":true}`)
 			statusWriteForgeCache(forge, slug, "7", original)
+			past := time.Now().Add(-time.Minute)
+			if err := os.Chtimes(statusForgeCachePath(forge, slug, "7"), past, past); err != nil {
+				t.Fatal(err)
+			}
+			// The list that omits the draft was read after it.
+			list, _ := statusEncodeOpenPRs(nil, false, time.Now())
+			statusWriteForgeEntry("openprs", forge, slug, "open", list)
 			dir := t.TempDir()
 			script := "#!/bin/sh\n"
 			switch mode {
@@ -318,12 +184,7 @@ func TestStatus319ConfirmationFailuresPreserveFacts(t *testing.T) {
 			if string(saved) != string(original) {
 				t.Fatal("bad response replaced cached fact")
 			}
-			if _, ok := statusReadForgeEntry("omit", forge, slug, "7"); ok {
-				t.Fatal("failure marked confirmed")
-			}
-			if len(statusReadPendingConfirmations(forge, time.Now())) != 0 {
-				t.Fatal("completed request retained reservation")
-			}
+			status319ReadsAgain(t, forge, slug)
 		})
 	}
 }
@@ -348,7 +209,6 @@ func TestStatus319FreshUnchangedListKeepsStateCurrent(t *testing.T) {
 		for _, draft := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/draft=%t", forge, draft), func(t *testing.T) {
 				t.Setenv("TMPDIR", t.TempDir())
-				t.Setenv("WTC_FORGE_FULL_REFRESH", "600")
 				slug := "example/widget"
 				record := PRRecord{Number: "7"}
 				body := []byte(fmt.Sprintf(`{"id":7,"state":"OPEN","draft":%t,"title":"Full"}`, draft))
@@ -360,7 +220,6 @@ func TestStatus319FreshUnchangedListKeepsStateCurrent(t *testing.T) {
 				if err := os.Chtimes(statusForgeCachePath(forge, slug, "7"), past, past); err != nil {
 					t.Fatal(err)
 				}
-				statusMarkFullRefresh(forge, slug, "7")
 				statusWriteForgeEntry("stamp", forge, slug, "7", []byte("unchanged"))
 				started := time.Now()
 				raw, _ := statusEncodeOpenPRs([]statusOpenPR{{Number: "7", Fingerprint: "unchanged", Raw: body}}, false, started)
@@ -403,7 +262,7 @@ func TestStatus319SettledHistoricalMergeKeepsAuthority(t *testing.T) {
 			}
 			list, _ := statusEncodeOpenPRs(nil, false, time.Now())
 			statusWriteForgeEntry("openprs", forge, slug, "open", list)
-			if !statusTakeForgeToken(forge) {
+			if statusTakeForgeToken(context.Background(), forge) != nil {
 				t.Fatal("initial token")
 			}
 			record := PRRecord{Repo: "widget", Number: "7", Branch: "topic"}
@@ -435,9 +294,13 @@ func TestStatus319OmittedConfirmationCoalescesAcrossPanes(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
 	forge, slug := "bitbucket.org", "example/widget"
+	statusWriteForgeCache(forge, slug, "7", []byte(`{"id":7,"state":"OPEN","draft":true}`))
+	past := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(statusForgeCachePath(forge, slug, "7"), past, past); err != nil {
+		t.Fatal(err)
+	}
 	list, _ := statusEncodeOpenPRs(nil, false, time.Now())
 	statusWriteForgeEntry("openprs", forge, slug, "open", list)
-	statusWriteForgeCache(forge, slug, "7", []byte(`{"id":7,"state":"OPEN","draft":true}`))
 	dir := t.TempDir()
 	views, started, release := dir+"/views", dir+"/started", dir+"/release"
 	defer os.WriteFile(release, []byte("release"), 0600)
@@ -478,7 +341,7 @@ printf '%s' '{"id":7,"state":"MERGED","draft":true,"merged_on":"2026-11-04T10:01
 			t.Fatal("confirmation did not finish")
 		}
 	}
-	if count := statusTestFileLines(t, views); count != 1 || statusTakeForgeToken(forge) {
+	if count := statusTestFileLines(t, views); count != 1 || statusTakeForgeToken(context.Background(), forge) == nil {
 		t.Fatalf("coalescing/ceiling: %d reads", count)
 	}
 }
@@ -506,46 +369,19 @@ func TestStatus319StaleMergedFactsCannotReturnBranch(t *testing.T) {
 	}
 }
 
-func TestStatus319ResolvedConfirmationReleasesReservation(t *testing.T) {
-	for _, resolved := range []string{"listed", "settled"} {
-		t.Run(resolved, func(t *testing.T) {
-			t.Setenv("TMPDIR", t.TempDir())
-			t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-			forge, slug := "bitbucket.org", "example/widget"
-			list, _ := statusEncodeOpenPRs(nil, false, time.Now())
-			statusWriteForgeEntry("openprs", forge, slug, "open", list)
-			body := []byte(`{"id":7,"state":"OPEN","draft":true}`)
-			statusWriteForgeCache(forge, slug, "7", body)
-			if !statusTakeForgeToken(forge) {
-				t.Fatal("initial token")
-			}
-			if got := statusEnrichRecordMetadata(PRRecord{Number: "7"}, slug, forge); got.Freshness != "deferred" {
-				t.Fatal(got)
-			}
-			if resolved == "listed" {
-				list, _ = statusEncodeOpenPRs([]statusOpenPR{{Number: "7", Fingerprint: "current", Raw: body}}, false, time.Now())
-				statusWriteForgeEntry("openprs", forge, slug, "open", list)
-			} else {
-				statusWriteForgeCache(forge, slug, "7", []byte(`{"id":7,"state":"MERGED","merged_on":"2026-11-04T10:01:00Z"}`))
-			}
-			status319Refill(t, forge)
-			got := statusEnrichRecordMetadata(PRRecord{Number: "7"}, slug, forge)
-			if statusObservationUnavailable(got.Freshness) || !statusTakeForgeToken(forge) {
-				t.Fatalf("resolved %s confirmation blocked ordinary traffic: %+v", resolved, got)
-			}
-		})
-	}
-}
-
 func TestStatus319CoolingRecoversWithFullValidResponse(t *testing.T) {
 	for _, draft := range []bool{false, true} {
 		t.Run(fmt.Sprint(draft), func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
 			t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
 			forge, slug := "bitbucket.org", "example/widget"
+			statusWriteForgeCache(forge, slug, "7", []byte(fmt.Sprintf(`{"id":7,"state":"OPEN","draft":%t}`, draft)))
+			past := time.Now().Add(-time.Minute)
+			if err := os.Chtimes(statusForgeCachePath(forge, slug, "7"), past, past); err != nil {
+				t.Fatal(err)
+			}
 			list, _ := statusEncodeOpenPRs(nil, false, time.Now())
 			statusWriteForgeEntry("openprs", forge, slug, "open", list)
-			statusWriteForgeCache(forge, slug, "7", []byte(fmt.Sprintf(`{"id":7,"state":"OPEN","draft":%t}`, draft)))
 			fakeLargeBB(t, map[string]string{"view": `{"id":7,"state":"MERGED","draft":true,"merged_on":"2026-11-04T10:01:00Z"}`})
 			statusForgeCool(forge, time.Minute)
 			before := statusEnrichRecordMetadata(PRRecord{Number: "7"}, slug, forge)
@@ -558,7 +394,7 @@ func TestStatus319CoolingRecoversWithFullValidResponse(t *testing.T) {
 			}
 			status319Refill(t, forge)
 			after := statusEnrichRecordMetadata(PRRecord{Number: "7"}, slug, forge)
-			if after.State != "MERGED" || after.Freshness != "live" || after.ObservedAt == "" || statusTakeForgeToken(forge) {
+			if after.State != "MERGED" || after.Freshness != "live" || after.ObservedAt == "" || statusTakeForgeToken(context.Background(), forge) == nil {
 				t.Fatalf("recovery lost state/full response or exceeded allowance: %+v", after)
 			}
 		})
@@ -607,41 +443,6 @@ func TestStatus319RetirementRequiresConfirmedTerminalState(t *testing.T) {
 	}
 }
 
-func TestStatus319ReservationLeavesSpareBurstCapacity(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-	forge := "bitbucket.org"
-	burst, _ := statusForgeAllowance(forge)
-	for range burst {
-		if !statusTakeForgeToken(forge) {
-			t.Fatal("initial burst")
-		}
-	}
-	key := statusConfirmationKey("example/widget#7")
-	if statusTakeForgeTokenFor(forge, key) {
-		t.Fatal("exhausted budget admitted confirmation")
-	}
-	// The hour-long interval refuses admission without waiting for a refill.
-	// Restore the standard interval.
-	t.Setenv("WTC_FORGE_MIN_INTERVAL", "")
-	burst, _ = statusForgeAllowance(forge)
-	// Refill the fixture budget while the confirmation remains queued.
-	if err := os.WriteFile(statusForgeStatePath("budget", forge), []byte(fmt.Sprintf("%d %d", burst, time.Now().UnixNano())), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for range burst - 1 {
-		if !statusTakeForgeToken(forge) {
-			t.Fatal("abandoned reservation idled unreserved burst tokens")
-		}
-	}
-	if statusTakeForgeToken(forge) {
-		t.Fatal("ordinary traffic spent the reserved token")
-	}
-	if !statusTakeForgeTokenFor(forge, key) || statusTakeForgeToken(forge) {
-		t.Fatal("reservation or ceiling was lost")
-	}
-}
-
 func TestStatus319UnknownEnlistedPRBlocksActionsWithoutClaimingOpen(t *testing.T) {
 	c := newWorkspaceFixture(t)
 	fixtureGit(t, "-C", c.Harness, "switch", "-qc", "topic")
@@ -672,7 +473,6 @@ func TestStatusStaleListPublicationKeepsObservation(t *testing.T) {
 					t.Run(fmt.Sprintf("%s/draft=%v/prior=%v/cooling=%v", forge, draft, prior, cooling), func(t *testing.T) {
 						t.Setenv("TMPDIR", t.TempDir())
 						t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-						t.Setenv("WTC_FORGE_FULL_REFRESH", "600")
 						record := PRRecord{Number: "7"}
 						slug := "example/widget"
 						old := time.Now().Add(-3 * time.Minute)
@@ -691,7 +491,7 @@ func TestStatusStaleListPublicationKeepsObservation(t *testing.T) {
 						}
 						if cooling {
 							statusForgeCool(forge, time.Hour)
-						} else if !statusTakeForgeToken(forge) {
+						} else if statusTakeForgeToken(context.Background(), forge) != nil {
 							t.Fatal("initial token")
 						}
 						want := "OPEN"
@@ -708,13 +508,8 @@ func TestStatusStaleListPublicationKeepsObservation(t *testing.T) {
 							if !ok || !statusObservationUnavailable(saved.Freshness) {
 								t.Errorf("cache lost list age: %+v ok=%v", saved, ok)
 							}
-							if _, active := statusReadCachedDetail(record, slug, forge); active {
+							if _, active := statusReadForgeCache(forge, slug, "7"); active {
 								t.Error("expired list became active detail cache")
-							}
-						}
-						for _, kind := range []string{"omit", "full"} {
-							if _, ok := statusReadForgeEntryAny(kind, forge, slug, "7"); ok {
-								t.Errorf("denied response published %s marker", kind)
 							}
 						}
 					})
@@ -742,7 +537,6 @@ func TestStatusUnconfirmedTerminalProducerRows(t *testing.T) {
 					}
 				}
 				t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-				t.Setenv("WTC_FORGE_FULL_REFRESH", "0")
 				bin := t.TempDir()
 				for _, name := range []string{"gh", "bb"} {
 					fixtureFile(t, filepath.Join(bin, name), "#!/bin/sh\nexit 97\n", 0700)
@@ -762,9 +556,14 @@ func TestStatusUnconfirmedTerminalProducerRows(t *testing.T) {
 				if err := os.Chtimes(statusForgeCachePath(tc.forge, "example/widget", "7"), past, past); err != nil {
 					t.Fatal(err)
 				}
-				list, _ := statusEncodeOpenPRs(nil, false, time.Now())
+				// The list that would confirm the closure is served stale after a
+				// refused read, so the closure is not current.
+				list, _ := statusEncodeOpenPRs(nil, false, past)
 				statusWriteForgeEntry("openprs", tc.forge, "example/widget", "open", list)
-				if !statusTakeForgeToken(tc.forge) {
+				if err := os.Chtimes(statusForgeEntryPath("openprs", tc.forge, "example/widget", "open"), past, past); err != nil {
+					t.Fatal(err)
+				}
+				if statusTakeForgeToken(context.Background(), tc.forge) != nil {
 					t.Fatal("initial token")
 				}
 				snapshot, err := c.statusForgePreview(false, false)
@@ -792,14 +591,23 @@ func TestStatusUnconfirmedTerminalProducerRows(t *testing.T) {
 						}
 					}
 				}
-				// A confirmed terminal response keeps the established omission/orphan policy.
-				statusWriteForgeEntrySince("pr", tc.forge, "example/widget", "7", raw, time.Now())
+				// A current list that omits the PR confirms the closure; it stays
+				// inspectable and the existing orphan warning stays.
+				list, _ = statusEncodeOpenPRs(nil, false, time.Now())
+				statusWriteForgeEntry("openprs", tc.forge, "example/widget", "open", list)
 				confirmed, err := c.statusForgePreview(false, false)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(confirmed.PRs) != 0 || (len(confirmed.Orphans) != 0) != onBranch {
+				wantRows := 1
+				if tc.state == "SUPERSEDED" {
+					wantRows = 0
+				}
+				if len(confirmed.PRs) != wantRows || (len(confirmed.Orphans) != 0) != onBranch {
 					t.Errorf("confirmed terminal policy changed: PRs=%+v orphans=%+v", confirmed.PRs, confirmed.Orphans)
+				}
+				if wantRows == 1 && (confirmed.PRs[0].Archived || confirmed.PRs[0].OnBranch || confirmed.PRs[0].Landing != nil) {
+					t.Error("closure invented merge authority or archive date")
 				}
 				// Closed/declined/superseded observations can reopen; cached MERGED
 				// protection remains bounded by statusMergedCacheAge.
@@ -822,7 +630,6 @@ func TestStatusOlderListPreservesNewerDetailObservation(t *testing.T) {
 	for _, forge := range []string{"github.com", "bitbucket.org"} {
 		t.Run(forge, func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
-			t.Setenv("WTC_FORGE_FULL_REFRESH", "0")
 			record := PRRecord{Number: "7"}
 			slug := "example/widget"
 			current := []byte(`{"number":7,"id":7,"state":"OPEN","isDraft":true,"draft":true,"title":"Newer full detail"}`)
@@ -838,7 +645,7 @@ func TestStatusOlderListPreservesNewerDetailObservation(t *testing.T) {
 	}
 }
 
-func TestStatusRetainedMergeSurvivesReleasedCacheOverwrite(t *testing.T) {
+func TestStatusRetainedMergeSurvivesUnscopedCacheWriter(t *testing.T) {
 	for _, forge := range []string{"github.com", "bitbucket.org"} {
 		t.Run(forge, func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
@@ -884,6 +691,9 @@ func TestStatusRetainedMergeSurvivesReleasedCacheOverwrite(t *testing.T) {
 			if err := os.Chtimes(path, expired, expired); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.Chtimes(statusForgeCachePath(forge, slug, "7"), expired, expired); err != nil {
+				t.Fatal(err)
+			}
 			if _, ok := statusRetainedMerge(record, slug, forge); ok {
 				t.Fatal("expired merge retained authority")
 			}
@@ -921,13 +731,14 @@ func TestStatusListStateMustMatchObservation(t *testing.T) {
 							t.Fatal(err)
 						}
 						statusHideBitbucketLogin(t)
+						t.Setenv("BB_USERNAME", "synthetic-cache-user")
+						t.Setenv("BB_API_TOKEN", "synthetic-cache-token")
 					}
 					record := PRRecord{Repo: "widget", Number: "7", Branch: "topic", URL: "https://" + forge + "/example/widget/" + segment + "/7"}
 					if _, err := c.EnlistPR(record); err != nil {
 						t.Fatal(err)
 					}
 					t.Setenv("WTC_FORGE_MIN_INTERVAL", "0")
-					t.Setenv("WTC_FORGE_FULL_REFRESH", "600")
 					listRaw, _ := json.Marshal(map[string]any{"number": 7, "id": 7, "state": "OPEN", "isDraft": draft, "draft": draft, "title": "Synthetic list"})
 					fullDraft := draft
 					if !matches {
@@ -942,16 +753,12 @@ func TestStatusListStateMustMatchObservation(t *testing.T) {
 					t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 					old := time.Now().Add(-3 * time.Minute)
 					item := statusOpenPR{Number: "7", Branch: "topic", Raw: listRaw, Fingerprint: "unchanged", Started: old}
-					audited := statusEnrichListed(record, "example/widget", forge, item)
+					// A detail read earlier, whose summary the list stamp still matches.
+					statusWriteForgeEntrySinceObserved("pr", forge, "example/widget", "7", fullRaw, old, old)
+					statusWriteForgeEntry("stamp", forge, "example/widget", "7", []byte("unchanged"))
 					want := "OPEN"
 					if fullDraft {
 						want = "DRAFT"
-					}
-					if audited.State != want || audited.Title != "Synthetic full audit" {
-						t.Fatalf("full audit did not publish conflicting detail: %+v", audited)
-					}
-					if err := os.Chtimes(statusForgeCachePath(forge, "example/widget", "7"), old, old); err != nil {
-						t.Fatal(err)
 					}
 					now := time.Now()
 					listed, err := statusEncodeOpenPRs([]statusOpenPR{item}, false, now)
@@ -1019,7 +826,6 @@ func TestStatusRejectedURLBlocksLocalBranchActions(t *testing.T) {
 			head := fixtureGit(t, "-C", worktree, "rev-parse", "HEAD")
 			before := fixtureGit(t, "-C", worktree, "status", "--porcelain")
 			t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
-			t.Setenv("WTC_FORGE_FULL_REFRESH", "0")
 			statusForgeCool("github.com", time.Hour)
 			statusForgeCool("bitbucket.org", time.Hour)
 			bin := t.TempDir()
@@ -1069,7 +875,7 @@ func TestStatusRejectedURLBlocksLocalBranchActions(t *testing.T) {
 	}
 }
 
-func TestStatusLegacyMergeMigrationPreservesAgeAndOrdering(t *testing.T) {
+func TestStatusScopedMergeRetentionPreservesAgeAndOrdering(t *testing.T) {
 	for _, forge := range []string{"github.com", "bitbucket.org"} {
 		t.Run(forge, func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
@@ -1077,10 +883,11 @@ func TestStatusLegacyMergeMigrationPreservesAgeAndOrdering(t *testing.T) {
 			record := PRRecord{Number: "7"}
 			slug := "example/widget"
 			old := time.Now().Add(-23 * time.Hour)
-			raw := []byte(`{"number":7,"id":7,"state":"MERGED","title":"Legacy synthetic merge"}`)
-			if !status319ReleasedWriteForgeEntrySince("pr", forge, slug, "7", raw, old) {
-				t.Fatal("released publication failed")
+			raw := []byte(`{"number":7,"id":7,"state":"MERGED","title":"Scoped synthetic merge"}`)
+			if !statusWriteForgeEntryObserved("pr", forge, slug, "7", raw, old) {
+				t.Fatal("scoped publication failed")
 			}
+			statusWriteForgeEntry("since", forge, slug, "pr:7", []byte(fmt.Sprint(old.UnixNano())))
 			source := statusForgeCachePath(forge, slug, "7")
 			target := statusForgeEntryPath("merge", forge, slug, "7")
 			if err := os.Chtimes(source, old, old); err != nil {

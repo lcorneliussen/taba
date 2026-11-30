@@ -8,16 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
+
 	"taba.sh/taba/internal/wtc"
 )
 
-// TestMain scrubs canonical collection settings. Capture the child setting
-// before that scrub and use a legacy marker that survives it.
-var testDevChildCanonical = os.Getenv("TABA_DEV_BUILD")
-
 func TestStatusNextChildBypassesDevBuild(t *testing.T) {
 	if os.Getenv("WTC_TEST_DEV_CHILD") == "1" {
-		if testDevChildCanonical != "off" || os.Getenv("WTC_DEV_BUILD") != "off" {
+		if os.Getenv("TABA_DEV_BUILD") != "off" || os.Getenv("WTC_DEV_BUILD") != "off" {
 			os.Exit(9)
 		}
 		os.Exit(0)
@@ -379,5 +377,16 @@ func TestDevOrdinaryStartupCapturesAmbient(t *testing.T) {
 	}
 	if devAmbientExecutable != self {
 		t.Fatalf("ordinary startup lost ambient executable: got %q, want %q", devAmbientExecutable, self)
+	}
+}
+
+func TestDevVersionBase(t *testing.T) {
+	for _, tt := range []struct{ newest, want string }{
+		{"0.2.12-rc.1", "0.2.12-dev"},
+		{"0.2.12", "0.2.13-dev"},
+	} {
+		if got := devVersionBase(semver.MustParse(tt.newest)); got != tt.want {
+			t.Errorf("dev version after %s = %s, want %s", tt.newest, got, tt.want)
+		}
 	}
 }

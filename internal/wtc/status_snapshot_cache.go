@@ -1,13 +1,19 @@
 package wtc
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 )
 
@@ -34,7 +40,10 @@ type statusLegacyCacheRepo struct {
 	Title  string `yaml:"title"`
 }
 
-func statusAtomicWrite(path string, data []byte) error {
+func statusAtomicWriteContext(ctx context.Context, path string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".wtc-status-")
 	if err != nil {
 		return err
@@ -51,16 +60,27 @@ func statusAtomicWrite(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return os.Rename(tmp.Name(), path)
 }
 
-func (c *Context) statusLegacy(snapshot StatusSnapshot) statusLegacyCache {
+func (c *Context) statusLegacyWithHeads(ctx context.Context, snapshot StatusSnapshot, readShort func(StatusRepo) (string, error)) (statusLegacyCache, error) {
 	legacy := statusLegacyCache{GeneratedAt: snapshot.GeneratedAt, GeneratedBy: "wtc status",
 		Collection: snapshot.Collection, Repos: []statusLegacyCacheRepo{}}
 	for _, row := range snapshot.Repos {
 		item := statusLegacyCacheRepo{Repo: row.Dir, Branch: row.BranchDisplay, Ahead: row.Ahead,
 			Behind: row.Behind, Tree: row.Tree, Forge: "unknown"}
-		item.Head, _ = statusGit(row.Worktree, "rev-parse", "--short", "HEAD")
+		if readShort == nil {
+			item.Head, _ = statusGitContext(ctx, row.Worktree, "rev-parse", "--short", "HEAD")
+		} else {
+			var err error
+			item.Head, err = readShort(row)
+			if err != nil {
+				return legacy, err
+			}
+		}
 		_, forge := c.statusRecordForge(PRRecord{Repo: row.Repo}, snapshot.Repos)
 		item.Forge = strings.TrimSuffix(forge, ".com")
 		if forge == "bitbucket.org" {
@@ -81,7 +101,7 @@ func (c *Context) statusLegacy(snapshot StatusSnapshot) statusLegacyCache {
 		}
 		legacy.Repos = append(legacy.Repos, item)
 	}
-	return legacy
+	return legacy, nil
 }
 
 func statusLegacyQuote(value string) string {
@@ -118,27 +138,70 @@ func statusLegacyYAML(cache statusLegacyCache) []byte {
 // WriteStatusSnapshot publishes a completed scoped snapshot in the three
 // formats consumed by current status readers. Preview commands never call it.
 func (c *Context) WriteStatusSnapshot(snapshot StatusSnapshot) error {
-	if snapshot.Schema != 1 || snapshot.Collection != filepath.Base(c.Collection) || snapshot.ShowCollectionColumn {
-		return fmt.Errorf("snapshot does not describe this collection")
-	}
-	// A status loop that outlived its collection's retire must not repopulate it.
-	if RetiredFolder(c.Collection) {
-		return retiredFolderError(c.Collection)
+	return c.WriteStatusSnapshotContext(c.resourceContext(), snapshot)
+}
+
+func (c *Context) WriteStatusSnapshotContext(ctx context.Context, snapshot StatusSnapshot) error {
+	return c.writeStatusSnapshotContext(ctx, snapshot, nil)
+}
+
+func (c *Context) writeStatusSnapshotContext(ctx context.Context, snapshot StatusSnapshot, readShort func(StatusRepo) (string, error)) error {
+	if err := c.statusPublicationError(ctx, snapshot); err != nil {
+		return err
 	}
 	canonical, err := json.MarshalIndent(snapshot, "", "  ")
 	if err != nil {
 		return err
 	}
 	canonical = append(canonical, '\n')
-	legacy := statusLegacyYAML(c.statusLegacy(snapshot))
+	legacyCache, err := c.statusLegacyWithHeads(ctx, snapshot, readShort)
+	if err != nil {
+		return err
+	}
+	legacy := statusLegacyYAML(legacyCache)
 	files := []struct {
 		name string
 		data []byte
 	}{{".wtc-status.json", canonical}, {".wtc-status.md", []byte(snapshot.Markdown())}, {".last-wtc-status.yml", legacy}}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	for _, file := range files {
-		if err := statusAtomicWrite(filepath.Join(c.Collection, file.name), file.data); err != nil {
+		if RetiredFolder(c.Collection) {
+			return retiredFolderError(c.Collection)
+		}
+		if err := statusAtomicWriteContext(ctx, filepath.Join(c.Collection, file.name), file.data); err != nil {
 			return fmt.Errorf("write %s: %w", file.name, err)
 		}
+	}
+
+	if snapshot.authContext != "" && snapshot.authContext == statusAuthSnapshotScope(ctx) && statusSnapshotKnownAuth(ctx, snapshot) {
+		if !statusSecureCacheDir(statusForgeCacheDir()) {
+			return fmt.Errorf("scoped snapshot cache unavailable")
+		}
+		if err := statusAtomicWriteContext(ctx, c.statusScopedSnapshotPath(ctx), canonical); err != nil {
+			return err
+		}
+		if err := os.Chmod(c.statusScopedSnapshotPath(ctx), 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Context) statusPublicationError(ctx context.Context, snapshot StatusSnapshot) error {
+	if snapshot.authContext != "" && !strings.HasPrefix(snapshot.authContext, "unknown-") && (snapshot.authContext != statusAuthSnapshotScope(ctx) || !statusAuthSelectionCurrent(ctx)) {
+		return fmt.Errorf("snapshot credential context changed")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if snapshot.Schema != 1 || snapshot.Collection != filepath.Base(c.Collection) || snapshot.ShowCollectionColumn {
+		return fmt.Errorf("snapshot does not describe this collection")
+	}
+	// A status loop that outlived its collection's retire must not repopulate it.
+	if RetiredFolder(c.Collection) {
+		return retiredFolderError(c.Collection)
 	}
 	return nil
 }
@@ -216,4 +279,88 @@ func (c *Context) LegacyStatusText() (string, error) {
 		fmt.Fprintf(&b, "%-16s %-24s %-8s %-4d %-4d %s\n", row.Repo, row.Branch, pr, row.Ahead, row.Behind, row.Tree)
 	}
 	return b.String(), nil
+}
+
+// The canonical cache remains an explicit offline preview. Active startup only
+// accepts this separate, same-schema copy from the selected credential context.
+func (c *Context) statusScopedSnapshotPath(ctx context.Context) string {
+	sum := sha256.Sum256([]byte("snapshot-auth-v1\x00" + statusAuthSnapshotScope(ctx) + "\x00" + c.Collection))
+	return filepath.Join(statusForgeCacheDir(), "snapshot-"+hex.EncodeToString(sum[:])+".json")
+}
+func statusSnapshotKnownAuth(ctx context.Context, snapshot StatusSnapshot) bool {
+	forges := map[string]bool{}
+	for _, row := range snapshot.Repos {
+		if row.Forge != "" {
+			forges[row.Forge] = true
+		}
+	}
+	for _, row := range snapshot.PRs {
+		if row.URL == nil {
+			continue
+		}
+		forge := ""
+		if strings.HasPrefix(*row.URL, "https://github.com/") {
+			forge = "github.com"
+		}
+		if strings.HasPrefix(*row.URL, "https://bitbucket.org/") {
+			forge = "bitbucket.org"
+		}
+		if forge == "" {
+			return false
+		}
+		forges[forge] = true
+	}
+	for forge := range forges {
+		if !statusAuthCurrent(ctx, forge) {
+			return false
+		}
+		// The snapshot file is keyed by the forge context only. Bitbucket PR
+		// detail read through TWG or a host credential has a per-entry
+		// context (statusAuthEntry) that this key cannot follow, so such a
+		// snapshot is never persisted; its entries are still shared (#471).
+		if forge == "bitbucket.org" && bitbucketReadFor(ctx).selection.Client != bitbucketClientBB {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Context) ReadScopedStatusSnapshot() (StatusSnapshot, error) {
+	ctx := statusAuthOperation(c.resourceContext())
+	path := c.statusScopedSnapshotPath(ctx)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return StatusSnapshot{}, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return StatusSnapshot{}, fmt.Errorf("invalid scoped status cache")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 16<<20))
+	if err != nil {
+		return StatusSnapshot{}, err
+	}
+	var snapshot StatusSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		return snapshot, err
+	}
+	if snapshot.Schema != 1 || snapshot.Collection != filepath.Base(c.Collection) || !statusSnapshotKnownAuth(ctx, snapshot) {
+		return StatusSnapshot{}, fmt.Errorf("scoped status credential context unavailable or changed")
+	}
+	snapshot.authContext = statusAuthSnapshotScope(ctx)
+	snapshot.authInputs = snapshot.authContext
+	return snapshot, nil
+}
+
+func statusSnapshotAuthStamp(ctx context.Context, snapshot StatusSnapshot) string {
+	if statusSnapshotKnownAuth(ctx, snapshot) {
+		return statusAuthSnapshotScope(ctx)
+	}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "unknown-unavailable"
+	}
+	return "unknown-" + hex.EncodeToString(nonce[:])
 }

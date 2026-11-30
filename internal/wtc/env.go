@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BurntSushi/toml"
 	"taba.sh/taba/internal/envcompat"
 )
 
@@ -308,6 +309,18 @@ func (c *Context) RenderMise() ([]byte, error) {
 		}
 		b.WriteByte('\n')
 	}
+	settings, ok := c.Config.Mise.Settings.(map[string]any)
+	if c.Config.Mise.Settings != nil && !ok {
+		return nil, fmt.Errorf("mise.settings must be a table")
+	}
+	if len(settings) > 0 {
+		enc := toml.NewEncoder(&b)
+		enc.Indent = ""
+		if err := enc.Encode(map[string]any{"settings": settings}); err != nil {
+			return nil, fmt.Errorf("mise.settings: %w", err)
+		}
+		b.WriteByte('\n')
+	}
 	b.WriteString(miseEnv)
 	return b.Bytes(), nil
 }
@@ -339,7 +352,11 @@ func (c *Context) EnsureEnvSupport() error {
 	if err := os.Chmod(local, 0600); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(c.Collection, "mise.toml"), mise, 0644)
+	if err := os.WriteFile(filepath.Join(c.Collection, "mise.toml"), mise, 0644); err != nil {
+		return err
+	}
+	c.refreshRootSelection()
+	return nil
 }
 
 // TrustMise makes a freshly generated collection config usable by subsequent

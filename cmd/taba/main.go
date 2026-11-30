@@ -189,6 +189,7 @@ func run() error {
 	setup.RunE = runEnvSetup
 	envCmd.AddCommand(setup)
 	addEnvListCommand(envCmd, &asJSON, cwd)
+	addEnvRootCommand(envCmd, &asJSON)
 	root.AddCommand(envCmd)
 	commands := &cobra.Command{Use: "commands", Short: "List commands and machine-readable metadata", Args: cobra.NoArgs}
 	commands.RunE = func(cmd *cobra.Command, args []string) error {
@@ -210,10 +211,19 @@ func run() error {
 	root.AddCommand(commands)
 	doctor := &cobra.Command{Use: "doctor", Short: "Check this collection's configuration and dependencies, or under OpenClaw the gateway's", Args: cobra.NoArgs}
 	var doctorOpenClaw, doctorAll bool
+	var doctorRequirementFlags requirementsFlags
+	addRequirementsFlags(doctor, &doctorRequirementFlags)
 	doctor.Flags().BoolVar(&doctorOpenClaw, "openclaw", false, "Check the OpenClaw gateway on this host, also from outside an agent's command")
+	doctor.Flags().BoolVar(&doctorBitbucketReadProbe, "bitbucket-read-probe", false, "Try one read of each Bitbucket repository through the selected client and read credential (contacts Bitbucket and the credential helper)")
 	doctor.Flags().BoolVar(&doctorAll, "all", false, "Check every collection in the workspace for wtc conventions still in use; also works from the workspace root")
 	doctor.RunE = func(cmd *cobra.Command, args []string) error {
+		if (doctorOpenClaw || currentHost() == openclaw.HostOpenClaw || openclaw.GatewayFromEnv(os.Getenv) != nil) && (len(doctorRequirementFlags.examples) > 0 || doctorRequirementFlags.process) {
+			return fmt.Errorf("requirements flags apply only to one local collection")
+		}
 		if doctorAll {
+			if len(doctorRequirementFlags.examples) > 0 || doctorRequirementFlags.process {
+				return fmt.Errorf("requirements flags apply only to one local collection")
+			}
 			if doctorOpenClaw {
 				return fmt.Errorf("--all and --openclaw cannot be combined")
 			}
@@ -225,7 +235,7 @@ func run() error {
 			return printDoctor(sandboxChecks(gw, os.Getenv, env.run), "OpenClaw sandbox diagnostics", asJSON)
 		}
 		if doctorOpenClaw || currentHost() == openclaw.HostOpenClaw {
-			return printDoctor(openClawChecks(realOpenClawEnv()), "OpenClaw gateway diagnostics", asJSON)
+			return printDoctor(append(openClawChecks(realOpenClawEnv()), gatewayBitbucketReadChecks()...), "OpenClaw gateway diagnostics", asJSON)
 		}
 		c, err := cwd()
 		if err != nil {
@@ -249,9 +259,18 @@ func run() error {
 		findings = append(findings, wtc.UserConventionFindings(c.ConfigRoot)...)
 		wtc.SortConventionFindings(findings)
 		checks = append(checks, conventionsCheck(findings))
+		requirements, inventory, err := doctorRequirements(c, doctorRequirementFlags)
+		if err != nil {
+			return err
+		}
+		checks = append(checks, requirements)
+		checks = append(checks, bitbucketClientCheck(c))
+		checks = append(checks, bitbucketReadChecks(c)...)
+		tunnelsRow, tunnels := namedTunnelsCheck(c)
+		checks = append(checks, tunnelsRow)
 		okay := true
 		for _, check := range checks {
-			if check["name"] == "git" || check["name"] == "registry" || check["name"] == "compatibility" {
+			if check["name"] == "git" || check["name"] == "registry" || check["name"] == "compatibility" || check["name"] == "requirements" {
 				if !check["ok"].(bool) {
 					okay = false
 				}
@@ -276,17 +295,27 @@ func run() error {
 				if check["name"] == "conventions" {
 					state = "migrate"
 				}
+				if name, _ := check["name"].(string); strings.HasPrefix(name, "bitbucket-read ") {
+					state = "problem"
+				}
+				if check["name"] == "named-tunnels" {
+					state = "problem"
+				}
 			}
 			fmt.Printf("%-15s %-8s %v\n", check["name"], state, check["detail"])
 		}
 		printConventionSection(os.Stdout, findings)
+		printRequirementsRows(inventory)
+		printNamedTunnelSection(os.Stdout, tunnels)
 		if !okay {
 			return fmt.Errorf("required checks failed")
 		}
 		return nil
 	}
 	root.AddCommand(doctor)
+	addConfigCommands(root, &asJSON)
 	root.AddCommand(conventionsCommand(&asJSON))
+	root.AddCommand(promptsCommand(&asJSON, cwd))
 	eject := &cobra.Command{Use: "eject <glob>...", Short: "Copy embedded defaults into the harness for editing", Args: cobra.MinimumNArgs(1)}
 	eject.RunE = func(cmd *cobra.Command, args []string) error {
 		c, err := cwd()
@@ -321,6 +350,7 @@ func run() error {
 	addHostCommands(root, &asJSON)
 	addOpenClawCommands(root)
 	addRegistryCommands(root, &asJSON)
+	addRepoBaseCommands(root, &asJSON)
 	addMCPCommands(root, &asJSON)
 	addSecretsCommands(root, &asJSON)
 	addAgentEnvCommand(root, &asJSON)

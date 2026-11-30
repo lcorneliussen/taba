@@ -1,34 +1,57 @@
 package wtc
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
+
+	"taba.sh/taba/internal/testenv"
 )
 
-func TestMain(m *testing.M) {
-	unsetTabaEnvironment()
-	statusTurnOffSharedForgeBudgetAndAudit()
-	os.Exit(m.Run())
-}
+// The network guard comes first: it reads HOME before forgeFixtures moves it,
+// and its check (that no real forge client was launched) runs last (#471).
+func TestMain(m *testing.M) { testenv.Main(m, networkGuardFixture, forgeFixtures) }
 
-// A collection shell carries generated TABA_ variables, and readers prefer
-// them; tests that set only a WTC_ name must not read the developer's values.
-func unsetTabaEnvironment() {
-	for _, setting := range os.Environ() {
-		if name, _, _ := strings.Cut(setting, "="); strings.HasPrefix(name, "TABA_") {
+func forgeFixtures() (cleanup func() error) {
+	statusTurnOffSharedForgeBudgetAndAudit()
+	// Create synthetic selection and isolated stores unless inheriting a parent test fixture.
+	home := os.Getenv("WTC_TEST_AUTH_HOME")
+	owned := home == ""
+	if owned {
+		for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST", "GH_REPO", "BB_API_USER", "BB_API_PASS", "BB_USERNAME", "BB_API_TOKEN", "ATLASSIAN_ACCOUNT_EMAIL", "ATLASSIAN_API_TOKEN", "XDG_CONFIG_HOME"} {
 			os.Unsetenv(name)
 		}
+		os.Setenv("GH_TOKEN", "synthetic-status-fixture")
+		os.Setenv("BB_USERNAME", "synthetic-status-user")
+		os.Setenv("BB_API_TOKEN", "synthetic-status-fixture")
+		var err error
+		home, err = os.MkdirTemp("", "taba-test-home-")
+		if err != nil {
+			panic(err)
+		}
+		os.Setenv("WTC_TEST_AUTH_HOME", home)
+		os.Setenv("HOME", home)
+		os.Setenv("GH_CONFIG_DIR", filepath.Join(home, "gh"))
+	}
+	// Respect explicit child test stores; the process fixture shares cache salt
+	// and provenance with its parent, rather than silently selecting a new store.
+	if os.Getenv("GH_CONFIG_DIR") == "" {
+		os.Setenv("GH_CONFIG_DIR", filepath.Join(home, "gh"))
+	}
+	return func() error {
+		if owned {
+			os.RemoveAll(home)
+		}
+		return nil
 	}
 }
 
 func statusTurnOffSharedForgeBudgetAndAudit() {
 	os.Setenv("WTC_FORGE_MIN_INTERVAL", "0")
-	os.Setenv("WTC_FORGE_FULL_REFRESH", "0")
 }
 
 func TestStatusRateLimitedRecognizesGitHubAndBitbucket(t *testing.T) {
@@ -84,7 +107,7 @@ func TestStatusForgeBudgetStopsTheSecondCall(t *testing.T) {
 	if _, err := statusSingleFlight("probe", "bitbucket.org", "example/widget", "one", fetch); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := statusSingleFlight("probe", "bitbucket.org", "example/widget", "two", fetch); err != errForgeBudget {
+	if _, err := statusSingleFlight("probe", "bitbucket.org", "example/widget", "two", fetch); !errors.Is(err, errForgeBudget) {
 		t.Fatalf("second call = %v, calls %d", err, calls)
 	}
 	if calls != 1 {
@@ -131,7 +154,7 @@ func TestStatusBitbucketBuildIsCachedAndARateLimitKeepsIt(t *testing.T) {
 	if hits != 2 {
 		t.Fatalf("hits = %d", hits)
 	}
-	if _, err := statusBBBuild("team/widget", "other"); err != errForgeCooling {
+	if _, err := statusBBBuild("team/widget", "other"); !errors.Is(err, errForgeCooling) {
 		t.Fatalf("cooling did not stop the next repository: %v", err)
 	}
 	if hits != 2 {
@@ -176,7 +199,8 @@ func TestStatusBuildBudgetIsNotAnErrorCell(t *testing.T) {
 	}
 }
 
-func TestStatusPullRequestBudgetIsPending(t *testing.T) {
+// A skipped read is deferred with its real reason and unknown checks.
+func TestStatusPullRequestBudgetIsDeferred(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nexit 2\n"), 0755); err != nil {
@@ -185,7 +209,7 @@ func TestStatusPullRequestBudgetIsPending(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	statusForgeCool("github.com", time.Minute)
 	detail := statusEnrichRecord(PRRecord{Number: "7", Title: "Waiting"}, "example/widget", "github.com")
-	if detail.State == "UNKNOWN" || detail.Checks != "PENDING" || detail.Title != "Waiting" {
+	if detail.State == "UNKNOWN" || detail.Checks != "UNKNOWN" || detail.Title != "Waiting" || detail.Freshness != "deferred" || detail.Reason != "provider-cooldown" || detail.RetryAt == "" {
 		t.Fatalf("a skipped pull request was shown as unknown: %+v", detail)
 	}
 }

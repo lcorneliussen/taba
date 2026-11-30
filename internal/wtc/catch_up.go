@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"taba.sh/taba/internal/envcompat"
+	"taba.sh/taba/internal/gitref"
 )
 
 // CatchUpOptions describes one selected collection sweep. Other collections
@@ -34,14 +35,19 @@ type CatchUpOptions struct {
 	// refresh failed, and with NoEnv it installs what mise.toml already pins.
 	IdleOnly     bool
 	InstallTools bool
+	// UpgradeDoctor runs the pinned release's read-only doctor in each
+	// harness target this sweep updated and installed. Only the rollout asks
+	// for it; an ordinary catch-up is not a version transition.
+	UpgradeDoctor bool
 }
 
 // RolloutOptions is the sweep `wtc upgrade --rollout` runs: every
 // collection's harness, clean worktrees and idle agents only, with the pinned
-// tools installed, then reloads verified status panes. Dirty/in-progress targets,
+// tools installed and that release's doctor run as advice, then reloads
+// verified status panes. Dirty/in-progress targets,
 // busy owners, unrelated processes and failed env/tool stages stay untouched.
 func RolloutOptions(dryRun bool) CatchUpOptions {
-	return CatchUpOptions{All: true, Repos: []string{"harness"}, CleanOnly: true, IdleOnly: true, InstallTools: true, ReloadStatus: true, DryRun: dryRun}
+	return CatchUpOptions{All: true, Repos: []string{"harness"}, CleanOnly: true, IdleOnly: true, InstallTools: true, UpgradeDoctor: true, ReloadStatus: true, DryRun: dryRun}
 }
 
 type CatchUpRow struct {
@@ -58,6 +64,8 @@ type CatchUpRow struct {
 	Handoff        string  `json:"handoff,omitempty"`
 	CollectionPath string  `json:"collection_path"`
 	NextAction     string  `json:"next_action,omitempty"`
+	// Doctor is set on a rollout's doctor row only.
+	Doctor *UpgradeDoctor `json:"doctor,omitempty"`
 }
 
 type CatchUpReport struct {
@@ -71,12 +79,13 @@ type CatchUpReport struct {
 }
 
 type catchUpTarget struct {
-	collection string
-	path       string
-	repo       string
-	owner      string
-	ref        string
-	harness    bool
+	collection      string
+	path            string
+	repo            string
+	owner           string
+	ref             gitref.Ref
+	developmentBase *RepositoryBase
+	harness         bool
 	// managed records registry membership at inventory time. An unmanaged
 	// ext. sibling has no entry, so the control root holds nothing for it and
 	// the secret linker would reject its directory name. Hooks re-resolve it
@@ -91,26 +100,17 @@ type catchUpTarget struct {
 }
 
 // catchUpLocalRef maps a remote-tracking development ref onto the owner's own
-// branch when the owner has no remote at all. It is fully qualified, so a tag
-// of the same name cannot stand in for the branch.
-func catchUpLocalRef(t catchUpTarget, ref string) string {
+// branch when the owner has no remote at all.
+func catchUpLocalRef(t catchUpTarget, ref gitref.Ref) gitref.Ref {
 	if t.noRemote {
-		return "refs/heads/" + catchUpBranchName(ref)
+		return gitref.LocalBranch(ref.Branch())
 	}
 	return ref
 }
 
-// catchUpBranchName is the branch a development ref names, for display and
-// for comparison with a worktree's current branch. It accepts short and
-// qualified, local and origin forms.
-func catchUpBranchName(ref string) string {
-	for _, prefix := range []string{"refs/heads/", "refs/remotes/origin/", "origin/"} {
-		if strings.HasPrefix(ref, prefix) {
-			return strings.TrimPrefix(ref, prefix)
-		}
-	}
-	return ref
-}
+// catchUpOpenFailurePrefix starts the row of a collection whose context
+// cannot be opened; a sanitized class follows it.
+const catchUpOpenFailurePrefix = "missing or invalid harness: "
 
 var catchUpSelector = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
 
@@ -266,9 +266,11 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 			report.add("collection", name, "", "failed", "invalid collection name", "", "", "")
 			continue
 		}
-		target, err := OpenCollection(filepath.Join(c.Workspace, name))
+		target, err := OpenCollectionContext(c.resourceContext(), filepath.Join(c.Workspace, name))
 		if err != nil {
-			report.add("collection", name, "", "failed", "missing or invalid harness", "", "", "")
+			// Keep the established prefix and add only a fixed class: the raw
+			// error may carry paths or environment values.
+			report.add("collection", name, "", "failed", catchUpOpenFailurePrefix+collectionOpenFailure(err), "", "", "")
 			continue
 		}
 		harnessRepo, err := target.catchUpHarnessRepo()
@@ -281,6 +283,9 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 			report.add("collection", name, "", "failed", err.Error(), "", "", "")
 			continue
 		}
+		// No partial targets from a broken receiver may become eligible to move.
+		collectionStart := len(targets)
+		var bases *repositoryBaseSnapshot
 		// The harness is first, as its hooks and registry govern this target.
 		paths := []string{target.Harness}
 		for _, entry := range entries {
@@ -320,7 +325,7 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 					continue
 				}
 			}
-			owner, err := gitOutput("-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+			owner, err := gitOutputContext(c.resourceContext(), "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir")
 			if err != nil {
 				report.add("repo", name, repoName, "failed", "cannot find Git owner", "", "", "")
 				continue
@@ -330,17 +335,38 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 			// which catchUpLocalRef maps to local main for an owner without any
 			// remote. An owner with only other remotes still fails its fetch.
 			repo, repoErr := target.Repository(repoName)
-			ref := repo.DefaultRef
-			if ref == "" {
-				ref = "origin/main"
+			ref := gitref.RemoteBranch("origin", "main")
+			var base *RepositoryBase
+			if repoErr == nil {
+				if bases == nil {
+					bases, err = newRepositoryBaseSnapshotContext(c.resourceContext(), target.Collection, target.Registry)
+				}
+				var resolved RepositoryBase
+				if err == nil {
+					resolved, err = bases.resolve(repo.Name, false)
+				}
+				if err != nil {
+					report.add("collection", name, repoName, "failed", err.Error(), "", "", "")
+					targets = targets[:collectionStart]
+					if len(collections) == 1 {
+						return report, nil, fmt.Errorf("collection %s repository bases: %w", name, err)
+					}
+					break
+				}
+				if ref, err = gitref.Parse(resolved.EffectiveRef); err != nil {
+					report.add("repo", name, repoName, "failed", "development ref: "+err.Error(), "", "", "")
+					continue
+				}
+				base = &resolved
 			}
-			remotes, remoteErr := gitOutput("--git-dir="+owner, "remote")
+			remotes, remoteErr := gitOutputContext(c.resourceContext(), "--git-dir="+owner, "remote")
 			t := catchUpTarget{collection: name, path: path, repo: repoName, owner: owner,
 				harness: label == "harness", managed: repoErr == nil || label == "harness", noRemote: remoteErr == nil && remotes == ""}
 			if repoErr == nil && label != "harness" && repo.Name != repoName {
 				t.renamed = repo.Name
 			}
 			t.ref = catchUpLocalRef(t, ref)
+			t.developmentBase = base
 			targets = append(targets, t)
 		}
 	}
@@ -366,14 +392,14 @@ func (c *Context) catchUpHarnessRepo() (string, error) {
 	if c.AdHoc {
 		return "", nil
 	}
-	owner, err := gitOutput("-C", c.Harness, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	owner, err := gitOutputContext(c.resourceContext(), "-C", c.Harness, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err == nil {
 		name := strings.TrimSuffix(filepath.Base(owner), ".git")
 		if _, err := c.Repository(name); err == nil {
 			return name, nil
 		}
 	}
-	remote, err := gitOutput("-C", c.Harness, "remote", "get-url", "origin")
+	remote, err := gitOutputContext(c.resourceContext(), "-C", c.Harness, "remote", "get-url", "origin")
 	if err == nil {
 		for _, repo := range c.Registry.Repos {
 			if normalizeCatchUpRemote(remote) == normalizeCatchUpRemote(repo.Remote) {

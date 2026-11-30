@@ -3,12 +3,44 @@ package wtc
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
+
 	"taba.sh/taba/internal/branding"
 )
 
-// StatusPRsByPriority keeps enlisted order within each visible group while
-// putting review-ready PRs ahead of drafts and completed work.
+// StatusPRKnownClosure reports the last known lifecycle of a row, apart from
+// its refresh freshness: a GitHub closure or Bitbucket decline the provider
+// reported at a valid, past observation time, or a decline recorded in the PR
+// registry (which carries no observation time). A deferred, stale or failed
+// recheck keeps that closure readable; the freshness mark says how old it is.
+// A row that was never observed, or a provider observation whose time is
+// missing, malformed or in the future, never establishes closure, and a later
+// observation of a reopen replaces the state. Closure is presentation only:
+// it sorts the row with completed work but grants no merge, cleanup or branch
+// action, and archiving stays the collector's decision.
+func StatusPRKnownClosure(row StatusPRRow, now time.Time) bool {
+	if row.State != "CLOSED" && row.State != "DECLINED" {
+		return false
+	}
+	switch row.Freshness {
+	case "recorded":
+		return true
+	case "live", "cached", "stale", "deferred", "unavailable", "refreshing":
+		at, err := time.Parse(time.RFC3339Nano, row.ObservedAt)
+		return err == nil && !at.After(now)
+	}
+	return false
+}
+
+func statusClosedObservation(row StatusPRRow) bool {
+	return StatusPRKnownClosure(row, time.Now())
+}
+
+// StatusPRsByPriority keeps inventory order within each visible group while
+// putting review-ready PRs ahead of drafts and completed work. Archived rows
+// come last, most recent terminal event first (see statusArchiveBefore).
 func StatusPRsByPriority(rows []StatusPRRow) []StatusPRRow {
 	ordered := append([]StatusPRRow(nil), rows...)
 	priority := func(row StatusPRRow) int {
@@ -18,14 +50,68 @@ func StatusPRsByPriority(rows []StatusPRRow) []StatusPRRow {
 		if row.OnBranch {
 			return 2
 		}
-		if row.State == "MERGED" || row.Archived || row.MergedOn != nil ||
+		if row.State == "MERGED" || statusClosedObservation(row) || row.Archived || row.MergedOn != nil ||
 			(row.Merge != nil && *row.Merge == "MERGED") {
 			return 3
 		}
 		return 0
 	}
-	sort.SliceStable(ordered, func(i, j int) bool { return priority(ordered[i]) < priority(ordered[j]) })
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].Archived != ordered[j].Archived {
+			return ordered[j].Archived
+		}
+		if ordered[i].Archived {
+			return statusArchiveBefore(ordered[i], ordered[j])
+		}
+		return priority(ordered[i]) < priority(ordered[j])
+	})
 	return ordered
+}
+
+// StatusPRTerminalAt is a row's provider-reported terminal event: the merge
+// time of a merged PR, the closure time of a closed or declined one. Missing
+// or unparsable evidence (including a Bitbucket decline its activity log has
+// not dated) is unknown; observation or refresh time never counts.
+func StatusPRTerminalAt(row StatusPRRow) (time.Time, bool) {
+	event := row.ClosedAt
+	if row.State != "CLOSED" && row.State != "DECLINED" {
+		event = row.MergedOn
+	}
+	if event == nil {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339, *event)
+	return at, err == nil
+}
+
+// statusArchiveBefore orders archived rows by terminal event, newest first,
+// with unknown times last and a stable repository/number tie-break.
+func statusArchiveBefore(a, b StatusPRRow) bool {
+	at, aKnown := StatusPRTerminalAt(a)
+	bt, bKnown := StatusPRTerminalAt(b)
+	if aKnown != bKnown {
+		return aKnown
+	}
+	if aKnown && !at.Equal(bt) {
+		return at.After(bt)
+	}
+	if a.Repo != b.Repo {
+		return a.Repo < b.Repo
+	}
+	// Parsed numbers precede unparsed (malformed or overflowing) ones, so the
+	// numeric and lexical comparisons never mix into a cycle.
+	an, aErr := strconv.ParseUint(a.Number, 10, 64)
+	bn, bErr := strconv.ParseUint(b.Number, 10, 64)
+	if (aErr == nil) != (bErr == nil) {
+		return aErr == nil
+	}
+	if aErr == nil && an != bn {
+		return an < bn
+	}
+	if a.Number != b.Number {
+		return a.Number < b.Number
+	}
+	return a.Slug < b.Slug
 }
 
 var statusGlyphs = map[string]string{
@@ -103,7 +189,7 @@ func (s StatusSnapshot) Markdown() string {
 	return s.markdown(true)
 }
 
-// ReposMarkdown omits the collection's enlisted PR section.
+// ReposMarkdown omits the collection's PR inventory section.
 func (s StatusSnapshot) ReposMarkdown() string {
 	return s.markdown(false)
 }
@@ -190,6 +276,12 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 		if len(builds) != 0 {
 			parts = append(parts, strings.Join(builds, "; "))
 		}
+		if base := row.DevelopmentBase; base != nil && base.Source == "collection" {
+			parts = append(parts, "base "+statusBaseLiteral(base.EffectiveRef)+" (collection), reason "+statusBaseLiteral(base.Reason))
+			if row.ComparisonRef != "" && row.ComparisonRef != base.EffectiveRef {
+				parts = append(parts, "PR comparison "+statusBaseLiteral(row.ComparisonRef))
+			}
+		}
 		b.WriteString("- " + strings.Join(parts, "; ") + "\n")
 	}
 	if s.StaleCount != 0 {
@@ -197,6 +289,12 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 	}
 	if len(s.Runtime) != 0 {
 		b.WriteString("\n## Runtime\n\n```text\n" + RuntimeText(s.Runtime) + "```\n")
+	}
+	if len(s.Unreadable) != 0 {
+		b.WriteString("\n## Unreadable collections\n\n")
+		for _, row := range s.Unreadable {
+			fmt.Fprintf(&b, "- **%s** — %s\n", runtimeTextSafe(row.Collection), runtimeTextSafe(row.Reason))
+		}
 	}
 	if len(s.Retired) != 0 {
 		b.WriteString("\n## Retired leftovers\n\n")
@@ -235,11 +333,17 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 		}
 		for _, row := range active {
 			bits := []string{fmt.Sprintf("**%s**", row.Repo), "#" + row.Number}
+			if row.NotEnlisted {
+				bits = append(bits, "_not enlisted_", runtimeTextSafe(row.EnlistCommand))
+			}
 			if label := statusFreshnessLabel(row.Freshness, row.ObservedAt); label != "" {
 				bits = append(bits, label)
 			}
+			closed := !row.OnBranch && statusClosedObservation(row)
 			if row.OnBranch {
 				bits = append(bits, "⚠ MERGED — "+row.LandingLabel())
+			} else if closed {
+				bits = append(bits, strings.ToLower(row.State))
 			} else if row.Draft {
 				bits = append(bits, "◇ draft")
 			}
@@ -250,7 +354,9 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 			if !row.OnBranch && (merge == "FOLLOW" || merge == "MERGED") {
 				bits = append(bits, "_merged_")
 			}
-			if !row.OnBranch {
+			// A closed PR's checks, mergeability and reviews are history; showing
+			// them would make the row read as an active PR.
+			if !row.OnBranch && !closed {
 				if row.Checks != nil {
 					if g := statusShownGlyph(*row.Checks); g != "" {
 						bits = append(bits, g)
@@ -276,6 +382,12 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 			} else if row.Title != "" {
 				bits = append(bits, row.Title)
 			}
+			if row.ObservationReason != "" {
+				bits = append(bits, "reason "+runtimeTextSafe(row.ObservationReason))
+				if row.RetryAt != "" {
+					bits = append(bits, "retry after "+runtimeTextSafe(row.RetryAt))
+				}
+			}
 			if !row.OnBranch {
 				follow := []string{}
 				if row.FollowTipBuild != nil && *row.FollowTipBuild != "" {
@@ -291,9 +403,13 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 			b.WriteString("- " + strings.Join(bits, " ") + "\n")
 		}
 		if len(archived) != 0 {
-			b.WriteString("\n## Archived\n\n_Merged PRs past 48 weekday-hours (weekends excluded)._\n\n")
+			b.WriteString("\n## Archived\n\n_Completed PRs past 48 weekday-hours (weekends excluded)._\n\n")
 			for _, row := range archived {
 				bits := []string{fmt.Sprintf("**%s**", row.Repo), "#" + row.Number}
+				closed := statusClosedObservation(row)
+				if closed {
+					bits = append(bits, strings.ToLower(row.State))
+				}
 				if label := statusFreshnessLabel(row.Freshness, row.ObservedAt); label != "" {
 					bits = append(bits, label)
 				}
@@ -302,9 +418,17 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 					if label == "" {
 						label = "PR #" + row.Number
 					}
-					bits = append(bits, statusMarkdownLink(row.URL, label))
+					if closed {
+						bits = append(bits, "~~"+statusMarkdownLink(row.URL, label)+"~~")
+					} else {
+						bits = append(bits, statusMarkdownLink(row.URL, label))
+					}
 				} else if row.Title != "" {
-					bits = append(bits, row.Title)
+					if closed {
+						bits = append(bits, "~~"+row.Title+"~~")
+					} else {
+						bits = append(bits, row.Title)
+					}
 				}
 				if row.MergedOn != nil && *row.MergedOn != "" {
 					bits = append(bits, "merged "+*row.MergedOn)
@@ -328,4 +452,14 @@ func statusRetiredHolding(row StatusRetired) string {
 		return "nothing left"
 	}
 	return "holds " + strings.Join(row.BlockingPaths, ", ")
+}
+
+// A variable-length code span keeps untrusted local prose literal in Markdown.
+func statusBaseLiteral(value string) string {
+	value = fmt.Sprintf("%q", value)
+	fence := "`"
+	for strings.Contains(value, fence) {
+		fence += "`"
+	}
+	return fence + " " + value + " " + fence
 }

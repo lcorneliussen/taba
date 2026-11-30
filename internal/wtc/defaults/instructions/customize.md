@@ -20,6 +20,19 @@ bun = "1.2.3"
 "npm:example-cli" = "4.5.6"
 ```
 
+`[mise.settings]` becomes `[settings]` in each collection's `mise.toml`, copied
+as written, nested tables included. For example, a harness that pins tools from
+private GitHub repositories can keep their names away from mise's public
+versions host while other tools still use it:
+
+```toml
+[mise.settings]
+versions_host_exclude = ["example-org/*"]
+```
+
+mise ignores `github.credential_command` in a project `mise.toml`, so GitHub
+tokens stay in each developer's own mise configuration.
+
 For collection-local commands outside mise, list existing directories relative
 to the collection root. `taba agent-env` puts these paths before sibling mise
 bins, skips absent directories, and refreshes `.env.toolchain` when the config file
@@ -73,20 +86,27 @@ to regenerate a local tool configuration after the collection env changes.
 
 `taba status` follows builds for every registered repository out of the box.
 Each repository has up to two tiers. The **test** tier (`tip`) is the
-`default_ref` branch. The **prod** tier (`prod`) is `production_ref`, or
+receiving effective development base (`repo base show`; see
+`docs/repository-bases.md`). The **prod** tier (`prod`) is `production_ref`, or
 `release_ref` if that is what the registry sets. When `production_ref` names
-the `default_ref` branch itself, production deploys from the development tip
-and that branch is reported as `prod` only.
+the registry `default_ref` branch itself, that registry branch is production.
+A collection override adds a separate test tier without changing production.
 
 The built-in provider asks the forge about the newest build of each tier's
 branch:
 
 - **GitHub**: the check rollup of the branch's head commit, linked to its
   Actions run, through `gh api graphql`.
-- **Bitbucket**: the newest branch pipeline, through the Bitbucket REST API.
-  Credentials come from `BB_API_USER`/`BB_API_PASS`, `BB_USERNAME`/`BB_API_TOKEN`
-  or `ATLASSIAN_ACCOUNT_EMAIL`/`ATLASSIAN_API_TOKEN`, and otherwise from the
-  `bb` CLI login in `~/.config/bb/config.json`.
+- **Bitbucket**: the newest branch pipeline, through the Bitbucket REST API
+  (not through `twg` or `bb`, so a TWG login alone supplies no build
+  credentials). A host opted into a per-repository read credential
+  (`TABA_BITBUCKET_READ_CREDENTIAL`; see `docs/forges.md`) uses that.
+  Otherwise credentials come from `BB_API_USER`/`BB_API_PASS`,
+  `BB_USERNAME`/`BB_API_TOKEN` or
+  `ATLASSIAN_ACCOUNT_EMAIL`/`ATLASSIAN_API_TOKEN`. Without them, taba falls
+  back to the API token saved by the `bb` CLI in `~/.config/bb/config.json`,
+  read as a file (`bb` itself is not run). That fallback is deprecated with
+  the `bb` client; set one of the variables instead.
 
 Every build carries the commit it ran on. Status uses that commit twice:
 
@@ -137,8 +157,8 @@ commit the build ran on, 7 to 64 hex characters) and the same `branch`:
 Keep the provider fast and safe to call during watched refreshes. The CLI
 stops a call after 15 seconds, rejects invalid JSON, a different branch, a
 non-HTTP(S) URL or a malformed commit, and never infers a passing build when
-the provider cannot answer. Clicking a build cell opens its URL unless
-`--no-click` is set.
+the provider cannot answer. A build cell is a terminal hyperlink; with
+`--mouse`, an ordinary click opens its URL unless `--no-click` is set.
 
 ### Browse view
 
@@ -239,3 +259,31 @@ diff reports `untracked`. `--json` provides the same findings for automation.
 embedded default into the harness for editing; eject refuses to overwrite an
 existing file. Keep repository-specific agent instructions in that
 repository's `AGENTS.md` and hooks in its `.harness/` directory.
+
+## Agent prompts
+
+Prompts that Taba sends to an agent are files too: the launch note
+(`HANDOFF.md`), the first prompt in a new agent pane, next-step handoffs from
+`taba status`, and the instructions added to review bundles. `taba prompts
+list` names each one by ID (`launch.handoff` is `prompts/launch/handoff.md`).
+To change one, eject it:
+
+    taba eject 'prompts/launch/handoff.md'
+
+This writes `harness/prompts/launch/handoff.md` for editing. It also records
+the full default text at `harness/prompts/.base/launch/handoff.md`, which shows
+what your edit was based on. Commit both files. The override wins over the
+embedded default from then on. `taba prompts explain <id>` shows which file is
+used and whether the embedded default changed since it was ejected.
+
+Each file starts with frontmatter: `id`, `version`, `inputs` and `audience`.
+The body uses `{{name}}` placeholders for the declared inputs, plus
+`{{command}}` for the invoked command name. Templates contain no logic. A
+variant is a separate prompt ID; for example, the launch note's branch
+paragraph comes from one of the `launch.branch-*` prompts. Rendering fails on
+a placeholder that is not a declared input, so a typo stops the command
+instead of sending a broken prompt. An override may leave out the frontmatter.
+If it keeps an `id` line, that ID must match its path.
+
+Public review bundles never use project overrides; they always send the
+embedded text, so private project instructions stay out of public artifacts.

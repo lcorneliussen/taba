@@ -15,6 +15,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"taba.sh/taba/internal/branding"
+	"taba.sh/taba/internal/forgecli"
 )
 
 // cliReleaseRepo is the GitHub repository that publishes wtc releases, and
@@ -48,6 +49,16 @@ type UpgradeResult struct {
 	// mise, so the release itself still has to be installed.
 	NotInstalled bool          `json:"not_installed,omitempty"`
 	Notes        []ReleaseNote `json:"notes"`
+	// RootSelection is the project root's generated CLI selection after the
+	// upgrade. It follows the harness default ref, so it moves to the new pin
+	// once the change is merged and fetched. RootSelectionError explains why
+	// it could not be written; the upgrade itself still succeeded.
+	RootSelection      *RootSelectionReport `json:"root_selection,omitempty"`
+	RootSelectionError string               `json:"root_selection_error,omitempty"`
+	// Doctor is the target release's advisory diagnostics for this
+	// collection after the pin was written and installed; it is planned on a
+	// dry run and never changes the upgrade's own result.
+	Doctor *UpgradeDoctor `json:"doctor,omitempty"`
 }
 
 // CompatibilityRange is the harness range a pin implies: the pinned release up
@@ -140,6 +151,9 @@ func (c *Context) Upgrade(opt UpgradeOptions) (UpgradeResult, error) {
 	if err != nil {
 		return result, err
 	}
+	if edgeBuild(to) {
+		return result, fmt.Errorf("%s is an edge build: select it for one collection instead of pinning it (docs/edge-builds.md)", to)
+	}
 	result.To = to.String()
 	if !to.GreaterThan(from) {
 		return result, fmt.Errorf("the harness already pins %s; %s is not newer", result.From, result.To)
@@ -147,7 +161,7 @@ func (c *Context) Upgrade(opt UpgradeOptions) (UpgradeResult, error) {
 	if opt.Version != "" {
 		// Checked before anything is written, so a typo leaves no pin behind
 		// that mise cannot install.
-		if err := exec.Command("gh", "api", "repos/"+cliReleaseRepo+"/releases/tags/v"+result.To, "--jq", ".tag_name").Run(); err != nil {
+		if err := forgecli.Command("gh", "api", "repos/"+cliReleaseRepo+"/releases/tags/v"+result.To, "--jq", ".tag_name").Run(nil); err != nil {
 			return result, fmt.Errorf(branding.Text("{{command}} %s is not a published release (checked with gh): %w"), result.To, err)
 		}
 	}
@@ -177,6 +191,17 @@ func (c *Context) Upgrade(opt UpgradeOptions) (UpgradeResult, error) {
 		} else if err := c.InstallMise(); err != nil {
 			return result, fmt.Errorf("pin updated, but the new release was not installed: %w", err)
 		}
+		c.upgradeRootSelection(&result)
+		if result.NotInstalled {
+			result.Doctor = &UpgradeDoctor{Status: "unavailable", Version: result.To, Collection: c.Collection,
+				Reason: "mise not found; the target release is not installed, so diagnostics did not run"}
+		} else {
+			doctor := c.upgradeDoctor(c, result.To)
+			result.Doctor = &doctor
+		}
+	} else {
+		result.Doctor = &UpgradeDoctor{Status: "planned", Version: result.To, Collection: c.Collection,
+			Reason: "a real upgrade runs the installed target's read-only doctor here"}
 	}
 	result.Notes, result.NotesSource, err = upgradeNotes(c.Collection, from, to, opt.DryRun)
 	if err != nil && !opt.DryRun {
@@ -310,7 +335,7 @@ func upgradeNotes(dir string, from, to *semver.Version, dryRun bool) ([]ReleaseN
 }
 
 func latestCLIRelease() (string, error) {
-	out, err := exec.Command("gh", "api", "repos/"+cliReleaseRepo+"/releases/latest", "--jq", ".tag_name").Output()
+	out, err := forgecli.Command("gh", "api", "repos/"+cliReleaseRepo+"/releases/latest", "--jq", ".tag_name").Output()
 	if err != nil {
 		return "", fmt.Errorf("cannot resolve the latest wtc release with gh; pass --version: %w", err)
 	}
@@ -321,7 +346,7 @@ func latestCLIRelease() (string, error) {
 // including to, oldest first. Prereleases are skipped unless one is the
 // target itself, so `--version <v>-rc.N` finds its own notes.
 func publishedReleaseNotes(from, to *semver.Version) ([]ReleaseNote, error) {
-	out, err := exec.Command("gh", "api", "--paginate", "repos/"+cliReleaseRepo+"/releases?per_page=100",
+	out, err := forgecli.Command("gh", "api", "--paginate", "repos/"+cliReleaseRepo+"/releases?per_page=100",
 		"--jq", ".[] | {tag_name, body, draft, prerelease}").Output()
 	if err != nil {
 		return nil, fmt.Errorf("cannot read published wtc releases with gh: %w", err)
@@ -361,4 +386,27 @@ func publishedReleaseNotes(from, to *semver.Version) ([]ReleaseNote, error) {
 		return notes, fmt.Errorf(branding.Text("{{command}} %s is not a published release"), to)
 	}
 	return notes, nil
+}
+
+// upgradeRootSelection creates or refreshes the project root selection from
+// the project source. The pin this upgrade just wrote is local and does not
+// become the root's selection until it is merged and fetched; catch-up then
+// refreshes the root. A conflict or missing source is reported, not fatal.
+func (c *Context) upgradeRootSelection(result *UpgradeResult) {
+	harness, err := c.RootSelectionHarness()
+	if err != nil {
+		result.RootSelectionError = err.Error()
+		return
+	}
+	report, err := SyncRootSelection(RootSyncOptions{Root: c.Workspace, Harness: harness, Create: true})
+	result.RootSelection = &report
+	if err != nil {
+		result.RootSelectionError = err.Error()
+	}
+}
+
+// edgeBuild reports an opt-in edge build of main (docs/edge-builds.md). Edge
+// builds are never pinned, so upgrade refuses them before writing anything.
+func edgeBuild(v *semver.Version) bool {
+	return strings.HasPrefix(v.Prerelease(), "edge.")
 }

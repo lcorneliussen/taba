@@ -1,6 +1,7 @@
 package wtc
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +14,7 @@ import (
 
 const (
 	statusOpenListLimit = 100
-	statusGHOpenFields  = "number,title,state,isDraft,updatedAt,reviewDecision,mergeStateStatus,mergeable,baseRefName,headRefName,statusCheckRollup,reviewRequests,latestReviews"
+	statusGHOpenFields  = "number,title,state,isDraft,updatedAt,reviewDecision,mergeStateStatus,mergeable,baseRefName,headRefName,headRefOid,statusCheckRollup,reviewRequests,latestReviews"
 )
 
 type statusOpenPR struct {
@@ -24,32 +25,108 @@ type statusOpenPR struct {
 	Started     time.Time       `json:"-"`
 }
 
-func statusOpenPRs(forge, slug string) (map[string]statusOpenPR, bool, error) {
-	raw, err := statusSingleFlight("openprs", forge, slug, "open", func() ([]byte, error) {
-		switch forge {
-		case "github.com":
-			return statusFetchGHOpenList(slug)
-		case "bitbucket.org":
-			return statusFetchBBOpenList(slug)
-		default:
-			return nil, fmt.Errorf("unsupported forge")
-		}
+// statusOpenList is one repository's open pull requests, shared by every
+// pane for statusOpenListAge: the only routine status read of its PRs where
+// the host has a list. A Bitbucket host without a REST credential reads each
+// PR by number instead (statusEnrichRecordMetadataContext).
+type statusOpenList struct {
+	prs       map[string]statusOpenPR
+	truncated bool      // more PRs are open than the list holds
+	started   time.Time // when the list read began
+	live      bool      // read by this status operation
+	// refused is set when older bytes were served after a refused read; such
+	// a list is not current, and a PR's absence from it means nothing.
+	refused statusRefusal
+}
+
+func statusOpenPRsContext(ctx context.Context, forge, slug string) (map[string]statusOpenPR, bool, error) {
+	list, err := statusOpenListContext(ctx, forge, slug)
+	return list.prs, list.truncated, err
+}
+
+// statusOpenListContext reads the shared list: a cache entry within its age,
+// or one read under the shared budget.
+func statusOpenListContext(ctx context.Context, forge, slug string) (statusOpenList, error) {
+	raw, live, refused, err := statusFetchSharedAdmissionContext(ctx, "openprs", forge, slug, "open", func() ([]byte, error) {
+		return statusFetchOpenListContext(ctx, StatusRefreshBackground, forge, slug)
 	})
 	if err != nil {
-		return nil, false, err
+		return statusOpenList{refused: refused}, err
 	}
-	list, truncated, started, err := statusParseOpenPRs(raw)
+	list, err := statusDecodeOpenList(raw)
+	list.live, list.refused = live, refused
+	return list, err
+}
+
+// statusOpenListReadContext reads the list again before its age is up, at
+// most once per status operation: for an explicit refresh, and for a PR the
+// cached list may predate. The read replaces the shared entry for every pane.
+// A list another pane began reading after the given time stands in for the
+// read.
+func statusOpenListReadContext(ctx context.Context, intent StatusRefreshIntent, forge, slug string, after time.Time) (statusOpenList, error) {
+	ctx = statusAuthOperation(ctx)
+	raw, err := statusOperationShared(ctx, "openprs-read\x00"+forge+"\x00"+slug, func() ([]byte, error) {
+		unlock, err := statusLockCacheContext(ctx, statusForgeEntryPathContext(ctx, "openprs", forge, slug, "open"))
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		if raw, ok := statusReadForgeEntryAnyContext(ctx, "openprs", forge, slug, "open"); ok {
+			if list, err := statusDecodeOpenList(raw); err == nil && list.started.After(after) {
+				return raw, nil
+			}
+		}
+		started := time.Now()
+		raw, _, refused, err := statusWithForgeAdmissionContext(ctx, intent, forge, nil, func() ([]byte, error) {
+			return statusFetchOpenListContext(ctx, intent, forge, slug)
+		})
+		if err != nil && refused.reason == "provider-cooldown" {
+			// A rate-limited read is a cooldown with its retry time.
+			return nil, &statusAdmissionError{cause: errForgeCooling, retry: refused.retry}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !statusResourceWriteSince(ctx, "openprs", forge, slug, "open", raw, started) {
+			if winner, ok := statusReadForgeEntryAnyContext(ctx, "openprs", forge, slug, "open"); ok {
+				return winner, nil
+			}
+		}
+		return raw, ctx.Err()
+	})
 	if err != nil {
-		return nil, false, err
+		return statusOpenList{}, err
 	}
-	byNumber := make(map[string]statusOpenPR, len(list))
-	for _, pr := range list {
+	list, err := statusDecodeOpenList(raw)
+	list.live = true
+	return list, err
+}
+
+// statusFetchOpenListContext reads a list; a Bitbucket list's later pages
+// are admitted with the same intent as its first.
+func statusFetchOpenListContext(ctx context.Context, intent StatusRefreshIntent, forge, slug string) ([]byte, error) {
+	switch forge {
+	case "github.com":
+		return statusFetchGHOpenListContext(ctx, slug)
+	case "bitbucket.org":
+		return statusFetchBBOpenListContext(ctx, intent, slug)
+	}
+	return nil, fmt.Errorf("unsupported forge")
+}
+
+func statusDecodeOpenList(raw []byte) (statusOpenList, error) {
+	prs, truncated, started, err := statusParseOpenPRs(raw)
+	if err != nil {
+		return statusOpenList{}, err
+	}
+	list := statusOpenList{prs: make(map[string]statusOpenPR, len(prs)), truncated: truncated, started: started}
+	for _, pr := range prs {
 		if pr.Number != "" {
 			pr.Started = started
-			byNumber[pr.Number] = pr
+			list.prs[pr.Number] = pr
 		}
 	}
-	return byNumber, truncated, nil
+	return list, nil
 }
 
 func statusParseOpenPRs(raw []byte) ([]statusOpenPR, bool, time.Time, error) {
@@ -75,13 +152,18 @@ func statusEncodeOpenPRs(prs []statusOpenPR, truncated bool, started time.Time) 
 var statusBeforeOpenPublish func()
 
 func statusDetailFromOpenItem(record PRRecord, slug, forge string, item statusOpenPR) (statusPRDetail, bool, bool) {
+	return statusDetailFromOpenItemContext(context.Background(), record, slug, forge, item)
+}
+
+func statusDetailFromOpenItemContext(ctx context.Context, record PRRecord, slug, forge string, item statusOpenPR) (statusPRDetail, bool, bool) {
+	ctx = statusAuthOperation(ctx)
 	// Within statusMergedCacheAge, a changed list fingerprint cannot reopen a
 	// retained merge, even while its merge time or checks are still being collected.
-	if known, ok := statusRetainedMerge(record, slug, forge); ok {
+	if known, ok := statusResourceRetainedMerge(ctx, record, slug, forge); ok {
 		return known, true, true
 	}
-	if stamp, ok := statusReadForgeEntryAny("stamp", forge, slug, record.Number); ok && string(stamp) == item.Fingerprint {
-		if cached, ok := statusReadForgeEntryAny("pr", forge, slug, record.Number); ok {
+	if stamp, ok := statusReadForgeEntryAnyContext(ctx, "stamp", forge, slug, record.Number); ok && string(stamp) == item.Fingerprint {
+		if cached, ok := statusReadForgeEntryAnyContext(ctx, "pr", forge, slug, record.Number); ok {
 			if detail, err := statusParseForgeDetail(forge, cached, record); err == nil {
 				return detail, true, true
 			}
@@ -94,14 +176,24 @@ func statusDetailFromOpenItem(record PRRecord, slug, forge string, item statusOp
 	if statusBeforeOpenPublish != nil {
 		statusBeforeOpenPublish()
 	}
-	if !statusWriteForgeEntrySinceObserved("pr", forge, slug, record.Number, item.Raw, item.Started, item.Started) {
-		if cached, ok := statusReadObservedDetail(record, slug, forge, 365*24*time.Hour); ok {
-			statusWriteForgeEntry("stamp", forge, slug, record.Number, []byte(item.Fingerprint))
+	publication, err := statusWriteForgeEntrySinceObservedContext(ctx, "pr", forge, slug, record.Number, item.Raw, item.Started, item.Started)
+	if err != nil {
+		if publication.Written || publication.Retained {
+			if known, ok := statusResourceObservedDetail(ctx, record, slug, forge, 365*24*time.Hour); ok {
+				known.Freshness = "unavailable"
+				return known, true, false
+			}
+		}
+		return statusDeferredDetail(record), true, false
+	}
+	if !publication.Written {
+		if cached, ok := statusResourceObservedDetail(ctx, record, slug, forge, 365*24*time.Hour); ok {
+			statusResourceWriteEntry(ctx, "stamp", forge, slug, record.Number, []byte(item.Fingerprint))
 			return cached, true, true
 		}
 	}
-	statusWriteForgeEntry("stamp", forge, slug, record.Number, []byte(item.Fingerprint))
-	return statusObserveAt(detail, item.Started, "open-list"), true, false
+	statusResourceWriteEntry(ctx, "stamp", forge, slug, record.Number, []byte(item.Fingerprint))
+	return statusObserveAt(detail, item.Started, "open-list", forge), true, false
 }
 
 type statusGHListItem struct {
@@ -151,9 +243,9 @@ func (p statusGHListItem) fingerprint() string {
 	}, "|")
 }
 
-func statusFetchGHOpenList(slug string) ([]byte, error) {
+func statusFetchGHOpenListContext(ctx context.Context, slug string) ([]byte, error) {
 	started := time.Now()
-	raw, err := statusJSON("gh", "pr", "list", "--repo", slug, "--state", "open", "--limit", strconv.Itoa(statusOpenListLimit), "--json", statusGHOpenFields)
+	raw, err := statusJSONContext(ctx, "gh", "pr", "list", "--repo", slug, "--state", "open", "--limit", strconv.Itoa(statusOpenListLimit+1), "--json", statusGHOpenFields)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +266,8 @@ func statusFetchGHOpenList(slug string) ([]byte, error) {
 			Raw:         rawItem,
 		})
 	}
-	return statusEncodeOpenPRs(prs, len(items) >= statusOpenListLimit, started)
+	// One item past the limit shows that more PRs are open than the list holds.
+	return statusEncodeOpenPRs(prs, len(items) > statusOpenListLimit, started)
 }
 
 type statusBBListItem struct {
@@ -232,11 +325,11 @@ func (p statusBBListItem) fingerprint() string {
 	}, "|")
 }
 
-func statusFetchBBOpenList(slug string) ([]byte, error) {
+func statusFetchBBOpenListContext(ctx context.Context, intent StatusRefreshIntent, slug string) ([]byte, error) {
 	started := time.Now()
-	user, pass := bitbucketCredentials()
-	if user == "" || pass == "" {
-		return nil, fmt.Errorf("no Bitbucket API credentials")
+	user, pass, err := bitbucketRESTCredentials(ctx, slug)
+	if err != nil {
+		return nil, err
 	}
 	parts := strings.SplitN(slug, "/", 2)
 	if len(parts) != 2 {
@@ -252,13 +345,20 @@ func statusFetchBBOpenList(slug string) ([]byte, error) {
 	seen := map[string]bool{}
 	truncated := false
 	for page := 0; page < 10 && endpoint != ""; page++ {
-		if page > 0 && (statusForgeCooling("bitbucket.org") || !statusTakeForgeToken("bitbucket.org")) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		take := statusTakeForgeToken
+		if intent == StatusRefreshForeground {
+			take = statusTakeForegroundToken
+		}
+		if page > 0 && take(ctx, "bitbucket.org") != nil {
 			truncated = true
 			break
 		}
-		raw, err := statusBBGET(endpoint, user, pass)
+		raw, err := statusBBGETContext(ctx, intent, endpoint, user, pass)
 		if err != nil {
-			if page == 0 {
+			if page == 0 || ctx.Err() != nil {
 				return nil, err
 			}
 			if statusRateLimited(err) {
@@ -305,10 +405,10 @@ func statusFetchBBOpenList(slug string) ([]byte, error) {
 	return statusEncodeOpenPRs(prs, truncated, started)
 }
 
-func statusFetchBBBranch(slug, branch string) ([]byte, error) {
-	user, pass := bitbucketCredentials()
-	if user == "" || pass == "" {
-		return nil, fmt.Errorf("no Bitbucket API credentials")
+func statusFetchBBBranchContext(ctx context.Context, slug, branch string) ([]byte, error) {
+	user, pass, err := bitbucketRESTCredentials(ctx, slug)
+	if err != nil {
+		return nil, err
 	}
 	parts := strings.SplitN(slug, "/", 2)
 	if len(parts) != 2 {
@@ -320,7 +420,7 @@ func statusFetchBBBranch(slug, branch string) ([]byte, error) {
 	query.Set("fields", "values.id,values.source.branch.name")
 	query.Set("q", `source.branch.name="`+statusBBQueryString(branch)+`"`)
 	endpoint := statusBBAPI + "/repositories/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/pullrequests?" + query.Encode()
-	return statusBBGET(endpoint, user, pass)
+	return statusBBGETContext(ctx, StatusRefreshBackground, endpoint, user, pass)
 }
 
 func statusBBQueryString(value string) string {
@@ -349,30 +449,95 @@ func statusParseBBBranchList(raw []byte, branch string) (string, error) {
 	return "", nil
 }
 
+// The caller pays for the initial/page request. Each redirect is another
+// forge read and takes its own token from the shared bucket.
 func statusBBGET(endpoint, user, pass string) ([]byte, error) {
-	request, err := http.NewRequest(http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.SetBasicAuth(user, pass)
-	request.Header.Set("Accept", "application/json")
-	response, err := (&http.Client{Timeout: 15 * time.Second}).Do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
-	if err != nil {
-		return nil, err
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		body := strings.TrimSpace(string(raw))
-		if len(body) > 200 {
-			body = body[:200]
+	return statusBBGETContext(context.Background(), StatusRefreshBackground, endpoint, user, pass)
+}
+
+func statusBBGETContext(parent context.Context, intent StatusRefreshIntent, endpoint, user, pass string) ([]byte, error) {
+	return statusBBGETWithOptionsContext(parent, intent, endpoint, user, pass, false)
+}
+
+// empty404 maps a 404 response to an empty values page.
+func statusBBGETWithOptionsContext(parent context.Context, intent StatusRefreshIntent, endpoint, user, pass string, empty404 bool) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	defer cancel()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	origin := endpoint
+	for dispatched := 0; ; dispatched++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("Bitbucket pull request list API returned %s: %s", response.Status, body)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil || request.URL.User != nil || (request.URL.Scheme != "http" && request.URL.Scheme != "https") {
+			return nil, fmt.Errorf("invalid Bitbucket API request")
+		}
+		if user == "" {
+			// A host read credential (#471): one repository's token, sent
+			// only on this same-origin request.
+			request.Header.Set("Authorization", "Bearer "+pass)
+		} else {
+			request.SetBasicAuth(user, pass)
+		}
+		request.Header.Set("Accept", "application/json")
+		response, err := client.Do(request)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// net/http errors can include a credential-bearing URL or Location. Never
+			// expose those values through status diagnostics: only the class of
+			// failure (TLS, timeout, network) is kept, as fixed text.
+			return nil, bitbucketTransportFailure(err)
+		}
+		switch response.StatusCode {
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+			location, err := response.Location()
+			response.Body.Close()
+			if err != nil || location.User != nil || !statusSameOrigin(origin, location.String()) {
+				return nil, fmt.Errorf("unsafe Bitbucket API redirect")
+			}
+			if dispatched >= 9 {
+				return nil, fmt.Errorf("Bitbucket API redirect limit reached")
+			}
+			if intent == StatusRefreshForeground {
+				if err := statusTakeForegroundToken(ctx, "bitbucket.org"); err != nil {
+					return nil, err
+				}
+			} else if err := statusTakeForgeToken(ctx, "bitbucket.org"); err != nil {
+				return nil, err
+			}
+			endpoint = location.String()
+			continue
+		}
+		raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+		response.Body.Close()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("Bitbucket API response read failed")
+		}
+		if empty404 && response.StatusCode == http.StatusNotFound {
+			// Map a pipelines 404 to an empty page. The caller caches that answer
+			// so a repeated refresh can reuse it without another request.
+			return []byte(`{"values":[]}`), nil
+		}
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			// The response body is not echoed: only the status line is kept.
+			if intent == StatusRefreshForeground && response.StatusCode == http.StatusTooManyRequests {
+				if retry, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && retry > 0 {
+					return nil, fmt.Errorf("Bitbucket API returned 429; Retry-After: %d", retry)
+				}
+			}
+			if empty404 {
+				return nil, &bitbucketHTTPError{response.StatusCode, fmt.Sprintf("Bitbucket pipelines API returned %s", response.Status)}
+			}
+			return nil, &bitbucketHTTPError{response.StatusCode, fmt.Sprintf("Bitbucket pull request list API returned %s", response.Status)}
+		}
+		return raw, nil
 	}
-	return raw, nil
 }
 
 func statusSameOrigin(left, right string) bool {

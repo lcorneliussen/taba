@@ -34,7 +34,7 @@ type status319Event struct {
 
 // Refresh children exercise the production collector and CLI transport without
 // a second collector. Released fixtures exercise the original budget and cache
-// publication contracts independently of the new queue and merge guard.
+// publication contracts independently of the merge guard.
 func TestStatus319RefreshProcess(t *testing.T) {
 	mode := os.Getenv("WTC_TEST_319_CHILD")
 	if mode == "" {
@@ -89,7 +89,7 @@ func TestStatus319RefreshProcess(t *testing.T) {
 			fmt.Fprintf(os.Stderr, "HTTP %d Retry-After: %s", response.StatusCode, response.Header.Get("Retry-After"))
 			os.Exit(1)
 		}
-		// Model the real CLI's large stdout behavior. forgeOutput must supply a file.
+		// Model the real CLI's large stdout behavior: forgecli must supply a file.
 		info, _ := os.Stdout.Stat()
 		if !info.Mode().IsRegular() && len(raw) > 65536 {
 			raw = raw[:65536]
@@ -104,7 +104,6 @@ func TestStatus319RefreshProcess(t *testing.T) {
 		interval = "3600"
 	}
 	os.Setenv("WTC_FORGE_MIN_INTERVAL", interval)
-	os.Setenv("WTC_FORGE_FULL_REFRESH", "0")
 	os.Setenv("WTC_STATUS_RETURN_MERGED", "true")
 	var output sync.Mutex
 	emit := func(event status319Event) {
@@ -386,7 +385,10 @@ func status319Collection(t *testing.T, slug string) (*Context, string, string) {
 func status319Age(t *testing.T, kind, slug, key string) {
 	t.Helper()
 	if kind == "pr" {
+		// Every observation of the PR ages together: retained merge evidence
+		// and the list confirmation of its open state.
 		status319Age(t, "merge", slug, key)
+		status319Age(t, "listed", slug, key)
 	}
 	path := statusForgeEntryPath(kind, "bitbucket.org", slug, key)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -400,7 +402,7 @@ func status319Age(t *testing.T, kind, slug, key string) {
 
 func status319Opportunity(t *testing.T) {
 	t.Helper()
-	// Model exactly one elapsed allowance interval. No queue order is injected.
+	// Model exactly one elapsed allowance interval.
 	path := statusForgeStatePath("budget", "bitbucket.org")
 	fixtureFile(t, path, fmt.Sprintf("0 %d\n", time.Now().Add(-time.Hour).UnixNano()), 0600)
 }
@@ -556,12 +558,15 @@ func TestStatus319ProductionRefreshTransitionsAcrossProcesses(t *testing.T) {
 	status319Opportunity(t)
 	deferred := status319Refresh(t, primary, server.URL, bin, false)
 	status319AssertOld(t, deferred)
-	// Each failed attempt is a fresh process restarting from the persisted stale cache.
+	// Each failed attempt is a fresh process restarting from the persisted stale
+	// cache. The budget serves whoever asks first: the competing pane spends one
+	// allowance, and the primary refresh gets the next.
 	for _, mode := range []string{"malformed", "wrong-identity", "429", "auth"} {
 		wire.set(mode)
 		status319Opportunity(t)
-		before := wire.count()
 		pressureStep()
+		status319Opportunity(t)
+		before := wire.count()
 		event := status319Refresh(t, primary, server.URL, bin, mode == "auth")
 		status319AssertOld(t, event)
 		if wire.count()-before > 1 {
@@ -584,27 +589,13 @@ func TestStatus319ProductionRefreshTransitionsAcrossProcesses(t *testing.T) {
 			t.Fatal("unavailable reads recorded a merge")
 		}
 	}
-	// One-shot processes exited with reservations. Advance only their expiry,
-	// then prove a surviving ordinary producer can perform a real provider read.
-	queuePath := statusForgeStatePath("pending", "bitbucket.org")
-	raw, _ := os.ReadFile(queuePath)
-	var reservations []map[string]any
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &reservations); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, entry := range reservations {
-		entry["seen"] = time.Now().Add(-6 * time.Minute).UTC().Format(time.RFC3339Nano)
-	}
-	raw, _ = json.Marshal(reservations)
-	fixtureFile(t, queuePath, string(raw), 0600)
+	// A surviving ordinary producer can perform a real provider read.
 	status319Age(t, "openprs", "example/pressure", "open")
 	status319Opportunity(t)
 	before := wire.count()
 	pressureStep()
 	if wire.count()-before != 1 {
-		t.Fatal("ordinary process did not recover after abandoned reservation expiry")
+		t.Fatal("ordinary process did not recover after the failed reads")
 	}
 	wire.set("")
 	status319AssertOld(t, status319Refresh(t, primary, server.URL, bin, false))
@@ -642,8 +633,9 @@ func TestStatus319ProductionRefreshTransitionsAcrossProcesses(t *testing.T) {
 	}
 	wire.set("")
 	status319Opportunity(t)
-	before = wire.count()
 	pressureStep()
+	status319Opportunity(t)
+	before = wire.count()
 	merged := status319Refresh(t, primary, server.URL, bin, false)
 	status319AssertMerged(t, merged)
 	if wire.count()-before != 1 {
@@ -717,7 +709,7 @@ func TestStatus319ProductionRefreshTransitionsAcrossProcesses(t *testing.T) {
 }
 
 // This independent fixture implements the released two-field budget protocol,
-// including its existing flock, and deliberately knows no pending-queue API.
+// including its existing flock.
 func status319ReleasedConsumer() {
 	digest := sha256.Sum256([]byte("budget\x00bitbucket.org\x00\x00"))
 	dir := filepath.Join(os.TempDir(), "wtc-status-"+strconv.Itoa(os.Getuid()))
@@ -826,21 +818,13 @@ func TestStatus319RefreshCoexistsWithReleasedBudgetConsumer(t *testing.T) {
 			<-legacy.done
 		}
 	}()
-	merged := false
 	for range 3 {
 		// Every new refresh starts just after a released client spent an allowance.
 		legacy.until(t, "admitted")
 		event := status319Refresh(t, primary, server.URL, bin, false)
-		if event.Snapshot.PRs[0].State == "MERGED" {
-			if event.Snapshot.PRs[0].Draft || !strings.Contains(strings.ToLower(event.Markdown), "merged") {
-				t.Fatal("native producer/view lost merge")
-			}
-			merged = true
-			break
+		if pr := event.Snapshot.PRs[0]; pr.State != "MERGED" && pr.State != "DRAFT" {
+			t.Fatalf("refresh beside a released client lost the PR state: %+v", pr)
 		}
-	}
-	if !merged {
-		t.Fatal("released shared-budget consumer starved the upgraded collector across three refreshes")
 	}
 	legacy.until(t, "admitted")
 	requests := wire.count() - before
@@ -985,6 +969,11 @@ func TestStatus319ProductionExpiredListProvenance(t *testing.T) {
 		if err := os.Chtimes(statusForgeCachePath("bitbucket.org", "example/widget", number), prior, prior); err != nil {
 			t.Fatal(err)
 		}
+		// The warm list's confirmation of each open state belongs to the list
+		// whose observation time was just rewritten.
+		if err := os.Chtimes(statusForgeEntryPath("listed", "bitbucket.org", "example/widget", number), old, old); err != nil {
+			t.Fatal(err)
+		}
 		statusWriteForgeEntry("since", "bitbucket.org", "example/widget", "pr:"+number, []byte(fmt.Sprint(prior.UnixNano())))
 	}
 	if err := os.Remove(statusForgeCachePath("bitbucket.org", "example/widget", "7")); err != nil {
@@ -1014,7 +1003,8 @@ func TestStatus319ProductionExpiredListProvenance(t *testing.T) {
 				blocked = repo.PRUnconfirmed && repo.Next == nil
 			}
 		}
-		if !blocked || !strings.Contains(event.Markdown, "stale forge observation") {
+		// The list served after the refused read names the cooldown.
+		if !blocked || !strings.Contains(event.Markdown, "deferred forge observation") {
 			t.Errorf("pass%d producer/native safety gate missing: %+v", pass, event.Snapshot.Repos)
 		}
 	}
@@ -1038,8 +1028,8 @@ func status319ReleasedWriteForgeEntrySince(kind, forge, slug, key string, data [
 }
 
 func status319ReleasedForgeEntrySince(kind, forge, slug, key string) (time.Time, bool) {
-	saved, ok := statusReadForgeEntryAny("since", forge, slug, kind+":"+key)
-	if !ok {
+	saved, readErr := os.ReadFile(status319ReleasedEntryPath("since", forge, slug, kind+":"+key))
+	if readErr != nil {
 		return time.Time{}, false
 	}
 	nanos, err := strconv.ParseInt(string(saved), 10, 64)
@@ -1053,7 +1043,7 @@ func status319ReleasedWriteForgeEntry(kind, forge, slug, key string, data []byte
 	if len(data) == 0 {
 		return
 	}
-	path := statusForgeEntryPath(kind, forge, slug, key)
+	path := status319ReleasedEntryPath(kind, forge, slug, key)
 	if !statusSecureCacheDir(filepath.Dir(path)) {
 		return
 	}
@@ -1074,6 +1064,11 @@ func status319ReleasedWriteForgeEntry(kind, forge, slug, key string, data []byte
 		return
 	}
 	_ = os.Rename(tmp.Name(), path)
+}
+
+func status319ReleasedEntryPath(kind, forge, slug, key string) string {
+	digest := sha256.Sum256([]byte(kind + "\x00" + forge + "\x00" + slug + "\x00" + key))
+	return filepath.Join(statusForgeCacheDir(), kind+"-"+hex.EncodeToString(digest[:])+".json")
 }
 
 func TestStatus319ProductionReleasedCacheWriter(t *testing.T) {
@@ -1137,7 +1132,6 @@ func TestStatus319ProductionReleasedCacheWriter(t *testing.T) {
 						break
 					}
 					status319Opportunity(t)
-					status319Age(t, "omit", "example/widget", "7")
 					status319Age(t, "pr", "example/widget", "7")
 					merged = status319Refresh(t, c, server.URL, bin, false)
 				}
@@ -1198,7 +1192,7 @@ func TestStatus319ProductionReleasedCacheWriter(t *testing.T) {
 	}
 }
 
-func TestStatus319ProductionReleasedMergeMigration(t *testing.T) {
+func TestStatus319ProductionReleasedMergeRemainsUntrusted(t *testing.T) {
 	for _, cooling := range []bool{false, true} {
 		t.Run(fmt.Sprint(cooling), func(t *testing.T) {
 			t.Setenv("TMPDIR", t.TempDir())
@@ -1224,7 +1218,7 @@ func TestStatus319ProductionReleasedMergeMigration(t *testing.T) {
 			merged, _ := json.Marshal(wire.item(7, true))
 			publish(merged)
 			old := time.Now().Add(-23 * time.Hour)
-			if err := os.Chtimes(statusForgeCachePath("bitbucket.org", "example/widget", "7"), old, old); err != nil {
+			if err := os.Chtimes(status319ReleasedEntryPath("pr", "bitbucket.org", "example/widget", "7"), old, old); err != nil {
 				t.Fatal(err)
 			}
 			if cooling {
@@ -1233,30 +1227,42 @@ func TestStatus319ProductionReleasedMergeMigration(t *testing.T) {
 				fixtureFile(t, statusForgeStatePath("budget", "bitbucket.org"), fmt.Sprintf("0 %d\n", time.Now().UnixNano()), 0600)
 			}
 			before := wire.count()
-			assertMerge := func(event status319Event) {
+			assertUntrusted := func(event status319Event) {
 				t.Helper()
-				if len(event.Snapshot.PRs) != 1 {
+				if len(event.Snapshot.PRs) != 2 {
 					t.Fatal(event.Snapshot.PRs)
 				}
-				pr := event.Snapshot.PRs[0]
-				at, err := time.Parse(time.RFC3339Nano, pr.ObservedAt)
-				if pr.State != "MERGED" || pr.MergedOn != nil || err != nil || at.Sub(old).Abs() > time.Millisecond || !statusObservationUnavailable(pr.Freshness) {
-					t.Fatalf("legacy authority lost or renewed: %+v", pr)
+				var pr, draft *StatusPRRow
+				for i := range event.Snapshot.PRs {
+					row := &event.Snapshot.PRs[i]
+					if row.Repo == "widget" && row.Number == "7" {
+						pr = row
+					}
+					if row.Repo == "widget" && row.Number == "8" {
+						draft = row
+					}
 				}
-				if !strings.Contains(event.Markdown, "merged") {
-					t.Fatal("native merge missing")
+				if pr == nil || pr.NotEnlisted || draft == nil || !draft.NotEnlisted || !draft.Draft {
+					t.Fatalf("merged enlistment and transient draft inventory: %+v", event.Snapshot.PRs)
 				}
+				if pr.State == "MERGED" || pr.MergedOn != nil {
+					t.Fatalf("unscoped legacy merge gained authority: %+v", pr)
+				}
+				if _, err := os.Stat(statusForgeEntryPath("merge", "bitbucket.org", "example/widget", "7")); !os.IsNotExist(err) {
+					t.Fatal("unscoped observation promoted to scoped retention")
+				}
+
 			}
-			assertMerge(status319Refresh(t, c, server.URL, bin, false))
+			assertUntrusted(status319Refresh(t, c, server.URL, bin, false))
 			active := wire.item(7, false)
 			active["draft"] = cooling
 			raw, _ := json.Marshal(active)
 			publish(raw)
 			for pass := 0; pass < 2; pass++ {
-				assertMerge(status319Refresh(t, c, server.URL, bin, false))
+				assertUntrusted(status319Refresh(t, c, server.URL, bin, false))
 			}
 			if wire.count() != before {
-				t.Fatal("denied migration dispatched provider I/O")
+				t.Fatal("untrusted legacy fallback dispatched denied provider I/O")
 			}
 		})
 	}

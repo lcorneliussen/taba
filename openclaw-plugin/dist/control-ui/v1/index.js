@@ -164,6 +164,48 @@ async function publishBitbucket(host, agentId, r, say, dest, mayDispatch = () =>
   say(`${name}: confirm to push ${c.branch} (${String(c.head).slice(0, 7)}) to ${c.dest} as ${bitbucketAccount(c)}${left}.`);
   return { forge: BITBUCKET, requestId: out.requestId, confirmation: c };
 }
+// Pull request writes a tool asked for in this checkout (review comments,
+// resolve, ready): the Bitbucket plugin shows exactly what it would write and
+// with whose login, and writes only once the person confirms (#471).
+const writeLine = (op) => op.op === "comment.create" ? (op.inline ? `comment on ${op.inline.path}:${op.inline.to ?? op.inline.from}` : op.parent ? `reply to comment ${op.parent}` : "comment")
+  : op.op === "comment.update" ? `update comment ${op.comment}` : op.op === "comment.resolve" ? `resolve comment ${op.comment}`
+  : op.op === "pr.ready" ? "mark ready for review" : op.op === "pr.update" ? "update title or description" : op.op;
+export function describeBitbucketWrites(c) {
+  const counts = new Map();
+  for (const op of c.operations ?? []) counts.set(writeLine(op).replace(/ on .*| \d+$/, ""), (counts.get(writeLine(op).replace(/ on .*| \d+$/, "")) ?? 0) + 1);
+  const what = [...counts].map(([line, n]) => n > 1 ? `${n}× ${line}` : line).join(", ");
+  return `confirm to write to pull request #${c.pr} (${String(c.head).slice(0, 7)}) as ${bitbucketAccount(c)}: ${what}.`;
+}
+async function bitbucketWrites(host, agentId, r, say, refresh) {
+  const name = r.repo ?? r.project;
+  say(`${name}: reading the pull request writes that wait…`);
+  let out;
+  try {
+    out = await bitbucketAction(host, agentId, r, "pr-writes", {});
+  } catch (err) {
+    if (/unknown plugin session action|no Bitbucket publish/.test(String(err?.message ?? err))) throw new Error("this gateway's Bitbucket plugin cannot carry out pull request writes yet: it needs a version with pr-writes");
+    throw err;
+  }
+  if (out?.status === "not_connected") { say(`${name}: ${CONNECT.bitbucket}.`); return; }
+  const c = out?.confirmation;
+  if (out?.status !== "needs_confirmation" || !c) { say(`${name}: ${out?.status ?? "no answer"}`, true); return; }
+  say(`${name}: ${describeBitbucketWrites(c)}`, false, {
+    label: "Confirm writes",
+    title: (c.operations ?? []).map(writeLine).join("\n"),
+    run: async () => {
+      say(`${name}: writing to pull request #${c.pr}…`);
+      try {
+        const done = await bitbucketAction(host, agentId, r, "pr-writes-confirm", { requestId: out.requestId, requestDigest: c.requestDigest });
+        const results = done?.receipt?.results ?? [];
+        const ok = results.filter((x) => x.status === "done").length;
+        const unknown = results.filter((x) => x.status === "unknown").length;
+        say(`${name}: ${ok} of ${results.length} writes made${unknown ? `; ${unknown} with an unknown outcome` : ""}${done?.status === "stopped" ? "; stopped at the first refusal" : ""}. Ask the conversation to run its command again to record them.`, done?.status !== "done");
+      } catch (err) {
+        say(`${name}: ${String(err?.message ?? err)}`, true);
+      } finally { await refresh?.(); }
+    },
+  });
+}
 async function confirmBitbucket(host, agentId, r, pending, say, review, mayDispatch = () => true) {
   if (!mayDispatch()) return { cancelled: true };
   const name = r.repo ?? r.project;
@@ -239,15 +281,18 @@ function watchCollection(host, sessionKey, agentId, onChange) {
     entry = { data: null, error: null, at: 0, inflight: null, listeners: new Set(), timer: null };
     store.set(sessionKey, entry);
   }
+  let disposed = false;
   const notify = () => entry.listeners.forEach((fn) => fn(entry));
   const load = (force) => {
     if (entry.inflight) return entry.inflight;
     if (!force && entry.data && Date.now() - entry.at < REFRESH_MS / 2) return Promise.resolve(entry);
     // The gateway's portals, to show beside the services they expose.
     const generation = entry.generation ?? 0;
+    entry.readHost = host; entry.readAgent = agentId;
     entry.inflight = Promise.all([call(host, "collection", sessionKey, agentId), host.request("portal.list", {}).catch(() => null)])
       .then(([data, portals]) => {
         if (generation !== (entry.generation ?? 0)) return;
+        if (!data?.collection || !Array.isArray(data.repos) || data.cancelled) { entry.error = "Collection status refresh did not return a result."; return; }
         entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.at = Date.now();
         reconcileRecoveryActivity(data.collection?.sessionKey ?? sessionKey, data.repos ?? []);
       }, (err) => { if (generation === (entry.generation ?? 0)) entry.error = String(err?.message ?? err); })
@@ -261,6 +306,44 @@ function watchCollection(host, sessionKey, agentId, onChange) {
   if (entry.data || entry.error) onChange(entry);
   void load(false);
   return {
+    // Refresh buttons join a read; refresh() retains forced reloads for actions and the palette.
+    manualRefresh: (logKey) => {
+      if (disposed) return Promise.resolve(null);
+      if (entry.manual) return entry.manual.host === host && entry.manual.agentId === agentId ? entry.manual.promise : Promise.resolve({ refused: "Refresh was not started: another host or agent context owns the active refresh." });
+      if (entry.inflight && (entry.readHost !== host || entry.readAgent !== agentId)) return Promise.resolve({ refused: "Refresh was not started: another host or agent context owns the active read." });
+      const generation = entry.generation ?? 0, id = uuid();
+      const operation = { host, agentId };
+      entry.manual = operation;
+      const finish = (state, status) => {
+        if (entry.manual !== operation) return;
+        entry.manual = null;
+        recordActivity(logKey, id, { state, status });
+      };
+      // Ending this observation does not cancel the host read.
+      operation.cancel = (status = "Refresh observation ended when the collection view closed.") => finish("cancelled", status);
+      operation.promise = Promise.resolve().then(() => {
+        if (entry.manual !== operation) return null;
+        return load(true);
+      }).then(result => {
+        if (entry.manual !== operation) return null;
+        if (generation !== (entry.generation ?? 0) || store.get(sessionKey) !== entry || !result) {
+          operation.cancel(); return null;
+        }
+        if (result.inflight || entry.paused) {
+          operation.cancel("Refresh was superseded by a collection action or a newer status read."); return null;
+        }
+        const error = result.error;
+        finish(error ? "failed" : "completed", error || "Collection status refreshed.");
+        return { id, error };
+      }, error => {
+        if (entry.manual !== operation) return null;
+        const message = String(error?.message ?? error);
+        finish("failed", message);
+        return { id, error: message };
+      });
+      recordActivity(logKey, id, { repo: "Collection", action: "refresh", state: "running", status: "Refreshing collection status…" });
+      return operation.promise;
+    },
     refresh: () => {
       if (!entry.inflight) return load(true);
       return entry.inflight.then(() => load(true));
@@ -268,10 +351,13 @@ function watchCollection(host, sessionKey, agentId, onChange) {
     pause: (on) => {
       entry.paused = Math.max(0, (entry.paused ?? 0) + (on ? 1 : -1));
       entry.generation = (entry.generation ?? 0) + 1;
+      entry.manual?.cancel("Refresh was superseded by a collection action.");
     },
     dispose() {
+      disposed = true;
       entry.listeners.delete(onChange);
       if (entry.listeners.size === 0) {
+        entry.manual?.cancel();
         clearInterval(entry.timer);
         store.delete(sessionKey);
       }
@@ -412,9 +498,12 @@ function serviceGroups(services) {
 // A service listens on the gateway, often in a container: its loopback address
 // opens nowhere else, so it shows as its port, and a tunnel makes it reachable.
 const LOOPBACK = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/;
-const address = (url) => LOOPBACK.test(url)
-  ? css(el("span", { textContent: `:${new URL(url).port || "80"}`, title: `${url} on the gateway: open a tunnel to reach it from here` }), "font-family:var(--mono, ui-monospace, monospace);color:var(--muted, #888)")
-  : link(url.replace(/^https?:\/\//, ""), url);
+const address = (url) => {
+  const port = portOf(url);
+  return LOOPBACK.test(url) && port
+    ? css(el("span", { textContent: `:${port}`, title: `${url} on the gateway: open a tunnel to reach it from here` }), "font-family:var(--mono, ui-monospace, monospace);color:var(--muted, #888)")
+    : link(url.replace(/^https?:\/\//, ""), url);
+};
 const TUNNEL_URL = /^https:\/\/[^/]*(trycloudflare\.com|\.ts\.net|ngrok[-a-z]*\.(app|io|dev)|devtunnels\.ms)(:\d+)?(\/|$)/;
 const consolidate = (g) => `The tunnel ${g.group} runs as a service of its own. Consolidate it as the taba-svc skill says: remove it and open it again with wtc svc tunnel on the service it exposes.`;
 const tunnelName = (t) => t.provider || (/trycloudflare\.com/.test(t.url ?? "") ? "cloudflare" : /\.ts\.net/.test(t.url ?? "") ? "tailscale" : "tunnel");
@@ -467,7 +556,15 @@ const TUNNEL_PROVIDERS = [
 // portal.list leaves out a portal's URL with its access token; opening the
 // same port again returns it. Kept for the portals this page opened.
 const portalUrls = new Map();
-const portOf = (url) => { try { return Number(new URL(url).port) || null; } catch { return null; } };
+// URL.port omits the scheme's default, even when :80 or :443 was explicit.
+const portOf = (url) => {
+  try {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol)) return null;
+    if (parsed.port) return Number(parsed.port) || null;
+    return parsed.protocol === "https:" ? 443 : 80;
+  } catch { return null; }
+};
 // A portal at a loopback or private address the browser is not on (a
 // container's, say) needs portal ingress on the gateway to be reached.
 const PRIVATE_HOST = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|localhost$|\[::1\]$)/;
@@ -795,7 +892,13 @@ const leadSlot = (icon, width = 20) => css(el("span", { className: "wtc-lead-slo
 
 // Visible branding can change while the plugin and CLI keep their legacy IDs.
 // version is what the collection reports: the plugin's and the gateway's wtc.
-const versionText = (v) => (v?.plugin || v?.wtc ? `plugin ${v.plugin ?? "?"}, wtc ${v.wtc ?? "?"}` : "");
+const versionText = (v) => (v?.plugin || v?.wtc ? `Taba ${v.wtc || "?"}, plugin ${v.plugin || "?"}` : "");
+const runningVersion = (v) => versionText(v) ? css(el("span", {
+  className: "wtc-brand-version",
+  title: `Running gateway CLI: Taba ${v.wtc || "unknown"}\nLoaded plugin: ${v.plugin || "unknown"}`,
+}, css(el("span", { textContent: v.wtc ? String(v.wtc).replace(/^v?(?=\d)/, "v") : "version ?" }),
+  "min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap")),
+"display:inline-flex;align-items:baseline;font-size:11px;font-weight:400;color:var(--muted,#888);max-width:12em;min-width:0") : null;
 // The published Taba mark, bundled as vectors so host fonts cannot change it.
 const brandMark = () => {
   const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
@@ -807,12 +910,12 @@ const brandMark = () => {
   return css(svg, "display:block;flex:none");
 };
 // Keep the centered logo out of text flow so it cannot supply the link baseline.
-const brand = (size, version, compact = false) => css(el("span", {},
+const brand = (size, version, compact = false) => css(el("span", { className: `wtc-brand${versionText(version) ? " wtc-brand-versioned" : ""}` },
   css(el("a", { href: HOME, target: "_blank", rel: "noopener noreferrer", ariaLabel: "taba home", title: `taba — Make room for the whole task. (opens taba.sh)${version ? `\n${versionText(version)}` : ""}` },
     leadSlot(brandMark()),
     " ", el("span", { className: "wtc-brand-word", textContent: "taba" })),
     "display:inline-flex;align-items:baseline;gap:6px;min-height:1.5em;color:var(--text-strong, inherit);text-decoration:none;font-weight:700"),
-  compact ? null : el("span", { className: "wtc-brand-suffix", textContent: "Collection" })), `display:inline-flex;align-items:baseline;gap:.3em;flex:none;white-space:nowrap;font-weight:600;font-size:${size}`);
+  runningVersion(version) ?? (compact ? null : el("span", { className: "wtc-brand-suffix", textContent: "Collection" }))), `display:inline-flex;align-items:baseline;gap:.3em;flex:none;white-space:nowrap;font-weight:600;font-size:${size}`);
 
 const sectionHeading = (text, ...extra) => css(el("div", {},
   css(el("h3", { textContent: text }), "margin:0;font-size:14px;font-weight:600;color:var(--text-strong,inherit)"), ...extra),
@@ -908,16 +1011,12 @@ async function trackedServiceRequest(host, sessionKey, agentId, payload, doing, 
 }
 
 async function trackedRefresh(watch, sessionKey, say, currentSession = () => sessionKey, alive = () => true) {
-  const id = uuid();
-  recordActivity(sessionKey, id, { repo: "Collection", action: "refresh", state: "running", status: "Refreshing collection status…" });
-  const entry = await watch?.refresh();
-  if (entry?.error) {
-    recordActivity(sessionKey, id, { state: "failed", status: entry.error });
-    if (alive() && currentSession() === sessionKey) say(`Refresh failed: ${entry.error}`, true, null, id);
-  } else {
-    recordActivity(sessionKey, id, { state: "completed", status: "Collection status refreshed." });
-    if (alive() && currentSession() === sessionKey) say("Collection status refreshed.", false, null, id);
-  }
+  const result = await watch?.manualRefresh(sessionKey);
+  if (!result || !alive() || currentSession() !== sessionKey) return;
+  if (result.refused) { say(result.refused, true); return; }
+  const { id, error } = result;
+  if (error) say(`Refresh failed: ${error}`, true, null, id);
+  else say("Collection status refreshed.", false, null, id);
 }
 
 const REPO_NEXT_WIDTH = 132, REPO_COLUMN_GAP = 10;
@@ -927,7 +1026,7 @@ const repositoryColumns = (narrow, actionWidth = REPO_NEXT_WIDTH, facts = { widt
   : [{ head: "Repository", width: "fit-content(40%)" }, { head: "Branch", width: "minmax(64px,200px)" }, { head: "Changes", width: `${facts.width}px` }, ...(facts.pr ? [{ head: "Pull request", width: "164px" }] : []), { head: "Next", width: `minmax(${actionWidth}px,1fr)`, align: "end" }];
 const actionFeedback = () => el("style", { textContent: `
 .wtc-tunnel-trigger:hover,.wtc-tunnel-existing:hover,.wtc-tunnel-option:is(:hover,:focus-visible) { background:var(--bg-hover,rgba(128,128,128,.12)) !important;color:var(--text-strong,var(--text,inherit)) !important; }
-.wtc-tunnel-trigger:focus-visible,.wtc-tunnel-option:focus-visible { outline:2px solid var(--focus,var(--accent,#888));outline-offset:2px; }
+.wtc-tunnel-trigger:focus-visible,.wtc-tunnel-option:focus-visible { outline:2px solid var(--ring,var(--accent,#888));outline-offset:2px; }
 .wtc-tunnel-option:focus-visible { outline-offset:-2px; }
 
 .wtc-service-bulk:is(:hover,:focus-visible) { background:var(--bg-hover,rgba(128,128,128,.12)) !important;color:var(--text-strong,var(--text,inherit)) !important; }
@@ -978,6 +1077,7 @@ const actionFeedback = () => el("style", { textContent: `
 
 .wtc-count-value { min-width:0;text-align:right;font-size:11px;overflow:hidden;text-overflow:ellipsis; }
 @container wtc-panel (max-width:326px) { .wtc-brand-suffix { display:none; } }
+@container wtc-panel (max-width:400px) { .wtc-brand-version { max-width:48px !important; } }
 .wtc-collection>header>div:first-child { flex-wrap:nowrap !important; }
 .wtc-action-control:not(:disabled):active { --wtc-control-bg:var(--secondary,rgba(128,128,128,.22)); }
 @media(min-width:521px) { .wtc-header-controls .wtc-header-icon { transform:translateY(-.16em); } }
@@ -995,20 +1095,27 @@ const actionFeedback = () => el("style", { textContent: `
   .wtc-collection-card>summary { column-gap:4px !important; }
   .wtc-collection-card, .wtc-collection, .wtc-transient-actions { --wtc-control-height:32px; --wtc-control-width:24px; --wtc-icon-size:36px; --wtc-state-size:24px; }
   .wtc-header-controls { --wtc-control-height:36px; --wtc-control-width:36px; }
-  .wtc-header-feedback { display:none; }
+  .wtc-collection-card>summary { flex-wrap:wrap;height:auto !important; }
+  .wtc-header-feedback { order:3;flex-basis:100% !important;min-height:32px; }
   .wtc-header-controls { gap:0 !important; }
   .wtc-next-step .wtc-action-control, .wtc-bulk-actions .wtc-action-control { min-height:32px !important; }
   .wtc-repo-identity { min-height:20px !important; }
   .wtc-header-controls .wtc-toolbar-primary-required { max-width:104px; }
 }
-@container wtc-card (max-width:520px) { .wtc-summary-facts { display:none !important; } }
+@container wtc-card (max-width:520px) { .wtc-summary-facts-slot { display:none !important; } }
+@container wtc-card (max-width:520px) {
+  .wtc-brand-version { max-width:46px !important; }
+  .wtc-collection-card:has(.wtc-brand-version) .wtc-header-controls .wtc-toolbar-primary { width:88px !important;min-width:88px !important;flex-basis:88px !important; }
+}
 @container wtc-card (max-width:340px) {
+  .wtc-brand-versioned .wtc-brand-word { display:none; }
   .wtc-brand-word { font-size:11px; }
   .wtc-collection-card>summary { column-gap:4px !important; }
   .wtc-header-controls { gap:0 !important; }
   .wtc-header-controls .wtc-toolbar-primary { width:88px !important;min-width:88px !important;flex-basis:88px !important; }
   .wtc-header-controls>button { min-width:min(32px,var(--wtc-icon-size,24px)) !important; }
   .wtc-header-controls .wtc-action-toolbar>button { width:28px !important;min-width:28px !important; }
+  .wtc-collection-card:has(.wtc-brand-version) .wtc-header-controls .wtc-toolbar-primary { width:64px !important;min-width:64px !important;flex-basis:64px !important; }
 }
 @container wtc-card (max-width:260px) { .wtc-brand-word { display:none; } .wtc-collection-card>summary>span:first-child { align-self:center; } }
 
@@ -1117,6 +1224,14 @@ function collectionTables(v) {
   };
   const recoveryQueueBusy = () => recoveryQueues.has(v.collectionKey?.() ?? v.key());
   const recoveryBusy = r => [...(activityStore.get(v.collectionKey?.() ?? v.key())?.values() ?? [])].some(item => item.action === "restore" && item.repoSessionKey === r.sessionKey && item.inFlight);
+  // Only a request refused before it reached the restore method is known to have changed nothing.
+  const restoreRequestFailure = err => {
+    const t = `${err?.gatewayCode ?? err?.code ?? ""} ${err?.details?.code ?? ""} ${err?.message ?? err}`;
+    if (/unknown method|method not found|METHOD_NOT_FOUND/i.test(t)) return { message: "this gateway cannot restore checkouts from Collection; update OpenClaw and the taba plugin together, or use OpenClaw's Worktrees settings" };
+    if (/MISSING_SCOPE|missing scope|FORBIDDEN/i.test(t)) return { message: "permission denied: restoring a checkout requires gateway admin permission" };
+    if (/unauthori[sz]ed|AUTH_|not connected|ECONNREFUSED/i.test(t)) return { message: "gateway connection authentication failed; reconnect and refresh" };
+    return { unconfirmed: true, message: "the gateway did not answer; refresh to see whether the checkout was restored before retrying" };
+  };
   async function restoreCheckouts(repos) {
     const conversation = v.key(), logKey = v.collectionKey?.() ?? conversation;
     if (repos.some(r => requestUnresolved(r))) { v.say("A repository action is unresolved; inspect its result before restoring the checkout."); return; }
@@ -1136,12 +1251,20 @@ function collectionTables(v) {
       recordActivity(logKey, id, { repo: name, repoSessionKey: r.sessionKey, action: "restore", inFlight: true, state: "running", status: `Restoring ${name}…` });
       say(`Restoring ${name}…`); v.rerender();
       try {
-        const out = await call(v.host, "restore-checkout", conversation, v.agent(), { ownerSessionKey: r.sessionKey, key: r.recovery.key });
-        const status = `${name}: ${out.message ?? "checkout restored"}`;
-        recordActivity(logKey, id, { state: "completed", status }); say(status);
+        // The gateway checks this person's admin permission; nothing runs under another login (#494).
+        const out = await v.host.request("wtc.checkout.restore", { sessionKey: conversation, agentId: v.agent(), ownerSessionKey: r.sessionKey, key: r.recovery.key });
+        if (out?.status === "restored") {
+          const status = `${name}: ${out.message ?? "checkout restored"}`;
+          recordActivity(logKey, id, { state: "completed", status, ...(out.detail ? { detail: `${status}. Details: ${out.detail}` } : {}) }); say(status);
+        } else {
+          const unconfirmed = out?.mutation === "unknown";
+          const status = `${name}: ${unconfirmed ? "restore unconfirmed" : "not restored"} — ${out?.message ?? "native restore did not confirm a result"}`;
+          recordActivity(logKey, id, { state: unconfirmed ? "unknown" : "failed", status, detail: [status, out?.kind && `kind: ${out.kind}`, `changes: ${out?.mutation ?? "unknown"}`, out?.detail && `details: ${out.detail}`].filter(Boolean).join(". ") }); say(status, true);
+        }
       } catch (err) {
-        const status = `${name}: restore failed — ${String(err?.message ?? err)}`;
-        recordActivity(logKey, id, { state: "failed", status }); say(status, true);
+        const failure = restoreRequestFailure(err);
+        const status = `${name}: ${failure.unconfirmed ? "restore unconfirmed" : "not restored"} — ${failure.message}`;
+        recordActivity(logKey, id, { state: failure.unconfirmed ? "unknown" : "failed", status, detail: `${status}. Details: ${String(err?.message ?? err).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(-600)}` }); say(status, true);
       } finally {
         recordActivity(logKey, id, { inFlight: false });
         queue.targets.delete(r.sessionKey);
@@ -1506,6 +1629,12 @@ function collectionTables(v) {
     return css(el("div", { className: "wtc-next-step" }, menu, ...[...extras].reverse().map(o => {const button=optionButton(o);button.className+=" wtc-inline-action";return button;}), main), "display:flex;align-items:baseline;gap:4px;min-width:0;max-width:100%;white-space:nowrap");
   };
   function nextCell(r) {
+    // Pull request writes a tool asked for wait on the person: they come first.
+    if (!r.error && r.forge === BITBUCKET && r.bitbucketWrites === "pending") {
+      return actionSlot(r, nextButton("Confirm Bitbucket writes…", "Review comments, resolves or ready that a tool asked for; see exactly what would be written before confirming",
+        () => bitbucketWrites(v.host, v.agent(), r, (text, failed, action) => v.say(text, failed, action), () => v.refresh()).catch((err) => v.say(`${nameOf(r)}: ${String(err?.message ?? err)}`, true)),
+        reserved(r) || batchIsRunning()));
+    }
     if (r.error === "checkout unavailable" && r.recovery?.state === "restorable") return actionSlot(r, recoveryButton(recoveryBusy(r) ? "Restoring…" : recoveryQueued(r) ? "Queued" : "Restore", `Restore ${nameOf(r)} from its saved snapshot; requires gateway admin permission`, () => restoreCheckouts([r]), recoveryQueueBusy()));
     if (!actionable(r)) {
       // Keep the completed recovery row's geometry; its result lives in the Action log.
@@ -1705,6 +1834,7 @@ function collectionTables(v) {
       {id:"catch-up",label: `Catch up (${catches.length})`, detail: catches.length ? `Catch up: ${catches.map(nameOf).join(", ")}. Preserve local edits; conflicts go to the conversation.` : "No eligible checkout needs catching up", previewTargets:catches, preview:on=>preview(catches,on), disabled: !catches.length || batchIsRunning() || catches.some(reserved) || recoveryQueueBusy(), run: () => catches.every(r => r.next && ["catch-up", "return-to-tip"].includes(r.next.step)) ? startTargets(catches.map(repo => ({repo,step:repo.next}))) : catchUp([...catches])},
       {id:"restore",label: `Restore (${recoverable.length})`, detail: recoverable.length ? "Recover saved checkouts; gateway admin required" : "No recoverable checkout is currently evicted", disabled: !recoverable.length || batchIsRunning() || recoveryQueueBusy(), run: () => restoreCheckouts(recoverable)},
       {id:"push",label: `Prepare pushes (${pushes.length})`, detail: pushes.length ? "Review each push before confirming" : "No unpublished commits ready to push", disabled: !pushes.length || batchIsRunning() || pushes.some(reserved) || recoveryQueueBusy(), run: () => pushAll([...pushes])},
+      {label: "Activity", detail: "Open full action details in the sidebar", run: openActivity},
       {label: "Refresh status", detail: "Recheck the collection without running an action", run: () => v.refresh()},
       {label: "Choose steps…", detail: "Select different steps per repository", disabled: !rows.length || batchIsRunning() || recoveryQueueBusy(), run: () => {choosing=true;v.reveal?.();v.showActions?.();v.rerender();}},
     ];
@@ -2292,8 +2422,8 @@ function collectionTables(v) {
         () => withRepoRequests([r],"resolve",({send}) => send(`${nameOf(r)}: pull request #${pr.number} conflicts with ${baseOf(r)}.`)))
       : null;
     const review = open ? { approved: toned("✓", TONE.success, "approved"), changes_requested: toned("✗", TONE.failure, "changes requested"), review_required: muted("○", "review required") }[pr.review] ?? null : null;
-    const errorLabel = r.error === "checkout unavailable" ? r.recovery?.state === "restorable" ? "Evicted" : r.recovery?.state === "unavailable" ? "Snapshot unavailable" : "No checkout" : r.error === "status unavailable" ? "No status" : r.error;
-    const branch = r.error ? toned(errorLabel, r.recovery?.state === "restorable" ? TONE.pending : TONE.failure, r.recovery?.state === "restorable" ? "OpenClaw evicted this checkout; a recovery snapshot is recorded. Restore to resume." : r.recovery?.reason ?? r.error)
+    const errorLabel = r.error === "checkout unavailable" ? r.recovery?.state === "restorable" ? "Evicted" : r.recovery?.state === "unavailable" ? "Snapshot unavailable" : r.recovery?.state === "snapshot-only" ? "Snapshot saved" : "No checkout" : r.error === "status unavailable" ? "No status" : r.error;
+    const branch = r.error ? toned(errorLabel, r.recovery?.state === "restorable" ? TONE.pending : TONE.failure, r.recovery?.state === "restorable" ? "OpenClaw evicted this checkout; a recovery snapshot is recorded. Restore (gateway admin) to resume; the gateway checks the snapshot again." : r.recovery?.reason ?? r.error)
         : untouched(r)
           ? css(el("code", { textContent: `at ${baseOf(r)}`, title: `Checked out on branch ${r.branch}; no task commits ahead of ${baseOf(r)}` }), "font-size:12px;color:var(--muted, #888)")
           : css(el("code", { textContent: r.branch ?? `at ${baseOf(r)}`, title: r.branch ? `${r.branch}, ${r.ahead ?? 0} ahead of ${baseOf(r)}` : `Detached HEAD at ${baseOf(r)}; no branch is checked out` }), "font-size:12px;color:var(--muted, #888)");
@@ -2314,7 +2444,9 @@ function collectionTables(v) {
       localChanges(r),
       busy.has(r.sessionKey) || sharedPushBusy(r) ? pendingPushCount(n) : pushCell(r, n),
       catchUpRunning(r) ? working() : toCatchUp(r) ? catchUpCell(r) : caughtUp ? toned("✓", TONE.success, "Caught up; no base changes remain in this snapshot") : null,
-      pr ? css(el("span", { title: `${pr.draft && open ? "Draft PR. " : ""}${pr.title ?? ""}` }, link(`#${pr.number}`, pr.url), pr.draft && open && !otherPRs(r).length ? muted("draft") : pr.state !== "open" ? muted(pr.state) : null), "display:inline-flex;gap:4px") : null,
+      pr ? css(el("span", { title: `${pr.draft && open ? "Draft PR. " : ""}${pr.title ?? ""}` }, link(`#${pr.number}`, pr.url), pr.draft && open && !otherPRs(r).length ? muted("draft") : pr.state !== "open" ? muted(pr.state) : null), "display:inline-flex;gap:4px")
+        // A read that was refused is not "no pull request" (#471).
+        : r.pullRequestRefusal ? toned(r.pullRequestRefusal.access ? "⚠ PR read refused" : "PR read failed", r.pullRequestRefusal.access ? TONE.failure : TONE.pending, r.pullRequestRefusal.message) : null,
       ci, conflict, review, nextCell(r), prHints(r),
     ];
   }
@@ -2513,7 +2645,7 @@ function collectionTables(v) {
       // Retain observed columns so refresh/progress cannot make facts jump sideways.
       repoFacts.ahead ||= repos.some(r => r.dirty > 0 || toPush(r) > 0) || (workers ?? []).some(w => w.repos.some(r => r.toMerge > 0 || r.mergeError));
       repoFacts.behind ||= repos.some(r => toCatchUp(r)) || (workers ?? []).some(w => w.repos.some(r => r.behind > 0));
-      repoFacts.pr ||= repos.some(r => r.pullRequest || otherPRs(r).length);
+      repoFacts.pr ||= repos.some(r => r.pullRequest || r.pullRequestRefusal || otherPRs(r).length);
       actionColumns = Math.max(actionColumns, choosing ? 1 : 0, ...repos.map(r => repoActionOptions(r).filter(o => !o.disabled && o.label !== "Commit changes").length));
       const availableWidth = v.repoWidth?.() ?? v.width?.() ?? 0;
       narrow = repositoryCompact(availableWidth);
@@ -2615,10 +2747,44 @@ function mountComposer(container, context) {
     "box-sizing:border-box;width:calc(100% - var(--chat-composer-side-inset,36px));max-width:var(--chat-thread-max-width,48rem);margin:4px auto 0;padding:10px 12px;display:grid;gap:6px;max-height:min(40dvh,360px);overflow:auto;background:var(--card,#fff);color:var(--text,inherit);border:1px solid var(--border,rgba(0,0,0,.08));border-bottom:0;border-radius:14px 14px 0 0;font:inherit;font-size:14px");
   const summary = css(el("summary"), "list-style:none;display:flex;align-items:baseline;height:calc(var(--wtc-icon-size,24px) + 8px + var(--wtc-header-top-extra,6px));box-sizing:border-box;gap:6px;padding:calc(3px + var(--wtc-header-top-extra,6px)) 12px 3px;cursor:pointer;white-space:nowrap;overflow:hidden");
   const detail = css(el("div"), "padding:2px 12px 8px;display:grid;gap:6px");
+  const headerBrand = el("span");
+  const headerFacts = el("span", { className: "wtc-summary-facts-slot" });
+  const headerControls = el("span");
+  const diagnostic = css(el("button", { type:"button", className:"wtc-header-feedback wtc-action-control" }), "border:0;background:transparent;padding:0;text-align:left;font:inherit;font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;flex:1");
+  const diagnosticAnnouncement = css(el("span", { ariaLive:"polite", ariaAtomic:"true" }), "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap");
+  const copyStatus = css(el("div", { role:"status", ariaLive:"polite" }), "box-sizing:border-box;width:calc(100% - var(--chat-composer-side-inset,36px));max-width:var(--chat-thread-max-width,48rem);margin:0 auto;font-size:12px;padding:0 12px;overflow-wrap:anywhere");
+  const manualCopy = css(el("textarea", { readOnly:true, ariaLabel:"Full diagnostic for manual copy" }), "box-sizing:border-box;width:100%;min-height:100px;white-space:pre-wrap");
+  const copyFallback = css(el("div", {}, manualCopy), "padding:4px 12px");
+  summary.append(headerBrand, headerFacts, headerControls);
+  const copyRegion = css(el("section", { ariaLabel:"Diagnostic copy" }, copyFallback), "box-sizing:border-box;width:calc(100% - var(--chat-composer-side-inset,36px));max-width:var(--chat-thread-max-width,48rem);margin:4px auto;font:inherit;color:var(--text,inherit)");
+  copyRegion.hidden = true;
   card.append(summary, detail, actionFeedback());
+  let diagnosticText = "", diagnosticFailed, copyGeneration = 0, copyTimer;
+  copyFallback.hidden = true;
+  const resetCopy = () => {
+    copyGeneration++; clearTimeout(copyTimer); copyStatus.textContent = ""; diagnosticAnnouncement.textContent = ""; copyRegion.hidden = true;
+    copyFallback.hidden = true; manualCopy.value = "";
+  };
+  diagnostic.onclick = async e => {
+    e.preventDefault(); e.stopPropagation();
+    const text = diagnosticText, conversation = key, generation = ++copyGeneration;
+    clearTimeout(copyTimer);
+    const current = () => !disposed && ctx.presented && !ctx.signal?.aborted && key === conversation && generation === copyGeneration;
+    try {
+      if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await globalThis.navigator.clipboard.writeText(text);
+      if (!current()) return;
+      copyFallback.hidden = true; copyRegion.hidden = true; copyStatus.textContent = "Copied";
+      copyTimer = setTimeout(() => { if (current()) { copyStatus.textContent = ""; copyRegion.hidden = true; } }, 3000);
+    } catch {
+      if (!current()) return;
+      manualCopy.value = text; copyFallback.hidden = false; copyRegion.hidden = false;
+      copyStatus.textContent = "Could not copy. Select the full diagnostic below and copy it manually.";
+    }
+  };
   card.addEventListener("toggle", () => remember(card.open));
   const composer = el("div");
-  container.append(composer);
+  container.append(diagnosticAnnouncement, copyStatus, copyRegion, composer);
   const unmountDefault = ctx.mountDefault(composer);
 
   const iconButton = (text, title, run) => {
@@ -2786,18 +2952,19 @@ function mountComposer(container, context) {
     renderedStamp = collectionStamp(next, key);
     const repos = entry?.data?.repos ?? [];
     if (!ctx.presented || ctx.signal.aborted) {
-      card.remove(); extra.remove();
+      resetCopy(); card.remove(); extra.remove();
       return;
     }
     // Only a collection that loaded and has nothing yet: a failed load is
     // no reason to start another one.
     if (repos.length === 0 && !entry?.data?.subSessions?.length) {
-      extra.remove();
+      resetCopy(); extra.remove();
       if (entry?.data) void suggestFor(key);
       if (entry?.data && suggestion?.key === key && suggestion.result && !dismissed.has(key)) renderSuggestion(suggestion.result);
       else card.remove();
       return;
     }
+    if (headerBrand.parentNode !== summary || headerControls.parentNode !== summary) summary.replaceChildren(headerBrand, headerControls);
     const groups = serviceGroups(entry.data.services ?? []);
     summary.style.display = "flex";
     summary.style.columnGap = "8px";
@@ -2809,15 +2976,31 @@ function mountComposer(container, context) {
     const publicationCount = [...(activityStore.get(entry.data.collection?.sessionKey ?? key)?.values() ?? [])].filter(item => item.action === "push" && item.inFlight).length;
     const publicationContext = publicationCount > 1 ? `${publicationCount} repos` : latestActivity?.repo;
     const headerLabel = !headerFailed && latestFeedback?.text === headerNote && latestActivity?.action === "push" && latestActivity.inFlight ? publicationContext : entry.error ? "Refresh failed" : feedbackLabel(headerNote, headerFailed);
-    const feedback = headerNote ? css(el("button", { type: "button", className: "wtc-header-feedback wtc-action-control", role: headerFailed ? "alert" : "status", ariaLive: "polite", textContent: `${headerFailed ? "⚠ " : ""}${headerLabel}`, title: headerNote + " — Open full details", ariaLabel: headerNote + ". Open full details in the sidebar" }), `border:0;background:transparent;padding:0;text-align:left;font:inherit;font-size:12px;color:${headerFailed ? TONE.failure : "var(--muted,#888)"};min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;flex:1`) : null;
-    if (feedback) feedback.onclick = (e) => { e.preventDefault(); e.stopPropagation(); ctx.host.ui.openPanel("collection", { sessionKey: key, agentId: agentOf(ctx), focus: "activity" }); };
-    summary.replaceChildren(
-      css(el("span", {}, brand("12px", entry.data.version, repoNarrow)), "flex:none;display:inline-flex;align-items:baseline"),
-      feedback ?? facts,
-      css(el("span", { className: "wtc-header-controls" }, tables.actionToolbar(repos, true, { failed: headerFailed, text: headerNote }),
-        iconButton("↻", refreshTitle(entry), () => trackedRefresh(watch, entry?.data?.collection?.sessionKey ?? key, say, () => entry?.data?.collection?.sessionKey ?? key, () => !disposed)),
-        iconButton("⤢", "Open the taba Collection panel", () => ctx.host.ui.openPanel("collection", { sessionKey: key, agentId: agentOf(ctx) })),
-        css(el("span", { ariaHidden: "true" }, controlIcon(card.open ? "⌃" : "⌄")), "display:inline-flex;align-items:center;justify-content:center;color:var(--muted,#888);padding:0 2px")), "margin-left:auto;flex:none;display:flex;align-items:baseline;justify-content:flex-end;gap:4px;white-space:nowrap"));
+    if (diagnosticText !== headerNote || diagnosticFailed !== headerFailed) {
+      resetCopy(); diagnosticText = headerNote; diagnosticFailed = headerFailed;
+      diagnosticAnnouncement.role = headerFailed ? "alert" : "status";
+      diagnosticAnnouncement.textContent = headerNote;
+      diagnostic.title = headerNote + " — Copy full diagnostic";
+      diagnostic.ariaLabel = headerNote + ". Copy full diagnostic";
+      diagnostic.style.color = headerFailed ? TONE.failure : "var(--muted,#888)";
+    }
+    const label = `${headerFailed ? "⚠ " : ""}${headerLabel}`;
+    if (diagnostic.textContent !== label) diagnostic.textContent = label;
+    headerBrand.replaceChildren(css(el("span", {}, brand("12px", entry.data.version, repoNarrow)), "flex:none;display:inline-flex;align-items:baseline"));
+    if (headerNote) {
+      headerFacts.remove();
+      if (diagnostic.parentNode !== summary) summary.insertBefore(diagnostic, headerControls);
+    } else {
+      diagnostic.remove(); headerFacts.replaceChildren(facts);
+      if (headerFacts.parentNode !== summary) summary.insertBefore(headerFacts, headerControls);
+    }
+    headerFacts.style.cssText = "flex:1;min-width:0;overflow:hidden";
+    headerControls.className = "wtc-header-controls";
+    headerControls.style.cssText = "margin-left:auto;flex:none;display:flex;align-items:baseline;justify-content:flex-end;gap:4px;white-space:nowrap";
+    headerControls.replaceChildren(...[tables.actionToolbar(repos, true, { failed: headerFailed, text: headerNote }),
+      iconButton("↻", refreshTitle(entry), () => trackedRefresh(watch, entry?.data?.collection?.sessionKey ?? key, say, () => entry?.data?.collection?.sessionKey ?? key, () => !disposed)),
+      iconButton("⤢", headerNote ? "Open Activity in the taba Collection panel" : "Open the taba Collection panel", () => ctx.host.ui.openPanel("collection", { sessionKey: key, agentId: agentOf(ctx), ...(headerNote ? { focus:"activity" } : {}) })),
+      css(el("span", { ariaHidden:"true" }, controlIcon(card.open ? "⌃" : "⌄")), "display:inline-flex;align-items:center;justify-content:center;color:var(--muted,#888);padding:0 2px")].filter(Boolean));
     tables.checkAccount(repos);
     detail.replaceChildren(...[tables.repoTable(repos, repoNarrow, entry.data.subSessions),
       groups.length ? css(el("section", { className: "wtc-base-services", ariaLabel: "Collection services" }, css(el("div", {}, css(el("h3", { textContent: "Services" }), "margin:0;font-size:12px;line-height:16px;font-weight:600;color:var(--text-strong,inherit)"), tables.serviceControls(groups)), "display:flex;align-items:baseline;gap:10px;margin-bottom:4px"), tables.serviceTable(groups, entry.data, narrow)), "min-width:0;border-top:1px solid var(--border,rgba(128,128,128,.2));margin-top:4px;padding-top:8px") : null].filter(Boolean));
@@ -2839,6 +3022,7 @@ function mountComposer(container, context) {
   function follow(next) {
     const sessionKey = keyOf(next);
     if (sessionKey === key) return;
+    resetCopy(); diagnosticText = "";
     serviceLogIntents.delete(entry?.data?.collection?.sessionKey ?? key);
     tables.clearServiceLogs();
     watch?.dispose();
@@ -2855,7 +3039,7 @@ function mountComposer(container, context) {
   function show(next) {
     const changed = renderedStamp !== collectionStamp(next, key);
     entry = next;
-    if (!ctx.presented || ctx.signal.aborted) { card.remove(); extra.remove(); return; }
+    if (!ctx.presented || ctx.signal.aborted) { resetCopy(); card.remove(); extra.remove(); return; }
     if (changed) render(next);
     else {
       syncTimeLabels(card, next, { composer: true }); syncTimeLabels(extra, next);
@@ -2875,13 +3059,14 @@ function mountComposer(container, context) {
     },
     dispose() {
       disposed = true;
+      resetCopy();
       tables.dispose();
       clearInterval(tick);
       clearTimeout(draftTimer);
       clearTimeout(noteTimer);
       sized?.disconnect();
       watch?.dispose();
-      card.remove(); extra.remove();
+      card.remove(); extra.remove(); copyRegion.remove(); copyStatus.remove(); diagnosticAnnouncement.remove();
       unmountDefault?.();
     },
   };

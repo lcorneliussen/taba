@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -270,6 +271,21 @@ func (c *Context) AddService(opt ServiceOptions) (RuntimeResult, error) {
 	} else if opt.PortEnv != "" && timeout != 60*time.Second {
 		task["ready"] = map[string]any{"timeout": runtimeDekitDuration(timeout)}
 	}
+	if opt.Shared {
+		files, err := c.runtimeDeclarationFiles()
+		if err != nil {
+			return RuntimeResult{}, err
+		}
+		if !slices.Contains(files, runtimeDeclarationFile{rel: ".harness/dekit.tasks.yaml"}) {
+			return RuntimeResult{}, errors.New("--shared writes .harness/dekit.tasks.yaml, which the configured runtime declarations do not read; add it to [runtime] declarations or enlist the service without --shared")
+		}
+		// A harness file that a dekit.yaml loads is part of the native tree,
+		// which taba neither edits nor removes from (see RemoveService).
+		// Also when the file does not exist yet: the add would create it.
+		if sources, _ := c.runtimeRepoSources(repo.path, repo.dir, false); sources.nativeNames(".harness/dekit.tasks.yaml") {
+			return RuntimeResult{}, fmt.Errorf("%s/dekit.yaml loads .harness/dekit.tasks.yaml, so taba does not write it; add the task there in the repository, or enlist the service without --shared", repo.dir)
+		}
+	}
 	path := runtimeFragmentFor(c, repo, opt.Shared)
 	if err := c.runtimeChange(path, func(tasks *yaml.Node) error { return runtimeAddTask(tasks, name+"/main", task) }); err != nil {
 		return RuntimeResult{}, err
@@ -282,7 +298,9 @@ func (c *Context) AddService(opt ServiceOptions) (RuntimeResult, error) {
 
 // RemoveService stops a service with its tunnels and removes it from its task
 // file. A service from the repo's committed file needs shared: that is a repo
-// change.
+// change. A service from the repo's dekit.yaml tree, including a harness file
+// it loads, or from another configured declaration file is never removed here:
+// that file is edited in the repository.
 func (c *Context) RemoveService(service string, shared bool) (RuntimeResult, error) {
 	defer c.signalServicesChanged()
 	if err := c.runtimeConflict(); err != nil {
@@ -302,6 +320,13 @@ func (c *Context) RemoveService(service string, shared bool) (RuntimeResult, err
 		if task.Group != repo.dir+"/"+name {
 			others++
 			continue
+		}
+		if task.nativeDeclaration || task.Source != runtimeSharedFragment(repo.path) && task.Source != c.runtimeLocalFragment(repo.dir) {
+			file := "dekit.yaml"
+			if task.Declaration != nil {
+				file = task.Declaration.File
+			}
+			return RuntimeResult{}, fmt.Errorf("%s is declared in %s/%s, a repository declaration file that svc rm does not edit; edit that file in the repository", task.Path, repo.dir, file)
 		}
 		if task.Source == runtimeSharedFragment(repo.path) && !shared {
 			return RuntimeResult{}, fmt.Errorf("%s comes from %s, which the repository commits; pass --shared to remove it there", task.Path, task.Source)
@@ -385,31 +410,6 @@ func (c *Context) RemoveService(service string, shared bool) (RuntimeResult, err
 
 }
 
-// runtimeTunnelTemplate is the client command for a provider, reading the
-// service's port from its variable.
-func runtimeTunnelTemplate(provider, portEnv string, public bool) (cmd, ready string, err error) {
-	port := `"$` + portEnv + `"`
-	local := `"http://127.0.0.1:$` + portEnv + `"`
-	switch provider {
-	case "tailscale":
-		if public {
-			return "", "", fmt.Errorf("tailscale tunnels are tailnet-only; use cloudflare, ngrok or devtunnel for a public link")
-		}
-		return "exec tailscale serve --https=" + port + " " + local, "Available within your tailnet", nil
-	case "cloudflare":
-		return "exec cloudflared tunnel --no-autoupdate --url " + local, "trycloudflare.com", nil
-	case "ngrok":
-		return "exec ngrok http " + port + " --log stdout", "started tunnel", nil
-	case "devtunnel":
-		cmd := "exec devtunnel host -p " + port
-		if public {
-			cmd += " --allow-anonymous"
-		}
-		return cmd, "Connect via browser", nil
-	}
-	return "", "", fmt.Errorf("unknown tunnel provider %q", provider)
-}
-
 // TunnelOptions opens or closes a tunnel for a service.
 type TunnelOptions struct {
 	Declared           bool
@@ -478,10 +478,6 @@ func (c *Context) legacyTunnel(opt TunnelOptions) (RuntimeResult, error) {
 	if opt.Provider == "" && len(tunnels) != 1 {
 		return RuntimeResult{}, fmt.Errorf("name the provider: tailscale, cloudflare, ngrok or devtunnel")
 	}
-	provider := opt.Provider
-	if provider == "" {
-		provider = tunnels[0].Provider
-	}
 	if len(tunnels) == 0 {
 		return RuntimeResult{}, fmt.Errorf("configure a named receiving-local tunnel with explicit provider inputs before starting it")
 	}
@@ -546,7 +542,12 @@ func (c *Context) signalServicesChanged() {
 	if c.runtimePathsSafe() != nil {
 		return
 	}
-	if _, err := os.Lstat(c.runtimeRoot()); err != nil {
+	// A journal alone does not establish a configured runtime for immediate
+	// refresh hints. Policy-only or corrupt state is read on the next poll.
+	if manifest, err := c.runtimeManifest(); err != nil || manifest == nil {
+		return
+	}
+	if _, err := c.readTunnelJournal(); err != nil {
 		return
 	}
 	path := c.statusSignalPath()

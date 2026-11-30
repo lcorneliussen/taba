@@ -14,8 +14,9 @@ import (
 	"github.com/BurntSushi/toml"
 	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
-	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
+	"taba.sh/taba/internal/gitref"
+	"taba.sh/taba/internal/prompts"
 )
 
 // AdHocConfigDir holds an ad-hoc collection's registry, wtc.toml, hooks and
@@ -105,10 +106,7 @@ func remoteKey(remote string) ([]string, error) {
 		}
 		host, path = m[1], m[2]
 	}
-	parts := []string{host}
-	for _, part := range strings.Split(strings.TrimSuffix(strings.Trim(path, "/"), ".git"), "/") {
-		parts = append(parts, part)
-	}
+	parts := append([]string{host}, strings.Split(strings.TrimSuffix(strings.Trim(path, "/"), ".git"), "/")...)
 	for _, part := range parts {
 		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\\r\n\x00") {
 			return nil, fmt.Errorf("cannot derive an owner location from remote %q", remote)
@@ -212,7 +210,7 @@ func (c *Context) RegisterAdHocRepo(opt AdHocRepoOptions) (Repo, error) {
 	}
 	if opt.Name == "" {
 		if repo, err := c.Repository(opt.Spec); err == nil {
-			if opt.Target != "" && repo.DefaultRef != "origin/"+opt.Target {
+			if opt.Target != "" && repo.DefaultRef != gitref.RemoteBranch("origin", opt.Target).Short() {
 				return Repo{}, fmt.Errorf("%s is already registered with development tip %s", repo.Name, repo.DefaultRef)
 			}
 			return repo, nil
@@ -275,17 +273,21 @@ func (c *Context) RegisterAdHocRepo(opt AdHocRepoOptions) (Repo, error) {
 		if _, err := gitOutput("check-ref-format", "--branch", target); err != nil {
 			return Repo{}, fmt.Errorf("invalid target branch %q", target)
 		}
-		heads, err := gitOutput("ls-remote", "--heads", repo.Remote, "refs/heads/"+target)
+		heads, err := gitOutput("ls-remote", "--heads", repo.Remote, gitref.LocalBranch(target).String())
 		if err != nil {
 			return Repo{}, err
 		}
 		if heads == "" {
 			return Repo{}, fmt.Errorf("%s has no branch %s", repo.Remote, target)
 		}
-		repo.DefaultRef = "origin/" + target
+		repo.DefaultRef = gitref.RemoteBranch("origin", target).Short()
 	}
 	if repo.Owner != "" {
-		if err := trackOwnerTip(repo.Owner, repo.DefaultRef); err != nil {
+		tip, err := gitref.Parse(repo.DefaultRef)
+		if err != nil {
+			return Repo{}, fmt.Errorf("development tip of %s: %w", repo.Name, err)
+		}
+		if err := trackOwnerTip(repo.Owner, tip); err != nil {
 			return Repo{}, err
 		}
 	}
@@ -314,14 +316,14 @@ func (c *Context) RegisterAdHocRepo(opt AdHocRepoOptions) (Repo, error) {
 // later plain fetch, then fetches it now. A single-branch clone would
 // otherwise keep a frozen tip. It runs before anything is recorded, so a
 // failed add leaves no registry entry.
-func trackOwnerTip(owner, ref string) error {
-	branch := strings.TrimPrefix(ref, "origin/")
-	refspec := "+refs/heads/" + branch + ":refs/remotes/" + ref
+func trackOwnerTip(owner string, tip gitref.Ref) error {
+	refspec := tip.FetchSpec()
+	all := gitref.RemoteBranch("origin", "*").FetchSpec()
 	configured, _ := gitOutput("--git-dir="+owner, "config", "--get-all", "remote.origin.fetch")
 	covered := false
 	for _, line := range strings.Split(configured, "\n") {
 		line = strings.TrimSpace(line)
-		covered = covered || line == refspec || line == "+refs/heads/*:refs/remotes/origin/*" || line == "refs/heads/*:refs/remotes/origin/*"
+		covered = covered || line == refspec || line == all || "+"+line == all
 	}
 	if !covered {
 		if _, err := gitOutput("--git-dir="+owner, "config", "--add", "remote.origin.fetch", refspec); err != nil {
@@ -329,7 +331,7 @@ func trackOwnerTip(owner, ref string) error {
 		}
 	}
 	if _, err := gitOutput("--git-dir="+owner, "fetch", "origin", refspec); err != nil {
-		return fmt.Errorf("fetch %s into %s: %w", ref, owner, err)
+		return fmt.Errorf("fetch %s into %s: %w", tip.Short(), owner, err)
 	}
 	return nil
 }
@@ -384,7 +386,9 @@ func remoteDefaultBranch(remote string) (string, error) {
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "ref:" && fields[2] == "HEAD" {
-			return strings.TrimPrefix(fields[1], "refs/heads/"), nil
+			if head, err := gitref.Parse(fields[1]); err == nil && head.IsLocalBranch() {
+				return head.Branch(), nil
+			}
 		}
 	}
 	return "", fmt.Errorf("cannot tell the default branch of %s; pass --target", remote)
@@ -690,18 +694,31 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 			result.Repositories = append(result.Repositories, repo.Name)
 		}
 	}
+	if err := target.validateNewBases(opt, result.Repositories); err != nil {
+		return result, err
+	}
+	if err := target.writeNewBases(opt, result.Collection); err != nil {
+		return result, err
+	}
 	registered = true
 	if len(result.Repositories) > 0 {
 		if _, err := target.AddRepositories(AddRepoOptions{Repos: result.Repositories, Branch: opt.Branch}); err != nil {
 			return result, fmt.Errorf("%w (partial collection at %s)", err, result.Collection)
 		}
 	}
-	branchNote := fmt.Sprintf("Worktrees start **detached at the development tip** — no branch exists yet.\nCreate one at your first commit:\n\n    git switch -c %s\n", result.IntendedBranch)
+	ctx := target.Prompts()
+	branchNote, err := prompts.Render(ctx, "launch.branch-detached", map[string]string{"branch": result.IntendedBranch})
 	if opt.Branch != "" {
-		branchNote = "All siblings are already on the explicitly requested branch. Commit on that branch; do not create it again.\n"
+		branchNote, err = prompts.Render(ctx, "launch.branch-explicit", nil)
 	}
-	handoff := fmt.Sprintf(branding.Text("# wtc: %s — launch note (EPHEMERAL)\n\n**Goal:** %s\n\nAn ad-hoc collection: no harness, registry in `.wtc/config/repos.yml`.\nFirst agent on this wtc: read this, turn anything durable into issues /\ncommits / PRs, then **delete this file as your very first action**.\n\n%s\nAdd repositories with `{{command}} add-repo <name|clone-url|path>`. Retire with `{{command}} retire .` from inside it.\n"), name, defaultSource(result.Source), branchNote)
-	if err := os.WriteFile(filepath.Join(result.Collection, "HANDOFF.md"), []byte(handoff), 0644); err != nil {
+	if err != nil {
+		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+	}
+	handoff, err := prompts.Render(ctx, "launch.handoff-adhoc", map[string]string{"collection": name, "goal": defaultSource(result.Source), "branch_note": branchNote.String()})
+	if err != nil {
+		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+	}
+	if err := writeLaunchNote(result.Collection, handoff); err != nil {
 		return result, err
 	}
 	if err := c.RunHook("new.post", values); err != nil {

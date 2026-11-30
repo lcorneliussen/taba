@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"taba.sh/taba/internal/gitref"
 )
 
 type statusBuildRequest struct {
@@ -65,7 +67,7 @@ func (c *Context) statusBuildFromHook(path string, request statusBuildRequest) (
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(c.resourceContext(), 15*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, path)
 	command.WaitDelay = 200 * time.Millisecond
@@ -84,7 +86,7 @@ func (c *Context) statusBuildFromHook(path string, request statusBuildRequest) (
 			return nil, fmt.Errorf("status build hook output too large")
 		}
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("status build hook timed out")
+			return nil, fmt.Errorf("status build hook: %w", ctx.Err())
 		}
 		return nil, fmt.Errorf("status build hook: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
@@ -146,13 +148,13 @@ type statusBuildTier struct {
 // itself. That one branch is production. A different production ref keeps the
 // development ref as the test tier.
 func statusBuildTiers(repo Repo) []statusBuildTier {
-	tip := strings.TrimPrefix(repo.DefaultRef, "origin/")
+	tip := gitref.OriginBranch(repo.DefaultRef)
 	if tip == "" {
 		tip = "main"
 	}
-	prod := strings.TrimPrefix(repo.ProductionRef, "origin/")
+	prod := gitref.OriginBranch(repo.ProductionRef)
 	if prod == "" {
-		prod = strings.TrimPrefix(repo.ReleaseRef, "origin/")
+		prod = gitref.OriginBranch(repo.ReleaseRef)
 	}
 	if prod == "" {
 		if tip == "dev" {
@@ -173,7 +175,7 @@ func (c *Context) statusBuild(hook string, request statusBuildRequest) *StatusBu
 		build, err = c.statusBuildFromHook(hook, request)
 	}
 	if err == errStatusBuildDefault {
-		build, err = statusForgeBuild(request.Forge, request.Slug, request.Branch)
+		build, err = statusForgeBuildContext(c.resourceContext(), request.Forge, request.Slug, request.Branch)
 	}
 	if errors.Is(err, errForgeBudget) || errors.Is(err, errForgeCooling) {
 		return nil
@@ -224,7 +226,7 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 	jobs := []job{}
 	worktrees := map[string]string{}
 	tiers := map[string][]statusBuildTier{}
-	harnessName, _ := c.HarnessRepoName()
+	harnessName, _ := c.harnessRepoNameContext(c.resourceContext())
 	for _, row := range snapshot.Repos {
 		repo, err := c.Repository(row.Repo)
 		if err != nil {
@@ -241,6 +243,14 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 			continue
 		}
 		tiers[repo.Name] = statusBuildTiers(repo)
+		if base := row.DevelopmentBase; base != nil && base.Source == "collection" {
+			prod := tiers[repo.Name][len(tiers[repo.Name])-1]
+			tip := gitref.OriginBranch(base.EffectiveRef)
+			tiers[repo.Name] = []statusBuildTier{prod}
+			if tip != prod.Branch {
+				tiers[repo.Name] = append([]statusBuildTier{{"tip", tip}}, tiers[repo.Name]...)
+			}
+		}
 		for _, tier := range tiers[repo.Name] {
 			jobs = append(jobs, job{repo.Name, tier, statusBuildRequest{Collection: filepath.Base(c.Collection),
 				Repo: row.Repo, Worktree: row.Worktree, Slug: slug, Forge: forge, Branch: tier.Branch, Tier: tier.Tier}})
@@ -249,9 +259,6 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 	if len(jobs) == 0 {
 		return nil
 	}
-	previousNote := statusAuditNote
-	statusAuditNote = func(message string) { c.statusProgress(message) }
-	defer func() { statusAuditNote = previousNote }()
 	results := make([]*StatusBuild, len(jobs))
 	limit := make(chan struct{}, 4)
 	var workers sync.WaitGroup
@@ -260,13 +267,24 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			limit <- struct{}{}
+			select {
+			case limit <- struct{}{}:
+			case <-c.resourceContext().Done():
+				return
+			}
+			if c.resourceContext().Err() != nil {
+				<-limit
+				return
+			}
 			defer func() { <-limit }()
 			results[i] = c.statusBuild(hook, j.req)
 			c.statusProgress(fmt.Sprintf("Checking builds %d/%d", done.Add(1), len(jobs)))
 		}()
 	}
 	workers.Wait()
+	if err := c.resourceContext().Err(); err != nil {
+		return err
+	}
 	builds := map[string]map[string]*StatusBuild{}
 	for i, j := range jobs {
 		if results[i] == nil {
