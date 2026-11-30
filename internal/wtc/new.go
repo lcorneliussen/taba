@@ -320,7 +320,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 	if err := target.RunHook("secrets.link.post", nil); err != nil {
 		return result, err
 	}
-	if _, err := target.RenderSkills(SkillRenderOptions{SeedScope: true}); err != nil {
+	if _, err := target.RenderSkillsWithHooks(SkillRenderOptions{SeedScope: true}); err != nil {
 		return result, err
 	}
 	if _, err := os.Stat(filepath.Join(target.Harness, ".mcp-servers.yml")); err == nil {
