@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1096,5 +1097,60 @@ func TestRexErrorsLeaveOutCommandsEnvironmentAndPastes(t *testing.T) {
 		if got := rexShownArgs(tc.args); got != tc.want || strings.Contains(got, "secret") {
 			t.Errorf("rexShownArgs(%q) = %q, want %q", tc.args, got, tc.want)
 		}
+	}
+}
+
+type rexTestBrokenScreens struct{}
+
+func (rexTestBrokenScreens) VisibleText(string) (string, error) {
+	return "", errors.New("capture failed")
+}
+
+func TestRetireSourceWatchNeverCountsAnUnreadableScreenAsQuiet(t *testing.T) {
+	start := time.Now()
+	watch := &retireSourceWatch{screens: rexTestBrokenScreens{}}
+	unknown := openPaneInfo{ID: "p", Agent: "codex", AgentStatus: "unknown"}
+	for i := range 4 {
+		if watch.finished(unknown, start.Add(time.Duration(i)*retireQuietScreen)) {
+			t.Fatalf("an unreadable screen counted as quiet after %d checks", i+1)
+		}
+	}
+}
+
+func TestRexRetireWorkerFinishesAnUnreportedAgentOnAQuietScreen(t *testing.T) {
+	target, _ := retireWorkerFixture(t)
+	rexTestSetup(t, filepath.Join(filepath.Dir(target), "bin"))
+	host := newTerminalHost("rex", "fixture")
+	if newRetireSourceWatch(host).screens == nil {
+		t.Fatal("the Rex host does not read screens for the retire watch")
+	}
+	source, sourcePane, err := host.CreateWorkspace("finished", target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cleanupPane, err := host.CreateWorkspace(cleanupWorkspaceLabel, filepath.Dir(target), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.RenamePane(sourcePane, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	rexTestEditBlock(t, "agent", func(b *rexTestBlock) { b.Fg = "agy" })
+	quiet := retireQuietScreen
+	retireQuietScreen = 0
+	t.Cleanup(func() { retireQuietScreen = quiet })
+	t.Setenv("HERDR_ENV", "")
+	t.Setenv("REX_BLOCK", cleanupPane)
+	t.Setenv("WTC_RETIRE_MULTIPLEXER", "rex")
+	t.Setenv("WTC_RETIRE_SOURCE_WORKSPACE", source)
+	t.Setenv("WTC_RETIRE_SOURCE_PANE", sourcePane)
+	if err := runRetireWorker("finished", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("target remains: %v", err)
+	}
+	if !strings.Contains(rexTestCalls(t), `"capture"`) {
+		t.Fatalf("the worker did not read the agent's screen:\n%s", rexTestCalls(t))
 	}
 }
