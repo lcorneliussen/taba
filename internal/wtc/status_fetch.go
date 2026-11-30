@@ -92,7 +92,9 @@ var statusFetchTimeout = 30 * time.Second
 // attempt are younger than maxAge, or another process is fetching it now. An
 // attempt counts whether or not it succeeded, so a remote that stalls is tried
 // once per maxAge across every status process, not on every pass of each
-// (#583). It reports whether it started a fetch.
+// (#583). The lock and the attempt marker live in the status cache directory;
+// without it the fetch runs uncoordinated. It reports whether it started a
+// fetch.
 func statusFetchOwner(ctx context.Context, common string, maxAge time.Duration, starting func()) (bool, error) {
 	if info, err := os.Stat(filepath.Join(common, "FETCH_HEAD")); err == nil && time.Since(info.ModTime()) < maxAge {
 		return false, nil
@@ -107,7 +109,7 @@ func statusFetchOwner(ctx context.Context, common string, maxAge time.Duration, 
 	}
 	digest := sha256.Sum256([]byte(common))
 	path := filepath.Join(statusForgeCacheDir(), "fetch-"+hex.EncodeToString(digest[:16]))
-	fd, err := unix.Open(path+".lock", unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW, 0600)
+	fd, err := unix.Open(path+".lock", unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
 		return false, err
 	}
@@ -139,9 +141,10 @@ func statusFetchOwner(ctx context.Context, common string, maxAge time.Duration, 
 
 // statusFetchGit runs git fetch as the leader of its own process group and
 // stops the whole group on timeout or cancellation: killing git alone leaves
-// its git-remote-https helper waiting on a stalled remote forever. git also
-// gives up on a stalled transfer by itself and never prompts, so the fetch
-// ends even if status is killed first.
+// its git-remote-https helper waiting on a stalled remote forever. Over
+// http(s), git also gives up on a stalled transfer by itself and never
+// prompts, so the fetch ends even if status is killed first; an ssh transport
+// has only the group kill.
 func statusFetchGit(parent context.Context, common string) error {
 	timeout := statusFetchTimeout
 	ctx, cancel := context.WithTimeout(parent, timeout)
@@ -160,7 +163,9 @@ func statusFetchGit(parent context.Context, common string) error {
 	cmd.WaitDelay = 200 * time.Millisecond
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
-		stopReviewGroup(cmd) // Descendants of a leader already reaped.
+		// Wait may have reaped the leader before its group was empty; the
+		// leader's pid still names that group (see stopReviewGroup).
+		stopReviewGroup(cmd)
 	}
 	_, err = statusOutcome(parent, ctx, timeout, "git", args, out, err)
 	return err

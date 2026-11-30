@@ -224,18 +224,26 @@ func stalledOwner(t *testing.T, url string) string {
 func TestStatusFetchStopsTransportHelperOfStalledRemote(t *testing.T) {
 	url, conns := stalledRemote(t)
 	owner := stalledOwner(t, url)
-	old := statusFetchTimeout
-	statusFetchTimeout = 2 * time.Second
-	t.Cleanup(func() { statusFetchTimeout = old })
-
-	attempted, err := statusFetchOwner(context.Background(), owner, time.Hour, nil)
-	// git may give up on the stalled transfer itself just before the timeout.
+	// Cancel well before git's own stall limit (the 30 s timeout), so only
+	// stopping the process group can close the helper's connection.
+	ctx, cancel := context.WithCancel(context.Background())
+	reached := make(chan net.Conn, 1)
+	go func() {
+		select {
+		case conn := <-conns:
+			reached <- conn
+			time.Sleep(500 * time.Millisecond)
+		case <-time.After(10 * time.Second):
+		}
+		cancel()
+	}()
+	attempted, err := statusFetchOwner(ctx, owner, time.Hour, nil)
 	if !attempted || err == nil {
-		t.Fatalf("stalled fetch = %v, %v; want a failed attempt", attempted, err)
+		t.Fatalf("stalled fetch = %v, %v; want a canceled attempt", attempted, err)
 	}
 	var conn net.Conn
 	select {
-	case conn = <-conns:
+	case conn = <-reached:
 	default:
 		t.Fatal("fetch never reached the remote")
 	}
