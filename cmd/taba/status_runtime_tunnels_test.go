@@ -218,6 +218,8 @@ func TestStatusRuntimeTunnelStateWords(t *testing.T) {
 	failedService.State = "failed"
 	failedTunnel := base("tunnel", "endpoint", "failed")
 	failedTunnel.Provider = "devtunnel"
+	unobserved := base("tunnel", "endpoint", "")
+	unobserved.URL = "https://synthetic-preview.trycloudflare.com"
 	for _, tc := range []struct {
 		name         string
 		items        []wtc.RuntimeItem
@@ -229,14 +231,15 @@ func TestStatusRuntimeTunnelStateWords(t *testing.T) {
 		{"service failed, tunnel missing", []wtc.RuntimeItem{failedService, missing}, "failed", "devtunnel missing"},
 		{"service and tunnel failed", []wtc.RuntimeItem{failedService, failedTunnel}, "failed", "devtunnel failed"},
 		{"only tunnel failed", []wtc.RuntimeItem{service, failedTunnel}, "failed", "devtunnel"},
+		{"tunnel state not observed", []wtc.RuntimeItem{service, unobserved, tailnet}, "", "cloudflare, tailscale"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := statusTUIRuntimeLines(wtc.StatusSnapshot{Runtime: tc.items}, 120, false)
 			header, row := lines[2], lines[3]
-			if got := strings.TrimSpace(row[strings.Index(header, "STATE"):strings.Index(header, "URL")]); got != tc.state {
+			if got := strings.TrimSpace(row[strings.Index(header, "STATE"):strings.Index(header, "URL")]); tc.state != "" && got != tc.state {
 				t.Fatalf("STATE %q, want %q: %q", got, tc.state, row)
 			}
-			if got := strings.TrimSpace(row[strings.Index(header, "TUNNELS"):]); got != tc.cells {
+			if got := strings.TrimRight(row[strings.Index(header, "TUNNELS"):], " "); got != tc.cells {
 				t.Fatalf("TUNNELS %q, want %q: %q", got, tc.cells, row)
 			}
 		})

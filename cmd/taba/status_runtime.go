@@ -125,7 +125,7 @@ func statusTUIRuntimeLayout(snapshot wtc.StatusSnapshot, width int) statusRuntim
 	l.repo = min(l.repo, statusTUIPRLayout(width).repo)
 	l.name, l.state, l.local = min(l.name, max(7, width/6)), min(l.state, 14), min(l.local, max(5, width/3))
 	if l.tunnels > 0 {
-		// The column ends at the line's edge, even before its header does.
+		// The column ends at the line's edge, cutting its header if need be.
 		l.tunnels = max(1, min(l.tunnels, width-l.tunnelsStart()))
 	}
 	return l
@@ -143,7 +143,8 @@ func (l statusRuntimeLayout) tunnelsStart() int {
 // statusRuntimeTunnelsSeparator joins the tunnels of one service.
 const statusRuntimeTunnelsSeparator = ", "
 
-// tunnelLabel names a tunnel by its provider, such as devtunnel or tailscale:
+// tunnelLabel names a tunnel by its provider, such as devtunnel or tailscale,
+// else by its URL label, else as tunnel:
 // its address is in hover and click, and the local port in URL. Tunnels of one
 // service through the same provider add their task names, as in
 // cloudflare/preview. A tunnel that is not serving, or is in trouble, adds
@@ -169,9 +170,9 @@ func (g statusRuntimeGroup) tunnelLabel(item wtc.RuntimeItem) string {
 	if same > 1 {
 		label += "/" + item.Path[strings.LastIndex(item.Path, "/")+1:]
 	}
-	if !statusRuntimeLive(item) || statusRuntimeTrouble(item) {
+	if state := strings.TrimPrefix(statusRuntimeState(item), "tunnel "); state != "" && (!statusRuntimeLive(item) || statusRuntimeTrouble(item)) {
 		if at, _, _ := g.attention(); len(g.tunnels) != 1 || at < 0 || g.members[at].Path != item.Path {
-			label += " " + strings.TrimPrefix(statusRuntimeState(item), "tunnel ")
+			label += " " + state
 		}
 	}
 	if item.Exposure == wtc.ExposurePublic {
