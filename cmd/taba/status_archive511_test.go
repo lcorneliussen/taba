@@ -222,16 +222,23 @@ esac
 		return order
 	}
 
-	// TWG profile: no identity, so no decline time and no activity read.
-	if got := strings.Join(collect(), " "); got != "widget#9@2020-02-01 gadget#5@2020-01-10 gadget#4@unknown" {
-		t.Fatalf("profile archive order: %s", got)
+	// TWG profile: no identity, so status refuses it (#584) and reads nothing
+	// through twg; the Bitbucket rows say they are unavailable.
+	refused, err := c.StatusForegroundSnapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if reads("pull-requests activity 4") != 0 {
-		t.Fatalf("a TWG profile read decline activity")
+	for _, row := range refused.PRs {
+		if row.Repo == "gadget" && row.Freshness != "unavailable" {
+			t.Fatalf("a Bitbucket row read through a twg profile login: %+v", row)
+		}
+	}
+	if reads("pull-requests get") != 0 || reads("pull-requests activity") != 0 {
+		t.Fatal("status read through a twg profile login")
 	}
 
 	t.Setenv("TWG_BBC_TOKEN", "synthetic-twg-token")
-	merged := reads("pull-requests activity 5")
+	merged := -1 // the merge's activity is read once, in the first refresh
 	for refresh := 1; refresh <= 3; refresh++ {
 		// updated_on or the later DECLINED edit would put the decline first.
 		if got := strings.Join(collect(), " "); got != "widget#9@2020-02-01 gadget#4@2020-01-15 gadget#5@2020-01-10" {
@@ -240,7 +247,9 @@ esac
 		if declined, prReads := reads("pull-requests activity 4"), reads("pull-requests get 4"); declined != 1 || prReads < refresh {
 			t.Fatalf("refresh %d: %d decline activity reads for %d PR reads; want one in all", refresh, declined, prReads)
 		}
-		if reads("pull-requests activity 5") != merged {
+		if refresh == 1 {
+			merged = reads("pull-requests activity 5")
+		} else if reads("pull-requests activity 5") != merged {
 			t.Fatalf("refresh %d: a recorded merge read its activity again", refresh)
 		}
 		time.Sleep(1100 * time.Millisecond) // past WTC_FORGE_CACHE_AGE

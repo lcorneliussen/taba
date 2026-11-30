@@ -65,6 +65,15 @@ only in that operation's memory (see
 [status-auth-cache.md](status-auth-cache.md)). GitHub operations never
 consult the selection.
 
+Status therefore refuses a TWG profile login: with the `twg` client and the
+personal credential, it reads Bitbucket only when `TWG_BBC_USER` and
+`TWG_BBC_TOKEN` are in the environment, and otherwise every status read
+through `twg` fails with a message naming them (#584). Kept only in one
+operation's memory, a profile's reads would be repeated on every pass of every
+status pane and exhaust the shared Bitbucket allowance. An environment token
+is fingerprinted, so its reads are cached and shared. Review, doctor and other
+commands still use the profile.
+
 ## Host read credential
 
 A host whose Bitbucket reads must not use a personal login opts in with
