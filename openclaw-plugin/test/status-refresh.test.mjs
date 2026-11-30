@@ -1,0 +1,381 @@
+// How the collection view reads `wtc status --json`: a run that times out or
+// fails says so, and overlapping refreshes of one collection share one run.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import plugin from "../index.js";
+
+const child = (parent, name, worktree) => ({
+  sessionKey: `${parent}:repo:${worktree}`,
+  entry: { parentSessionKey: parent, projectId: "site", worktree: { id: worktree, branch: `openclaw/${name}` }, workspaceDir: `/worktrees/${worktree}` },
+});
+
+// A plugin whose host answers `wtc status` with `status(argv)`; every other
+// command succeeds with no output.
+const register = (entries, status, other = async () => ({ code: 0, stdout: "", stderr: "" }), stateDir = "/nonexistent") => {
+  const actions = new Map();
+  const methods = new Map();
+  const statusCalls = [];
+  plugin.register({
+    pluginConfig: { pullRequestPollMinutes: 0, pullRequestEvents: "off" },
+    runtime: {
+      state: { resolveStateDir: () => stateDir },
+      agent: { session: { listSessionEntriesAsync: async () => entries, getSessionEntryAsync: async ({ sessionKey }) => entries.find((e) => e.sessionKey === sessionKey)?.entry } },
+      system: {
+        runCommandWithTimeout: async (argv, options) => {
+          if (argv[1] !== "status") return other(argv, options);
+          statusCalls.push({ argv, options });
+          return status(argv, options);
+        },
+      },
+    },
+    session: { controls: { registerSessionAction: (a) => actions.set(a.id, a), registerControlUiDescriptor() {} } },
+    registerGatewayMethod: (name, handler) => methods.set(name, handler),
+    registerHttpRoute() {},
+    on() {},
+    logger: {},
+  });
+  const collection = async (sessionKey) => (await actions.get("collection").handler({ sessionKey, agentId: "main", payload: {} })).result;
+  const act = (id, sessionKey, payload = {}) => actions.get(id).handler({ sessionKey, agentId: "main", payload });
+  return { collection, act, methods, statusCalls };
+};
+
+const one = [{ sessionKey: "agent:main:c", entry: {} }, child("agent:main:c", "9-x", "w1")];
+const statusOf = (name, path, extra = {}) => JSON.stringify({ [name]: { repos: [{ repo: "site", path, branch: `openclaw/${name}`, ...extra }] } });
+const turns = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
+const statusWarnings = (result) => result.warnings.filter((w) => /wtc status/.test(w));
+
+test("a status run the host stopped at its time limit reads as a timeout, not as a JSON error", async () => {
+  for (const [label, answer] of [
+    ["host reports the timeout", { code: 124, stdout: "", stderr: "", termination: "timeout", signal: "SIGKILL", killed: true }],
+    ["output cut short", { code: 124, stdout: "{\"9-x\": {\"re", stderr: "", termination: "timeout", signal: "SIGKILL", killed: true }],
+    ["host reports only exit 124", { code: 124, stdout: "", stderr: "" }],
+  ]) {
+    const { collection, statusCalls } = register(one, async () => answer);
+    const warnings = statusWarnings(await collection("agent:main:c"));
+    assert.deepEqual(warnings, ["wtc status timed out after 60 s"], label);
+    assert.equal(statusCalls[0].options.timeoutMs, 60000, label);
+  }
+});
+
+test("a status run without output says whether it timed out waiting for output", async () => {
+  const { collection } = register(one, async () => ({ code: 124, stdout: "", stderr: "", termination: "no-output-timeout", noOutputTimedOut: true }));
+  assert.deepEqual(statusWarnings(await collection("agent:main:c")), ["wtc status timed out waiting for output"]);
+});
+
+test("a status run that fails or is stopped says how, with what it wrote", async () => {
+  for (const [answer, want] of [
+    [{ code: 2, stdout: "", stderr: "wtc: no collection named 9-x\n" }, "wtc status failed (exit 2): wtc: no collection named 9-x"],
+    [{ code: 1, stdout: "", stderr: "" }, "wtc status failed (exit 1) without output"],
+    [{ code: null, stdout: "", stderr: "", termination: "signal", signal: "SIGTERM", killed: true }, "wtc status was stopped by SIGTERM"],
+    [{ code: 0, stdout: "", stderr: "" }, "wtc status returned no output"],
+    [{ code: 0, stdout: "not json", stderr: "" }, /^wtc status returned invalid JSON: /],
+  ]) {
+    const { collection } = register(one, async () => answer);
+    const warnings = statusWarnings(await collection("agent:main:c"));
+    assert.equal(warnings.length, 1, JSON.stringify(answer));
+    if (want instanceof RegExp) assert.match(warnings[0], want);
+    else assert.equal(warnings[0], want);
+    assert.doesNotMatch(warnings[0], /Unexpected end of JSON input/);
+  }
+});
+
+test("a status command that cannot start says so", async () => {
+  const { collection } = register(one, async () => { throw new Error("spawn wtc ENOENT"); });
+  assert.deepEqual(statusWarnings(await collection("agent:main:c")), ["wtc status failed: spawn wtc ENOENT"]);
+});
+
+test("refreshes of one collection that overlap share one status run", async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const { collection, statusCalls } = register(one, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1", { pullRequest: { number: 7, state: "open" } }), stderr: "" }; });
+  const first = collection("agent:main:c");
+  const second = collection(one[1].sessionKey);
+  while (statusCalls.length === 0) await new Promise(setImmediate);
+  await turns(5);
+  assert.equal(statusCalls.length, 1, "the second refresh waits for the run in flight");
+  release();
+  const results = await Promise.all([first, second]);
+  for (const r of results) {
+    assert.deepEqual(statusWarnings(r), []);
+    assert.equal(r.repos[0].branch, "openclaw/9-x");
+  }
+  // Each refresh parses the run's output itself: even the objects passed
+  // through unchanged are equal but not the same.
+  assert.deepEqual(results[0].repos[0].pullRequest, results[1].repos[0].pullRequest);
+  assert.notEqual(results[0].repos[0].pullRequest, results[1].repos[0].pullRequest);
+  // Once settled, the next refresh runs status again.
+  await collection("agent:main:c");
+  assert.equal(statusCalls.length, 2);
+});
+
+test("different collections, or the same name with other sub-sessions, never share a status run", async () => {
+  const entries = [
+    { sessionKey: "agent:main:a", entry: {} }, child("agent:main:a", "9-x", "w1"),
+    { sessionKey: "agent:main:b", entry: {} }, child("agent:main:b", "10-y", "w2"),
+    { sessionKey: "agent:main:s", entry: {} }, child("agent:main:s", "9-x", "w3"), child("agent:main:s", "9-x--worker", "w4"),
+  ];
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const paths = { "9-x": "/worktrees/w1", "10-y": "/worktrees/w2", "9-x--worker": "/worktrees/w4" };
+  const { collection, statusCalls } = register(entries, async (argv) => {
+    await held;
+    const path = argv.includes("--sub") ? "/worktrees/w3" : paths[argv[2]];
+    return { code: 0, stdout: statusOf(argv[2], path), stderr: "" };
+  });
+  const pending = [collection("agent:main:a"), collection("agent:main:b"), collection("agent:main:s")];
+  for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+  release();
+  const [a, b, s] = await Promise.all(pending);
+  assert.deepEqual(statusCalls.map((c) => c.argv.slice(2)).sort(), [
+    ["10-y", "--json"],
+    ["9-x", "--json"],
+    ["9-x", "--json", "--sub", "/worktrees/w4"],
+    ["9-x--worker", "--json"],
+  ].sort());
+  assert.deepEqual(a.repos.map((r) => r.path), ["/worktrees/w1"]);
+  assert.deepEqual(b.repos.map((r) => r.path), ["/worktrees/w2"]);
+  assert.deepEqual(s.repos.map((r) => r.path), ["/worktrees/w3"]);
+  for (const r of [a, b, s]) assert.deepEqual(statusWarnings(r), []);
+});
+
+test("a status run that timed out, failed or threw never blocks the next refresh", async () => {
+  const answers = [
+    async () => ({ code: 124, stdout: "", stderr: "", termination: "timeout" }),
+    async () => { throw new Error("spawn wtc EAGAIN"); },
+    async () => ({ code: 2, stdout: "", stderr: "boom" }),
+    async (argv) => ({ code: 0, stdout: statusOf(argv[2], "/worktrees/w1"), stderr: "" }),
+  ];
+  let gate;
+  const { collection, statusCalls } = register(one, async (argv) => { const answer = answers[statusCalls.length - 1]; await gate; return answer(argv); });
+  // Two overlapping refreshes share each failure, and both hear about it.
+  for (const want of ["wtc status timed out after 60 s", "wtc status failed: spawn wtc EAGAIN", "wtc status failed (exit 2): boom"]) {
+    let open;
+    gate = new Promise((r) => { open = r; });
+    const before = statusCalls.length;
+    const pending = [collection("agent:main:c"), collection("agent:main:c")];
+    for (let i = 0; i < 20; i++) await new Promise(setImmediate);
+    open();
+    const results = await Promise.all(pending);
+    assert.equal(statusCalls.length, before + 1);
+    for (const r of results) assert.deepEqual(statusWarnings(r), [want]);
+  }
+  gate = null;
+  const ok = await collection("agent:main:c");
+  assert.equal(statusCalls.length, 4);
+  assert.deepEqual(statusWarnings(ok), []);
+  assert.equal(ok.repos[0].path, "/worktrees/w1");
+});
+
+test("a complete status document is read however the run ended", async () => {
+  for (const answer of [
+    { code: 1, stdout: statusOf("9-x", "/worktrees/w1"), stderr: "wtc: one forge could not be read" },
+    { code: 124, stdout: statusOf("9-x", "/worktrees/w1"), stderr: "", termination: "timeout", signal: "SIGKILL" },
+    { code: null, stdout: statusOf("9-x", "/worktrees/w1"), stderr: "", termination: "signal", signal: "SIGTERM" },
+  ]) {
+    const { collection } = register(one, async () => answer);
+    const r = await collection("agent:main:c");
+    assert.deepEqual(statusWarnings(r), [], JSON.stringify(answer));
+    assert.equal(r.repos[0].branch, "openclaw/9-x");
+  }
+});
+
+test("a refresh after a catch-up does not join a status run that started before it", async () => {
+  let state = "before";
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const { collection, act, statusCalls } = register(one, async (argv) => {
+    const seen = state;
+    await held;
+    return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1", { state: seen }), stderr: "" };
+  }, async (argv) => {
+    if (argv[1] === "catch-up") state = "after";
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  const early = collection("agent:main:c");
+  await turns();
+  assert.equal(statusCalls.length, 1);
+  assert.equal((await act("catch-up", one[1].sessionKey)).ok, true);
+  const late = collection("agent:main:c");
+  await turns();
+  assert.equal(statusCalls.length, 2, "the refresh after the catch-up starts its own run");
+  // A third refresh, with nothing changed since, joins the newer run.
+  const later = collection("agent:main:c");
+  await turns();
+  assert.equal(statusCalls.length, 2);
+  release();
+  const [a, b, c] = await Promise.all([early, late, later]);
+  assert.equal(a.repos[0].state, "before");
+  assert.equal(b.repos[0].state, "after");
+  assert.equal(c.repos[0].state, "after");
+});
+
+test("the next action rechecks with a status run of its own", async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const { collection, act, statusCalls } = register(one, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1"), stderr: "" }; });
+  const refresh = collection("agent:main:c");
+  await turns();
+  const next = act("next", "agent:main:c", { ownerSessionKey: one[1].sessionKey, key: "none" });
+  await turns();
+  assert.equal(statusCalls.length, 2, "the recheck does not join the refresh in flight");
+  release();
+  await refresh;
+  assert.equal((await next).ok, false);
+});
+
+test("a refresh that enlists a pull request does not join a status run that started before it", async () => {
+  const { mkdirSync, mkdtempSync, rmSync, symlinkSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { registerPublicationBridge } = await import("../publication.js");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "taba-status-enlist-"));
+  let release;
+  try {
+    const worktree = path.join(dir, "worktrees/widget/task"), folder = path.join(dir, "wtc/ad-hoc/task");
+    mkdirSync(path.join(worktree, ".git"), { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    symlinkSync(worktree, path.join(folder, "widget"));
+    const owner = "agent:main:repo:widget", parent = "agent:main:collection:task";
+    const entry = { parentSessionKey: parent, projectId: "widget", label: "task widget", workspaceDir: worktree, worktree: { branch: "openclaw/task" } };
+    const published = { requestId: "request", status: "published", url: "https://github.com/example/widget/pull/7", repository: "example/widget", branch: "topic", headCommit: "1".repeat(40) };
+    let enlisted = false;
+    const held = new Promise((r) => { release = r; });
+    const statusRuns = [];
+    const actions = new Map();
+    plugin.register({
+      pluginConfig: { pullRequestPollMinutes: 0, pullRequestEvents: "off" },
+      runtime: {
+        state: { resolveStateDir: () => dir },
+        agent: { session: { listSessionEntriesAsync: async () => [{ sessionKey: parent, entry: {} }, { sessionKey: owner, entry }], getSessionEntryAsync: async () => entry } },
+        system: {
+          runCommandWithTimeout: async (argv) => {
+            if (argv[1] === "openclaw" && argv[2] === "enlist-publication") { enlisted = true; return { code: 0, stdout: "" }; }
+            if (argv[1] !== "status") return { code: 0, stdout: "" };
+            const pullRequest = enlisted ? { url: published.url, number: 7, state: "open" } : undefined;
+            statusRuns.push(argv);
+            await held;
+            return { code: 0, stdout: JSON.stringify({ task: { folder, repos: [{ repo: "widget", path: worktree, branch: "openclaw/task", ...(pullRequest ? { pullRequest } : {}) }] } }) };
+          },
+        },
+      },
+      session: { controls: { registerSessionAction: (a) => actions.set(a.id, a), registerControlUiDescriptor() {} } },
+      registerGatewayMethod() {}, registerHttpRoute() {}, on() {}, logger: {},
+    });
+    const read = () => actions.get("collection").handler({ agentId: "main", sessionKey: parent, payload: {} });
+    // A refresh is reading status when the publication lands.
+    const before = read();
+    await turns();
+    assert.equal(statusRuns.length, 1);
+    const handlers = new Map();
+    registerPublicationBridge({ registerGatewayMethod: (name, handler) => handlers.set(name, handler) }, { stateDir: dir, getSessionEntry: async () => entry, run: async () => ({ code: 1 }), dispatch: async () => ({ ok: true, payload: published }) });
+    await handlers.get("wtc.github.confirm")({ params: { sessionKey: owner, requestId: "request", requestDigest: "digest" }, respond() {} });
+    // The next refresh enlists it, then reads status of its own.
+    const after = read();
+    await turns();
+    assert.equal(enlisted, true);
+    assert.equal(statusRuns.length, 2, "the refresh that enlisted does not join the earlier run");
+    release();
+    const [a, b] = await Promise.all([before, after]);
+    assert.equal(a.result.repos[0].pullRequest, undefined);
+    assert.equal(b.result.repos[0].pullRequest?.url, published.url);
+  } finally {
+    release?.();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a refresh after a service change does not join an earlier status run; reading logs changes nothing", async () => {
+  const { mkdirSync, mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const state = mkdtempSync(path.join(os.tmpdir(), "taba-status-svc-"));
+  mkdirSync(path.join(state, "wtc/ad-hoc/9-x"), { recursive: true });
+  let release;
+  try {
+    const held = new Promise((r) => { release = r; });
+    const { collection, act, statusCalls } = register(one, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1"), stderr: "" }; },
+      async () => ({ code: 0, stdout: "", stderr: "" }), state);
+    const pending = [collection("agent:main:c")];
+    await turns();
+    assert.equal(statusCalls.length, 1);
+    assert.equal((await act("svc-logs", "agent:main:c", { group: "site/web" })).ok, true);
+    pending.push(collection("agent:main:c"));
+    await turns();
+    assert.equal(statusCalls.length, 1, "reading logs changes nothing status reads");
+    assert.equal((await act("svc", "agent:main:c", { op: "up" })).ok, true);
+    pending.push(collection("agent:main:c"));
+    await turns();
+    assert.equal(statusCalls.length, 2, "the refresh after starting services reads status afresh");
+    release();
+    for (const r of await Promise.all(pending)) assert.deepEqual(statusWarnings(r), []);
+  } finally {
+    release?.();
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("a publish confirmation that enlists right away reports the change", async () => {
+  const { mkdirSync, mkdtempSync, rmSync, symlinkSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { registerPublicationBridge } = await import("../publication.js");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "taba-status-confirm-"));
+  try {
+    const worktree = path.join(dir, "worktrees/widget/task"), folder = path.join(dir, "wtc/ad-hoc/task");
+    mkdirSync(path.join(worktree, ".git"), { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    symlinkSync(worktree, path.join(folder, "widget"));
+    const entry = { projectId: "widget", workspaceDir: worktree, worktree: { branch: "openclaw/task" } };
+    const published = { status: "published", url: "https://github.com/example/widget/pull/7", branch: "topic" };
+    for (const code of [0, 1]) {
+      let changes = 0, enlistedWhenTold = null;
+      const handlers = new Map();
+      let enlisted = false;
+      registerPublicationBridge({ registerGatewayMethod: (name, handler) => handlers.set(name, handler) }, {
+        stateDir: dir, getSessionEntry: async () => entry,
+        run: async () => { enlisted = code === 0; return { code }; },
+        dispatch: async () => ({ ok: true, payload: published }),
+        onChange: () => { changes++; enlistedWhenTold = enlisted; },
+      });
+      let reply;
+      await handlers.get("wtc.github.confirm")({ params: { sessionKey: "agent:main:repo:widget", requestId: "r", requestDigest: "d" }, respond: (ok, payload) => { reply = payload; } });
+      assert.equal(reply.tracking.state, code === 0 ? "enlisted" : "pending");
+      assert.equal(changes, 1, `told once whatever the outcome (exit ${code})`);
+      assert.equal(enlistedWhenTold, code === 0);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a refresh after a checkout restore settles does not join an earlier status run", async () => {
+  const { mkdirSync, mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { RESTORE_METHOD } = await import("../restore.js");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "taba-status-restore-"));
+  let release;
+  try {
+    // The checkout is back already: the restore settles without dispatching.
+    const worktree = path.join(dir, "w1");
+    mkdirSync(path.join(worktree, ".git"), { recursive: true });
+    const owner = { sessionKey: "agent:main:c:repo:w1", entry: { parentSessionKey: "agent:main:c", projectId: "site", worktree: { id: "w1", branch: "openclaw/9-x" }, workspaceDir: worktree } };
+    const entries = [{ sessionKey: "agent:main:c", entry: {} }, owner];
+    const held = new Promise((r) => { release = r; });
+    const { collection, methods, statusCalls } = register(entries, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], worktree), stderr: "" }; });
+    const pending = [collection("agent:main:c")];
+    await turns();
+    assert.equal(statusCalls.length, 1);
+    let reply;
+    await methods.get(RESTORE_METHOD)({ params: { agentId: "main", sessionKey: "agent:main:c", ownerSessionKey: owner.sessionKey, key: "k" }, respond: (ok, payload) => { reply = payload; } });
+    assert.equal(reply.status, "refused");
+    pending.push(collection("agent:main:c"));
+    await turns();
+    assert.equal(statusCalls.length, 2, "the refresh after the restore reads status afresh");
+    release();
+    for (const r of await Promise.all(pending)) assert.deepEqual(statusWarnings(r), []);
+  } finally {
+    release?.();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
