@@ -13,6 +13,7 @@ const child = (parent, name, worktree) => ({
 // command succeeds with no output.
 const register = (entries, status, other = async () => ({ code: 0, stdout: "", stderr: "" }), stateDir = "/nonexistent") => {
   const actions = new Map();
+  const methods = new Map();
   const statusCalls = [];
   plugin.register({
     pluginConfig: { pullRequestPollMinutes: 0, pullRequestEvents: "off" },
@@ -28,13 +29,14 @@ const register = (entries, status, other = async () => ({ code: 0, stdout: "", s
       },
     },
     session: { controls: { registerSessionAction: (a) => actions.set(a.id, a), registerControlUiDescriptor() {} } },
+    registerGatewayMethod: (name, handler) => methods.set(name, handler),
     registerHttpRoute() {},
     on() {},
     logger: {},
   });
   const collection = async (sessionKey) => (await actions.get("collection").handler({ sessionKey, agentId: "main", payload: {} })).result;
   const act = (id, sessionKey, payload = {}) => actions.get(id).handler({ sessionKey, agentId: "main", payload });
-  return { collection, act, statusCalls };
+  return { collection, act, methods, statusCalls };
 };
 
 const one = [{ sessionKey: "agent:main:c", entry: {} }, child("agent:main:c", "9-x", "w1")];
@@ -342,6 +344,38 @@ test("a publish confirmation that enlists right away reports the change", async 
       assert.equal(enlistedWhenTold, code === 0);
     }
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a refresh after a checkout restore settles does not join an earlier status run", async () => {
+  const { mkdirSync, mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { RESTORE_METHOD } = await import("../restore.js");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "taba-status-restore-"));
+  let release;
+  try {
+    // The checkout is back already: the restore settles without dispatching.
+    const worktree = path.join(dir, "w1");
+    mkdirSync(path.join(worktree, ".git"), { recursive: true });
+    const owner = { sessionKey: "agent:main:c:repo:w1", entry: { parentSessionKey: "agent:main:c", projectId: "site", worktree: { id: "w1", branch: "openclaw/9-x" }, workspaceDir: worktree } };
+    const entries = [{ sessionKey: "agent:main:c", entry: {} }, owner];
+    const held = new Promise((r) => { release = r; });
+    const { collection, methods, statusCalls } = register(entries, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], worktree), stderr: "" }; });
+    const pending = [collection("agent:main:c")];
+    await turns();
+    assert.equal(statusCalls.length, 1);
+    let reply;
+    await methods.get(RESTORE_METHOD)({ params: { agentId: "main", sessionKey: "agent:main:c", ownerSessionKey: owner.sessionKey, key: "k" }, respond: (ok, payload) => { reply = payload; } });
+    assert.equal(reply.status, "refused");
+    pending.push(collection("agent:main:c"));
+    await turns();
+    assert.equal(statusCalls.length, 2, "the refresh after the restore reads status afresh");
+    release();
+    for (const r of await Promise.all(pending)) assert.deepEqual(statusWarnings(r), []);
+  } finally {
+    release?.();
     rmSync(dir, { recursive: true, force: true });
   }
 });
