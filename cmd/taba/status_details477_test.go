@@ -400,8 +400,9 @@ func TestStatusRuntimeDetailsSelectionFollowsRefresh477(t *testing.T) {
 	d := *fresh[5].Diagnosis
 	d.Detail = "synthetic newer evidence"
 	fresh[5].Diagnosis = &d
+	m.detailNotice = "Sent to task / codex (author)."
 	m = refresh(m, fresh)
-	if p := selected(m); p.identity() != failed.identity() || p.diagnosis.Detail != "synthetic newer evidence" || m.detailNotice != "" {
+	if p := selected(m); p.identity() != failed.identity() || p.diagnosis.Detail != "synthetic newer evidence" || m.detailNotice != "Sent to task / codex (author)." {
 		t.Fatalf("selection lost with newer evidence: %+v %q", p.diagnosis, m.detailNotice)
 	}
 	// The selected problem cleared and the list shrank below the index:
@@ -456,4 +457,39 @@ func TestStatusRuntimeDetailsNoticeVisible477(t *testing.T) {
 	m.scroll = 0
 	m, _ = statusDetails477Key(t, m, "x")
 	visible(m, "Retry enabled")
+}
+
+// A notice answers the last key on one problem: reopening the details or
+// choosing another problem does not show it under a different one. An
+// investigation in flight keeps its notice until its result arrives.
+func TestStatusRuntimeDetailsNoticeFollowsProblem477(t *testing.T) {
+	m := statusDetails477Open(t, 60, 0)
+	m, _ = statusDetails477Key(t, m, "enter")
+	if m.detailNotice == "" {
+		t.Fatal("no notice for the inspect step")
+	}
+	m, _ = statusDetails477Key(t, m, "esc")
+	m, _ = statusDetails477Key(t, m, "d")
+	if m.detailNotice != "" {
+		t.Fatalf("notice survived reopening: %q", m.detailNotice)
+	}
+	m, _ = statusDetails477Key(t, m, "enter")
+	m, _ = statusDetails477Key(t, m, "down")
+	if m.detailNotice != "" || strings.Contains(ansi.Strip(strings.Join(m.contentLines(), "\n")), "Status does not run this step") {
+		t.Fatalf("notice shown under another problem: %q", m.detailNotice)
+	}
+	// Clicking another service reopens with its problem and no old notice.
+	m, _ = statusDetails477Key(t, m, "enter")
+	m, _ = statusDetails477Key(t, m, "esc")
+	m.openDetails("task", "widget/admin")
+	if m.detailNotice != "" {
+		t.Fatalf("notice survived a click: %q", m.detailNotice)
+	}
+	// In flight: the notice stays while the selection moves.
+	m.detailRunning, m.detailNotice = true, "Rechecking the problem before asking the agent…"
+	m, _ = statusDetails477Key(t, m, "down")
+	m.openDetails("task", "widget/api")
+	if !strings.Contains(m.detailNotice, "Rechecking") {
+		t.Fatalf("in-flight notice dropped: %q", m.detailNotice)
+	}
 }

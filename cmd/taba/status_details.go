@@ -396,11 +396,21 @@ func statusRuntimeProblemKey(p statusRuntimeProblem) string {
 
 // selectDetail selects problem i and remembers which problem that is, so a
 // refresh that reorders the list does not move Enter to another problem.
+// The notice answered a key on the previous problem: selecting another one
+// clears it, unless an investigation is still in flight.
 func (m *statusTUIModel) selectDetail(i int) {
 	problems := statusRuntimeProblems(m.snapshot.Runtime)
+	previous := m.selectedDetailKey
 	m.selectedDetail, m.selectedDetailKey = min(max(0, i), max(0, len(problems)-1)), ""
+	same := false
 	if m.selectedDetail < len(problems) {
-		m.selectedDetailKey = statusRuntimeProblemKey(problems[m.selectedDetail])
+		p := problems[m.selectedDetail]
+		m.selectedDetailKey = statusRuntimeProblemKey(p)
+		// Newer evidence for the same problem keeps its notice.
+		same = strings.HasPrefix(previous, p.identity()+"\x00")
+	}
+	if !same && !m.detailRunning {
+		m.detailNotice = ""
 	}
 }
 
@@ -443,6 +453,9 @@ func (m *statusTUIModel) followDetail() {
 func (m *statusTUIModel) openDetails(collection, group string) {
 	m.showDetails, m.showNext, m.showLog, m.showHelp = true, false, false, false
 	m.scroll = 0
+	if !m.detailRunning {
+		m.detailNotice = ""
+	}
 	m.selectDetail(0)
 	for i, p := range statusRuntimeProblems(m.snapshot.Runtime) {
 		for _, item := range p.items {
