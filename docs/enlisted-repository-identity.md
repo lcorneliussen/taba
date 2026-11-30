@@ -41,13 +41,23 @@ duplicates; an ambiguous spelling removes only its exact-key rows. Status reads
 existing rows without requiring a migration. Forge caches continue to use the
 full forge/repository identity and PR number.
 
-Re-enlisting a single existing PR preserves its title when the incoming title is
-empty and its URL when `--url` is omitted. A supplied nonempty title or URL
-replaces that value. With no existing or supplied URL, enlistment still derives
-a link from a verified supported repository remote; it does not fetch a title.
-An omitted `--branch` still defaults to the checked-out branch, including an
-empty branch for a detached checkout. Native publication retries retain an
-existing title while applying the receipt's captured branch and URL.
+`taba pr enlist` reads the PR from its forge first. An explicit `--branch` must
+be the PR's head branch, or a local branch whose upstream is that head (a review
+collection's local name); anything else, such as the base branch, is refused
+with the head branch named. An omitted `--branch` becomes the checked-out branch
+when it is or tracks the head, otherwise the forge's head branch. Omitted
+`--url` and `--title` come from the forge. Merge markers are kept.
+
+When the forge cannot be read (offline, unauthenticated, unknown repository),
+enlistment falls back to the local behaviour below and warns that the entry is
+unverified; JSON output reports `meta.verified: false`. Re-enlisting a single
+existing PR then preserves its title when the incoming title is empty and its
+URL when `--url` is omitted. A supplied nonempty title or URL replaces that
+value. With no existing or supplied URL, enlistment still derives a link from a
+verified supported repository remote. An omitted `--branch` defaults to the
+checked-out branch, including an empty branch for a detached checkout. Native
+publication retries retain an existing title while applying the receipt's
+captured branch and URL.
 
 When an enlisted PR is absent from the open list, status already looks it up
 by number. A missing branch or merge marker does not prevent that lookup once

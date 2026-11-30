@@ -52,8 +52,12 @@ checklist of remaining work is a good body for a draft.
 
 ```bash
 gh pr view --json number --jq .number   # the number gh just created
-taba pr enlist <repo> <n> --branch <working-branch>
+taba pr enlist <repo> <n>               # from the repo worktree, on the PR's head branch
 ```
+
+`enlist` takes the head branch, URL and title from the forge. If you pass
+`--branch`, it is the PR's **head** branch (`--branch <head-branch>`), never
+the base it targets.
 
 This — not a label — is how `taba-catch-up` and `taba-status` find the PR later.
 A label is optional and secondary now: add one only if the repo's own
