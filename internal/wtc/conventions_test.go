@@ -98,6 +98,78 @@ func TestConventionFindingsInAnUnmigratedProject(t *testing.T) {
 	}
 }
 
+func TestCountOldSkillNamesMatchesWholeNamesOnly(t *testing.T) {
+	if oldSkillName == nil {
+		t.Fatal("this release ships no taba-* skills to compare against")
+	}
+	for _, tc := range []struct {
+		line string
+		want int
+	}{
+		{"wtc-status", 1},
+		{"run /wtc-status now", 1},
+		{"`wtc-status`", 1},
+		{`"wtc-status"`, 1},
+		{"(wtc-pr)", 1},
+		{"skills/wtc-pr/SKILL.md", 1},
+		{"done with wtc-status.", 1},
+		{"wtc-status wtc-pr", 2},
+		{"wtc-status,wtc-pr", 2},
+		{"wtc-status/wtc-pr", 2},
+		{"/wtc-start;/wtc-open|wtc-catch-up", 3},
+		{"ein wtc-status für", 1},
+
+		{"wtc-status-501", 0},
+		{"f'wtc-status-{os.getuid()}'", 0},
+		{"$TMPDIR/wtc-status-501/cool.json", 0},
+		{"my-wtc-status", 0},
+		{"wtc-status_old", 0},
+		{"old_wtc-status", 0},
+		{"wtc-statusbar", 0},
+		{"xwtc-status", 0},
+		{"wtc-statusé", 0},
+		{".wtc-status.json", 0},
+		{"wtc-cli", 0},
+		{"a wtc collection", 0},
+		{"", 0},
+
+		{"wtc-status-501 and /wtc-status", 1},
+		{"wtc-pr-wtc-status", 0},
+	} {
+		if got := countOldSkillNames(tc.line); got != tc.want {
+			t.Errorf("countOldSkillNames(%q) = %d, want %d", tc.line, got, tc.want)
+		}
+	}
+}
+
+// A skill name that is part of a longer name, such as taba's own status
+// cache directory, is not an old skill invocation (#547).
+func TestHarnessReferencesCountOnlyWholeOldSkillNames(t *testing.T) {
+	c := fixture(t)
+	writeConventionFixture(t, filepath.Join(c.Harness, "hooks", "cooldown.py"),
+		"path = Path(tempfile.gettempdir()) / f'wtc-status-{os.getuid()}' / f'cool-{key}.json'\n"+
+			"cache = \"$TMPDIR/wtc-status-501/cool.json\"\n"+
+			"see my-wtc-status, wtc-status_old, wtc-statusbar and .wtc-status.json\n")
+	writeConventionFixture(t, filepath.Join(c.Harness, "skills.md"),
+		"run /wtc-status, then `wtc-pr`; \"wtc-start\" (wtc-open)\n"+
+			"wtc-status/wtc-pr wtc-catch-up,wtc-retire\n"+
+			"wtc-status.\n")
+
+	got, err := c.ConventionFindings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refs []ConventionFinding
+	for _, f := range got {
+		if f.ID == "harness-references" {
+			refs = append(refs, f)
+		}
+	}
+	if len(refs) != 1 || refs[0].Path != "harness/skills.md" || refs[0].Detail != "9 old skill name(s)" {
+		t.Fatalf("harness-references = %+v, want only harness/skills.md with 9 old skill name(s)", refs)
+	}
+}
+
 func TestConventionFindingsInAMigratedProject(t *testing.T) {
 	c := fixture(t)
 	writeConventionFixture(t, filepath.Join(c.Harness, "taba.toml"), "[mise.tools]\n\"github:lcorneliussen/taba\" = \"0.2.0\"\n")

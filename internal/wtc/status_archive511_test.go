@@ -295,8 +295,8 @@ func TestStatusArchive511TWGDatesDeclineFromActivity(t *testing.T) {
 	}
 }
 
-// The decline's activity read budget. A TWG profile has no local identity
-// (docs/status-auth-cache.md), so nothing it reads may serve a later run: its
+// The decline's activity read budget. A TWG profile status cannot identify
+// (this fake twg lists none; docs/status-auth-cache.md) is refused, so its
 // declines stay unknown and cost no activity read. A known credential keys
 // the log by updated_on and reuses it past cache expiry until a reopen or
 // re-decline changes updated_on. Without updated_on, or with an incomplete
@@ -416,7 +416,7 @@ func TestStatusArchive511DeclineReadOncePerOperation(t *testing.T) {
 	for operation := 1; operation <= 3; operation++ {
 		ctx := statusAuthOperation(context.Background())
 		before := archive511TWGReads(t, h, "activity")
-		detail := statusEnrichRecordContext(ctx, record, "acme/alpha", "bitbucket.org")
+		detail := statusEnrichRecordContext(ctx, StatusRefreshBackground, record, "acme/alpha", "bitbucket.org")
 		statusBBCompleteMergeTimeContext(ctx, detail, "acme/alpha") // the collector's pass
 		if detail.State != "DECLINED" || detail.ClosedAt != "" {
 			t.Fatalf("operation %d: %+v", operation, detail)
@@ -527,6 +527,12 @@ case "$*" in
 esac
 `, 0755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// With REST credentials the open list comes from a local API that lists
+	// nothing, so the PR is read through bb.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"values":[]}`) }))
+	old := statusBBAPI
+	statusBBAPI = server.URL
+	t.Cleanup(func() { statusBBAPI = old; server.Close() })
 	return calls
 }
 

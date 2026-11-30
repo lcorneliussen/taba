@@ -22,6 +22,7 @@ func statusTable(snapshot wtc.StatusSnapshot, reposOnly bool, width int) string 
 	lines = append(lines, statusTUIRepoLines(snapshot, width, false)...)
 	lines = append(lines, statusTUIBaseOverrideNote(snapshot, width)...)
 	lines = append(lines, statusTUIRuntimeLines(snapshot, width, false)...)
+	lines = append(lines, statusRuntimeProblemNote(snapshot.Runtime, width)...)
 	if !reposOnly {
 		lines = append(lines, statusTUIPRLines(snapshot, width, false, false)...)
 	}

@@ -43,7 +43,7 @@ the view does not run them on every refresh.
 - `wtc init [directory]` makes an empty folder an ad-hoc collection without a harness repository. Its local registry is `.wtc/config/repos.yml`; generic guidance comes from the embedded defaults. Nothing is cloned until `add-repo`.
 - `wtc new [slug] [repo ...]` creates a collection from a slug, issue, tracker key, or GitHub PR head, then prepares its environment and runs repository init hooks. From an ad-hoc collection it creates a sibling ad-hoc folder; named repositories keep their registration, and `--issue` / `--pr` are unavailable. `--pr <repo>#<n> --review` creates a review-only collection for someone else's PR; see `wtc review start`.
 - `wtc open [collection ...]` opens or repairs herdr workspaces (Rex sessions with `WTC_MULTIPLEXER=rex`, or in a Rex terminal without herdr; see `instructions/rex.md`) with agent and status panes. `--add browse` or `--add shell` adds a tool pane on demand, and `--full` (or `WTC_PANES=full`) opens both every time. `--trim` closes idle browse and shell panes, never agent or status. Use `--list` or `--dry-run` to inspect workspaces, `--wide` or `--narrow` to set the layout, and `--all` only when intentionally opening or trimming every collection. `wtc open` and `wtc doctor` warn when the machine is close to its pseudo-terminal cap. `wtc new --open` uses this native command.
-- `wtc status` opens the live TUI in an interactive terminal. `--no-watch` prints one pass, with `--silent` suppressing collector progress. `--json`, `--md`, `--ansi`, `--cached`, previews, and piped output remain one-shot. The TUI paints a loading frame before discovery and shows validated saved observations with their original ages. Unknown/idle focus uses background cadence; unchanged service declarations reuse local inventory, and manual `r` remains immediate under shared provider limits. The TUI shows the current step while refreshing; press `l` to inspect its refresh log. Repository names, branches, PR numbers, and build references are colored terminal hyperlinks (modifier-click). By default the TUI leaves the mouse to the terminal, so ordinary drag selects the visible rows and `v` shows the full output for selecting beyond them; `--mouse` captures the mouse for in-app wheel, hover text and ordinary click targets (click “refreshing” for the log) unless `--no-click` is set. See [status](status.md#mouse-selection-and-copying). TEST and PROD columns follow the newest build of each repository's effective development base and registry-owned production ref from GitHub checks or Bitbucket Pipelines, and merged PRs are followed until both tiers pass with the merge in them; `harness/hooks/wtc/status.build.sh` can replace or refine that provider (`wtc customize`). Active PR details use a 90-second forge cache. On first seeing a merge, status records its merge time and final check result in `.wtc-prs` and skips that PR on later forge refreshes; old completed entries appear under the `a` archive toggle after the configured cutoff. Confirmed unmerged closed/declined PRs retain their textual state and use strikethrough as soon as the closure is confirmed, archived or not; a checked-out branch keeps its orphan warning and remains unarchived. `WTC_FORGE_CACHE_AGE` overrides the live cache age.
+- `wtc status` opens the live TUI in an interactive terminal. `--no-watch` prints one pass, with `--silent` suppressing collector progress. `--json`, `--md`, `--ansi`, `--cached`, previews, and piped output remain one-shot. The TUI paints a loading frame before discovery and shows validated saved observations with their original ages. Unknown/idle focus uses background cadence; unchanged service declarations reuse local inventory, and manual `r` remains immediate under shared provider limits. The TUI shows the current step while refreshing; press `l` to inspect its refresh log. Repository names, branches, PR numbers, and build references are colored terminal hyperlinks (modifier-click). By default the TUI leaves the mouse to the terminal, so ordinary drag selects the visible rows and `v` shows the full output for selecting beyond them; `--mouse` captures the mouse for in-app wheel, hover text and ordinary click targets (click “refreshing” for the log) unless `--no-click` is set. See [status](status.md#mouse-selection-and-copying). TEST and PROD columns follow the newest build of each repository's effective development base and registry-owned production ref from GitHub checks or Bitbucket Pipelines, and merged PRs are followed until both tiers pass with the merge in them; `harness/hooks/wtc/status.build.sh` can replace or refine that provider (`wtc customize`). Active PR facts come from the repository's shared open-PR list, and a PR that leaves the list is read once to learn how it ended. On first seeing a merge, status records its merge time and final check result in `.wtc-prs` and skips that PR on later forge refreshes; a Bitbucket decline is recorded there too and skipped until the repository's open list shows the PR again; old completed entries appear under the `a` archive toggle after the configured cutoff. Confirmed unmerged closed/declined PRs retain their textual state and use strikethrough as soon as the closure is confirmed, archived or not; a checked-out branch keeps its orphan warning and remains unarchived. The shared open-PR list is reused for 90 seconds on GitHub and 180 seconds on Bitbucket. `WTC_FORGE_CACHE_AGE` overrides the live cache age for every forge.
 - `wtc dev install|status|uninstall` builds the collection's wtc-cli checkout into `.wtc/dev/wtc`. Any `wtc` started inside the collection hands over to that build while it is the same version or newer; see [development](development.md). `WTC_DEV_BUILD=off` skips the handover for one command.
 - `wtc add-repo <repo> [repo ...]` adds detached worktrees to the current collection, prepares secrets and generated files, and runs each new repository's init hook. `--collection NAME` explicitly selects another collection; ad-hoc collections refuse it. In an ad-hoc collection `add-repo` also accepts a clone URL or a path to an existing checkout, registering the repository locally and per user; `--target <branch>` sets its development branch and PR target (asked interactively otherwise) and `--name` overrides the derived name.
 - `wtc openclaw install` installs the OpenClaw plugin embedded in this `wtc` on the gateway: the collection card, the Collection panel and the agents' main `taba` skill and its `wtc` compatibility alias ([install](openclaw.md#install)), and reloads it in the running gateway. Running it again after upgrading `wtc` [upgrades](openclaw.md#upgrade) the plugin. `--dir <path>` only writes it.
@@ -51,6 +51,7 @@ the view does not run them on every refresh.
 - `wtc publish [--title T] [--body B] [--dest BRANCH]` works under OpenClaw only. It checks that the session's managed worktree is safe to publish and prints the intent that does it: the `github_publish` tool on GitHub, a push and pull request through a forge skill elsewhere. It pushes nothing itself, and refuses rewritten published history, unfinished merges, uncommitted files that look like credentials (`--allow-sensitive` overrides), and checkouts the gateway does not manage.
 - `wtc checkouts [path ...]` prints branch, commits ahead and behind, pending changes, publication state and pull request of each checkout as `wtc.collection/v1` JSON, for the OpenClaw collection plugin. `--no-pull-requests` skips the forge.
 - `wtc svc` (alias `wtc services`) lists, enlists, starts and stops a collection's services, tunnels and resources on an opt-in dekit 0.10 runner independent of agents: `wtc svc add <name> --port-env VAR -- <cmd>`, `up|down|restart [name]`, `logs <name>`, `tunnel <name> <tailscale|cloudflare|ngrok|devtunnel> [--public|--stop]`, `rm <name>`, `dekit -- <args>`, and `render|status|provision|teardown`. `wtc up`, `wtc down`, `wtc restart` and `wtc logs` are shortcuts. A changed task file applies without `wtc down`, and a failed `up` shows the failing task's output. See the [experimental onboarding guide](../internal/wtc/defaults/instructions/runtime.md) and the `taba-svc` skill; runtime commands require v0.1.40 or newer and remain experimental.
+- `wtc project configure tunnel <service> <name> --definition <file>` writes a named tunnel to `<project-root>/.config/tunnels.toml`, which every collection of the project inherits unless it has its own entry; `--disable` writes `enabled = false` instead. Run it in a collection of the project. Collection overrides and starting, stopping or registering a tunnel stay with `wtc svc tunnel`; its earlier `--project` flag still works but is deprecated. See [tunnel project defaults](tunnel-project-defaults.md). `wtc projects` is a separate command: under OpenClaw it lists the gateway's projects.
 - `wtc retire <collection>` checks for dirty or unpushed work, runs repository teardown hooks, removes the collection's worktrees and generated files, and leaves remote branches intact. From the target's Herdr workspace, `wtc retire .` delegates cleanup to a visible `--cleanup--` workspace. An ad-hoc collection outside Herdr retires itself in place with `wtc retire .`. Use `--force` only after checking that local work is disposable.
 - `wtc review start <repo>#<n> [repo ...]` is `wtc new --pr <repo>#<n> --review`: a collection for reviewing someone else's PR without writing to it. Pushing from the PR worktree is disabled in that worktree's own Git config (a dead push URL per remote, a rewrite for other URLs and a refusing `pre-push` hook; other worktrees of the repository are unaffected), catch-up leaves it alone, `review resolve` and `review ready` refuse, and the launch note, the first agent prompt and `wtc status` say review-only. Each `review bundle` there skips catch-up and moves the worktree to the PR's current head, fast-forwarding or following a rewritten branch, so running it again after the author pushes starts the next round; it stops instead of discarding a commit made in the collection.
 - `wtc review activity <repo> [pr-number]` inspects current-head Copilot/Cursor reports, active requests/checks and all unresolved hosted threads on GitHub. It never requests review or treats a submitted report as approval.
@@ -77,6 +78,68 @@ dispatches. Unchanged handoffs cannot be sent twice in the current view; check
 the conversation before using `x` to allow an explicit retry. Agent tasks in one collection are combined into one sequential
 handoff; check that conversation for completion. Publication authority is not
 broadened by a selection, and follow-up steps require a new selection.
+
+## Share a local preview with a selected reviewer
+
+For a one-off browser review, you can use qURL with a development service
+that Taba already runs. Approval controls the reviewer's access through this
+qURL share; it does not protect other routes to the app. Local publication needs
+no qURL account or API key, but creates and stores a device identity. This uses the
+qURL CLI alongside Taba; Taba does not manage the share or observe its policy.
+
+1. Start the preview with `wtc up <name>`. Check its assigned port in
+   `wtc svc status` or the service log. Use a preview with test data. Share
+   only the app port, and keep the Taba control panel and admin APIs local.
+2. Install the [qURL CLI](https://github.com/layervai/qurl-integrations/releases),
+   checked version 4.4.4. Replace `3000` with the preview port. Choose a new
+   local ID for this review. The example uses `taba-review-1`:
+
+   ```sh
+   qurl publish http://127.0.0.1:3000 --id taba-review-1 --name "Taba preview" --allow-requests --foreground -o json
+   ```
+
+   Keep this terminal and the preview running.
+3. Check for `status: serving`, `found_existing: false`, `private: true`, and
+   `access_requests: true` in the JSON, and require and retain its full `crid`
+   and `resource_url`. Missing fields fail these checks. Setup failure can return
+   a resource identity for recovery; that is not a successful share. Stop on
+   failure or a reused resource.
+   Retain the identity for recovery, close only your owned foreground publisher,
+   and do not approve or delete a resource as though it were newly created.
+   Do not reuse the port until recovery is reconciled.
+   Send the returned `resource_url` to one reviewer. In their own browser,
+   they choose **Request access**, save a passkey and give you the six-digit
+   code on their screen through a conversation you trust. A typed name is
+   not proof of identity. In another terminal, approve only the code from your
+   intended reviewer:
+
+   ```sh
+   qurl approve '<CRID>' '<CODE>'
+   ```
+
+4. Ask the approved reviewer to choose **Open** and confirm that the app and
+   one agreed action work. Use a separate browser identity for the unapproved
+   check: it must not load the app through this share. Watch the app log before
+   approval, distinguishing those attempts from local visits and health checks.
+   Record actual requests rather than assuming zero. Keep the app's sign-in,
+   Host and Origin checks. For a dev-server rejection, use its documented
+   exact-host or exact-origin setting instead of disabling the check.
+5. Check that `<CRID>` is the exact resource this review created with
+   `found_existing: false`, then run `qurl delete '<CRID>' --yes -o json`.
+   `--yes` confirms permanent deletion. Require `deleted: true` and an `id`
+   matching that CRID; exit status zero alone or missing fields are not confirmation.
+   Before reusing the port, verify fresh access is revoked: in the checked flow,
+   `qurl get '<CRID>' --file -` must fail with `Resource Revoked`, not return app
+   bytes. A network error alone does not confirm revocation. Then stop the owned
+   foreground publisher and, if no longer needed, the Taba development service.
+   If deletion fails or remains unconfirmed, close the owned foreground publisher,
+   retain the resource identity for recovery, and do not reuse the port until
+   cleanup is reconciled. Taba stopping or retiring a collection does not clean
+   up this manually managed share.
+
+[Checked 4.4.4 browser-code walkthrough](https://github.com/layervai/qurl-integrations/blob/5c7a7dad83bdcb3a1dfe492bbbfa5f5c178189ed/docs/approval-first-demo/README.md).
+This uses `--allow-requests` and browser-code approval, not the separate
+`--access review` consumer-policy flow; do not combine `--access` and `--allow-requests`.
 
 ## Retirement readiness
 

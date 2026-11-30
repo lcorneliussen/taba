@@ -73,7 +73,8 @@ type Config struct {
 		Requires string `toml:"requires"`
 	} `toml:"compatibility"`
 	Mise struct {
-		Tools map[string]string `toml:"tools"`
+		Tools    map[string]string `toml:"tools"`
+		Settings any               `toml:"settings"`
 	} `toml:"mise"`
 	AgentEnv struct {
 		PrependPaths []string `toml:"prepend_paths"`
@@ -86,6 +87,12 @@ type Config struct {
 		Declarations []string `toml:"declarations"`
 		HealthPath   string   `toml:"health_path"`
 	} `toml:"runtime"`
+	Requirements struct {
+		// Ignore lists `<repo>:<path>` examples, path.Match patterns allowed,
+		// that default requirements discovery skips. See
+		// docs/configuration-requirements.md.
+		Ignore []string `toml:"ignore"`
+	} `toml:"requirements"`
 	Status struct {
 		// ReturnMerged lets a status refresh return a clean worktree whose
 		// PR it sees merged to the development tip. Unset means on.

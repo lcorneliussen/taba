@@ -156,9 +156,13 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 		}
 		item := RuntimeItem{ManagedTunnel: true, TunnelName: key.Name, Repo: key.Repo, Dir: dir, Collection: filepath.Base(c.Collection), Path: tunnelTaskPath(dir, key), Group: dir + "/" + key.Service, Kind: "endpoint", Label: key.Name, Source: e.Source, Provider: e.Policy.Provider, State: "idle", Exposure: ExposureUnknown, AnswerDetail: "recorded tunnel state; no provider/account probe"}
 		item.TunnelMode = e.Policy.Mode
+		// resolved carries this collection's derived options once the
+		// definition resolves; until then it is the policy as written.
+		resolved, isResolved := e, false
 		if wanted && !e.Disabled && e.Matched {
 			if definition, err := c.tunnelDefinitionFor(e, plan); err == nil {
 				item.DesiredDefinitionID, _ = definition.digest()
+				resolved, isResolved = definition.Entry, true
 			} else {
 				item.Lifecycle = "resolve native service and desired definition before exposure approval"
 			}
@@ -197,17 +201,35 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 					item.Lifecycle = "needs reconciliation"
 					item.State = "pending"
 				}
-				if wanted && old.Operation.Lifecycle != nil {
-					original := old.Operation.Lifecycle.Definition.Entry
-					original.Selected = nil
-					original.Policy.Enabled = nil
-					current := e
-					current.Selected = nil
-					current.Policy.Enabled = nil
-					if !reflect.DeepEqual(original, current) {
-						item.Lifecycle = "definition changed; clean retained registration before replacement"
-					}
+				if wanted && old.Operation.Lifecycle != nil && !tunnelEntriesMatch(old.Operation.Lifecycle.Definition.Entry, resolved, isResolved) {
+					item.Lifecycle = "definition changed; clean retained registration before replacement"
 				}
+			}
+		}
+		// Without a resolved desired definition, the recorded one still names
+		// the live values: while the written policy is unchanged, or when the
+		// entry is no longer wanted and only its retained cleanup remains.
+		shown := resolved
+		if exists && !isResolved && old.Operation != nil && old.Operation.Lifecycle != nil {
+			if recorded := old.Operation.Lifecycle.Definition.Entry; !wanted || tunnelEntriesMatch(recorded, e, false) {
+				shown = recorded
+			}
+		}
+		switch shown.Policy.Provider {
+		case "tailscale":
+			item.TunnelListenerPort = shown.Policy.Options.ListenerPort
+		case "devtunnel":
+			item.TunnelRegistration = shown.Policy.Options.Registration
+		}
+		item.TunnelDerived = shown.Derived
+		// A hosting session serves its recorded definition until it is
+		// replaced: never show less reach than that while it exists.
+		item.Exposure, item.ExposureBasis = tunnelAccessExposure(shown.Policy.Access)
+		if exists && old.Active != nil && old.Operation != nil && old.Operation.Lifecycle != nil {
+			if served := old.Operation.Lifecycle.Definition.Entry.Policy.Access; tunnelWiderAccess(shown.Policy.Access, served) != shown.Policy.Access {
+				// The policy now declares less than the session serves.
+				item.Exposure, _ = tunnelAccessExposure(served)
+				item.ExposureBasis = ExposureRecorded
 			}
 		}
 		if exists && old.Active == nil && lifecycleSessionResources(old) {
@@ -230,4 +252,56 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 	named := items[baseItems:]
 	sort.SliceStable(named, func(i, j int) bool { return named[i].Path < named[j].Path })
 	return items
+}
+
+// tunnelAccessExposure is how far a named tunnel reaches according to its
+// declared access. Recorded state never probes the provider, so the basis is
+// the declaration; undeclared or unknown access stays unknown.
+func tunnelAccessExposure(access string) (string, string) {
+	switch access {
+	case "public":
+		return ExposurePublic, ExposureDeclared
+	case "protected":
+		return ExposureProtected, ExposureDeclared
+	case "account":
+		return ExposureAccount, ExposureDeclared
+	case "tailnet":
+		return ExposureTailnet, ExposureDeclared
+	}
+	return ExposureUnknown, ""
+}
+
+// tunnelWiderAccess is the access that reaches further. Unknown access is
+// treated as public, so it is the widest.
+func tunnelWiderAccess(a, b string) string {
+	rank := func(access string) int {
+		switch access {
+		case "tailnet":
+			return 1
+		case "account":
+			return 2
+		case "protected":
+			return 3
+		case "public":
+			return 4
+		}
+		return 5
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
+}
+
+// tunnelEntriesMatch compares a recorded entry with the current one, ignoring
+// session selection. An unresolved current entry has no derived options, so
+// the comparison falls back to the policy as written.
+func tunnelEntriesMatch(recorded, current tunnelEffectiveEntry, resolved bool) bool {
+	if !resolved {
+		recorded.Policy, recorded.Derived = recorded.declaredPolicy(), nil
+		current.Policy, current.Derived = current.declaredPolicy(), nil
+	}
+	recorded.Selected, current.Selected = nil, nil
+	recorded.Policy.Enabled, current.Policy.Enabled = nil, nil
+	return reflect.DeepEqual(recorded, current)
 }

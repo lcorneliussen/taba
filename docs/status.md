@@ -34,13 +34,16 @@ retirement observations have their own sections when available.
 | `↑2` | Two commits ahead of the upstream, or the development-ref fallback. |
 | `↓1` | One commit behind the development tip or an open PR's base. |
 | `↓1*` / `·*` | The behind count uses a collection-local base override. `?` in the live view lists each override's ref and reason. |
+| `?` in the ahead or behind cell | Unknown: an unmanaged worktree's comparison ref does not resolve. The row stays; Markdown names the ref. |
 | `✗3` / `✗` in the behind cell | A local or PR conflict, retaining a nonzero behind count when available. A PR conflict does not imply a dirty checkout. |
 | `[gone]` after the branch | Git reports the configured upstream missing. It does not establish remote preservation of local work. |
 
 JSON names `ahead_ref`, `ahead_basis` (`upstream` or `development-tip`) and
-`upstream_state`. Ahead and behind need not use the same ref. Neither count
-is a changed-file count or a general proof that work needs pushing. Raw counts
-can remain after squash landing; see [squash status](squash-status.md).
+`upstream_state`; `ahead_unknown` and `behind_unknown` mark an unmanaged
+worktree's count left at 0 because its ref does not resolve. Ahead and behind
+need not use the same ref. Neither count is a changed-file count or a general
+proof that work needs pushing. Raw counts can remain after squash landing; see
+[squash status](squash-status.md).
 
 ## Read PR signals as a sentence
 
@@ -145,11 +148,20 @@ Such an on-branch PR row retains its recorded C/M/R observations; they are
 not cleared merely because it merged, and are not a new post-merge gate.
 Its title and JSON give the fuller explanation. Older merged entries move
 behind the `a` archive toggle after the configured age; hiding does not delete.
-Confirmed closed and declined PRs use the same archive age and `a` toggle as
-merged entries. Unmerged closures retain a `closed`/`declined` label and, once
-the closure is confirmed, show struck-through links and titles in supporting
-terminals, both before and after they are archived. NO_COLOR
-keeps the textual state and links. GitHub uses its closure date; Bitbucket uses
+Closed and declined PRs use the same archive age and `a` toggle as merged
+entries; a GitHub closure archives only from a current observation, a
+Bitbucket decline from any. Unmerged closures retain a `closed`/`declined` label and
+show struck-through links and titles in supporting terminals, both before and
+after they are archived. NO_COLOR keeps the textual state and links. The label
+is the last known lifecycle, kept apart from refresh freshness: a closure the
+provider reported at a valid past time, or a recorded Bitbucket decline, stays
+`closed`/`declined` through a stale, deferred or failed recheck, with the
+freshness mark (such as `d:7m`) before the title and the reason in help, until
+a newer read observes the PR open again. A PR never observed, or a provider
+observation without a valid time, is never shown as closed. Closed rows show no
+check, merge or review signals; that history is not an active PR's state, and
+they sort with completed work after review-ready PRs and drafts.
+GitHub uses its closure date; Bitbucket uses
 its last update conservatively, so later updates can delay archival. Missing,
 malformed or future dates stay unarchived. A still-checked-out branch also stays
 unarchived with the existing orphan warning; closure does not establish landing
@@ -159,17 +171,19 @@ the merge time of a merged PR, the provider's closure time of a closed one
 (JSON `closed_at`). A Bitbucket decline is dated by the update that entered
 its current declined state in the PR's activity log, from the same bounded
 read that dates a Bitbucket merge; `updated_on` never stands in. Unlike a
-merge, a decline is not recorded and can be reopened, so it is dated only when
-`twg` reads with a known credential (a `TWG_BBC_TOKEN` environment token or a
-host read credential; see [status-auth-cache.md](status-auth-cache.md)). That
+merge, a decline can be reopened, so it is dated only when
+`twg` reads with a known credential (a `TWG_BBC_TOKEN` environment token, an
+identified `twg` profile login or a host read credential; see
+[status-auth-cache.md](status-auth-cache.md)). That
 read is cached under the PR's `updated_on` and serves later runs until a
 reopen or re-decline changes `updated_on` (assumed from Bitbucket's
 last-update field; not verified against a live provider) or the credential
 changes. An incomplete or malformed reply is not cached: the next status run
-retries it once, within the same request budget and cooldowns. A `twg`
-profile has no local identity and `bb` does not report whether its activity
-list was cut short, so under either a decline stays unknown and costs no
-activity read. The time is also unknown when the log shows a later reopen,
+retries it once, within the same request budget and cooldowns. Status
+refuses a `twg` profile login it cannot identify (see
+[forges.md](forges.md)), and `bb` does not report whether its activity list
+was cut short, so under `bb` a decline stays unknown and costs no activity
+read. The time is also unknown when the log shows a later reopen,
 has an undated state update, fills its 200-entry page or cannot be read.
 Rows with unknown or malformed times follow the dated ones, and equal or
 unknown times keep a stable repository and number order.
@@ -200,9 +214,34 @@ LOCAL groups task marks by service: `w/T b` can mean web with a tunnel, then
 a background task. Default marks come from task names; uppercase default
 tunnel marks indicate public/unknown exposure. Marks can be configured.
 Color supplies state; SERVICES names the task, its most urgent member state,
-addresses and providers. Readiness begins with a startup probe; later address
-or login trouble can still show `no answer` or `login`. Provisioned resources
-are distinct from running services. Use `taba svc` and logs for detail.
+addresses and providers, one line per service. States stay short: `checking`
+while the runner starts and task state is not observable yet, `unknown` when
+the runner could not be read, `config error` for a refused declaration, and
+`no answer`, `login` or `failed` for observed trouble. Readiness begins with a
+startup probe; an address with `[public]` says who can reach it, not that it
+is healthy. Provisioned resources are distinct from running services.
+
+Reasons and errors are not printed in the rows. When there are problems, a
+`[d] Details` line counts them. `d` (or, with `--mouse`, a click on a
+service's repo, name or state) opens the service details. They list each problem
+once with the services it affects, its full evidence, exact target and the
+observation time. They also list every service and tunnel with its address,
+exposure and log command, and recommend the narrowest step. For a runner
+problem, that means inspecting the runner's evidence, which does not mean a
+restart is needed. Expired logins point to the provider's own login flow,
+refused declarations to the repository (or, for the collection's own settings,
+the collection) whose configuration to fix where the evidence points, and
+no-answer to the task's log. For
+a failure with no safe known fix, Enter asks the owning collection's agent to
+investigate the captured target and evidence with the overridable
+`svc.investigate` prompt. The view rereads the services first and sends nothing
+when the problem changed or cleared, and it does not repeat a pending request.
+A refresh keeps the selection on its problem and says when that problem cleared;
+quitting status cancels an investigation that has not been sent.
+Status never restarts, logs in, changes accounts or widens access. Plain
+`taba status` output lists the same problems below the table, and
+`taba status --json` carries each item's structured `diagnosis`: its `cause`,
+`scope`, `detail`, `next` and `target`.
 
 `n` opens explicit next-action choices; the view rechecks status before acting.
 Displaying status does not dispatch an agent prompt. Retirement observations
@@ -211,28 +250,70 @@ separate preservation blockers from unknown coverage; see
 
 ## Freshness, missing facts and controls
 
-The live header shows refresh timing and the running CLI version. Active PR
-facts normally use a 90-second forge cache. In the collection view, `r` explicitly
-rechecks active enlisted PR metadata by number, bypassing detail TTL and stale
-open-list membership. It uses the same shared request budget and provider
-cooldown as background readers, with finite foreground priority. Repeated keys
-coalesce; a request made during collection runs immediately after that collection.
-Manual Refresh is not delayed by the background interval. A 30-second metadata
-phase budget returns completed live observations alongside deferred deadline
-outcomes for unfinished records; it does not date their old facts as new reads. Recorded/retained
-merges are reused without metadata queries. Never-observed and active PRs are
-read first, in enlistment order; PRs whose last observation is terminal (merged,
-declined, closed or superseded) are rechecked only after them, in explicit and periodic
-refreshes alike, so a deadline defers those rechecks rather than open work. A
-PR without a turn keeps its last observed state, marked deferred. Bitbucket active-PR checks are
-rechecked for the reported commit under the same phase budget, charging each
-page, head-resolution request and redirect separately. Incomplete checks cannot
-claim success or absence; a known failure for that exact head keeps its original
-observation time when fresh checks are unavailable. Periodic collection still
-includes branch discovery, local refs, runtime and build facts.
+The live header shows refresh timing and the running CLI version. The open-PR
+list of a repository is the only routine forge read for its pull requests. It
+is read once and shared by every pane for 90 seconds on GitHub and 180 seconds
+on Bitbucket, whose hourly allowance is much smaller. `WTC_FORGE_CACHE_AGE`
+sets one age for both. A PR on the list takes its state, draft flag, head and
+title from it; on GitHub also its checks, reviews and mergeability.
+
+A PR missing from a current, complete list is no longer open. Status reads it
+by number once per list to learn how it ended, and shows a read made by another
+pane since that list instead of repeating it. A PR whose last observation is
+closed, declined, or merged with settled checks is not read again by background
+refresh. A reopened PR shows open again when it is back on the list. A merge
+whose checks are still running is read once per list until they settle.
+Recorded merges and declines are reused without any read. A Bitbucket decline
+is recorded in `.wtc-prs` (`# declined-pr repo number updated-on
+[declined-at]`) the first time a pass observes it. A current open list that
+carries the PR again, even a capped one, shows it open and removes the record.
+A failed list, one served stale after a refused read, or a provider cooldown
+keeps the recorded decline. GitHub closures are not recorded; their last
+observation is kept in the forge cache.
+
+A PR that was never observed and is missing from a complete list cached before
+the pass may be newer than the list. Status then reads the list again and shows
+the PR from it without a read of its own. A list that still lacks the PR is not
+read again for it, so the PR's own read gets the next token.
+
+A list cut short by its page limit confirms nothing about the PRs beyond it.
+Those keep their last observation, `deferred` with reason `list-truncated`, and
+are not read on their own in the background; `r` reads each of them once. When
+a list read is refused, every PR of that repository keeps its last observation,
+`deferred` with the refusal as the reason. When a list read fails, the PRs keep it as `unavailable`. A Bitbucket
+host without a REST credential reads PRs through its CLI only and has no open
+list. Status reads its PRs by number instead, at most once per 90-second cache
+age in a known credential context, and in every pass in an unknown one
+([status-auth-cache.md](status-auth-cache.md)).
+
+In the collection view, `r` explicitly reads every open-PR list of the pane
+again, even when the lists are still current. It reads a PR on its own only
+when the PR is missing from its list and its last observation is not a merge:
+a closed or declined PR can have been reopened and merged between two lists.
+`r` also reads the checks of every open Bitbucket head again. It uses the same
+shared request budget and provider cooldown as background readers. When the
+budget is empty it waits for the next refill, at most one refill interval at a
+time, without priority over background reads. Repeated keys coalesce, and a
+request made during collection runs immediately after that collection. Manual
+Refresh is not delayed by the background interval. A 30-second phase budget
+returns completed live observations alongside deferred outcomes for unfinished
+records. It does not date their old facts as new reads. A PR without a turn
+keeps its last observed state, marked deferred.
+
+Bitbucket checks are read for the head commit the list reports, charging each
+page, head-resolution request and redirect separately. Passed or failed checks
+of an unchanged head are kept and not read again by background refresh. Pending,
+incomplete or empty checks are read again after the 90-second cache age, since
+a run may not have started yet. A rerun on the same head shows after `r` or the
+next push. Incomplete checks cannot claim success or absence; a known failure
+for that exact head keeps its original observation time when fresh checks are
+unavailable. Periodic collection still includes branch discovery, local refs,
+runtime and build facts. A Bitbucket branch build comes from the shared recent
+pipelines page, or from one read for that branch when the page does not cover
+it.
 
 Active PR state observations expire on screen using their original observation
-time and the configured forge cache age, even between background refreshes.
+time and the open-list age of their forge, even between background refreshes.
 Expiry does not make a provider request or change saved evidence. Missing or
 future observation times cannot establish currentness. Confirmed merges retain
 their terminal authority; checks and reviews remain separate observations.
@@ -250,14 +331,11 @@ cancellation or a deadline names that reason; its older facts are `deferred`.
 `observed_at` is the newest observation of the PR's state: a later open-list
 confirmation of the same open state can supply it, without renewing freshness,
 checks or reviews. When an enlisted PR's branch is checked out and its upstream
-is gone, an open list served stale after a refused read does not keep that PR
-open: status confirms it with its own read (on Bitbucket, in the existing
-confirmation queue; on GitHub, deferred with its reason until admitted), and
-JSON reports `local_merge_evidence` (for example `upstream-gone; head in
-origin/main`). That evidence is never a merge: it records nothing and returns
-no worktree. A Bitbucket decline keeps archive treatment by its closure time
-from any observation, even when the next read is deferred; a GitHub close
-needs a current read.
+is gone, JSON reports `local_merge_evidence` (for example `upstream-gone; head
+in origin/main`). That evidence is never a merge. It records nothing, schedules
+no read and returns no worktree. A Bitbucket decline keeps archive treatment by
+its closure time from any observation, even when the next read is deferred; a
+GitHub close needs a current observation.
 
 Interactive startup paints a loading frame before expensive collection or service
 discovery. Saved rows appear only after receiving scope validates. Their ages
@@ -276,7 +354,7 @@ observations sooner. Unchanged service declarations reuse validated local
 inventory instead of running Git discovery on every service read. Working-tree
 changes without a local change signal are caught by the bounded full refresh.
 `WTC_STATUS_WATCH` and `WTC_STATUS_WATCH_BG` tune full refresh intervals; manual
-`r` keeps its foreground admission, coalescing and shared cooldown behavior.
+`r` keeps its bounded budget wait, coalescing and shared cooldown behavior.
 Read-only identity requests share a process-local cache of at most 128 entries.
 Each reuse rechecks current canonical paths, ownership, worktree and Git
 configuration inputs; it does not reuse branch, working-tree, provider,
@@ -298,21 +376,17 @@ status reports deferred or unavailable observations instead of dispatching
 without shared accounting. The same rule applies to background and one-shot
 status reads; it does not increase provider limits.
 
-Ordinary Bitbucket reads (lists, checks, builds, PR details) share the budget
-with the confirmation queue without starving behind it. Queued confirmations
-keep first-in, first-out order and hold back one token each, never the whole
-burst, so with a burst above one a full bucket always admits an ordinary read. A
-refused ordinary read waits in order with the others, keyed by what it reads (a
-shared-cache read by its cache entry, a full-detail audit by its PR). Once the
-first has waited longer than one full refill, confirmations leave the last token
-for it, which admits at most one ordinary read per refill window, in that order.
-A waiter that has not asked for five minutes, counted from its turn opening or
-its last request, whichever is later, moves to the back. The burst, refill rate
-and cooldowns are unchanged. Reads that are not keyed (paged list and check
-reads, pipeline pages) share one place and compete among themselves first come.
-This holds while waiters keep asking and the queues stay bounded; clients from
-older releases share the budget but not the waiting order, and can still delay
-ordinary reads. A deferred PR that was never observed shows its checks as
+Each forge has one request budget, shared by every status pane of the user: a
+burst of 8 Bitbucket reads refilled at one every 8 seconds (450 an hour), and a
+burst of 16 GitHub reads refilled at one every 2 seconds. Every provider read
+(list pages, checks, builds, PR details, redirects) takes one token or is
+deferred. Nothing is queued or held back for a later read, so no token stays
+unspent while a read is deferred. A rate-limit response pauses that forge for
+every pane for its `Retry-After`, or 15 minutes when it gives none.
+`WTC_FORGE_MIN_INTERVAL` replaces the budget with one read per that many seconds;
+`0` turns it off. Older releases share the same budget file and lock; the
+confirmation and waiter files they still write are ignored. A deferred PR that
+was never observed shows its checks as
 `UNKNOWN` (`·` in the interactive view), not pending, and names the actual
 refusal reason and the earliest retry time instead of only `never-observed`.
 
@@ -404,8 +478,9 @@ copying reads the forge or starts another refresh. The written output remains
 in the terminal's scrollback after you return, within the terminal's own
 scrollback and clipboard limits.
 
-Repository JSON facts expose `comparison_ref` and, for registered repositories,
-`development_base`. These fields reflect a collection override when one is set.
+Repository JSON facts expose `comparison_ref` and, for registered repositories
+and unmanaged worktrees, `development_base`. These fields reflect a collection
+override when one is set.
 Repository rows stay one line each. A `*` after the `↓` count marks a count
 taken against the override; an open PR's base replaces the comparison ref and
 then the count is unmarked. The ref and reason are details: `?` in the live view

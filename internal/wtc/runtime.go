@@ -21,21 +21,28 @@ type RuntimeItem struct {
 	TunnelName          string `json:"tunnel_name,omitempty"`
 	Registered          bool   `json:"registered,omitempty"`
 	RegistrationURL     string `json:"registration_url,omitempty"`
-	OperationID         string `json:"operation_id,omitempty"`
-	DefinitionID        string `json:"definition_id,omitempty"`
+	// TunnelListenerPort and TunnelRegistration are a named tunnel's resolved
+	// Tailscale Serve port and devtunnel registration name; TunnelDerived lists
+	// the ones this collection derived because the policy left them out.
+	TunnelListenerPort int      `json:"tunnel_listener_port,omitempty"`
+	TunnelRegistration string   `json:"tunnel_registration,omitempty"`
+	TunnelDerived      []string `json:"tunnel_derived,omitempty"`
+	OperationID        string   `json:"operation_id,omitempty"`
+	DefinitionID       string   `json:"definition_id,omitempty"`
 	// runnerStarting distinguishes runner readiness from an observed task state.
 	runnerStarting bool
 	// nativeDeclaration marks a planned task from the dekit.yaml tree.
 	nativeDeclaration bool
 
-	Collection string `json:"collection"`
-	Repo       string `json:"repo"`
-	Dir        string `json:"dir"`
-	Path       string `json:"path"`
-	Group      string `json:"group"`
-	Kind       string `json:"kind"`
-	Label      string `json:"label,omitempty"`
-	URL        string `json:"url,omitempty"`
+	Collection string   `json:"collection"`
+	Repo       string   `json:"repo"`
+	Dir        string   `json:"dir"`
+	Path       string   `json:"path"`
+	Group      string   `json:"group"`
+	Kind       string   `json:"kind"`
+	Label      string   `json:"label,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
+	URL        string   `json:"url,omitempty"`
 	// HealthURL is the configured health path at a service's port-derived
 	// URL. Status's answering check looks at it; readiness uses the same URL
 	// through the rendered ready.http.
@@ -80,6 +87,9 @@ type RuntimeItem struct {
 	// Lifecycle describes a missing intended tunnel or a changed declaration
 	// that requires a fresh choice.
 	Lifecycle string `json:"lifecycle,omitempty"`
+	// Diagnosis is the structured cause of a problem, with the narrowest
+	// recommended next step; nil when there is none to report.
+	Diagnosis *RuntimeDiagnosis `json:"diagnosis,omitempty"`
 }
 
 type runtimeTask struct {
@@ -352,7 +362,7 @@ func (c *Context) RuntimeStatusObserved() ([]RuntimeItem, time.Time) {
 	observedAt := time.Now()
 	// Ready non-tunnel application addresses can be checked for answering.
 	runtimeAnswering(items, runtimeAnswerCheck)
-	return c.WithStatusContext(ctx).runtimeWithDeclarations(items), observedAt
+	return RuntimeDiagnose(c.WithStatusContext(ctx).runtimeWithDeclarations(items)), observedAt
 }
 
 // runtimeStatusOnly is the runner's view, without looking at addresses: what
@@ -439,6 +449,7 @@ func runtimeTaskDiagnostics(items []RuntimeItem) []RuntimeItem {
 		if items[i].runnerStarting {
 			items[i].State = "checking"
 			items[i].Reason = "runner reports starting; task state is unavailable"
+			items[i].Diagnosis = runtimeDiagnosis(items[i])
 		}
 	}
 	return items

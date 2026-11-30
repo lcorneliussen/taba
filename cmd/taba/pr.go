@@ -57,9 +57,10 @@ func addPRCommands(root *cobra.Command, asJSON *bool) {
 	pr.AddCommand(list)
 	var branch, url, title string
 	enlist := &cobra.Command{Use: "enlist <repo> <number>", Short: "Record a pull request in this collection", Args: cobra.ExactArgs(2)}
-	enlist.Flags().StringVar(&branch, "branch", "", "Head branch (defaults to checked-out branch)")
-	enlist.Flags().StringVar(&url, "url", "", "Pull request URL")
-	enlist.Flags().StringVar(&title, "title", "", "Pull request title")
+	enlist.Long = "Record a pull request in this collection. The PR is read from its forge: an explicit\n--branch must be its head branch, or a local branch tracking that head, and omitted\n--branch, --url and --title are filled in from it. When the forge cannot be read, the\nentry is recorded unverified with a warning: an omitted --url or --title keeps what is\nalready recorded (a missing URL is derived from the repository remote), and --branch\ndefaults to the checked-out branch."
+	enlist.Flags().StringVar(&branch, "branch", "", "PR head branch, never its base (defaults to the forge's head branch, or the checked-out branch when it tracks that head)")
+	enlist.Flags().StringVar(&url, "url", "", "Pull request URL (defaults to the forge's, else the recorded or derived URL)")
+	enlist.Flags().StringVar(&title, "title", "", "Pull request title (defaults to the forge's)")
 	enlist.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := wtc.ValidatePRIdentity(args[0], args[1]); err != nil {
 			return err
@@ -72,16 +73,23 @@ func addPRCommands(root *cobra.Command, asJSON *bool) {
 		if err := c.RunHook("pr.enlist.pre", values); err != nil {
 			return err
 		}
-		r, err := c.EnlistPR(wtc.PRRecord{Repo: args[0], Number: args[1], Branch: branch, URL: url, Title: title})
+		r, warning, err := c.EnlistPRVerified(wtc.PRRecord{Repo: args[0], Number: args[1], Branch: branch, URL: url, Title: title})
 		if err != nil {
 			return err
+		}
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, "warning: "+warning)
 		}
 		if err := c.RunHook("pr.enlist.post", values); err != nil {
 			return err
 		}
 		summary := fmt.Sprintf("enlisted %s#%s in %s", r.Repo, r.Number, c.PRFile())
 		if *asJSON {
-			return emit(envelope{OK: true, Data: r, Summary: summary}, true)
+			meta := map[string]any{"verified": warning == ""}
+			if warning != "" {
+				meta["warnings"] = []string{warning}
+			}
+			return emit(envelope{OK: true, Data: r, Summary: summary, Meta: meta}, true)
 		}
 		fmt.Println(summary)
 		return nil

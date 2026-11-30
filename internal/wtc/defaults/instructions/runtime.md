@@ -258,10 +258,13 @@ taba svc tunnel widget/web --name preview --action unregister
 taba svc tunnel widget/web --name preview --action reconcile
 ```
 
-Configure and disable write this collection's override. A native operator may
-explicitly add `--project` to configure/disable receiving project defaults from
-an actual member collection. A remote harness snapshot does not make the local
-receiving project root immutable; the snapshot itself is never written. Actual
+Configure and disable write this collection's override. A native operator
+writes receiving project defaults from an actual member collection with
+`taba project configure tunnel <service> <name> --definition /absolute/entry.toml`
+(or `--disable`), which refuses a service the collection does not declare. The
+deprecated `svc tunnel --project` flag writes the same entry without that check. A
+remote harness snapshot does not make the local receiving project root
+immutable; the snapshot itself is never written. Actual
 snapshot-only contexts remain read-only. Collection UI authority never grants
 project writes or arbitrary definition-file selection. UI provider setup entries
 show these receiving-local instructions; they do not install or start a client.
@@ -284,9 +287,9 @@ required before rebinding cleanup to the new capability.
 | `ngrok/domain` | `options.domain`, `inputs.hosting_file`; existing domain is borrowed. Only `options.reserve = true` plus management/cleanup files reserves and owns a new domain. Uses the bundled Go SDK; no ngrok CLI is needed. |
 | `cloudflare/named` | Exact account/zone IDs, hostname, optional registration name; management/cleanup/hosting files and an absolute `inputs.executable` for cloudflared. Owns a dedicated tunnel, exact configuration and created DNS record; never adopts/replaces pre-existing DNS. Hosting token must bind the exact tunnel, or the explicit hosting API capability must retrieve it. |
 | `cloudflare/quick` | Absolute cloudflared executable; public, temporary session, no persistent registration events. |
-| `devtunnel/persistent` | Management/cleanup files, hosting token or explicit Bearer hosting API capability, optional registration name, absolute `inputs.node`. Retains exact tunnel/cluster/port identity. |
+| `devtunnel/persistent` | Management/cleanup files, hosting token or explicit Bearer hosting API capability, optional registration name (omitted: a stable per-collection name is derived), absolute `inputs.node`. Retains exact tunnel/cluster/port identity. |
 | `devtunnel/temporary` | Explicit management and cleanup files plus Node even though registration is temporary. Its owned provider resources survive in pending cleanup state on interruption. |
-| `tailscale/serve` | Explicit authorized `inputs.socket`, expected `node_id`/`dns_name`, `options.listener_port` and optional `options.path`. Configuring this input must authorize I/O to that exact daemon socket. No socket/profile discovery, Funnel enabling, reset or shared listener widening. |
+| `tailscale/serve` | Explicit authorized `inputs.socket`, expected `node_id`/`dns_name`, `options.listener_port` (a project default may omit it; each collection then uses the service's local port) and optional `options.path`. Configuring this input must authorize I/O to that exact daemon socket. No socket/profile discovery, Funnel enabling, reset or shared listener widening. |
 
 Dev Tunnel hosting requires an already installed Node22 or newer runtime and the
 shipped pinned self-contained helper. Other providers, registration status and
@@ -377,8 +380,14 @@ queries; it does not claim that a remote account or access policy was verified.
 The detailed terminal status table labels internet-reachable tunnels with
 `[public]`. A healthy public tunnel uses the same health color as a healthy
 protected tunnel; failures and login problems retain their error color.
-Running tunnels with `[exposure unknown]` remain warning-colored until their
-access policy is known.
+Running tunnels marked `[public?]` (exposure unknown, treated as public)
+remain warning-colored until their access policy is known. A named tunnel's
+exposure comes from the `access` its tunnel policy declares; while a running
+session still serves a wider recorded access, status shows that one.
+Rows carry short states only. `d` in the live status view opens the service
+details: each problem once with the services it affects, full evidence,
+exact targets, observation time, logs and the recommended next step.
+`taba status --json` carries the same structured `diagnosis` per item.
 Plain service output also names each endpoint's exposure, including when
 terminal colors are disabled.
 

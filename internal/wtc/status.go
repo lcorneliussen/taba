@@ -57,11 +57,13 @@ type StatusRepo struct {
 	Branch          string          `json:"branch"`
 	BranchDisplay   string          `json:"branch_display"`
 	Ahead           int             `json:"ahead"`
+	AheadUnknown    bool            `json:"ahead_unknown,omitempty"`
 	AheadRef        string          `json:"ahead_ref,omitempty"`
 	AheadBasis      string          `json:"ahead_basis,omitempty"`
 	UpstreamState   string          `json:"upstream_state,omitempty"`
 	Landing         *StatusLanding  `json:"landing,omitempty"`
 	Behind          int             `json:"behind"`
+	BehindUnknown   bool            `json:"behind_unknown,omitempty"`
 	Tree            string          `json:"tree"`
 	Changed         int             `json:"changed"`
 	Conflict        bool            `json:"conflict,omitempty"`
@@ -171,9 +173,8 @@ type StatusPRRow struct {
 	ObservationReason string `json:"observation_reason,omitempty"`
 	RetryAt           string `json:"retry_at,omitempty"`
 	// LocalMergeEvidence reports local Git hints (a gone upstream, a head
-	// contained in the development tip) in JSON. It schedules a provider read
-	// only when the open list is served stale; it is never a forge state and
-	// grants no action.
+	// contained in the development tip) in JSON as evidence only: it schedules
+	// no provider read, is never a forge state and grants no action.
 	LocalMergeEvidence string `json:"local_merge_evidence,omitempty"`
 }
 
@@ -230,6 +231,16 @@ func statusCountContext(ctx context.Context, worktree, rangeSpec string) (int, e
 		return 0, fmt.Errorf("invalid rev-list count %q: %w", value, err)
 	}
 	return n, nil
+}
+
+// statusRefMissing reports a ref that names no commit in worktree. A
+// canceled read is not evidence that the ref is missing.
+func statusRefMissing(ctx context.Context, worktree string, ref gitref.Ref) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	_, err := statusGitContext(ctx, worktree, "rev-parse", "--verify", "--quiet", ref.String()+"^{commit}")
+	return err != nil && ctx.Err() == nil
 }
 
 func statusLocalRepo(t catchUpTarget) (StatusRepo, error) {
@@ -306,14 +317,20 @@ func statusLocalRepoContext(ctx context.Context, t catchUpTarget) (StatusRepo, e
 	} else if ahead, behind, ok := statusResourceCounts(ctx, t.path, upstream, t.ref); ok {
 		row.Ahead, row.Behind = ahead, behind
 	} else {
+		// On an unmanaged row, a comparison ref that does not resolve (a
+		// fallback or a stored unmanaged base) leaves its count unknown and
+		// keeps the row. Other count failures, and a registered repository's
+		// missing base, still fail it.
 		row.Ahead, err = statusCountContext(ctx, t.path, upstream.String()+"..HEAD")
-		if err != nil {
+		if err != nil && (t.managed || !statusRefMissing(ctx, t.path, upstream)) {
 			return StatusRepo{}, fmt.Errorf("%s ahead count: %w", t.path, err)
 		}
+		row.AheadUnknown = err != nil
 		row.Behind, err = statusCountContext(ctx, t.path, "HEAD.."+t.ref.String())
-		if err != nil {
+		if err != nil && (t.managed || !statusRefMissing(ctx, t.path, t.ref)) {
 			return StatusRepo{}, fmt.Errorf("%s development-tip count: %w", t.path, err)
 		}
+		row.BehindUnknown = err != nil
 	}
 	if batched {
 		row.Changed, row.Conflict = local.changed, local.conflict
@@ -411,7 +428,8 @@ func statusNextWithHeads(ctx context.Context, snapshot *StatusSnapshot, readHead
 				blocked = true
 			}
 		}
-		if r.ReviewOnly || blocked {
+		// A step read from an unknown count could hide unpublished work.
+		if r.ReviewOnly || blocked || r.AheadUnknown || r.BehindUnknown {
 			continue
 		}
 		f, err := statusFactsWithHeads(ctx, *r, readHeads)
@@ -505,8 +523,10 @@ func statusFactsWithHeads(ctx context.Context, r StatusRepo, readHeads statusHea
 
 // StatusPreferNewerObservations protects presentation from an older collector
 // completion. It never grants local action authority from retained UI facts.
+// A pane keeps rows it read itself across passes with equal credential inputs,
+// also in an unknown credential context, whose observations are not shared.
 func StatusPreferNewerObservations(incoming, current StatusSnapshot) StatusSnapshot {
-	if incoming.Collection != current.Collection || incoming.authContext != current.authContext || strings.HasPrefix(incoming.authContext, "unknown-") {
+	if incoming.Collection != current.Collection || statusSnapshotAuthInputs(incoming) != statusSnapshotAuthInputs(current) {
 		return incoming
 	}
 	knownMerge := func(row StatusPRRow) bool {
@@ -639,11 +659,14 @@ func StatusSnapshotAuthCurrent(snapshot StatusSnapshot) bool {
 	if snapshot.authContext == "" {
 		return true
 	}
-	inputs := snapshot.authInputs
-	if inputs == "" {
-		inputs = snapshot.authContext
+	return statusSnapshotAuthInputs(snapshot) == statusAuthSnapshotScope(context.Background())
+}
+
+func statusSnapshotAuthInputs(snapshot StatusSnapshot) string {
+	if snapshot.authInputs != "" {
+		return snapshot.authInputs
 	}
-	return inputs == statusAuthSnapshotScope(context.Background())
+	return snapshot.authContext
 }
 
 // StatusWithoutChangedAuth removes provider observations and derived actions

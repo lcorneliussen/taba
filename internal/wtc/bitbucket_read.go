@@ -132,8 +132,33 @@ type bitbucketReadKey struct{}
 // credentials it obtained, by repository.
 type bitbucketReadState struct {
 	selection bitbucketReadSelection
-	mu        sync.Mutex
-	tokens    map[string]*bitbucketRepoToken
+	// statusProfile marks a status operation that reads through a twg
+	// profile login: its reads run only once twgProfile identified that
+	// profile (#610), and fail otherwise without changing the selection, so
+	// the operation's credential context stays the same.
+	statusProfile bool
+	twgProfile    twgProfileProbe
+	mu            sync.Mutex
+	tokens        map[string]*bitbucketRepoToken
+}
+
+// clientUnusable is why no read through the selected client may run, or nil.
+// In a status operation reading through a twg profile login, the first call
+// identifies the profile with `twg auth profile list` (bounded by
+// twgProfileProbeTimeoutAfter); the operation reuses that answer.
+func (s *bitbucketReadState) clientUnusable(ctx context.Context) error {
+	if s.selection.err != nil {
+		return s.selection.err
+	}
+	if s.statusProfile {
+		if _, err := s.twgProfile.resolve(ctx); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err // the caller's own end, not a refusal
+			}
+			return twgProfileRefusal(err)
+		}
+	}
+	return nil
 }
 
 type bitbucketRepoToken struct {
@@ -463,8 +488,8 @@ func bitbucketReadPRWith(ctx context.Context, slug, number string, bbArgs []stri
 		return nil, &bitbucketReadError{cause: "invalid PR number"}
 	}
 	s := bitbucketReadFor(ctx)
-	if s.selection.err != nil {
-		return nil, bitbucketOperationError("Bitbucket PR read", s.selection.err)
+	if err := s.clientUnusable(ctx); err != nil {
+		return nil, bitbucketOperationError("Bitbucket PR read", err)
 	}
 	if s.selection.Client == bitbucketClientBB {
 		if bbArgs == nil {
@@ -517,8 +542,8 @@ func bitbucketReadPRActivity(ctx context.Context, slug, number string) ([]byte, 
 		return nil, err
 	}
 	s := bitbucketReadFor(ctx)
-	if s.selection.err != nil {
-		return nil, bitbucketOperationError("Bitbucket PR activity read", s.selection.err)
+	if err := s.clientUnusable(ctx); err != nil {
+		return nil, bitbucketOperationError("Bitbucket PR activity read", err)
 	}
 	if s.selection.Client == bitbucketClientBB {
 		out, err := bitbucketReadRun(ctx, nil, "bb pr activity", "bb", "pr", "activity", number, "--workspace", workspace, "--repo", repo, "--json")
@@ -563,8 +588,8 @@ func bitbucketReadPRComments(ctx context.Context, slug, number string, limit int
 		return nil, err
 	}
 	s := bitbucketReadFor(ctx)
-	if s.selection.err != nil {
-		return nil, bitbucketOperationError("Bitbucket PR comments read", s.selection.err)
+	if err := s.clientUnusable(ctx); err != nil {
+		return nil, bitbucketOperationError("Bitbucket PR comments read", err)
 	}
 	if s.selection.Client == bitbucketClientBB {
 		args := []string{"bb", "--workspace", workspace, "--repo", repo, "pr", "comments", "list", number}
@@ -617,8 +642,8 @@ func bitbucketReadRepo(ctx context.Context, slug string) ([]byte, error) {
 		return nil, err
 	}
 	s := bitbucketReadFor(ctx)
-	if s.selection.err != nil {
-		return nil, bitbucketOperationError("Bitbucket repository read", s.selection.err)
+	if err := s.clientUnusable(ctx); err != nil {
+		return nil, bitbucketOperationError("Bitbucket repository read", err)
 	}
 	if s.selection.Client == bitbucketClientBB {
 		out, err := bitbucketReadRun(ctx, nil, "bb repo view", "bb", "repo", "view", slug, "--json")
@@ -663,8 +688,8 @@ func bitbucketReadPRsByState(ctx context.Context, slug, branch, state string, li
 		return nil, err
 	}
 	s := bitbucketReadFor(ctx)
-	if s.selection.err != nil {
-		return nil, bitbucketOperationError("Bitbucket PR list", s.selection.err)
+	if err := s.clientUnusable(ctx); err != nil {
+		return nil, bitbucketOperationError("Bitbucket PR list", err)
 	}
 	if s.selection.Client == bitbucketClientBB {
 		// open review's bb form: the target after --json.
@@ -796,8 +821,8 @@ func bitbucketProbePRs(ctx context.Context, slug string) error {
 		return err
 	}
 	s := bitbucketReadFor(ctx)
-	if s.selection.err != nil {
-		return bitbucketOperationError("Bitbucket PR list", s.selection.err)
+	if err := s.clientUnusable(ctx); err != nil {
+		return bitbucketOperationError("Bitbucket PR list", err)
 	}
 	if s.selection.Client == bitbucketClientBB {
 		_, err := bitbucketReadRun(ctx, nil, "bb pr list", "bb", "pr", "list", "--state", "OPEN", "--limit", "1", "--json", "--workspace", workspace, "--repo", repo)

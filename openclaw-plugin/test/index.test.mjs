@@ -31,7 +31,7 @@ for(const retryCode of [0,1])test(`collection refreshes join tracking before rea
   first=read();await entered;second=read();
   await new Promise(setImmediate);assert.equal(statusReads,0,"neither overlapping production loader may read pre-enlist status");
   assert.equal(commands.filter(a=>a[2]==="enlist-publication").length,1,"the second loader joins the first metadata attempt");
-  release();const results=await Promise.all([first,second]);assert.equal(statusReads,2);
+  release();const results=await Promise.all([first,second]);assert.equal(statusReads,1,"the overlapping loaders share one post-enlist status run");
   for(const r of results){assert.equal(r.ok,true);assert.equal(r.result.repos[0].pullRequest?.url,retryCode===0?published.url:undefined);}
   assert.equal(nativeCalls,1,"refresh never repeats native publication");
   assert.equal(readdirSync(path.join(dir,"plugins/wtc/publication-receipts")).length,retryCode===0?0:1,"failed tracking retains its receipt");

@@ -2,10 +2,18 @@ package wtc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type StatusFetchReport struct {
@@ -51,6 +59,9 @@ func (c *Context) StatusRefreshRefsWithAge(all bool, maxAge time.Duration) (Stat
 	seen := map[string]bool{}
 	c.statusProgress("Checking remote refs")
 	for _, target := range targets {
+		if err := statusCanceled(c.resourceContext(), nil); err != nil {
+			return report, err
+		}
 		if target.noRemote {
 			continue // No remote to fetch from; local branches are the only refs.
 		}
@@ -63,17 +74,113 @@ func (c *Context) StatusRefreshRefsWithAge(all bool, maxAge time.Duration) (Stat
 			continue
 		}
 		seen[common] = true
-		info, err := os.Stat(filepath.Join(common, "FETCH_HEAD"))
-		if err == nil && time.Since(info.ModTime()) < maxAge {
-			continue
+		attempted, err := statusFetchOwner(c.resourceContext(), common, maxAge, func() {
+			c.statusProgress(fmt.Sprintf("Fetching remote refs %d", report.Attempted+1))
+		})
+		if attempted {
+			report.Attempted++
 		}
-		report.Attempted++
-		c.statusProgress(fmt.Sprintf("Fetching remote refs %d", report.Attempted))
-		if _, err := statusCommandContext(c.resourceContext(), 30*time.Second, "git", "--git-dir="+common, "fetch", "--prune", "origin"); err != nil {
+		if err != nil {
 			report.Failed++
 		}
 	}
 	return report, nil
+}
+
+// statusFetchTimeout bounds one owner fetch: git and the transport helpers
+// that stay in its process group.
+var statusFetchTimeout = 30 * time.Second
+
+// statusFetchOwner fetches one shared owner unless its refs or its last
+// attempt are younger than maxAge, or another process is fetching it now. An
+// attempt counts whether or not it succeeded, so a remote that stalls is tried
+// once per maxAge across every status process, not on every pass of each
+// (#583). The lock and the attempt marker live in the status cache directory;
+// without it the fetch runs uncoordinated. It reports whether it started a
+// fetch.
+func statusFetchOwner(ctx context.Context, common string, maxAge time.Duration, starting func()) (bool, error) {
+	if info, err := os.Stat(filepath.Join(common, "FETCH_HEAD")); err == nil && time.Since(info.ModTime()) < maxAge {
+		return false, nil
+	}
+	if !statusSecureCacheDir(statusForgeCacheDir()) {
+		// Without the cache there is nothing to coordinate through; the fetch
+		// itself is still bounded.
+		if starting != nil {
+			starting()
+		}
+		return true, statusFetchGit(ctx, common)
+	}
+	digest := sha256.Sum256([]byte(common))
+	path := filepath.Join(statusForgeCacheDir(), "fetch-"+hex.EncodeToString(digest[:16]))
+	fd, err := unix.Open(path+".lock", unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	if err != nil {
+		return false, err
+	}
+	lock := os.NewFile(uintptr(fd), path+".lock")
+	defer lock.Close()
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
+			return false, nil // Another status process is fetching this owner.
+		}
+		return false, err
+	}
+	defer unix.Flock(fd, unix.LOCK_UN)
+	attempt := path + ".attempt"
+	if info, err := os.Lstat(attempt); err == nil && time.Since(info.ModTime()) < maxAge {
+		return false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err // Canceled before contacting the remote: no attempt.
+	}
+	if err := os.WriteFile(attempt, nil, 0600); err != nil {
+		return false, err
+	}
+	now := time.Now()
+	if err := os.Chtimes(attempt, now, now); err != nil {
+		return false, err
+	}
+	if starting != nil {
+		starting()
+	}
+	err = statusFetchGit(ctx, common)
+	if ctx.Err() != nil {
+		// Canceled, not finished or timed out: the remote was not shown to
+		// fail, so the next pass may try it again.
+		_ = os.Remove(attempt)
+	}
+	return true, err
+}
+
+// statusFetchGit runs git fetch as the leader of its own process group and
+// stops the whole group on timeout or cancellation: killing git alone leaves
+// its git-remote-https helper waiting on a stalled remote forever. Over
+// http(s), git also gives up on a stalled transfer by itself and never
+// prompts, so the fetch ends even if status is killed first; an ssh transport
+// has only the group kill.
+func statusFetchGit(parent context.Context, common string) error {
+	timeout := statusFetchTimeout
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	args := []string{"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=" + strconv.Itoa(int((timeout+time.Second-1)/time.Second)),
+		"--git-dir=" + common, "fetch", "--prune", "origin"}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
+			return err
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 200 * time.Millisecond
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		// Wait may have reaped the leader before its group was empty; the
+		// leader's pid still names that group (see stopReviewGroup).
+		stopReviewGroup(cmd)
+	}
+	_, err = statusOutcome(parent, ctx, timeout, "git", args, out, err)
+	return err
 }
 
 // StatusLivePreview refreshes stale refs before gathering local and forge
@@ -122,7 +229,7 @@ func (c *Context) StatusLiveSnapshotWithFetchAge(all, noFetch bool, maxAge time.
 		snapshot, err := c.statusForgePreviewFinalized(c.resourceContext(), StatusRefreshBackground, true, true, 0, c.statusFinalizePublication)
 		return snapshot, report, err
 	}
-	collections, err := WorkspaceCollections(c.Workspace)
+	collections, err := c.WorkspaceSweepCollections()
 	if err != nil {
 		return StatusSnapshot{}, report, err
 	}

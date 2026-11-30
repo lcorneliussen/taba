@@ -84,9 +84,12 @@ func statusAuthCacheKey() []byte {
 	return key
 }
 
-// Unknown selection is deliberately distinct from an authenticated context.
-// In particular, a login name in a config file cannot identify a keychain
-// credential or distinguish two tokens with different permission scopes.
+// Unknown selection is deliberately distinct from an authenticated context: its
+// observations live only in the current operation, never in the shared cache
+// or a later operation. A known context is keyed by the configuration that
+// selects the credential. Environment and file tokens are part of it; a
+// keychain token is not, so a token replaced in the keychain for the same
+// account, even one with narrower permission scopes, keeps the context.
 type statusAuthContext struct {
 	scope string
 	known bool
@@ -111,8 +114,12 @@ func statusResolveAuthContextWith(forge string, selection bitbucketReadSelection
 	known := false
 	switch forge {
 	case "github.com":
-		// Include both supported sources and store provenance conservatively. No
-		// equality claim is made for a credential hidden in encrypted storage.
+		// The context is the configuration that selects the credential: the
+		// environment tokens, the gh config directory and its hosts.yml and
+		// config.yml. A keychain login names its host and user in hosts.yml, so
+		// it is a known context too (#562); switching account, host or store
+		// changes the digest. A token replaced inside the keychain for the same
+		// account does not, and observations are shared across it.
 		token := os.Getenv("GH_TOKEN")
 		if token == "" {
 			token = os.Getenv("GITHUB_TOKEN")
@@ -138,9 +145,10 @@ func statusResolveAuthContextWith(forge string, selection bitbucketReadSelection
 		if token == "" && hostsOK && configOK {
 			var hostsConfig map[string]struct {
 				Token string `yaml:"oauth_token"`
+				User  string `yaml:"user"`
 			}
 			if yaml.Unmarshal(hosts, &hostsConfig) == nil {
-				known = hostsConfig[forge].Token != ""
+				known = hostsConfig[forge].Token != "" || hostsConfig[forge].User != ""
 			}
 		}
 		// Unresolved host routing cannot establish which host's keychain is used.
@@ -298,8 +306,32 @@ func statusAuthOperation(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(bitbucketReadKey{}).(*bitbucketReadState); ok {
 		return ctx
 	}
-	return context.WithValue(ctx, bitbucketReadKey{}, &bitbucketReadState{selection: read, tokens: map[string]*bitbucketRepoToken{}})
+	return context.WithValue(ctx, bitbucketReadKey{}, &bitbucketReadState{selection: read, statusProfile: statusReadsTWGProfile(read), tokens: map[string]*bitbucketRepoToken{}})
 }
+
+// statusReadsTWGProfile reports whether status reads through a twg profile
+// login: the twg client with the personal credential and no TWG_BBC_TOKEN in
+// the environment. Such reads are shared only under the identity TWG reports
+// for that profile; a profile status cannot identify is refused, since its
+// reads would stay private to one refresh and each pass of each pane would
+// read every PR again (#584, #610). An environment token is fingerprinted
+// itself.
+func statusReadsTWGProfile(read bitbucketReadSelection) bool {
+	return read.err == nil && read.Client == bitbucketClientTWG && read.Credential == bitbucketCredentialPersonal && os.Getenv("TWG_BBC_TOKEN") == ""
+}
+
+// bitbucketCauseTWGProfile starts every refusal of a twg profile login.
+const bitbucketCauseTWGProfile = "status cannot identify the twg profile login"
+
+// twgProfileRemedy says how to give status a login it can identify.
+const twgProfileRemedy = "select a twg profile with a Bitbucket login (twg auth profile list), or set TWG_BBC_USER and TWG_BBC_TOKEN in the environment"
+
+// twgProfileRefusal is the value-free read error for a twg profile login
+// status could not identify.
+func twgProfileRefusal(err error) error {
+	return &bitbucketReadError{cause: bitbucketCauseTWGProfile + ": " + twgProfileReason(err) + "; " + twgProfileRemedy}
+}
+
 func statusAuthForContext(ctx context.Context, forge string) statusAuthContext {
 	if state, ok := ctx.Value(statusAuthOperationKey{}).(*statusAuthOperationState); ok {
 		return state.selection[forge]
@@ -391,11 +423,15 @@ func statusAuthMemoryLock(ctx context.Context, path string) (func(), bool, error
 //     in-flight reads across refreshes and panes; a rotated token, another
 //     repository, or no answer from the helper is a different (or
 //     operation-private) context.
-//   - personal TWG: PR detail and activity come from TWG's own profile. When
-//     TWG takes its token from the environment, that token is fingerprinted;
-//     a profile kept in TWG's own store cannot be fingerprinted locally, so
-//     those observations stay operation-private. REST lists, checks and
-//     builds keep the forge context of their own credential.
+//   - personal TWG: PR detail and activity come from TWG's own login. When
+//     TWG takes its token from the environment, that token is fingerprinted.
+//     A status operation reading through a twg profile login keys them by
+//     the identity TWG reports for that profile (#610), including its
+//     configuration directory, profile, account and site (see
+//     twgProfileIdentity.values). A profile that could not be
+//     identified keeps them operation-private (and status refuses its
+//     reads). REST lists, checks and builds keep the forge context of their
+//     own credential.
 //   - bb (deprecated): the forge context, as before.
 func statusAuthEntry(ctx context.Context, kind, forge, slug string) statusAuthContext {
 	base := statusAuthForContext(ctx, forge)
@@ -428,6 +464,13 @@ func statusAuthEntry(ctx context.Context, kind, forge, slug string) statusAuthCo
 			digest := statusAuthKeyedDigest("bitbucket-twg-env-v1", os.Getenv("TWG_BBC_USER"), token, os.Getenv("TWG_SITE"))
 			if digest != "" {
 				return statusAuthContext{scope: base.scope + ":twg-env:" + digest, known: true}
+			}
+		}
+		if read.statusProfile {
+			if identity, err := read.twgProfile.resolve(ctx); err == nil {
+				if digest := statusAuthKeyedDigest("bitbucket-twg-profile-v1", identity.values()...); digest != "" {
+					return statusAuthContext{scope: base.scope + ":twg-profile:" + digest, known: true}
+				}
 			}
 		}
 		return statusAuthContext{scope: base.scope + ":twg-profile"}

@@ -73,11 +73,22 @@ func (c *Context) runtimeDeclarationsInputs() ([]RuntimeItem, []string) {
 	return items, inputs
 }
 
+// runtimeDeclarationError reports refused runtime configuration: a repo's
+// declarations, or without dir the collection's own (declaration settings,
+// tunnel policy or recorded tunnel state). Its diagnosis names that owner;
+// the error names the file or field when the reader knows it.
 func (c *Context) runtimeDeclarationError(dir string, err error) RuntimeItem {
+	collection := filepath.Base(c.Collection)
+	owner := dir
 	if dir == "" {
 		dir = "runtime"
 	}
-	return RuntimeItem{Collection: filepath.Base(c.Collection), Dir: dir, Path: dir + "/@declarations", Group: dir, Kind: "configuration", State: "unknown", Error: err.Error()}
+	item := RuntimeItem{Collection: collection, Dir: dir, Path: dir + "/@declarations", Group: dir, Kind: "configuration", State: "unknown", Error: err.Error()}
+	// An error without text has no diagnosis to carry.
+	if item.Diagnosis = runtimeDiagnosis(item); item.Diagnosis != nil && owner == "" {
+		item.Diagnosis.Target = collection
+	}
+	return item
 }
 
 // runtimeRepoDeclarationsInputs also returns the files and directories read,
@@ -115,12 +126,8 @@ func (c *Context) runtimeRepoDeclarationsInputs(repo runtimeRepo) ([]RuntimeItem
 		}
 		item.Label, _ = task["label"].(string)
 		item.Autostart, _ = task["autostart"].(bool)
-		if tags, ok := task["tags"].([]any); ok {
-			for _, tag := range tags {
-				if tag == "endpoint" || tag == "accessory" {
-					item.Kind = tag.(string)
-				}
-			}
+		if err := runtimeTags(&item, task); err != nil {
+			return nil, sources.inputs, err
 		}
 		if value, exists := task["x-wtc"]; exists {
 			meta, ok := value.(map[string]any)
@@ -151,4 +158,25 @@ func (c *Context) runtimeRepoDeclarationsInputs(repo runtimeRepo) ([]RuntimeItem
 		items = append(items, item)
 	}
 	return items, sources.inputs, nil
+}
+
+func runtimeTags(item *RuntimeItem, task map[string]any) error {
+	if task["tags"] == nil {
+		return nil
+	}
+	tags, ok := task["tags"].([]any)
+	if !ok {
+		return fmt.Errorf("%s: tags must be a list of strings", item.Path)
+	}
+	for _, value := range tags {
+		tag, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("%s: tags must be a list of strings", item.Path)
+		}
+		if tag == "endpoint" || tag == "accessory" {
+			item.Kind = tag
+		}
+		item.Tags = append(item.Tags, tag)
+	}
+	return nil
 }

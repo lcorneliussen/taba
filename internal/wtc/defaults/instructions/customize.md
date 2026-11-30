@@ -20,6 +20,19 @@ bun = "1.2.3"
 "npm:example-cli" = "4.5.6"
 ```
 
+`[mise.settings]` becomes `[settings]` in each collection's `mise.toml`, copied
+as written, nested tables included. For example, a harness that pins tools from
+private GitHub repositories can keep their names away from mise's public
+versions host while other tools still use it:
+
+```toml
+[mise.settings]
+versions_host_exclude = ["example-org/*"]
+```
+
+mise ignores `github.credential_command` in a project `mise.toml`, so GitHub
+tokens stay in each developer's own mise configuration.
+
 For collection-local commands outside mise, list existing directories relative
 to the collection root. `taba agent-env` puts these paths before sibling mise
 bins, skips absent directories, and refreshes `.env.toolchain` when the config file
@@ -62,6 +75,14 @@ CLI sends one JSON object on stdin with `event`, `collection`, `harness`,
 around their environment generation, before secrets linking and repository
 initialization. Environment aliases added by a post-hook are therefore
 available to each repository's init hook.
+
+`skills.render.pre.sh` and `skills.render.post.sh` run around the render in
+`taba skills render`, `taba new`, `taba add-repo` and `taba catch-up`, each
+time in the collection that was rendered. A post-hook that adjusts the
+rendered result therefore sees the same collection whichever of these
+commands produced it. Initialising an ad-hoc collection (`taba init`, or an
+ad-hoc `taba new` before any repository is added) renders into a new,
+empty configuration that has no hooks yet, and runs none.
 
 A pre-hook can stop the action by exiting nonzero. A post-hook failure is
 reported as a warning; the completed action remains complete. Dry runs and

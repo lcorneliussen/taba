@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"taba.sh/taba/internal/next"
 )
 
 func auth441Fixture(t *testing.T) {
@@ -70,9 +72,18 @@ func TestStatusAuth441StoreAndLegacyBoundary(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GH_CONFIG_DIR", dir)
 	path := filepath.Join(dir, "hosts.yml")
-	fixtureFile(t, path, "github.com:\n  user: synthetic\n", 0600)
+	fixtureFile(t, path, "github.com:\n  git_protocol: https\n", 0600)
 	if statusResolveAuthContext("github.com").known {
-		t.Fatal("login name equated keychain credentials")
+		t.Fatal("a hosts entry without user or token established a context")
+	}
+	fixtureFile(t, path, "github.com:\n  user: synthetic\n", 0600)
+	keychain := statusResolveAuthContext("github.com")
+	if !keychain.known {
+		t.Fatal("keychain login unknown")
+	}
+	fixtureFile(t, path, "github.com:\n  user: synthetic-other\n", 0600)
+	if other := statusResolveAuthContext("github.com"); !other.known || other.scope == keychain.scope {
+		t.Fatal("account switch shared the keychain context")
 	}
 	fixtureFile(t, path, "github.com:\n  user: synthetic\n  oauth_token: synthetic-A\n", 0600)
 	a := statusResolveAuthContext("github.com")
@@ -144,9 +155,9 @@ printf '{"number":7,"state":"OPEN","title":"%s"}\n' "$title"
 `, 0700)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("GH_TOKEN", "synthetic-A")
-	a := statusViewPRWithLiveContext(context.Background(), PRRecord{Number: "7"}, "example/widget", "github.com", false, false, nil)
+	a := statusReadUnlistedContext(context.Background(), StatusRefreshBackground, PRRecord{Number: "7"}, "example/widget", "github.com", time.Time{})
 	t.Setenv("GH_TOKEN", "synthetic-B")
-	b := statusViewPRWithLiveContext(context.Background(), PRRecord{Number: "7"}, "example/widget", "github.com", false, false, nil)
+	b := statusReadUnlistedContext(context.Background(), StatusRefreshBackground, PRRecord{Number: "7"}, "example/widget", "github.com", time.Time{})
 	if a.Title != "Context A" || b.Title != "Context B" {
 		t.Fatalf("collector crossed credential contexts: A=%q B=%q", a.Title, b.Title)
 	}
@@ -339,11 +350,12 @@ func TestStatusAuth441ProcessIsolation(t *testing.T) {
 	}
 }
 
-func TestStatusAuth441KeychainOnlyLiveAvailabilityAndCost(t *testing.T) {
+// A hosts file that also names another host leaves the keychain credential
+// in use unresolved: the context is unknown.
+func TestStatusAuth441UnknownContextLiveAvailabilityAndCost(t *testing.T) {
 	auth441Fixture(t)
-	t.Setenv("WTC_FORGE_FULL_REFRESH", "")
 	home := os.Getenv("HOME")
-	fixtureFile(t, filepath.Join(home, ".config", "gh", "hosts.yml"), "github.com:\n  user: synthetic-keychain-account\n", 0600)
+	fixtureFile(t, filepath.Join(home, ".config", "gh", "hosts.yml"), "github.com:\n  user: synthetic-keychain-account\nghe.example.com:\n  user: synthetic-enterprise\n", 0600)
 	bin := t.TempDir()
 	counter := filepath.Join(bin, "calls")
 	t.Setenv("WTC_TEST_441_CALLS", counter)
@@ -359,12 +371,12 @@ fi
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	ctx := statusAuthOperation(context.Background())
 	if statusAuthForContext(ctx, "github.com").known {
-		t.Fatal("keychain credential identity falsely established")
+		t.Fatal("credential identity falsely established with two hosts")
 	}
 	for _, number := range []string{"7", "8"} {
-		detail := statusEnrichRecordMetadataContext(ctx, PRRecord{Number: number}, "example/widget", "github.com")
+		detail := statusEnrichRecordMetadataContext(ctx, StatusRefreshBackground, PRRecord{Number: number}, "example/widget", "github.com")
 		if detail.State != "OPEN" || detail.ObservedAt == "" || !strings.HasPrefix(detail.Title, "Live ") {
-			t.Fatalf("keychain-only live status unavailable: %+v", detail)
+			t.Fatalf("unknown-context live status unavailable: %+v", detail)
 		}
 	}
 	calls, _ := os.ReadFile(counter)
@@ -372,17 +384,17 @@ fi
 		t.Fatalf("one operation repeated list work: %d", len(calls))
 	}
 	next := statusAuthOperation(context.Background())
-	detail := statusEnrichRecordMetadataContext(next, PRRecord{Number: "7"}, "example/widget", "github.com")
+	detail := statusEnrichRecordMetadataContext(next, StatusRefreshBackground, PRRecord{Number: "7"}, "example/widget", "github.com")
 	if detail.State != "OPEN" {
-		t.Fatal("next keychain-only refresh nonfunctional")
+		t.Fatal("next unknown-context refresh nonfunctional")
 	}
 	calls, _ = os.ReadFile(counter)
 	if len(calls) != 2 {
 		t.Fatalf("another operation reused unknown credential observations: %d", len(calls))
 	}
-	detail, observation := statusRefreshRecord(statusAuthOperation(context.Background()), StatusRefreshForeground, PRRecord{Number: "7"}, "example/widget", "github.com")
-	if detail.State != "OPEN" || observation.Freshness != "live" || !observation.ProviderConfirmed {
-		t.Fatalf("unknown foreground unavailable: %+v %+v", detail, observation)
+	detail = statusEnrichRecordMetadataContext(statusAuthOperation(context.Background()), StatusRefreshForeground, PRRecord{Number: "7"}, "example/widget", "github.com")
+	if detail.State != "OPEN" || detail.Freshness != "live" {
+		t.Fatalf("unknown foreground unavailable: %+v", detail)
 	}
 	files, _ := os.ReadDir(statusForgeCacheDir())
 	for _, file := range files {
@@ -448,13 +460,24 @@ func TestStatusAuth441UnknownHostSwitchStillInvalidates(t *testing.T) {
 	}
 }
 
-func TestStatusAuth441UnknownNeverRetainsPriorObservation(t *testing.T) {
+// A pane keeps what it saw under an unknown credential (#562), as display only.
+func TestStatusAuth441UnknownRetentionIsDisplayOnly(t *testing.T) {
 	url := "https://github.com/example/widget/pull/7"
-	old := StatusSnapshot{Collection: "fixture", authContext: "unknown-unavailable", PRs: []StatusPRRow{{Repo: "widget", Number: "7", URL: &url, State: "MERGED", Freshness: "live", Title: "Prior unknown context"}}}
-	incoming := old
-	incoming.PRs = []StatusPRRow{{Repo: "widget", Number: "7", URL: &url, State: "UNKNOWN", Freshness: "unavailable"}}
-	if got := StatusPreferNewerObservations(incoming, old); got.PRs[0].State != "UNKNOWN" || got.PRs[0].Title != "" {
-		t.Fatal("unknown stamp equality granted retained provider authority")
+	repo := StatusRepo{Collection: "fixture", Repo: "widget", Dir: "widget", Worktree: "checkout/widget", Slug: "example/widget", Forge: "github.com", BranchKind: "branch", Branch: "feature"}
+	old := StatusSnapshot{Collection: "fixture", authContext: "unknown-first", authInputs: "inputs-A", Repos: []StatusRepo{repo}, PRs: []StatusPRRow{{Repo: "widget", Number: "7", URL: &url, State: "MERGED", Freshness: "live", ObservedAt: time.Now().Format(time.RFC3339Nano), Title: "Prior unknown context"}}}
+	repo.Next, repo.Choices = &next.Step{}, &next.Choices{}
+	incoming := func(inputs string) StatusSnapshot {
+		return StatusSnapshot{Collection: "fixture", authContext: "unknown-second", authInputs: inputs, Repos: []StatusRepo{repo}, PRs: []StatusPRRow{{Repo: "widget", Number: "7", URL: &url, State: "UNKNOWN", Freshness: "unavailable"}}}
+	}
+	got := StatusPreferNewerObservations(incoming("inputs-A"), old)
+	if got.PRs[0].State != "MERGED" || got.PRs[0].Title != "Prior unknown context" {
+		t.Fatalf("pane forgot what it saw: %+v", got.PRs[0])
+	}
+	if !got.Repos[0].PRUnconfirmed || got.Repos[0].Next != nil || got.Repos[0].Choices != nil {
+		t.Fatal("retained unknown observation granted action authority")
+	}
+	if got := StatusPreferNewerObservations(incoming("inputs-B"), old); got.PRs[0].State != "UNKNOWN" || got.PRs[0].Title != "" {
+		t.Fatal("changed credential inputs retained another selection's observation")
 	}
 }
 
@@ -524,5 +547,37 @@ printf '%s\n' '[{"number":7,"headRefName":"topic","state":"OPEN","title":"Synthe
 	}
 	if _, err := os.Stat(c.PRFile()); !os.IsNotExist(err) {
 		t.Fatal("discovery wrote enlistment")
+	}
+}
+
+// A keychain login is keyed by the gh configuration that selects it: a later
+// operation reuses its list, and switching account reads again.
+func TestStatusAuth562KeychainLoginSharesObservations(t *testing.T) {
+	auth441Fixture(t)
+	hosts := filepath.Join(os.Getenv("HOME"), ".config", "gh", "hosts.yml")
+	fixtureFile(t, hosts, "github.com:\n  user: synthetic-keychain-account\n", 0600)
+	bin := t.TempDir()
+	counter := filepath.Join(bin, "calls")
+	t.Setenv("WTC_TEST_562_CALLS", counter)
+	fixtureFile(t, filepath.Join(bin, "gh"), `#!/bin/sh
+if [ "$1" = auth ]; then exit 9; fi
+printf x >> "$WTC_TEST_562_CALLS"
+printf '%s\n' '[{"number":7,"state":"OPEN","title":"Live seven","headRefName":"topic","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]'
+`, 0700)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	calls := func() int { raw, _ := os.ReadFile(counter); return len(raw) }
+	for pass := 0; pass < 2; pass++ {
+		detail := statusEnrichRecordMetadataContext(statusAuthOperation(context.Background()), StatusRefreshBackground, PRRecord{Number: "7"}, "example/widget", "github.com")
+		if detail.State != "OPEN" || detail.Title != "Live seven" {
+			t.Fatalf("keychain login pass %d: %+v", pass, detail)
+		}
+	}
+	if calls() != 1 {
+		t.Fatalf("a second operation did not reuse the keychain login's list: %d reads", calls())
+	}
+	fixtureFile(t, hosts, "github.com:\n  user: synthetic-other-account\n", 0600)
+	statusEnrichRecordMetadataContext(statusAuthOperation(context.Background()), StatusRefreshBackground, PRRecord{Number: "7"}, "example/widget", "github.com")
+	if calls() != 2 {
+		t.Fatalf("another account reused the list: %d reads", calls())
 	}
 }
