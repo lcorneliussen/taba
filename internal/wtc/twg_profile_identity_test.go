@@ -514,3 +514,52 @@ func TestTWGProfileCancelledProbeIsNotARefusal(t *testing.T) {
 		t.Fatalf("after a cancellation the operation did not identify the profile once: %d probes", profileProbes(t, h))
 	}
 }
+
+// TestTWGProfileProbeEndedMidwayIsNotARefusal ends the caller's context while
+// the probe runs: a deadline or cancellation, not a refusal, and the same
+// operation asks again afterwards.
+func TestTWGProfileProbeEndedMidwayIsNotARefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{name: "deadline", want: context.DeadlineExceeded},
+		{name: "cancel", want: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newNoBBHost(t)
+			useTWGProfiles(t, twgProfilesReply(twgWorkProfile.id, twgWorkProfile))
+			t.Setenv("FAKE_TWG_PROFILE_DELAY", "4") // within the 5s probe limit
+			operation := statusAuthOperation(context.Background())
+			var ended context.Context
+			var cancel context.CancelFunc
+			if tc.want == context.DeadlineExceeded {
+				ended, cancel = context.WithTimeout(operation, 1500*time.Millisecond)
+			} else {
+				// Cancel once the probe is running, not after a fixed delay.
+				ended, cancel = context.WithCancel(operation)
+				go func() {
+					for profileProbes(t, h) == 0 && ended.Err() == nil {
+						time.Sleep(10 * time.Millisecond)
+					}
+					cancel()
+				}()
+			}
+			defer cancel()
+			_, err := bitbucketReadPR(ended, "acme/alpha", "7")
+			if !errors.Is(err, tc.want) || ClassifyBitbucketRefusal(err, "").Cause == RefusalUnsupported {
+				t.Fatalf("read ended midway = %v; want %v, not a refusal", err, tc.want)
+			}
+			if profileProbes(t, h) != 1 {
+				t.Fatalf("the context did not end while the probe ran: %d probes", profileProbes(t, h))
+			}
+			t.Setenv("FAKE_TWG_PROFILE_DELAY", "")
+			if _, err := bitbucketReadPR(operation, "acme/alpha", "7"); err != nil {
+				t.Fatalf("the operation kept the ended probe: %v", err)
+			}
+			if profileProbes(t, h) != 2 {
+				t.Fatalf("the operation did not ask again: %d probes", profileProbes(t, h))
+			}
+		})
+	}
+}

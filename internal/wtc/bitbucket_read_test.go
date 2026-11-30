@@ -47,6 +47,7 @@ log="$FAKE_TWG_LOG"
 if [ "$1" = "--version" ]; then echo 1.4.4; exit 0; fi
 if [ "$1 $2 $3" = "auth profile list" ]; then
   printf 'profile-list:%s:%s\n' "${TWG_CONFIG_DIR-}" "${TWG_PROFILE-}" >> "$log"
+  [ -n "$FAKE_TWG_PROFILE_DELAY" ] && sleep "$FAKE_TWG_PROFILE_DELAY"
   [ -n "$FAKE_TWG_PROFILES" ] || { echo '{"ok":false,"error":{"code":"AUTH_PROFILE_MISSING"}}'; exit 1; }
   cat "$FAKE_TWG_PROFILES"; exit 0
 fi

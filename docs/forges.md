@@ -67,7 +67,8 @@ consult the selection.
 Status keys a TWG profile login by the identity TWG reports for it (#610).
 With the `twg` client, the personal credential and no `TWG_BBC_TOKEN` in the
 environment, status asks `twg auth profile list` (which discloses no
-credential) and selects the profile as `twg` does for a Bitbucket command:
+credential) and selects the profile as `twg` does for a Bitbucket command
+(modelled on TWG 1.4.8):
 `TWG_PROFILE` by name (`default` for the saved default), otherwise the saved
 profile `TWG_SITE` matches locally, otherwise the active environment's
 default. Its observations are then cached and shared, across refreshes and

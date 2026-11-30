@@ -22,9 +22,10 @@ import (
 // A Bitbucket read through twg without TWG_BBC_TOKEN in the environment uses
 // the Bitbucket login of a twg profile. `twg auth profile list` reports every
 // saved profile's identity (name, account, site, environment, auth method and
-// whether it holds a Bitbucket login) and no credential. Status resolves the
-// profile twg would select for a Bitbucket command from that list and the
-// environment, and keys shared observations by that identity, the way a
+// whether it holds a Bitbucket login) and, in TWG 1.4.8, no credential.
+// Status resolves the profile twg would select for a Bitbucket command from
+// that list and the environment, following twg's selection as modelled on
+// TWG 1.4.8, and keys shared observations by that identity, the way a
 // GitHub CLI keychain login is keyed by the account its hosts file names
 // (#562). Whenever the selection cannot be established locally and
 // unambiguously, status refuses the profile instead of sharing its reads.
@@ -286,7 +287,8 @@ func probeTWGProfileIdentity(ctx context.Context, timeout time.Duration, configD
 	}, nil
 }
 
-// selectTWGProfile picks the profile twg selects for a Bitbucket command:
+// selectTWGProfile picks the profile twg selects for a Bitbucket command
+// (modelled on TWG 1.4.8):
 // TWG_PROFILE by name ("default" for the saved default), otherwise TWG_SITE
 // routed among saved profiles, otherwise the active environment's default.
 // The profile must hold a Bitbucket login. Every ambiguity refuses.

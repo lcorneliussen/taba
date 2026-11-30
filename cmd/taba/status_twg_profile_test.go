@@ -15,7 +15,7 @@ import (
 // collection whose only Bitbucket login is the default twg OAuth profile,
 // with no TWG_BBC_* environment (#610). Status reads the PR through twg and
 // later refreshes share what it recorded; a profile twg reports without a
-// Bitbucket login is still refused by name. Every account and site is synthetic.
+// Bitbucket login is still refused (bitbucket-unsupported-credential). Every account and site is synthetic.
 func TestStatusReadsBitbucketThroughATWGProfile(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())

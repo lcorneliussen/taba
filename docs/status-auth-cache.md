@@ -27,8 +27,8 @@ and the same profile named explicitly share a context. A profile status
 cannot identify that way is refused rather than read into an unknown
 context; see [forges.md](forges.md). Bitbucket includes the local
 candidates used by direct HTTP reads and the external CLI; OAuth refresh
-credentials are not treated as an established stable context. Unknown contexts cannot reuse known or legacy
-observations. Unknown credentials can still supply live status. Their
+credentials are not treated as an established stable context. Unknown
+contexts cannot reuse known or legacy observations. Unknown credentials can still supply live status. Their
 observations and inflight work live only in the current collection operation's
 memory, allowing one live list to enrich several PRs without refetching the
 list. They are never saved as active fallback or shared with a later operation
