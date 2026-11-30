@@ -1,13 +1,11 @@
-# taba:requirements v1
-# Package registry logins and the local SDK path. Kept in the control root.
+# Copy to local.properties and fill in the <...> and empty values.
+# local.properties is not committed; other values are working defaults.
 registry.username=<user>
 registry.token = <token with read:packages>
-! A path, not a credential.
-# taba: config
-sdk.dir: <path to the SDK>
-# taba: optional
-build.cache.token=<optional cache token>
-# taba: optional config
+! Path to a locally installed SDK.
+sdk.dir:
+# optional: only needed for the remote build cache
+build.cache.token=<cache token>
 build.parallel true
 gradle.daemon=\
     enabled
