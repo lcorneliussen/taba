@@ -60,7 +60,7 @@ func addMCPCommands(root *cobra.Command, asJSON *bool) {
 		if err := c.RequireWorkspace("mcp render --all"); err != nil {
 			return err
 		}
-		collections, err := wtc.WorkspaceCollections(c.Workspace)
+		collections, err := c.WorkspaceSweepCollections()
 		if err != nil {
 			return err
 		}
