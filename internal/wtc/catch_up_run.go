@@ -807,13 +807,8 @@ func (c *Context) catchUpHooks(report *CatchUpReport, t catchUpTarget, opt Catch
 	}
 	if !opt.NoSkills {
 		run("skills", func(target *Context) error {
-			if err := target.RunHook("skills.render.pre", nil); err != nil {
-				return err
-			}
-			if _, err := target.RenderSkills(SkillRenderOptions{}); err != nil {
-				return err
-			}
-			return target.RunHook("skills.render.post", nil)
+			_, err := target.RenderSkillsWithHooks(SkillRenderOptions{})
+			return err
 		})
 	}
 	if !opt.NoMCP {
