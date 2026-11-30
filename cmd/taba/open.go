@@ -17,7 +17,6 @@ type openOptions struct {
 	All, List, DryRun, Focus, Full, Trim                        bool
 	NoAgent, NoBrowse, NoStatus, NoFirstPrompt, NoRemoteControl bool
 	Session, Agent, AgentArgs                                   string
-	Multiplexer                                                 string // "" is herdr
 	AgentArgsSet                                                bool
 	Layout                                                      string
 	LayoutSet                                                   bool
@@ -95,7 +94,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		if !cmd.Flags().Changed("full") && statusSetting(c, "WTC_PANES") == "full" {
 			opt.Tools = openWantedTools(true, opt.Add)
 		}
-		if host := newTerminalHost(opt.Multiplexer, ""); host.Available() != nil {
+		if host := newTerminalHost(""); host.Available() != nil {
 			return errors.New(host.Kind() + " is not installed")
 		}
 		names, err := openSelectedCollections(c, opt.All, args)

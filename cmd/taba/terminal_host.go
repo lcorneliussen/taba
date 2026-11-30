@@ -78,17 +78,18 @@ type openTabLayout struct {
 	Panes []openPaneRect
 }
 
-func newTerminalHost(kind, session string) terminalHost {
+func newTerminalHost(session string) terminalHost {
 	return &herdrHost{session: session}
 }
 
 func openHostFor(opt openOptions) terminalHost {
-	return newTerminalHost(opt.Multiplexer, opt.Session)
+	return newTerminalHost(opt.Session)
 }
 
 type herdrHost struct {
 	session string
-	// call replaces the herdr command in tests.
+	// call overrides the herdr command; status-next passes its runner
+	// (openHerdr by default, fakes in tests).
 	call func(string, ...string) (openHerdrResponse, error)
 }
 

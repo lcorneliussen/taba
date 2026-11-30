@@ -96,14 +96,14 @@ func runNewAtRoot(root string, opt wtc.NewOptions, open, noOpen, asJSON bool) er
 func openAfterNew(source *wtc.Context, collection string, explicitOpen, noOpen bool) error {
 	shouldOpen := explicitOpen
 	if !explicitOpen && !noOpen {
-		if host := newTerminalHost("", openSession(source, "")); host.Available() == nil {
+		if host := newTerminalHost(openSession(source, "")); host.Available() == nil {
 			shouldOpen = host.Running()
 		}
 	}
 	if !shouldOpen {
 		return nil
 	}
-	if host := newTerminalHost("", ""); host.Available() != nil {
+	if host := newTerminalHost(""); host.Available() != nil {
 		return fmt.Errorf("collection created at %s, but %s is unavailable: %w", collection, host.Kind(), host.Available())
 	}
 	target, err := wtc.OpenCollection(collection)

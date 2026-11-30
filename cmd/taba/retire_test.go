@@ -98,6 +98,11 @@ func TestSelfRetireReusesCleanupWorkspaceAndRejectsWrongSource(t *testing.T) {
 	if !strings.Contains(string(calls), "tab create --workspace cleanup-id --cwd "+c.Workspace+" --label finished") || !strings.Contains(string(calls), "pane run cleanup:p2 ") {
 		t.Fatalf("existing cleanup workspace was not reused: %s", calls)
 	}
+	for _, env := range []string{"WTC_RETIRE_SESSION=fixture", "WTC_RETIRE_SOURCE_WORKSPACE=source-id", "WTC_RETIRE_SOURCE_PANE=source:p1", "WTC_RETIRE_TARGET=finished", "HARNESS_HERDR_SESSION=fixture"} {
+		if !strings.Contains(string(calls), "--env "+env) {
+			t.Fatalf("tab create did not pass --env %s: %s", env, calls)
+		}
+	}
 	t.Setenv("RETIRE_TEST_SOURCE_ID", "some-other-workspace")
 	if err := handoffSelfRetire(c, "finished", false, true); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("wrong source workspace was accepted: %v", err)

@@ -260,7 +260,7 @@ func waitRetireSource(host terminalHost, workspaceID, paneID string) error {
 }
 
 func retireHost(session string) terminalHost {
-	return newTerminalHost("", session)
+	return newTerminalHost(session)
 }
 
 func retireHostTitle(host terminalHost) string {
