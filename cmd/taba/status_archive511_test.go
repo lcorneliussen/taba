@@ -229,7 +229,7 @@ esac
 		t.Fatal(err)
 	}
 	for _, row := range refused.PRs {
-		if row.Repo == "gadget" && row.Freshness != "unavailable" {
+		if row.Repo == "gadget" && (row.Freshness != "unavailable" || row.ObservationReason != "bitbucket-unsupported-credential") {
 			t.Fatalf("a Bitbucket row read through a twg profile login: %+v", row)
 		}
 	}
