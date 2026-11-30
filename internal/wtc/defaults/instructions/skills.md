@@ -46,6 +46,11 @@ one symlink per skill; `taba skills render` also creates the collection entry po
 <collection>/.cursor/hooks.json     -> ../harness/hooks/agent-env.json
 ```
 
+Cursor's hook events differ from Claude Code's, so a harness may need a
+separate file for Cursor. A harness that keeps one at `hooks/cursor-hooks.json`
+gets `.cursor/hooks.json` linked to it instead; without one, Cursor shares
+`hooks/agent-env.json`.
+
 The hook JSON prepends sibling toolchain bins on PATH for agent shells that
 never activated mise (`instructions/hooks-and-env.md` → Agent shells and PATH).
 `.envrc` and `.env.toolchain` at the collection root are generated, not linked.

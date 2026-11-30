@@ -9,8 +9,10 @@ taba repo base show widget
 taba repo base clear widget
 ```
 
-Use `--collection <directory>` to name the receiving collection. Names and aliases
-must identify exactly one registered repository. `set` accepts a branch name or
+Use `--collection <directory>` to name the receiving collection. Names and
+aliases must identify exactly one registered repository, or name an existing
+unmanaged Git worktree in the collection (see [Unmanaged
+worktrees](#unmanaged-worktrees)). `set` accepts a branch name or
 `origin/<branch>` and requires a nonempty reason of at most 1024 UTF-8 bytes,
 without control characters. It records intent only: it does not fetch, switch,
 reset, merge, push or modify existing dirty or unpublished work. The branch must
@@ -68,21 +70,47 @@ ownership. Explicit new intent can coexist with the retained old key. Clearing
 that canonical override refuses before mutation until the related old key is
 cleared, so a successful clear always has a real resulting base.
 
-Browse's explicit unmanaged compatibility mode treats an unregistered folder
-literally and uses `origin/HEAD` for an existing Git worktree when no current
-canonical override applies. A retained orphan does not apply to that folder.
+## Unmanaged worktrees
+
+An unmanaged sibling such as `ext.widget` is an existing Git worktree directly
+in the collection that no registered repository answers, not even by alias. It
+has no registry `default_ref`, so its base is, in order: its stored unmanaged
+intent, the remote default branch `origin/HEAD` names, then `origin/main`. When
+neither resolves, `show` reports `origin/HEAD` with source `fallback`.
+
+```sh
+taba repo base set ext.widget master --reason 'Default branch is master'
+taba repo base show ext.widget
+taba repo base clear ext.widget
+```
+
+`set` stores the intent under the folder name with `unmanaged = true`. Only an
+entry with that mark applies to an unmanaged folder: a retained orphan whose key
+matches the folder's name does not, and ordinary `show` keeps its recovery
+refusal until it is cleared or replaced by an explicit `set`. A name that is not
+an existing Git worktree in the collection is rejected as before; intent left
+behind when its folder is removed becomes an orphan.
+
+Browse's explicit unmanaged compatibility mode treats any unregistered folder
+literally, including one named by a current alias, and resolves it the same way.
 The entire local store is still validated first: corruption, ambiguous identities
 and unsafe paths remain errors, including in unmanaged mode. The configured
 harness folder role retains its explicit canonical repository mapping.
 
+## Consumers
+
 Worktree creation, catch-up, status, browse and review defaults use the same
 receiving-local resolver: explicit override, registry `default_ref`, then
-`origin/main`. Status exposes the configured base and reason separately from
-its PR comparison ref. Ahead counts retain their upstream basis when a branch
-tracks an upstream. An open PR's actual destination remains authoritative for
-catch-up and PR comparisons; it never creates an override. Merged branches
-return to the effective tip only when existing landing and work-preservation
-checks succeed.
+`origin/main`; unmanaged worktrees resolve as above, with catch-up and status
+keeping `origin/main` when nothing resolves. When an unmanaged worktree's
+comparison ref does not resolve, status keeps its row and marks its ahead or
+behind count unknown (`ahead_unknown`, `behind_unknown`) instead of failing; a
+registered repository's missing base remains an error. Status exposes the
+configured base and reason separately from its PR comparison ref. Ahead counts
+retain their upstream basis when a branch tracks an upstream. An open PR's
+actual destination remains authoritative for catch-up and PR comparisons; it
+never creates an override. Merged branches return to the effective tip only when
+existing landing and work-preservation checks succeed.
 
 New PR preparation reads `taba --json repo base show <repo>` and uses
 `data.effective_ref` without `origin/` as the default target. An existing PR's

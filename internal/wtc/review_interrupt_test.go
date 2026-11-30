@@ -40,7 +40,7 @@ if [ "$REVIEW487_BLOCK" = "$phase" ]; then
       printf "**Local review: pass** late\n" > "$2/summary.md"
       printf "pass\n" > "$2/verdict"
       mkdir -p "$(dirname "$3")"
-      printf "{\"input_tokens\":987654321}\n" > "$3"
+      printf "{\"input_tokens\":` + review487LateInputTokens + `}\n" > "$3"
       echo done > "$1/escaped.done"' _ "$ev" "$4" "$WTC_REVIEW_STATS_FILE" </dev/null >/dev/null 2>&1 &
   fi
   if [ -n "$REVIEW487_IGNORE_TERM" ]; then
@@ -440,7 +440,7 @@ func TestReviewRunEscapedDescendantCannotWriteResults(t *testing.T) {
 			if got, err := os.ReadFile(filepath.Join(f.bundle, "verdict")); err != nil || strings.TrimSpace(string(got)) != "pass" {
 				t.Fatalf("verdict: %q %v", got, err)
 			}
-			if got, err := os.ReadFile(filepath.Join(f.bundle, "stats", "code.json")); err != nil || strings.Contains(string(got), "987") {
+			if got, err := os.ReadFile(filepath.Join(f.bundle, "stats", "code.json")); err != nil || review487LateStatsFile(got) {
 				t.Fatalf("late statistics reached the bundle: %s %v", got, err)
 			}
 			// A third run does not read what the escaped process recreated.
@@ -448,9 +448,118 @@ func TestReviewRunEscapedDescendantCannotWriteResults(t *testing.T) {
 			if err != nil || again.Verdict != "pass" || again.Blockers != 0 {
 				t.Fatalf("later run picked up the late write: %+v %v", again, err)
 			}
-			if got, err := os.ReadFile(filepath.Join(f.bundle, "summary.md")); err != nil || strings.Contains(string(got), "987") {
+			got, err := os.ReadFile(filepath.Join(f.bundle, "summary.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if late, err := review487LateStatsInSummary(string(got)); err != nil || late {
 				t.Fatalf("late statistics reached a later summary: %s %v", got, err)
 			}
 		})
+	}
+}
+
+// review487LateInputTokens is the input token count the escaped descendant
+// writes as its statistics. The launcher writes this same literal.
+const review487LateInputTokens = "987654321"
+
+// review487LateStatsFile reports whether a stats file carries the escaped
+// descendant's statistics. A file that does not parse counts as late: the
+// runner writes only valid stats.
+func review487LateStatsFile(data []byte) bool {
+	var stats reviewRunStats
+	if json.Unmarshal(data, &stats) != nil {
+		return true
+	}
+	return stats.InputTokens != nil && strconv.FormatInt(*stats.InputTokens, 10) == review487LateInputTokens
+}
+
+// review487LateStatsInSummary reports whether the "### Run stats" table of a
+// summary shows the escaped descendant's input tokens, as the table renders
+// them. Only the table rows are inspected: the rest of the summary carries the
+// head SHA, whose hex digits can contain any short number. A summary without
+// the table is an error, so the check cannot pass by finding nothing.
+func review487LateStatsInSummary(summary string) (bool, error) {
+	n, err := strconv.ParseInt(review487LateInputTokens, 10, 64)
+	if err != nil {
+		return false, err
+	}
+	shown := reviewTokens(&n)
+	lines := strings.Split(summary, "\n")
+	for i, line := range lines {
+		if line != "### Run stats" {
+			continue
+		}
+		var rows int
+		for _, row := range lines[i+1:] {
+			if !strings.HasPrefix(row, "|") {
+				if rows > 0 || strings.HasPrefix(row, "#") {
+					break
+				}
+				continue
+			}
+			rows++
+			if strings.Contains(row, shown) {
+				return true, nil
+			}
+		}
+		if rows == 0 {
+			return false, errors.New("the run stats section has no table")
+		}
+		return false, nil
+	}
+	return false, errors.New("the summary has no run stats section")
+}
+
+// The late-statistics checks look for the escaped descendant's own statistics
+// in the run stats table, not for its digits anywhere in the summary: a head
+// SHA that happens to contain them is not a leak, and the table rendered from
+// the descendant's stats file still is one.
+func TestReview487LateStatsChecks(t *testing.T) {
+	const head = "803e05c345a4b3eef8c980a98987a7a7d8d37de3"
+	render := func(t *testing.T, code string) string {
+		t.Helper()
+		runner := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(runner, "stats"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(runner, "stats", "code.json"), []byte(code), 0644); err != nil {
+			t.Fatal(err)
+		}
+		table, err := reviewStatsTable(runner, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "**Local review: pass**\n\nHead `" + head + "`.\n\n" + table + "\n\n`wtc-review v1 head=" + head + " verdict=pass blockers=0 round=1 lead=test:`\n"
+	}
+	clean := `{"agent":"test","model":"","seconds":0.0987,"status":"ok"}`
+	late := `{"input_tokens":` + review487LateInputTokens + `}`
+
+	summary := render(t, clean)
+	if !strings.Contains(summary, "987") {
+		t.Fatalf("the clean summary should contain 987 outside its run stats:\n%s", summary)
+	}
+	if got, err := review487LateStatsInSummary(summary); err != nil || got {
+		t.Fatalf("a head SHA containing 987 was reported as late statistics: %t %v\n%s", got, err, summary)
+	}
+	summary = render(t, late)
+	if got, err := review487LateStatsInSummary(summary); err != nil || !got {
+		t.Fatalf("late statistics in the run stats table were not reported: %t %v\n%s", got, err, summary)
+	}
+	if _, err := review487LateStatsInSummary("**Local review: pass** late\n"); err == nil {
+		t.Fatal("a summary without run stats was accepted")
+	}
+	if _, err := review487LateStatsInSummary("### Run stats\n\n`wtc-review v1 head=" + head + "`\n"); err == nil {
+		t.Fatal("a run stats section without a table was accepted")
+	}
+
+	if review487LateStatsFile([]byte(clean)) {
+		t.Fatalf("stats whose seconds contain 987 were reported as late: %s", clean)
+	}
+	if !review487LateStatsFile([]byte(late)) {
+		t.Fatalf("the escaped descendant's stats were not reported: %s", late)
+	}
+	if !review487LateStatsFile([]byte("not json")) {
+		t.Fatal("an unparseable stats file was accepted")
 	}
 }

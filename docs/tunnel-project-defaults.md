@@ -5,6 +5,29 @@ A project can declare a named tunnel once, in
 collection's own `.config/tunnels.toml` entry with the same
 `<repo>.<service>.<name>` replaces the inherited one completely.
 
+## Configure
+
+Write a project default from any collection of the project. The definition
+file holds exactly the one entry being written:
+
+```sh
+taba project configure tunnel widget/web tailnet --definition tailnet.toml
+taba project configure tunnel widget/web external --definition external.toml
+taba project configure tunnel widget/web external --disable   # enabled = false
+```
+
+Collection overrides and the tunnel's lifecycle stay with `taba svc tunnel`:
+
+```sh
+taba svc tunnel widget/web --name external --action configure --definition /absolute/mine.toml  # this collection only
+taba svc tunnel widget/web --name tailnet                                                       # start
+taba svc tunnel widget/web --name tailnet --stop
+```
+
+`taba svc tunnel … --action configure --project`, the earlier way to write a
+project default, still works and prints a deprecation notice. `--json` returns
+the written policy file, the entry and the collection's named tunnels.
+
 A project default can leave out the provider value that has to differ between
 collections. Each collection then derives its own value, which stays the same
 across restarts, runner restarts and taba upgrades:
@@ -13,6 +36,9 @@ across restarts, runner restarts and taba upgrades:
 |---|---|---|
 | `tailscale/serve` | `options.listener_port` | the service's collection port, so `https://<host>.<tailnet>.ts.net:<port>` mirrors the local URL |
 | `devtunnel/persistent` | `options.registration` | `<user>-<collection>-<service>-<hash>`, so the `*.devtunnels.ms` URL stays per collection |
+
+Together, a tailnet entry that starts with the service and a devtunnel entry
+that stays off until someone outside the tailnet needs it:
 
 ```toml
 # <project-root>/.config/tunnels.toml

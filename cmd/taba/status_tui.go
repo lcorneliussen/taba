@@ -1221,6 +1221,8 @@ func statusTUIBehind(row wtc.StatusRepo) string {
 	count := ""
 	if row.Behind > 0 {
 		count = fmt.Sprint(row.Behind)
+	} else if row.BehindUnknown {
+		count = "?"
 	}
 	if row.Conflict || statusTUIPRConflict(row.PR) {
 		return "✗" + count
@@ -1727,6 +1729,8 @@ func statusTUIRepoRow(snapshot wtc.StatusSnapshot, l statusRepoLayout, row wtc.S
 		ahead, behind := "·", statusTUIBehindCell(row)
 		if row.Ahead > 0 {
 			ahead = fmt.Sprint(row.Ahead)
+		} else if row.AheadUnknown {
+			ahead = "?"
 		}
 		aheadCell, behindCell := statusTUIFit(ahead, l.ahead), statusTUIFit(behind, l.behind)
 		if styled {
@@ -1737,7 +1741,7 @@ func statusTUIRepoRow(snapshot wtc.StatusSnapshot, l statusRepoLayout, row wtc.S
 			}
 			if row.Conflict || statusTUIPRConflict(row.PR) {
 				behindCell = statusTUIStyle(behindCell, statusToneFailure)
-			} else if row.Behind > 0 {
+			} else if row.Behind > 0 || row.BehindUnknown {
 				behindCell = statusTUIStyle(behindCell, statusToneWarning)
 			} else {
 				behindCell = statusTUIStyle(behindCell, statusToneDim)
@@ -2303,6 +2307,12 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		}
 		if len(m.snapshot.Runtime) > 0 {
 			help = append(help, "SERVICES: one short state per service; [public] says who can reach a tunnel, not that it is healthy. d (or a click on a service with --mouse) opens service details: each problem once with what it affects, full evidence, targets, observation time, logs and the recommended step.")
+		}
+		for _, row := range m.snapshot.Repos {
+			if row.AheadUnknown || row.BehindUnknown {
+				help = append(help, "? in ↑/↓: unknown, because the comparison ref does not resolve. Set one with "+branding.Text("{{command}} repo base set <repo> <ref> --reason '…'")+".")
+				break
+			}
 		}
 		if overrides := statusTUIBaseOverrideDetails(m.snapshot); len(overrides) > 0 {
 			help = append(help, statusTUIBaseMarker+" after a ↓ count: counted against a collection base override. Full values: "+branding.Text("{{command}} repo base show <repo>")+".")

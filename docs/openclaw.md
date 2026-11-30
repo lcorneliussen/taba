@@ -923,8 +923,17 @@ Restore keeps the existing native record and session binding, including saved
 uncommitted changes. It does not fetch a newer branch, clone a replacement,
 start services or overwrite an occupied destination. A failure names its
 cause: the gateway cannot restore from Collection (missing capability),
-permission denied, connection authentication failed, or the snapshot is no
-longer available. A changed record or branch is refused before anything runs.
+permission denied, connection authentication failed, the snapshot is no
+longer available, or the destination is occupied. A destination is occupied
+when its recorded path holds something other than the checkout: a non-empty
+directory without `.git`, such as a build cache a still-running dev server
+wrote after eviction, or a path that is not a directory. The plugin refuses
+that before dispatching. When the native restore refuses it instead, the
+plugin reports the same once the record it reads back still shows the checkout
+evicted with its snapshot. Either way the result names the path and confirms
+that nothing changed and the snapshot is preserved. Move what is there aside,
+then restore again. An empty directory is left to the native restore. A
+changed record or branch is refused before anything runs.
 When a reply is unclear, the plugin reads the native record again and reports
 what it finds: restored, still evicted, or unknown. It never retries by itself.
 A directory that is merely missing, with no verified recovery record, does not

@@ -99,6 +99,19 @@ type catchUpTarget struct {
 	noRemote bool
 }
 
+// unmanagedDevelopmentRef is the ref an unmanaged sibling is measured and
+// caught up against. An unresolved origin/HEAD fallback is replaced by the
+// shell contract's origin/main, which catchUpLocalRef maps to local main for an
+// owner without any remote; an owner with only other remotes still fails its
+// fetch.
+func unmanagedDevelopmentRef(base RepositoryBase) gitref.Ref {
+	ref, err := gitref.Parse(base.EffectiveRef)
+	if err != nil || ref == gitref.RemoteBranch("origin", "HEAD") {
+		return gitref.RemoteBranch("origin", "main")
+	}
+	return ref
+}
+
 // catchUpLocalRef maps a remote-tracking development ref onto the owner's own
 // branch when the owner has no remote at all.
 func catchUpLocalRef(t catchUpTarget, ref gitref.Ref) gitref.Ref {
@@ -330,19 +343,18 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 				report.add("repo", name, repoName, "failed", "cannot find Git owner", "", "", "")
 				continue
 			}
-			// Unmanaged ext. siblings are valid worktrees too. Their default
-			// development ref follows the shell contract's origin/main fallback,
-			// which catchUpLocalRef maps to local main for an owner without any
-			// remote. An owner with only other remotes still fails its fetch.
+			// Unmanaged ext. siblings are valid worktrees too. Their development
+			// ref is their stored unmanaged base, else the remote default branch
+			// origin/HEAD names, else origin/main (see unmanagedDevelopmentRef).
 			repo, repoErr := target.Repository(repoName)
 			ref := gitref.RemoteBranch("origin", "main")
 			var base *RepositoryBase
-			if repoErr == nil {
+			if repoErr == nil || label != "harness" {
 				if bases == nil {
 					bases, err = newRepositoryBaseSnapshotContext(c.resourceContext(), target.Collection, target.Registry)
 				}
 				var resolved RepositoryBase
-				if err == nil {
+				if err == nil && repoErr == nil {
 					resolved, err = bases.resolve(repo.Name, false)
 				}
 				if err != nil {
@@ -353,11 +365,17 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 					}
 					break
 				}
-				if ref, err = gitref.Parse(resolved.EffectiveRef); err != nil {
-					report.add("repo", name, repoName, "failed", "development ref: "+err.Error(), "", "", "")
-					continue
+				if repoErr == nil {
+					if ref, err = gitref.Parse(resolved.EffectiveRef); err != nil {
+						report.add("repo", name, repoName, "failed", "development ref: "+err.Error(), "", "", "")
+						continue
+					}
+					base = &resolved
+				} else if unmanaged, unmanagedErr := bases.resolve(label, true); unmanagedErr == nil {
+					// A folder the resolver cannot take as an unmanaged worktree
+					// keeps the origin/main fallback.
+					ref, base = unmanagedDevelopmentRef(unmanaged), &unmanaged
 				}
-				base = &resolved
 			}
 			remotes, remoteErr := gitOutputContext(c.resourceContext(), "--git-dir="+owner, "remote")
 			t := catchUpTarget{collection: name, path: path, repo: repoName, owner: owner,

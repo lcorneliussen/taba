@@ -20,7 +20,9 @@ export function publicationFolder(stateDir, name, worktree) {
   return matches.length===1?matches[0]:null;
 }
 
-export function registerPublicationBridge(api, {run,getSessionEntry,stateDir,dispatch=nativeDispatch}) {
+// onChange is told whenever an enlisting settles: collection tracking, which
+// wtc status reads, may have changed.
+export function registerPublicationBridge(api, {run,getSessionEntry,stateDir,dispatch=nativeDispatch,onChange=()=>{}}) {
   const queue=path.join(stateDir,"plugins","wtc","publication-receipts");
   const running=new Map(), retried=new Map();
   const store=receipt=>{
@@ -41,7 +43,7 @@ export function registerPublicationBridge(api, {run,getSessionEntry,stateDir,dis
       unlinkSync(file);
       retried.delete(file);
       return {state:"enlisted"};
-    })().finally(()=>running.delete(file));
+    })().finally(()=>{running.delete(file);onChange();});
     running.set(file,result);return result;
   };
   // Only receipts from a successful native publisher are queued. Refresh may

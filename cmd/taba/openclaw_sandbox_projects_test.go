@@ -165,12 +165,12 @@ func TestSandboxProjectsCommandRequiresExplicitSelection(t *testing.T) {
 func TestSandboxDoctorReportsProjectSource(t *testing.T) {
 	server := sandboxMetadataServer(t, 200, sandboxMetadata)
 	gw := openclaw.GatewayFromEnv(os.Getenv)
-	checks := sandboxChecks(gw, func(string) string { return "" }, func(string, ...string) (string, error) { return "", errors.New("absent") })
+	checks := sandboxChecks(gw, func(string) string { return "" }, openClawEnv{run: func(string, ...string) (string, error) { return "", errors.New("absent") }, probe: func(string, ...string) error { return errors.New("absent") }})
 	if len(checks) != 3 || !checks[2].OK || checks[2].Required || !strings.Contains(checks[2].Detail, "1 operator-allowed projects") {
 		t.Fatalf("projects check: %+v", checks)
 	}
 	server.Close()
-	checks = sandboxChecks(gw, func(string) string { return "" }, func(string, ...string) (string, error) { return "", errors.New("absent") })
+	checks = sandboxChecks(gw, func(string) string { return "" }, openClawEnv{run: func(string, ...string) (string, error) { return "", errors.New("absent") }, probe: func(string, ...string) error { return errors.New("absent") }})
 	if checks[2].OK || !strings.Contains(checks[2].Detail, "discovery unavailable") {
 		t.Fatalf("offline check: %+v", checks[2])
 	}

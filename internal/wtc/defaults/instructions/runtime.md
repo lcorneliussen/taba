@@ -258,10 +258,13 @@ taba svc tunnel widget/web --name preview --action unregister
 taba svc tunnel widget/web --name preview --action reconcile
 ```
 
-Configure and disable write this collection's override. A native operator may
-explicitly add `--project` to configure/disable receiving project defaults from
-an actual member collection. A remote harness snapshot does not make the local
-receiving project root immutable; the snapshot itself is never written. Actual
+Configure and disable write this collection's override. A native operator
+writes receiving project defaults from an actual member collection with
+`taba project configure tunnel <service> <name> --definition /absolute/entry.toml`
+(or `--disable`), which refuses a service the collection does not declare. The
+deprecated `svc tunnel --project` flag writes the same entry without that check. A
+remote harness snapshot does not make the local receiving project root
+immutable; the snapshot itself is never written. Actual
 snapshot-only contexts remain read-only. Collection UI authority never grants
 project writes or arbitrary definition-file selection. UI provider setup entries
 show these receiving-local instructions; they do not install or start a client.
