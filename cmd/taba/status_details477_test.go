@@ -534,3 +534,12 @@ func TestStatusRuntimeDeclarationRecommendation477(t *testing.T) {
 		}
 	}
 }
+
+// A running session that serves more than the policy now declares says so,
+// instead of crediting the narrower declaration.
+func TestStatusRuntimeRecordedExposureLabel477(t *testing.T) {
+	item := wtc.RuntimeItem{Kind: "endpoint", ManagedTunnel: true, Provider: "cloudflare", Exposure: wtc.ExposurePublic, ExposureBasis: wtc.ExposureRecorded}
+	if got := statusRuntimeExposure(item); !strings.Contains(got, "public, reachable from the internet (as the running session was started; the policy now declares less)") {
+		t.Fatalf("recorded exposure: %q", got)
+	}
+}

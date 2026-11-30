@@ -551,6 +551,7 @@ func statusRuntimeExposure(item wtc.RuntimeItem) string {
 	how := map[string]string{
 		wtc.ExposureVerified: "checked with the provider",
 		wtc.ExposureDeclared: "declared",
+		wtc.ExposureRecorded: "as the running session was started; the policy now declares less",
 		wtc.ExposureCommand:  "from its command",
 		wtc.ExposureDefault:  "provider default",
 	}[item.ExposureBasis]

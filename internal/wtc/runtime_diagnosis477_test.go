@@ -195,7 +195,7 @@ func TestRecordedLiveTunnelKeepsWiderExposure477(t *testing.T) {
 		t.Helper()
 		for _, item := range c.recordedTunnelItems(c.runtimeDeclarations()) {
 			if item.ManagedTunnel && item.TunnelName == "preview" {
-				return item.Exposure
+				return item.Exposure + "/" + item.ExposureBasis
 			}
 		}
 		t.Fatal("named tunnel not listed")
@@ -217,12 +217,13 @@ func TestRecordedLiveTunnelKeepsWiderExposure477(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(&address)
-	if got := exposure(); got != ExposurePublic {
+	// Its basis is the recorded definition, not the narrower declaration.
+	if got := exposure(); got != ExposurePublic+"/"+ExposureRecorded {
 		t.Fatalf("live public session shown as %q", got)
 	}
 	// Without a hosting session only the declared access applies.
 	write(nil)
-	if got := exposure(); got != ExposureProtected {
+	if got := exposure(); got != ExposureProtected+"/"+ExposureDeclared {
 		t.Fatalf("closed tunnel shown as %q", got)
 	}
 }

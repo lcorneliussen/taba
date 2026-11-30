@@ -224,11 +224,14 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 		item.TunnelDerived = shown.Derived
 		// A hosting session serves its recorded definition until it is
 		// replaced: never show less reach than that while it exists.
-		access := shown.Policy.Access
+		item.Exposure, item.ExposureBasis = tunnelAccessExposure(shown.Policy.Access)
 		if exists && old.Active != nil && old.Operation != nil && old.Operation.Lifecycle != nil {
-			access = tunnelWiderAccess(access, old.Operation.Lifecycle.Definition.Entry.Policy.Access)
+			if served := old.Operation.Lifecycle.Definition.Entry.Policy.Access; tunnelWiderAccess(shown.Policy.Access, served) != shown.Policy.Access {
+				// The policy now declares less than the session serves.
+				item.Exposure, _ = tunnelAccessExposure(served)
+				item.ExposureBasis = ExposureRecorded
+			}
 		}
-		item.Exposure, item.ExposureBasis = tunnelAccessExposure(access)
 		if exists && old.Active == nil && lifecycleSessionResources(old) {
 			item.State = "pending"
 			item.Lifecycle = "session cleanup receipts remain; reconcile retained effects"

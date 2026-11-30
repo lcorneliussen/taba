@@ -22,6 +22,7 @@ const (
 const (
 	ExposureVerified = "verified" // asked the provider
 	ExposureDeclared = "declared" // x-wtc public
+	ExposureRecorded = "recorded" // the definition a running session was started with
 	ExposureCommand  = "command"  // the tunnel's command line
 	ExposureDefault  = "default"  // how the provider behaves unless told otherwise
 )
