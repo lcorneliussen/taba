@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,6 +16,9 @@ type RequirementsOptions struct {
 	Repo               string
 	ProcessEnvironment bool
 	Lint               bool
+	// ignore holds the harness's `[requirements] ignore` patterns by
+	// repository. Only default discovery applies them.
+	ignore map[string][]string
 }
 type RequirementsDiagnostic struct {
 	Repository  string `json:"repository"`
@@ -37,10 +41,16 @@ type selectedRequirements struct {
 }
 
 // ListConfigRequirements is the single collection inventory producer. All
-// discovery is bounded to two tracked root files or explicitly selected paths.
+// discovery is bounded to tracked root examples the harness config does not
+// ignore, or explicitly selected paths.
 func (c *Context) ListConfigRequirements(opt RequirementsOptions) (RequirementsInventory, error) {
 	repos := []requirementRepository{}
 	harnessName, _ := c.HarnessRepoName()
+	ignore, err := c.requirementsIgnore(harnessName)
+	if err != nil {
+		return RequirementsInventory{}, err
+	}
+	opt.ignore = ignore
 	for _, repo := range c.Registry.Repos {
 		if !validRepoName.MatchString(repo.Name) {
 			return RequirementsInventory{}, fmt.Errorf("invalid requirements repository identity")
@@ -77,6 +87,34 @@ func (c *Context) ListConfigRequirements(opt RequirementsOptions) (RequirementsI
 		return RequirementsInventory{}, fmt.Errorf("selected requirements repository is not present")
 	}
 	return inspectConfigRequirements(c, repos, opt)
+}
+
+// requirementsIgnore validates `[requirements] ignore` and groups its patterns
+// by the canonical repository name, so an alias or `harness` also matches.
+func (c *Context) requirementsIgnore(harnessName string) (map[string][]string, error) {
+	result := map[string][]string{}
+	for _, entry := range c.Config.Requirements.Ignore {
+		name, pattern, ok := strings.Cut(entry, ":")
+		_, err := path.Match(pattern, "")
+		if !ok || err != nil || pattern == "" || strings.HasPrefix(pattern, "/") {
+			return nil, fmt.Errorf("[requirements] ignore entries are <repo>:<path pattern>")
+		}
+		for _, repo := range c.Registry.Repos {
+			if repo.Answers(name) || name == "harness" && repo.Name == harnessName {
+				result[repo.Name] = append(result[repo.Name], pattern)
+			}
+		}
+	}
+	return result, nil
+}
+
+func requirementsIgnored(patterns []string, p string) bool {
+	for _, pattern := range patterns {
+		if ok, _ := path.Match(pattern, p); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // LintRepositoryRequirements supports credential-free static CI in an ordinary
@@ -140,6 +178,15 @@ func inspectConfigRequirements(c *Context, repos []requirementRepository, opt Re
 				}
 			}
 		}
+		if len(opt.Examples) == 0 {
+			kept := paths[:0]
+			for _, p := range paths {
+				if !requirementsIgnored(opt.ignore[repo.name], p) {
+					kept = append(kept, p)
+				}
+			}
+			paths = kept
+		}
 		seen := map[string]bool{}
 		for _, p := range paths {
 			if seen[p] {
@@ -152,7 +199,9 @@ func inspectConfigRequirements(c *Context, repos []requirementRepository, opt Re
 				diag(repo.name, p, "unverified-example", 0)
 				continue
 			}
-			if !hasRequirementsAnnotation(data) {
+			// A properties example is read as an ordinary example file; a dotenv
+			// example opts in with its header.
+			if !requirementProperties(strings.TrimSuffix(p, ".example")) && !hasRequirementsAnnotation(data) {
 				// Legacy examples remain hints. Explicit selection makes that lack of a
 				// schema visible without asserting that every legacy key is mandatory.
 				if len(opt.Examples) > 0 {
