@@ -149,8 +149,7 @@ func newDerivedFixture(t *testing.T) derivedFixture {
 			f.beta = c
 		}
 	}
-	// The issue's reproduction: configure the project default through the CLI
-	// writer.
+	// Configure the project default through the CLI writer.
 	dir := t.TempDir()
 	for name, body := range map[string]string{"tailnet": fmt.Sprintf(derivedTailnetDefinition, socket), "external": derivedExternalDefinition} {
 		file := filepath.Join(dir, name+".toml")
@@ -542,8 +541,18 @@ func TestTunnelProjectDefaultKeepsUnnamedLegacyDevTunnelRegistration(t *testing.
 	if d, digest = derivedDefinition(t, f.alpha, "external"); !slices.Equal(d.Entry.Derived, []string{tunnelDerivedRegistration}) || !devTunnelID(d.Entry.Policy.Options.Registration) || digest == legacy {
 		t.Fatalf("changed policy kept the legacy unnamed definition: %+v", d.Entry)
 	}
-	// Once that registration is gone, the name is derived.
+	// Once that registration is gone, the name is derived even for the
+	// unchanged written policy: restore inheritance of the project default.
 	if err := derivedDevAction(t, f.alpha, api, "unregister", ""); err != nil {
+		t.Fatal(err)
+	}
+	if acceptanceEntry(t, f.alpha, "external").needsCleanup() {
+		t.Fatal("unregister retained the legacy registration")
+	}
+	if err := f.alpha.mutateTunnelPolicy(false, func(p *tunnelPolicy) error {
+		delete(p.Entries, tunnelKey{"widget", "web", "external"})
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if d, _ = derivedDefinition(t, f.alpha, "external"); !slices.Equal(d.Entry.Derived, []string{tunnelDerivedRegistration}) {

@@ -13,8 +13,9 @@ import (
 )
 
 // Provider options a project default may leave out. Each collection resolves
-// them to its own value, so one project entry yields distinct, stable
-// addresses per collection. An explicit option always wins. The resolved value
+// them to its own stable value: a per-collection devtunnel name, and the
+// service's local port for Tailscale Serve, which differs between collections
+// for port_env targets. An explicit option always wins. The resolved value
 // is part of the definition digest: when it changes, the change needs renewed
 // approval and cleanup of the old registration like any other definition change.
 const (
