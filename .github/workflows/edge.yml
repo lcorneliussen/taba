@@ -27,8 +27,9 @@ on:
       - tools/release-provenance/**
 permissions:
   contents: read
-# One run per source commit at a time, whichever event started it; commits
-# never wait on or cancel each other.
+# Automatic and manual runs are grouped per source commit, whichever event
+# started them, so different commits never wait on or cancel each other.
+# Pull request runs queue per pull request.
 concurrency:
   group: edge-${{ github.event.workflow_run.head_sha || inputs.sha || github.ref }}
   cancel-in-progress: false

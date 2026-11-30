@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"reflect"
@@ -480,9 +482,11 @@ func TestEdgeWorkflowStartsFromGreenMainCI(t *testing.T) {
 		t.Errorf("package condition = %q, want %q", cond, pkg)
 	}
 	published := step(t, evidence, "published")
-	if published["if"] != "github.event_name == 'workflow_run'" ||
-		!strings.Contains(fmt.Sprint(published["run"]), `git tag --list "*-edge.*.g${SHA:0:12}"`) {
-		t.Errorf("only an automatic run skips an already published commit: %v", published)
+	if published["if"] != "github.event_name == 'workflow_run'" {
+		t.Errorf("only an automatic run skips an already published commit: %v", published["if"])
+	}
+	if out := evidence["outputs"].(map[string]any)["published"]; out != "${{ steps.published.outputs.tag }}" {
+		t.Errorf("evidence must hand the published tag to package: %v", out)
 	}
 	checkout := step(t, evidence, "actions/checkout@11d5960a326750d5838078e36cf38b85af677262")
 	if with := checkout["with"].(map[string]any); with["fetch-depth"] != 0 || with["fetch-tags"] != true {
@@ -490,7 +494,8 @@ func TestEdgeWorkflowStartsFromGreenMainCI(t *testing.T) {
 	}
 }
 
-// Commits never cancel each other: rapid merges each get their own edge build.
+// Commits on main never cancel each other: rapid merges each get their own
+// edge build.
 func TestEdgeWorkflowNeverCancelsAnotherCommit(t *testing.T) {
 	wf := readYAML(t, ".github/workflows/edge.yml")
 	want := map[string]any{
@@ -504,5 +509,66 @@ func TestEdgeWorkflowNeverCancelsAnotherCommit(t *testing.T) {
 	want = map[string]any{"group": "edge-publish-${{ needs.package.outputs.version }}", "cancel-in-progress": false}
 	if got := publish["concurrency"]; !reflect.DeepEqual(got, want) {
 		t.Errorf("publish concurrency = %v, want %v", got, want)
+	}
+}
+
+// The skip step finds an edge tag of exactly the source commit, and only that.
+func TestEdgeWorkflowSkipFindsTheCommitsEdgeTag(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the step is a bash script")
+	}
+	script := fmt.Sprint(step(t, readYAML(t, ".github/workflows/edge.yml")["jobs"].(map[string]any)["evidence"].(map[string]any), "published")["run"])
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "source")
+	source := git("rev-parse", "HEAD")
+	git("commit", "-q", "--allow-empty", "-m", "other")
+	other := git("rev-parse", "HEAD")
+	skip := func() string {
+		t.Helper()
+		output := filepath.Join(t.TempDir(), "output")
+		cmd := exec.Command("bash", "-e", "-c", script)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "SHA="+source, "GITHUB_OUTPUT="+output)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("skip step: %v\n%s", err, out)
+		}
+		data, err := os.ReadFile(output)
+		if errors.Is(err, os.ErrNotExist) {
+			return ""
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	if got := skip(); got != "" {
+		t.Fatalf("no edge tag yet, step wrote %q", got)
+	}
+	ownVersion, err := Version(notes("0.2.11"), source, commitTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherVersion, _ := Version(notes("0.2.11"), other, commitTime)
+	for _, tag := range []string{otherVersion, "v0.2.12", ownVersion + "-x", "0.2.12-rc.1"} {
+		git("tag", tag, other)
+	}
+	if got := skip(); got != "" {
+		t.Fatalf("only other commits' tags exist, step wrote %q", got)
+	}
+	git("tag", ownVersion, source)
+	if got := skip(); got != "tag="+ownVersion+"\n" {
+		t.Fatalf("published commit: step wrote %q, want tag=%s", got, ownVersion)
 	}
 }
