@@ -70,15 +70,15 @@ func TestConfigRequirementsPropertiesExample(t *testing.T) {
 		t.Fatalf("placeholders: %+v", schema.placeholders)
 	}
 	for name, body := range map[string]string{
-		"missing header":         "registry.token=<token>\n",
-		"unknown annotation":     "# taba:requirements v1\n# taba: mandatory\nregistry.token=<token>\n",
-		"duplicate annotation":   "# taba:requirements v1\n# taba: optional optional\nregistry.token=<token>\n",
-		"json annotation":        "# taba:requirements v1\n# taba:source {\"files\":[]}\nregistry.token=<token>\n",
-		"dangling annotation":    "# taba:requirements v1\nregistry.token=<token>\n# taba: optional\n",
-		"duplicate key":          "# taba:requirements v1\nregistry.token=<token>\nregistry.token=<other>\n",
-		"no keys":                "# taba:requirements v1\n",
-		"unsupported key":        "# taba:requirements v1\nregistry\\ token=<token>\n",
-		"secret with real value": "# taba:requirements v1\n# taba: secret\nregistry.token=value\n",
+		"missing header":       "registry.token=<token>\n",
+		"unknown annotation":   "# taba:requirements v1\n# taba: mandatory\nregistry.token=<token>\n",
+		"duplicate annotation": "# taba:requirements v1\n# taba: optional optional\nregistry.token=<token>\n",
+		"json annotation":      "# taba:requirements v1\n# taba:source {\"files\":[]}\nregistry.token=<token>\n",
+		"dangling annotation":  "# taba:requirements v1\nregistry.token=<token>\n# taba: optional\n",
+		"duplicate key":        "# taba:requirements v1\nregistry.token=<token>\nregistry.token=<other>\n",
+		"no keys":              "# taba:requirements v1\n",
+		"unsupported key":      "# taba:requirements v1\nregistry\\ token=<token>\n",
+		"secret annotation":    "# taba:requirements v1\n# taba: secret\nregistry.token=value\n",
 	} {
 		if _, err := ParseConfigRequirements("local.properties.example", strings.NewReader(body)); err == nil {
 			t.Errorf("%s accepted", name)
@@ -202,7 +202,7 @@ func TestConfigRequirementsPropertiesInventoryPerKey(t *testing.T) {
 	}
 }
 
-func propertiesCollection(t *testing.T, example string) (*Context, string) {
+func requirementsExampleCollection(t *testing.T, example string) (*Context, string) {
 	t.Helper()
 	for _, name := range rootAliases {
 		t.Setenv(name, "")
@@ -231,7 +231,7 @@ func propertiesCollection(t *testing.T, example string) (*Context, string) {
 }
 
 func TestConfigRequirementsFileOnlyExampleInCollection(t *testing.T) {
-	c, _ := propertiesCollection(t, "files-only.env.example")
+	c, _ := requirementsExampleCollection(t, "files-only.env.example")
 	inv, err := c.ListConfigRequirements(RequirementsOptions{Lint: true})
 	if err != nil || !inv.LintOK || len(inv.Diagnostics) != 0 || len(inv.Items) != 2 {
 		t.Fatalf("source-free example failed lint: %+v %v", inv, err)
@@ -260,7 +260,7 @@ func TestConfigRequirementsFileOnlyExampleInCollection(t *testing.T) {
 }
 
 func TestConfigRequirementsPropertiesControlRootThenWorktree(t *testing.T) {
-	c, repo := propertiesCollection(t, "local.properties.example")
+	c, repo := requirementsExampleCollection(t, "local.properties.example")
 	// Discovery stays bounded to tracked root examples: nested and untracked
 	// ones need an explicit --example.
 	fixtureFile(t, filepath.Join(repo, "sub", "nested.properties.example"), "# taba:requirements v1\nnested.key=<x>\n", 0644)

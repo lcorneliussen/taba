@@ -277,7 +277,7 @@ func snapshotRequirementsTree(t *testing.T, root string) map[string][32]byte {
 	return result
 }
 
-func TestConfigRequirementsNativePropertiesCLI(t *testing.T) {
+func TestConfigRequirementsPropertiesCLI(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "taba")
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {

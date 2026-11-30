@@ -79,7 +79,9 @@ func ParseRequirementInput(r io.Reader) (map[string]string, error) {
 type requirementValue struct{ value, source, scope, state, provenance string }
 
 // ConfigRequirementsInventory evaluates ordered authorized snapshots. Files
-// follow the canonical source order (last wins, even when empty); only owned
+// follow the canonical source order (last wins, even when empty; a fallback
+// source is read only when the previous one is missing, so it never overrides
+// a present file); only owned
 // process names participate. env must be supplied by an explicit opt-in
 // adapter. A nil map means the process source was not inspected.
 // fileStates contains presence-only observations for declared file paths.
@@ -205,8 +207,8 @@ func ConfigRequirementsInventory(schema RequirementSchema, inputs []RequirementI
 			item.State = "unverified"
 		} else {
 			item.State = "missing"
-			// Both sources of a properties example name the same actual file:
-			// say which one lacks the key.
+			// Both sources of a properties example share one repository-relative
+			// path: name the file that lacks the key, not which copy was read.
 			if len(schema.Sources.Files) > 0 && schema.Sources.Files[0].Format == "properties" {
 				item.Source = schema.Sources.Files[0].Path
 			}

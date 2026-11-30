@@ -187,9 +187,10 @@ are not reported: the file belongs to its tool, which may write keys of its own.
 Properties syntax follows `java.util.Properties`: `#` and `!` comments, `=`,
 `:` or whitespace between key and value, a trailing backslash continuing the
 line, and `\t`, `\n`, `\r`, `\f`, `\uXXXX` and `\<character>` escapes. A key
-repeated in the actual file takes its last value. Keys use ASCII letters,
-digits, `_`, `.` and `-`. Values are never printed. A non-secret file with plain
-defaults (a whole `gradle.properties`) belongs in Git, not in an example.
+repeated in the actual file takes its last value. Keys are up to 128 ASCII
+letters, digits, `_`, `.` and `-`, and do not start with `.` or `-`. Values
+are never printed. A non-secret file with plain defaults (a whole
+`gradle.properties`) belongs in Git, not in an example.
 YAML, TOML and JSON are not supported.
 
 ## Limits
