@@ -130,6 +130,15 @@ func inspectConfigRequirements(c *Context, repos []requirementRepository, opt Re
 					paths = append(paths, p)
 				}
 			}
+			// Native examples sit next to their actual file; only tracked root
+			// files are discovered, as for dotenv.
+			if out, err := gitOutput("-C", repo.dir, "ls-files", "--", ":(glob)*.properties.example"); err == nil && out != "" {
+				for _, p := range strings.Split(out, "\n") {
+					if requirementPath(p) {
+						paths = append(paths, p)
+					}
+				}
+			}
 		}
 		seen := map[string]bool{}
 		for _, p := range paths {
@@ -244,9 +253,15 @@ func inspectConfigRequirements(c *Context, repos []requirementRepository, opt Re
 	}
 	for _, s := range selected {
 		inputs := []RequirementInput{}
-		for _, source := range s.schema.Sources.Files {
+		for i, source := range s.schema.Sources.Files {
 			base, allowed := requirementsSourceRoot(s.repo, source.Scope, projectRoot)
 			input := RequirementInput{Source: source, State: "missing"}
+			// A native file is one file in two possible places: the worktree is
+			// consulted only when the control root has none.
+			if source.Format == "properties" && i > 0 && inputs[i-1].State != "missing" {
+				inputs = append(inputs, input)
+				continue
+			}
 			if !allowed {
 				if !opt.Lint {
 					input.State = "unverified"
@@ -267,7 +282,11 @@ func inspectConfigRequirements(c *Context, repos []requirementRepository, opt Re
 				}
 			}
 			if state == "inspected" {
-				values, err := ParseRequirementInput(bytes.NewReader(data))
+				parse := ParseRequirementInput
+				if source.Format == "properties" {
+					parse = ParsePropertiesInput
+				}
+				values, err := parse(bytes.NewReader(data))
 				if err != nil {
 					e := err.(*RequirementError)
 					diag(s.repo.name, s.example, e.Code, e.Line)

@@ -70,12 +70,29 @@ var requirementName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 var requirementRelativePath = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
 var requirementField = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
+// requirementPropertiesKey bounds native Java property names to the dotted
+// names build tools use. Other keys cannot be declared.
+var requirementPropertiesKey = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+
 func requirementPath(p string) bool {
 	return len(p) <= 240 && requirementRelativePath.MatchString(p) && !strings.HasPrefix(p, "/") && path.Clean(p) == p && p != ".." && !strings.HasPrefix(p, "../") && p != "."
 }
 func requirementDotenv(p string) bool {
 	b := path.Base(p)
 	return b == ".env" || strings.HasPrefix(b, ".env.") || strings.HasSuffix(b, ".env")
+}
+func requirementProperties(p string) bool {
+	b := path.Base(p)
+	return strings.HasSuffix(b, ".properties") && b != ".properties"
+}
+
+// requirementKeyName reports whether a key can be declared in, and matched
+// from, an actual file of the given format.
+func requirementKeyName(format, key string) bool {
+	if format == "properties" {
+		return requirementPropertiesKey.MatchString(key)
+	}
+	return requirementName.MatchString(key)
 }
 
 // decodeRequirementJSON rejects unknown and duplicate fields at every depth.
@@ -139,15 +156,23 @@ func requirementJSONValue(d *json.Decoder, depth int) bool {
 	return false
 }
 
-// ParseConfigRequirements parses an explicitly selected canonical dotenv
-// example. It performs no filesystem, environment or shell operations.
+// ParseConfigRequirements parses an explicitly selected canonical dotenv or
+// Java properties example. It performs no filesystem, environment or shell
+// operations.
 func ParseConfigRequirements(filename string, r io.Reader) (RequirementSchema, error) {
 	var result RequirementSchema
 	result.placeholders = map[string]string{}
 	fail := func(line int, code string) (RequirementSchema, error) {
 		return RequirementSchema{}, &RequirementError{line, code}
 	}
-	if !strings.HasSuffix(filename, ".example") || !requirementPath(filename) || !requirementDotenv(strings.TrimSuffix(filename, ".example")) {
+	actual := strings.TrimSuffix(filename, ".example")
+	if !strings.HasSuffix(filename, ".example") || !requirementPath(filename) {
+		return fail(0, "unsupported-example-format")
+	}
+	if requirementProperties(actual) {
+		return parsePropertiesRequirements(actual, r)
+	}
+	if !requirementDotenv(actual) {
 		return fail(0, "unsupported-example-format")
 	}
 	data, err := io.ReadAll(io.LimitReader(r, requirementMaxBytes+1))
@@ -196,7 +221,8 @@ func ParseConfigRequirements(filename string, r io.Reader) (RequirementSchema, e
 				continue
 			}
 			if strings.HasPrefix(s, "# taba:file ") {
-				if !sources || pending != nil || !decodeRequirementJSON(strings.TrimPrefix(s, "# taba:file "), &req) || !requirementPath(req.File) || req.Name != "" {
+				// An opaque file names itself, so it needs no dotenv source.
+				if pending != nil || !decodeRequirementJSON(strings.TrimPrefix(s, "# taba:file "), &req) || !requirementPath(req.File) || req.Name != "" {
 					return fail(line, "invalid-file-declaration")
 				}
 				req.Name = req.File
@@ -237,10 +263,11 @@ func ParseConfigRequirements(filename string, r io.Reader) (RequirementSchema, e
 	if scan.Err() != nil {
 		return fail(line+1, "example-line-too-large")
 	}
-	if !header || !sources || pending != nil || len(names) == 0 {
+	if !header || pending != nil || len(names) == 0 {
 		return fail(line, "incomplete-schema")
 	}
-	if !validRequirementSources(result.Sources, strings.TrimSuffix(filename, ".example")) {
+	// Key declarations already required a source; a file-only schema has none.
+	if sources && !validRequirementSources(result.Sources, actual) {
 		return fail(0, "invalid-source-mapping")
 	}
 	// Conditions may depend only on unconditional declared configuration, so

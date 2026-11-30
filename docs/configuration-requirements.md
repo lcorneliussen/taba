@@ -1,8 +1,10 @@
 # Canonical configuration requirements (v1)
 
-The declarative requirements parser accepts explicitly selected dotenv examples
-named `<actual filename>.example`. Supported names are `.env`, `.env.<suffix>`
-and `<name>.env`, with `.example` appended. `.env.example` and
+The declarative requirements parser accepts examples named
+`<actual filename>.example`. Two formats are supported, both flat key/value:
+dotenv (`.env`, `.env.<suffix>` and `<name>.env`, with `.example` appended) and
+Java properties (`<name>.properties.example`, see
+[Java properties examples](#java-properties-examples)). `.env.example` and
 `.env.local.example` follow the same rule. There is no hidden-file crawl and no
 requirement to rename an application's configuration files.
 
@@ -10,8 +12,8 @@ requirement to rename an application's configuration files.
 use one inventory. The default `secrets list` remains a filename/link-state view
 and does not inspect contents.
 
-By default, only Git-tracked root `.env.example` and `.env.local.example` files
-are considered. A `# taba:requirements v1` header opts the file into the schema.
+By default, only Git-tracked root `.env.example`, `.env.local.example` and
+`*.properties.example` files are considered. A `# taba:requirements v1` header opts the file into the schema.
 Unannotated legacy examples remain hints, not mandatory-key declarations.
 Explicit `--example repo:path` selects nonstandard owned paths instead of the
 default selection; repeat it to select several independent groups. Selected
@@ -93,6 +95,13 @@ The optional file annotation declares a presence-only requirement:
 # taba:file {"file":"certs/test.pem","kind":"secret","purpose":"Authenticate integration tests","affects":"full integration","required":"optional","scope":"collection","example":"placeholder","hint":"Request a development certificate from the service owner","doc":"docs/testing.md"}
 ```
 
+A file declaration names its own path, so it needs no `taba:source`. An example
+holding only the version header and `taba:file` lines is valid, which lets a
+repository without dotenv configuration declare required files. A `project`
+file is looked for in the control root, so `taba doctor` reports it `missing`
+in a fresh setup and `present` once the control root provides it. Key
+declarations still need a `taba:source` line before them.
+
 File presence is separate from validation of its contents or authentication.
 The adapter reports only presence for opaque file declarations; it does not
 validate their contents. Supported dotenv file contents are checked through key
@@ -140,6 +149,49 @@ shell expansion, escape processing, interpolation, multiline assignment, `export
 syntax or inline-comment interpretation. Shell substitutions are inert data.
 Malformed actual inputs are rejected as a whole. Diagnostics contain only fixed
 codes and line numbers; raw input and decoder error strings are omitted.
+
+## Java properties examples
+
+`<name>.properties.example` describes the actual `<name>.properties` next to it,
+for example `local.properties.example` for `local.properties`. The name says
+which file it is, so no source annotation is needed and none is accepted.
+
+```properties
+# local.properties.example
+# taba:requirements v1
+# Package registry login and the local SDK path. Kept in the control root.
+registry.username=<user>
+registry.token=<token with read:packages>
+# taba: config
+sdk.dir=<path to the SDK>
+# taba: optional
+build.cache.token=<optional cache token>
+```
+
+Every key in the example is required. A value in `<…>` is a placeholder, and a
+placeholder key is a secret; any other value is a non-secret default. A
+`# taba:` comment immediately before a key (ordinary comments may intervene)
+changes that: `optional` makes the key optional, `config` classifies a
+placeholder key as configuration, and `# taba: optional config` does both. No
+other annotation is accepted in a properties example.
+
+The actual file is looked up where `taba secrets link` provides it from: in the
+control root for the repository (`<control root>/<repository>/<path>`), else in
+the worktree. When the control-root file exists, a separate worktree copy is not
+consulted. Doctor reports each key: `present`, `missing` when the actual file or
+the key is absent, `empty`, or `placeholder` when the value still equals the
+example's placeholder. Keys in the actual file that the example does not list
+are not reported: the file belongs to its tool, which may write keys of its own.
+
+Properties syntax follows `java.util.Properties`: `#` and `!` comments, `=`,
+`:` or whitespace between key and value, a trailing backslash continuing the
+line, and `\t`, `\n`, `\r`, `\f`, `\uXXXX` and `\<character>` escapes. A key
+repeated in the actual file takes its last value. Keys use ASCII letters,
+digits, `_`, `.` and `-`. Values are never printed. A non-secret file with plain
+defaults (a whole `gradle.properties`) belongs in Git, not in an example.
+YAML, TOML and JSON are not supported.
+
+## Limits
 
 This declarative slice does not implement executable checks or permissions
 probes. It does not prove that arbitrary dynamic application code uses only
