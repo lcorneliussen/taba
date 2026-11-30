@@ -10,8 +10,9 @@
   optional. Each key is reported `missing`, `empty` or `placeholder` until it
   has a real value
   ([#529](https://github.com/lcorneliussen/taba/issues/529),
-  [#596](https://github.com/lcorneliussen/taba/pull/596)).
+  [#596](https://github.com/lcorneliussen/taba/pull/596),
+  [#601](https://github.com/lcorneliussen/taba/pull/601)).
 - **Skip an example in the harness.** `[requirements] ignore =
   ["<repo>:<path pattern>"]` in the harness config keeps default discovery
   from reading an example that is not a local configuration template
-  ([#596](https://github.com/lcorneliussen/taba/pull/596)).
+  ([#601](https://github.com/lcorneliussen/taba/pull/601)).
