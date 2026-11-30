@@ -71,7 +71,7 @@ func (d *statusReplyDrain) filter(_ tea.Model, message tea.Msg) tea.Msg {
 			d.draining = true
 			program := d.program
 			go program.Send(tea.RawMsg{Msg: ansi.RequestPrimaryDeviceAttributes})
-			d.timer = time.AfterFunc(statusReplyDrainTimeout, func() { program.Send(statusReplyDrainTimeoutMsg{}) })
+			d.timer = time.AfterFunc(statusReplyDrainTimeout, func() { program.Send(statusReplyDrainTimeoutMsg{}) }) //nolint:forbidigo // One bound on waiting for terminal answers; repeats nothing.
 		}
 		return nil
 	}

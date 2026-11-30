@@ -12,8 +12,10 @@ import (
 )
 
 // StatusStandalone is the status of one ordinary Git checkout outside any
-// collection: what status can still say without a registry. It reads local
-// refs only (no fetch) and writes no snapshot or cache entry of its own.
+// collection: what status can still say without a registry. Local facts come
+// from the checkout's refs without a fetch, and no status snapshot is written.
+// The PR lookup reads the forge like collection status does, refreshing the
+// same shared open-PR and PR cache entries.
 type StatusStandalone struct {
 	Schema        int    `json:"schema"`
 	NotCollection bool   `json:"not_collection"`
@@ -74,6 +76,9 @@ func StatusStandaloneContext(ctx context.Context, start string, withForge bool) 
 	if err != nil {
 		return status, true, err
 	}
+	if row.UpstreamState == "tracking" {
+		statusStandaloneTracking(ctx, root, &row)
+	}
 	if row.BranchKind == "detached" {
 		// The collection row names the development tip a detached sibling rests
 		// on; an ordinary checkout can be detached anywhere.
@@ -96,11 +101,32 @@ func StatusStandaloneContext(ctx context.Context, start string, withForge bool) 
 	return status, true, ctx.Err()
 }
 
+// statusStandaloneTracking counts a tracking branch in both directions against
+// its own upstream. The collection row counts behind against the development
+// tip unless Git's batched status already compared with the upstream; a single
+// checkout has no development tip to report. If the upstream cannot be read
+// the row keeps its counts, and the report names each count's ref.
+func statusStandaloneTracking(ctx context.Context, root string, row *StatusRepo) {
+	full, err := statusGitContext(ctx, root, "rev-parse", "--symbolic-full-name", "@{u}")
+	if err != nil {
+		return
+	}
+	upstream, err := gitref.Parse(full)
+	if err != nil {
+		return
+	}
+	ahead, aheadErr := statusCountContext(ctx, root, upstream.String()+"..HEAD")
+	behind, behindErr := statusCountContext(ctx, root, "HEAD.."+upstream.String())
+	row.Ahead, row.AheadUnknown = ahead, aheadErr != nil
+	row.Behind, row.BehindUnknown = behind, behindErr != nil
+	row.AheadRef, row.ComparisonRef = upstream.Short(), upstream.Short()
+}
+
 // statusStandaloneTip is the comparison ref of a detached or untracked
 // checkout: origin's default branch, else origin/main or origin/master. A ref
 // that does not resolve leaves the counts unknown rather than failing.
 func statusStandaloneTip(ctx context.Context, root string) gitref.Ref {
-	if head, err := statusGitContext(ctx, root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
+	if head, err := statusGitContext(ctx, root, "symbolic-ref", "--quiet", gitref.RemoteBranch("origin", "HEAD").String()); err == nil {
 		if ref, err := gitref.Parse(head); err == nil && strings.HasPrefix(ref.String(), gitref.RemotePrefix("origin")) {
 			return ref
 		}
@@ -189,19 +215,30 @@ func (s StatusStandalone) branchLabel(markdown bool) string {
 			parts = append(parts, "no upstream")
 		}
 	}
-	// A tracking branch counts against the upstream named above; otherwise
-	// the counts are against the development tip.
-	against := ""
-	if r.UpstreamState != "tracking" {
-		against = " vs " + runtimeTextSafe(r.ComparisonRef)
+	// Each count names its own ref unless both share one; a tracking branch's
+	// shared ref is the upstream already shown.
+	aheadRef, behindRef := runtimeTextSafe(r.AheadRef), runtimeTextSafe(r.ComparisonRef)
+	ahead, behind := fmt.Sprintf("↑%d", r.Ahead), fmt.Sprintf("↓%d", r.Behind)
+	if r.AheadUnknown {
+		ahead = "ahead unknown (" + aheadRef + " does not resolve)"
+	}
+	if r.BehindUnknown {
+		behind = "behind unknown (" + behindRef + " does not resolve)"
 	}
 	switch {
-	case r.AheadUnknown || r.BehindUnknown:
-		parts = append(parts, "ahead/behind unknown ("+runtimeTextSafe(r.ComparisonRef)+" does not resolve)")
-	case r.Ahead == 0 && r.Behind == 0:
-		parts = append(parts, "up to date"+against)
+	case aheadRef != behindRef:
+		parts = append(parts, ahead+" vs "+aheadRef, behind+" vs "+behindRef)
+	case r.AheadUnknown && r.BehindUnknown:
+		parts = append(parts, "ahead/behind unknown ("+aheadRef+" does not resolve)")
 	default:
-		parts = append(parts, fmt.Sprintf("↑%d ↓%d%s", r.Ahead, r.Behind, against))
+		counts := ahead + " " + behind
+		if !r.AheadUnknown && !r.BehindUnknown && r.Ahead == 0 && r.Behind == 0 {
+			counts = "up to date"
+		}
+		if r.UpstreamState != "tracking" {
+			counts += " vs " + aheadRef
+		}
+		parts = append(parts, counts)
 	}
 	return strings.Join(parts, "  ")
 }

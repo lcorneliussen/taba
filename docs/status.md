@@ -29,11 +29,13 @@ In an ordinary Git checkout that belongs to no collection, `taba status` prints
 that one repository instead of failing, and exits 0: branch and upstream,
 `↑`/`↓` (against the upstream, otherwise origin's default branch), working-tree
 changes including untracked files, and the open PR for the branch with its
-checks and review state. It reads local refs without fetching and writes no
-snapshot. A last line notes that the folder is not a collection and suggests
-`taba init`. `--local` skips the PR read, `--md` and `--json` select the format,
-and the live view does not start: there is nothing to watch. A failed forge read
-shows the PR as unknown and keeps the local facts.
+checks and review state. Local facts come from the checkout's refs without a
+fetch, and no status snapshot is written; the PR lookup refreshes the same
+shared forge cache as collection status. A last line notes that the folder is
+not a collection and suggests `taba init`. `--local` skips the PR read, `--md`
+and `--json` select the format, and the live view does not start: there is
+nothing to watch. A failed forge read shows the PR as unknown and keeps the
+local facts.
 
 Outside any Git repository status keeps its error. So do
 `taba status <collection>`, `--all`, `--cached` and `--procs` outside a

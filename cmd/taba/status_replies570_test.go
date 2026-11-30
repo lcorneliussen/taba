@@ -156,27 +156,34 @@ func (status570QuitModel) View() tea.View {
 // shell's input line.
 func TestStatusStartupFailureLeavesNoTerminalAnswers(t *testing.T) {
 	status570Environment(t)
+	// The DA1 answer, not the timeout, must end the wait.
+	statusReplyDrainTimeout = 5 * time.Second
 	term := newStatus570Terminal(t, 40*time.Millisecond, true)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	elapsed, unread := term.run(t, statusStartupModel{ctx: ctx, cancel: cancel, cwd: t.TempDir()})
-	if !strings.Contains(strings.Join(term.queries, ""), ansi.RequestModeSynchronizedOutput) {
-		t.Fatalf("fixture did not see Bubble Tea's mode queries: %q", term.queries)
+	queries := strings.Join(term.queries, "")
+	if !strings.Contains(queries, ansi.RequestModeSynchronizedOutput) || !strings.Contains(queries, ansi.RequestPrimaryDeviceAttributes) {
+		t.Fatalf("expected Bubble Tea's mode queries and a DA1 query on quit: %q", term.queries)
 	}
 	if unread != 0 {
 		t.Fatalf("%d answer byte(s) left for the shell after a failed startup", unread)
 	}
-	if elapsed > statusReplyDrainTimeout+time.Second {
-		t.Fatalf("waited %s for answers", elapsed)
+	if elapsed > 2*time.Second {
+		t.Fatalf("waited %s: the DA1 answer did not end the wait", elapsed)
 	}
 }
 
 func TestStatusProgramReadsAltScrollAnswerBeforeQuitting(t *testing.T) {
 	status570Environment(t)
+	statusReplyDrainTimeout = 5 * time.Second
 	term := newStatus570Terminal(t, 40*time.Millisecond, true)
-	_, unread := term.run(t, status570QuitModel{init: tea.Sequence(tea.Raw(ansi.RequestMode(statusAltScrollMode)), tea.Quit)})
-	if unread != 0 {
-		t.Fatalf("%d answer byte(s) left for the shell after an early quit", unread)
+	elapsed, unread := term.run(t, status570QuitModel{init: tea.Sequence(tea.Raw(ansi.RequestMode(statusAltScrollMode)), tea.Quit)})
+	if unread != 0 || !strings.Contains(strings.Join(term.queries, ""), ansi.RequestPrimaryDeviceAttributes) {
+		t.Fatalf("%d answer byte(s) left for the shell after an early quit; queries %q", unread, term.queries)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("waited %s: the DA1 answer did not end the wait", elapsed)
 	}
 }
 
@@ -233,8 +240,16 @@ func TestStatusOutsideCollectionStartsNoLiveView(t *testing.T) {
 	}
 
 	t.Chdir(checkout)
+	// Inside a checkout, forms that need a collection keep the discovery error.
+	for _, args := range [][]string{{"status", "other"}, {"status", "--all"}, {"status", "--cached"}, {"status", "--procs"}} {
+		os.Args = append([]string{"wtc"}, args...)
+		if err := run(); err == nil || !strings.Contains(err.Error(), "not inside a worktree collection") {
+			t.Fatalf("%v in a Git checkout: %v", args, err)
+		}
+	}
 	stdout := filepath.Join(root, "stdout")
-	for _, args := range [][]string{{"status", "--local"}, {"status", "--tui", "--local", "--ansi"}, {"--json", "status", "--local"}} {
+	// The checkout has no origin, so even the bare form reads no forge.
+	for _, args := range [][]string{{"status"}, {"status", "--local"}, {"status", "--tui", "--local", "--ansi"}, {"--json", "status", "--local"}} {
 		file, err := os.Create(stdout)
 		if err != nil {
 			t.Fatal(err)
