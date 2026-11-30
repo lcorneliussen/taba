@@ -76,6 +76,12 @@ around their environment generation, before secrets linking and repository
 initialization. Environment aliases added by a post-hook are therefore
 available to each repository's init hook.
 
+`skills.render.pre.sh` and `skills.render.post.sh` run wherever skills are
+rendered: `taba skills render`, `taba new`, `taba add-repo` and
+`taba catch-up`, each time in the collection that was rendered. A post-hook
+that adjusts the rendered result therefore sees the same collection whichever
+command produced it.
+
 A pre-hook can stop the action by exiting nonzero. A post-hook failure is
 reported as a warning; the completed action remains complete. Dry runs and
 read-only commands do not run hooks. Hooks should be idempotent and avoid
