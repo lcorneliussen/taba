@@ -40,14 +40,15 @@ type twgProfileIdentity struct {
 }
 
 // values is the identity as digest input. Account and names compare
-// case-insensitively, as twg compares them.
+// case-insensitively, as twg 1.4.8 appears to compare them.
 func (p twgProfileIdentity) values() []string {
 	return []string{p.configDir, p.home, p.storage, p.environment, p.id, strings.ToLower(p.name), strings.ToLower(p.user), p.userID,
 		strings.ToLower(p.site), strings.ToLower(p.domain), strings.ToLower(p.cloudID), p.authMethod, p.bbcUser, p.siteSelector}
 }
 
 // twgProfileCatalog is the reply of `twg auth profile list --output json`
-// (verified against TWG 1.4.8, API version v2).
+// (modelled on TWG 1.4.8, API version v2; a reply of another shape is
+// refused, never guessed at).
 type twgProfileCatalog struct {
 	APIVersion string `json:"apiVersion"`
 	Command    string `json:"command"`
@@ -225,7 +226,8 @@ func twgTruthy(value string) bool {
 	return true
 }
 
-// twgProfileReplyLimit bounds the probe's reply.
+// twgProfileReplyLimit is the largest reply accepted; a larger one is
+// treated as unrecognized after it was read.
 const twgProfileReplyLimit = 1 << 20
 
 // probeTWGProfileIdentity runs `twg auth profile list` once, under timeout,

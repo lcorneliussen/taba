@@ -185,7 +185,8 @@ func BitbucketClientReport(root string) (ok bool, detail string) {
 	return true, detail + "; status reads Bitbucket through the twg profile login, keyed by the identity twg reports"
 }
 
-// bitbucketDoctorTimeout bounds doctor's one version subprocess.
+// bitbucketDoctorTimeout bounds each twg subprocess doctor runs: the version
+// check and, when status would read through a profile login, the profile list.
 var bitbucketDoctorTimeout = 10 * time.Second
 
 // bitbucketPR is the normalized result of one pull-request read. State is one

@@ -162,6 +162,11 @@ func TestTWGProfileContextsIsolateIdentities(t *testing.T) {
 		t.Setenv("TWG_PROFILE", "other")
 		check("another profile")
 	})
+	t.Run("site selector", func(t *testing.T) {
+		// Selecting the same profile through TWG_SITE is its own context.
+		t.Setenv("TWG_SITE", "example-site")
+		check("TWG_SITE")
+	})
 	t.Run("bitbucket user", func(t *testing.T) {
 		// Without a token, TWG_BBC_USER changes the user twg sends with the
 		// profile's token.
@@ -214,6 +219,7 @@ func TestStatusRefusesATWGProfileItCannotIdentify(t *testing.T) {
 		{name: "site unmatched", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_SITE": "example-unknown"}, reason: twgProfileSiteUnresolved},
 		{name: "site with organization", reply: twgProfilesReply(org.id, org), env: map[string]string{"TWG_SITE": "example-site"}, reason: twgProfileSiteUnresolved},
 		{name: "outbound auth", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_OUTBOUND_AUTH": "1"}, reason: twgProfileReplaced},
+		{name: "auth disabled", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_AUTH_DISABLED": "true"}, reason: twgProfileReplaced},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newNoBBHost(t)

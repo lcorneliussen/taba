@@ -18,15 +18,16 @@ cached under the earlier token. Both belong to the same account and OS user. A
 hosts file that names another host, or `GH_HOST` naming another host, leaves
 the context unknown. A Bitbucket read through a `twg` profile login (the
 `twg` client without `TWG_BBC_TOKEN` in the environment) is keyed by the
-identity `twg auth profile list` reports for the profile `twg` selects: the
-`twg` configuration directory, the profile, its account, site, environment
-and auth method, and `TWG_SITE` and `TWG_BBC_USER` (#610). `TWG_PROFILE`
-decides which profile that is but is not itself part of the key, so the
-default profile and the same profile named explicitly share a context. A
-profile status cannot identify that way is refused rather than read into an
-unknown context; see [forges.md](forges.md). Bitbucket includes the local
-candidates used by direct
-HTTP reads and the external CLI; OAuth refresh credentials are not treated as
+identity `twg auth profile list` reports for the profile `twg` selects,
+including the `twg` configuration directory and home, the profile's id and
+name, its account and user id, site, environment, auth method and storage,
+and `TWG_SITE` and `TWG_BBC_USER` (#610). `TWG_PROFILE` decides which
+profile that is but is not itself part of the key, so the default profile
+and the same profile named explicitly share a context. A profile status
+cannot identify that way is refused rather than read into an unknown
+context; see [forges.md](forges.md). Bitbucket includes the local
+candidates used by direct HTTP reads and the external CLI; OAuth refresh
+credentials are not treated as
 an established stable context. Unknown contexts cannot reuse known or legacy
 observations. Unknown credentials can still supply live status. Their
 observations and inflight work live only in the current collection operation's

@@ -364,8 +364,9 @@ func TestBitbucketReadSelectionIsPartOfAuthContext(t *testing.T) {
 	t.Setenv("BB_USERNAME", "personal-user")
 	t.Setenv("BB_API_TOKEN", "personal-token")
 	twg := statusResolveAuthContext("bitbucket.org")
-	// The forge context covers the REST credential; PR detail through an
-	// unfingerprinted TWG profile is operation-private per entry.
+	// The forge context covers the REST credential; PR detail through a TWG
+	// profile status cannot identify (this fake twg lists none) is
+	// operation-private per entry.
 	if !twg.known || statusAuthEntry(statusAuthOperation(context.Background()), "pr", "bitbucket.org", "acme/alpha").known {
 		t.Fatal("REST context must stay known; TWG profile PR detail must stay operation-private")
 	}
@@ -1019,7 +1020,8 @@ func TestBitbucketReadIdentitySurvivesCacheCleanupAndSeparatesContexts(t *testin
 	if !strings.HasPrefix(one, "k:") || one == two {
 		t.Fatalf("principals: %q vs %q", one, two)
 	}
-	// A TWG profile login is not seen by taba: unknown, never a known identity.
+	// bitbucketReadIdentity does not identify a TWG profile login (and this
+	// fake twg lists none): unknown, never a known identity.
 	t.Setenv("TWG_BBC_TOKEN", "")
 	if unknown := identity("acme/alpha"); !strings.HasPrefix(unknown, "u:") {
 		t.Fatalf("profile login identity = %q", unknown)

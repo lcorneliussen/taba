@@ -86,8 +86,8 @@ every pass of every status pane and exhaust the shared Bitbucket allowance.
 over any profile and is fingerprinted itself; `TWG_BBC_USER` alone changes
 the user `twg` sends with the profile's token and is part of its identity.
 Native REST reads (`BB_USERNAME`/`BB_API_TOKEN`) and the host read
-credential below still need their own tokens. Review, doctor and other commands use the profile as
-before.
+credential below still need their own tokens. Review, doctor and other
+commands use the profile as before.
 
 ## Host read credential
 
