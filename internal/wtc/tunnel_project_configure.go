@@ -19,8 +19,9 @@ type ProjectTunnelOptions struct {
 	Disable        bool
 }
 
-// ProjectTunnelResult reports a project default write: the policy file it
-// changed, the entry, and this collection's named tunnels afterwards.
+// ProjectTunnelResult reports a project default write: the project policy file,
+// the entry, and this collection's named tunnels afterwards. A refused write
+// still names the policy file once the project is known, but leaves it as it was.
 type ProjectTunnelResult struct {
 	RuntimeResult
 	Scope    string `json:"scope"`
