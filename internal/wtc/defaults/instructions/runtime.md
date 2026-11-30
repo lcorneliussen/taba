@@ -377,8 +377,8 @@ queries; it does not claim that a remote account or access policy was verified.
 The detailed terminal status table labels internet-reachable tunnels with
 `[public]`. A healthy public tunnel uses the same health color as a healthy
 protected tunnel; failures and login problems retain their error color.
-Running tunnels with `[exposure unknown]` remain warning-colored until their
-access policy is known.
+Running tunnels marked `[public?]` (exposure unknown, treated as public)
+remain warning-colored until their access policy is known.
 Plain service output also names each endpoint's exposure, including when
 terminal colors are disabled.
 

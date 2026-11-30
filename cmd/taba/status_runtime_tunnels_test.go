@@ -80,8 +80,9 @@ func TestStatusRuntimeMixedProviderTunnelsFitOneLine(t *testing.T) {
 			}
 			text := strings.Join(lines, "\n")
 			if mode.name != "styled" {
-				if strings.Contains(text, "\x1b[") && !mode.styled {
-					t.Fatalf("%d plain output is styled: %q", width, text)
+				// Plain output and NO_COLOR draw no colors.
+				if strings.Contains(text, "\x1b[") {
+					t.Fatalf("%d %s: colored: %q", width, mode.name, text)
 				}
 				continue
 			}
@@ -115,7 +116,7 @@ func TestStatusRuntimeMixedProviderTunnelsFitOneLine(t *testing.T) {
 			want := make([]string, width)
 			for _, span := range layout.tunnelSpans(*row.service) {
 				drawn := string(plain[span.start : span.start+span.width])
-				if !strings.HasPrefix(span.label, strings.TrimSuffix(drawn, "…")) {
+				if drawn != span.text || !strings.HasPrefix(span.label, strings.TrimSuffix(drawn, "…")) {
 					t.Fatalf("%d: %q drawn as %q", width, span.label, drawn)
 				}
 				for x := span.start; x < span.start+span.width; x++ {
@@ -155,10 +156,13 @@ func TestStatusRuntimeMixedProviderTunnelsFitOneLine(t *testing.T) {
 	}
 }
 
-// A narrow terminal cuts the TUNNELS cell short rather than the line before it.
+// A narrow terminal cuts the TUNNELS cell short rather than the line before
+// it, and a tunnel left off is signaled by … on the last one drawn, also when
+// the column ends exactly after a label or inside the separator.
 func TestStatusRuntimeNarrowTunnelsCutShortInTheirColumn(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
-	lines := statusTUIRuntimeLines(statusMixedTunnelSnapshot(), 56, false)
+	snapshot := statusMixedTunnelSnapshot()
+	lines := statusTUIRuntimeLines(snapshot, 56, false)
 	for _, line := range lines[3:] {
 		if len([]rune(line)) > 56 {
 			t.Fatalf("too wide: %q", line)
@@ -166,6 +170,76 @@ func TestStatusRuntimeNarrowTunnelsCutShortInTheirColumn(t *testing.T) {
 		if strings.HasPrefix(line, "w/t/T") && !strings.Contains(line, ":42002 tailscale, devt…") {
 			t.Fatalf("tunnels not cut short within their column: %q", line)
 		}
+	}
+	var web statusRuntimeGroup
+	for _, g := range statusRuntimeGroups(snapshot) {
+		if g.name == "web" {
+			web = g
+		}
+	}
+	for width := 46; width <= 58; width++ {
+		layout := statusTUIRuntimeLayout(snapshot, width)
+		spans := layout.tunnelSpans(web)
+		if len(spans) == 0 {
+			t.Fatalf("%d: no tunnel drawn", width)
+		}
+		last := spans[len(spans)-1]
+		if hidden := len(spans) < len(web.tunnels) || last.width < len([]rune(last.label)); hidden != strings.HasSuffix(last.text, "…") {
+			t.Fatalf("%d: %d of %d tunnels drawn, last %q", width, len(spans), len(web.tunnels), last.text)
+		}
+		var row string
+		for _, line := range statusTUIRuntimeLines(snapshot, width, false)[3:] {
+			if strings.HasPrefix(line, "w/t/T") {
+				row = line
+			}
+		}
+		if got := strings.TrimRight(string([]rune(row)[layout.tunnelsStart():]), " "); !strings.HasSuffix(got, last.text) || len([]rune(row)) > width {
+			t.Fatalf("%d: drawn %q, want it to end with %q", width, got, last.text)
+		}
+	}
+}
+
+// A tunnel's state is left out only when it is the service's only tunnel and
+// the member STATE shows; trouble on a live tunnel is named too.
+func TestStatusRuntimeTunnelStateWords(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	base := func(name, kind, state string) wtc.RuntimeItem {
+		return wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/" + name, Kind: kind, State: state, Exposure: wtc.ExposureTailnet}
+	}
+	service := base("server", "service", "ready")
+	service.URL = "http://127.0.0.1:42002"
+	tailnet := base("tailnet", "endpoint", "ready")
+	tailnet.Provider, tailnet.URL = "tailscale", "https://workstation.example.ts.net:42002"
+	missing := base("tunnel", "endpoint", "idle")
+	missing.Provider, missing.TunnelIntent, missing.Lifecycle = "devtunnel", "on", "tunnel intended on but not running"
+	login := tailnet
+	login.Login = "synthetic login expired"
+	failedService := service
+	failedService.State = "failed"
+	failedTunnel := base("tunnel", "endpoint", "failed")
+	failedTunnel.Provider = "devtunnel"
+	for _, tc := range []struct {
+		name         string
+		items        []wtc.RuntimeItem
+		state, cells string
+	}{
+		{"only tunnel missing", []wtc.RuntimeItem{service, missing}, "tunnel missing", "devtunnel"},
+		{"missing beside another", []wtc.RuntimeItem{service, tailnet, missing}, "tunnel missing", "tailscale, devtunnel missing"},
+		{"live trouble beside another", []wtc.RuntimeItem{service, login, missing}, "login", "tailscale login, devtunnel missing"},
+		{"service failed, tunnel missing", []wtc.RuntimeItem{failedService, missing}, "failed", "devtunnel missing"},
+		{"service and tunnel failed", []wtc.RuntimeItem{failedService, failedTunnel}, "failed", "devtunnel failed"},
+		{"only tunnel failed", []wtc.RuntimeItem{service, failedTunnel}, "failed", "devtunnel"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := statusTUIRuntimeLines(wtc.StatusSnapshot{Runtime: tc.items}, 120, false)
+			header, row := lines[2], lines[3]
+			if got := strings.TrimSpace(row[strings.Index(header, "STATE"):strings.Index(header, "URL")]); got != tc.state {
+				t.Fatalf("STATE %q, want %q: %q", got, tc.state, row)
+			}
+			if got := strings.TrimSpace(row[strings.Index(header, "TUNNELS"):]); got != tc.cells {
+				t.Fatalf("TUNNELS %q, want %q: %q", got, tc.cells, row)
+			}
+		})
 	}
 }
 

@@ -71,20 +71,26 @@ func statusRuntimeURLLabel(raw string) string {
 
 // state is the member state that most needs attention, with its tone.
 func (g statusRuntimeGroup) state() (string, string) {
+	_, state, tone := g.attention()
+	return state, tone
+}
+
+// attention is the first member whose state most needs attention, or -1,
+// with that state and its tone.
+func (g statusRuntimeGroup) attention() (int, string, string) {
 	rank := map[string]int{statusToneDim: 1, statusToneLabel: 2, statusToneSuccess: 2, statusToneWarning: 3, statusToneFailure: 4}
-	state, tone := "", ""
-	for _, item := range g.members {
+	at, state, tone := -1, "", ""
+	for i, item := range g.members {
 		if _, t := statusRuntimeMark(item); rank[t] > rank[tone] {
-			state, tone = statusRuntimeState(item), t
+			at, state, tone = i, statusRuntimeState(item), t
 		}
 	}
-	return state, tone
+	return at, state, tone
 }
 
 // statusRuntimeLayout sizes the SERVICES table. Text columns take the width
 // of their content up to a cap; all tunnels of a service share one TUNNELS
-// column, so a provider that serves one service reserves no width on the
-// others.
+// column, as wide as the longest service's tunnel list.
 type statusRuntimeLayout struct {
 	marks, repo, name, state, local, tunnels int
 }
@@ -119,7 +125,8 @@ func statusTUIRuntimeLayout(snapshot wtc.StatusSnapshot, width int) statusRuntim
 	l.repo = min(l.repo, statusTUIPRLayout(width).repo)
 	l.name, l.state, l.local = min(l.name, max(7, width/6)), min(l.state, 14), min(l.local, max(5, width/3))
 	if l.tunnels > 0 {
-		l.tunnels = min(l.tunnels, max(len(statusRuntimeTunnelsHeader), width-l.tunnelsStart()))
+		// The column ends at the line's edge, even before its header does.
+		l.tunnels = max(1, min(l.tunnels, width-l.tunnelsStart()))
 	}
 	return l
 }
@@ -139,10 +146,10 @@ const statusRuntimeTunnelsSeparator = ", "
 // tunnelLabel names a tunnel by its provider, such as devtunnel or tailscale:
 // its address is in hover and click, and the local port in URL. Tunnels of one
 // service through the same provider add their task names, as in
-// cloudflare/preview. A tunnel that is not serving adds its state unless
-// STATE already says it for this, the service's only tunnel. Public exposure
-// is labeled [public]; unknown exposure, which is treated as public,
-// [public?].
+// cloudflare/preview. A tunnel that is not serving, or is in trouble, adds
+// its state, unless it is the service's only tunnel and the member STATE
+// shows. Public exposure is labeled [public]; unknown exposure, which is
+// treated as public, [public?].
 func (g statusRuntimeGroup) tunnelLabel(item wtc.RuntimeItem) string {
 	name := func(item wtc.RuntimeItem) string {
 		if item.Provider != "" {
@@ -162,9 +169,9 @@ func (g statusRuntimeGroup) tunnelLabel(item wtc.RuntimeItem) string {
 	if same > 1 {
 		label += "/" + item.Path[strings.LastIndex(item.Path, "/")+1:]
 	}
-	if state := statusRuntimeState(item); !statusRuntimeLive(item) || statusRuntimeTrouble(item) {
-		if group, _ := g.state(); len(g.tunnels) != 1 || group != state {
-			label += " " + strings.TrimPrefix(state, "tunnel ")
+	if !statusRuntimeLive(item) || statusRuntimeTrouble(item) {
+		if at, _, _ := g.attention(); len(g.tunnels) != 1 || at < 0 || g.members[at].Path != item.Path {
+			label += " " + strings.TrimPrefix(statusRuntimeState(item), "tunnel ")
 		}
 	}
 	if item.Exposure == wtc.ExposurePublic {
@@ -190,27 +197,37 @@ func (g statusRuntimeGroup) tunnelsWidth() int {
 // statusRuntimeTunnelSpan is where one tunnel label is drawn on its line.
 type statusRuntimeTunnelSpan struct {
 	item         wtc.RuntimeItem
-	label        string
-	start, width int // width is less than the label's when it is cut short
+	label, text  string // text is what is drawn: the label, or its start and …
+	start, width int
 }
 
 // tunnelSpans lays out a service's tunnel labels in task order within the
-// TUNNELS column; a label that does not fit is cut short and ends the cell.
+// TUNNELS column. When the rest does not fit, the last label drawn ends in …,
+// so a tunnel is never left off without a sign.
 func (l statusRuntimeLayout) tunnelSpans(g statusRuntimeGroup) []statusRuntimeTunnelSpan {
 	var spans []statusRuntimeTunnelSpan
 	at, end := l.tunnelsStart(), l.tunnelsStart()+l.tunnels
+	cut := func() {
+		last := &spans[len(spans)-1]
+		runes := []rune(last.label)
+		last.text = string(runes[:min(len(runes), last.width)-1]) + "…"
+	}
 	for i, item := range g.tunnels {
 		if i > 0 {
 			at += len(statusRuntimeTunnelsSeparator)
 		}
 		if at >= end {
+			if len(spans) > 0 {
+				cut()
+			}
 			break
 		}
 		label := statusTUISafe(g.tunnelLabel(item))
 		width := min(len([]rune(label)), end-at)
-		spans = append(spans, statusRuntimeTunnelSpan{item: item, label: label, start: at, width: width})
+		spans = append(spans, statusRuntimeTunnelSpan{item: item, label: label, text: label, start: at, width: width})
 		at += width
 		if width < len([]rune(label)) {
+			cut()
 			break
 		}
 	}
@@ -317,10 +334,7 @@ func statusTUIRuntimeLines(snapshot wtc.StatusSnapshot, width int, styled bool, 
 				if i > 0 {
 					tail += statusRuntimeTunnelsSeparator
 				}
-				text := span.label
-				if span.width < len([]rune(text)) {
-					text = statusTUIFit(text, span.width)
-				}
+				text := span.text
 				// Unknown exposure needs attention; public exposure is labeled.
 				// Known exposure follows the task's health color.
 				item := span.item
