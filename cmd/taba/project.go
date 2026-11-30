@@ -91,7 +91,7 @@ stopping, unregistering or reconciling a tunnel, stay with
 }
 
 func projectListCommand(asJSON *bool) *cobra.Command {
-	return &cobra.Command{Use: "list", Short: "List projects: the enclosing local one, or the gateway's under OpenClaw",
+	return &cobra.Command{Use: "list", Short: "List projects: the enclosing local one, or the gateway's under OpenClaw or WTC_GATEWAY_GIT",
 		Long: branding.Text(`List projects without their repositories' details.
 
 Locally this is the project that encloses the current directory, found from

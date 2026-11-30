@@ -137,7 +137,7 @@ func projectMetadataRemote(remote string) (string, error) {
 func addProjectsCommand(root *cobra.Command, asJSON *bool) {
 	cmd := &cobra.Command{
 		Use:   "projects",
-		Short: "List projects: the gateway's under OpenClaw, else {{command}} project list",
+		Short: "List projects: the gateway's under OpenClaw or WTC_GATEWAY_GIT, else {{command}} project list",
 		Long: branding.Text(`A {{command}} project is a named set of repositories that collections work in.
 A collection works in one project, with worktrees of the repositories a task
 needs, or is ad hoc and takes any repository.
