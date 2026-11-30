@@ -21,8 +21,14 @@ type RuntimeItem struct {
 	TunnelName          string `json:"tunnel_name,omitempty"`
 	Registered          bool   `json:"registered,omitempty"`
 	RegistrationURL     string `json:"registration_url,omitempty"`
-	OperationID         string `json:"operation_id,omitempty"`
-	DefinitionID        string `json:"definition_id,omitempty"`
+	// TunnelListenerPort and TunnelRegistration are a named tunnel's resolved
+	// Tailscale Serve port and devtunnel registration name; TunnelDerived lists
+	// the ones this collection derived because the policy left them out.
+	TunnelListenerPort int      `json:"tunnel_listener_port,omitempty"`
+	TunnelRegistration string   `json:"tunnel_registration,omitempty"`
+	TunnelDerived      []string `json:"tunnel_derived,omitempty"`
+	OperationID        string   `json:"operation_id,omitempty"`
+	DefinitionID       string   `json:"definition_id,omitempty"`
 	// runnerStarting distinguishes runner readiness from an observed task state.
 	runnerStarting bool
 	// nativeDeclaration marks a planned task from the dekit.yaml tree.

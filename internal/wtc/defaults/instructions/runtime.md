@@ -284,9 +284,9 @@ required before rebinding cleanup to the new capability.
 | `ngrok/domain` | `options.domain`, `inputs.hosting_file`; existing domain is borrowed. Only `options.reserve = true` plus management/cleanup files reserves and owns a new domain. Uses the bundled Go SDK; no ngrok CLI is needed. |
 | `cloudflare/named` | Exact account/zone IDs, hostname, optional registration name; management/cleanup/hosting files and an absolute `inputs.executable` for cloudflared. Owns a dedicated tunnel, exact configuration and created DNS record; never adopts/replaces pre-existing DNS. Hosting token must bind the exact tunnel, or the explicit hosting API capability must retrieve it. |
 | `cloudflare/quick` | Absolute cloudflared executable; public, temporary session, no persistent registration events. |
-| `devtunnel/persistent` | Management/cleanup files, hosting token or explicit Bearer hosting API capability, optional registration name, absolute `inputs.node`. Retains exact tunnel/cluster/port identity. |
+| `devtunnel/persistent` | Management/cleanup files, hosting token or explicit Bearer hosting API capability, optional registration name (omitted: a stable per-collection name is derived), absolute `inputs.node`. Retains exact tunnel/cluster/port identity. |
 | `devtunnel/temporary` | Explicit management and cleanup files plus Node even though registration is temporary. Its owned provider resources survive in pending cleanup state on interruption. |
-| `tailscale/serve` | Explicit authorized `inputs.socket`, expected `node_id`/`dns_name`, `options.listener_port` and optional `options.path`. Configuring this input must authorize I/O to that exact daemon socket. No socket/profile discovery, Funnel enabling, reset or shared listener widening. |
+| `tailscale/serve` | Explicit authorized `inputs.socket`, expected `node_id`/`dns_name`, `options.listener_port` (a project default may omit it; each collection then uses the service's local port) and optional `options.path`. Configuring this input must authorize I/O to that exact daemon socket. No socket/profile discovery, Funnel enabling, reset or shared listener widening. |
 
 Dev Tunnel hosting requires an already installed Node22 or newer runtime and the
 shipped pinned self-contained helper. Other providers, registration status and

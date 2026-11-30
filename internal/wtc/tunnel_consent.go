@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -49,6 +50,18 @@ func (d tunnelDefinition) digest() (string, error) {
 	}
 	if err := d.Entry.Policy.validate(); err != nil {
 		return "", err
+	}
+	// A definition carries concrete provider values; derived ones are resolved
+	// before approval and recorded with their provenance.
+	if d.Entry.Policy.Provider == "tailscale" && d.Entry.Policy.Options.ListenerPort == 0 {
+		return "", fmt.Errorf("unresolved Tailscale Serve listener port")
+	}
+	for i, option := range d.Entry.Derived {
+		tailscale := option == tunnelDerivedListenerPort && d.Entry.Policy.Provider == "tailscale"
+		devtunnel := option == tunnelDerivedRegistration && d.Entry.Policy.Provider == "devtunnel" && d.Entry.Policy.Mode == "persistent"
+		if !tailscale && !devtunnel || slices.Contains(d.Entry.Derived[:i], option) {
+			return "", fmt.Errorf("invalid derived tunnel option")
+		}
 	}
 	if _, err := parseTunnelAddress(d.Target); err != nil {
 		return "", fmt.Errorf("invalid tunnel target URL")

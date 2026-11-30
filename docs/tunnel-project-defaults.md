@@ -1,0 +1,84 @@
+# Tunnel project defaults
+
+A project can declare a named tunnel once, in
+`<project-root>/.config/tunnels.toml`, and every collection inherits it. A
+collection's own `.config/tunnels.toml` entry with the same
+`<repo>.<service>.<name>` replaces the inherited one completely.
+
+A project default can leave out the provider value that has to differ between
+collections. Each collection then derives its own value, which stays the same
+across restarts, runner restarts and taba upgrades:
+
+| Mode | Omitted option | Derived value |
+|---|---|---|
+| `tailscale/serve` | `options.listener_port` | the service's collection port, so `https://<host>.<tailnet>.ts.net:<port>` mirrors the local URL |
+| `devtunnel/persistent` | `options.registration` | `<user>-<collection>-<service>-<hash>`, so the `*.devtunnels.ms` URL stays per collection |
+
+```toml
+# <project-root>/.config/tunnels.toml
+schema = 1
+[tunnels.widget.web.tailnet]
+provider = "tailscale"
+mode = "serve"
+access = "tailnet"
+start_with_service = true
+[tunnels.widget.web.tailnet.inputs]
+socket = "/var/run/tailscaled.socket"
+node_id = "<host node id>"
+dns_name = "<host>.<tailnet>.ts.net"
+
+[tunnels.widget.web.external]
+provider = "devtunnel"
+mode = "persistent"
+access = "public"
+start_with_service = false
+```
+
+An explicit option always wins, whether it is written in the project default
+or in a collection override.
+
+## Derived listener port
+
+The port is the one the service's local target uses: the value of its
+`x-wtc.port_env` variable in the collection env, or the port in its `x-wtc.url`
+or `x-wtc.url_env`. Collections get their own port ranges and keep them, so with
+`port_env` two collections never share a listener. A literal `x-wtc.url` port
+is the same in every collection; give such a service a collection override with
+its own `listener_port`. A target without an explicit port cannot derive one.
+Set `options.listener_port` instead.
+
+## Derived registration name
+
+The name has lowercase letters, digits and single hyphens and is at most 60
+characters. Its readable part is the local user name, the collection folder
+name and the service, shortened when it is too long. The hash suffix covers the
+local user name, the collection's tunnel owner and the full
+`<repo>/<service>/<name>` entry, so two collections with the same folder name,
+two repositories with the same service and two entries for one service never
+share a registration.
+
+The name is part of the `*.devtunnels.ms` URL, so anyone who gets the link sees
+the local user name and the collection folder name. For a public tunnel whose
+URL should not carry them, set `options.registration` explicitly.
+
+The name is recorded with the registration. While that registration is
+retained, taba reuses the recorded name, even if the user name or the
+derivation changes. A devtunnel registered without a name by an
+earlier taba keeps its recorded definition while it is retained and its policy
+is unchanged, so upgrading does not ask for approval again. After
+`--action unregister` nothing is retained, and the next registration derives
+the name.
+
+## Status and approval
+
+`taba svc` and `taba status --json` show the resolved value of a named tunnel,
+for example `port 42001 (derived)` or `registration widget-fixed (explicit)`. In
+JSON, the row carries `tunnel_listener_port` or `tunnel_registration`, and
+`tunnel_derived` lists the options the collection derived.
+
+A derived value is part of the tunnel's definition. A changed collection
+port or registration name is a definition change, so it is treated like any
+other changed definition:
+an `--expected-definition` taken before the change is refused, approval is
+needed again, and the old registration is cleaned up before the new one
+is used. The tunnel never moves to the new value silently.

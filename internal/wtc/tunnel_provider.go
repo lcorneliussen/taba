@@ -91,8 +91,13 @@ func validateTunnelProviderPolicy(e tunnelPolicyEntry) error {
 		}
 	case "tailscale":
 		allowedAccess = "tailnet"
-		if o.ListenerPort < 1 || o.ListenerPort > 65535 || o.Hostname != "" || o.ZoneID != "" || o.Domain != "" || o.Registration != "" {
-			return fmt.Errorf("Tailscale Serve requires an explicit listener port")
+		// An omitted listener port is resolved per collection from the
+		// service's own port when the definition is resolved.
+		if o.ListenerPort < 0 || o.ListenerPort > 65535 {
+			return fmt.Errorf("Tailscale Serve listener port must be between 1 and 65535 when set")
+		}
+		if o.Hostname != "" || o.ZoneID != "" || o.Domain != "" || o.Registration != "" {
+			return fmt.Errorf("unsupported Tailscale Serve option")
 		}
 		if o.Path != "" && (!strings.HasPrefix(o.Path, "/") || strings.ContainsAny(o.Path, "?#\\\r\n") || strings.Contains(o.Path, "..")) {
 			return fmt.Errorf("invalid Tailscale listener path")
