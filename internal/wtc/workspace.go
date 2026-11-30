@@ -35,8 +35,8 @@ func WorkspaceCollections(workspace string) ([]string, error) {
 // WorkspaceSweepCollections narrows WorkspaceCollections to the folders a
 // workspace sweep started from this collection acts on. It leaves out
 // dot-folders (.bare, the default .config control root), the configured
-// control root wherever it sits in the workspace, and folders whose harness
-// directory carries no collection marker, such as a tools-only folder. A
+// control root wherever it sits in the workspace, and folders that have a
+// harness directory but no collection marker, such as a tools-only folder. A
 // folder that claims to be a collection stays a candidate even when it cannot
 // be opened, so the sweep still reports it.
 func (c *Context) WorkspaceSweepCollections() ([]string, error) {
@@ -61,8 +61,9 @@ func (c *Context) WorkspaceSweepCollections() ([]string, error) {
 }
 
 // claimsCollection reports whether a folder with a harness directory says it
-// is a collection: a collection descriptor, a config directory or harness
-// registry, or any harness/.git entry (a worktree link, even a broken one). A
+// is a collection: a collection descriptor or config directory at its root,
+// or a registry or any .git entry (a worktree link, even a broken one) in its
+// harness directory. A
 // marker that cannot be read still claims, so the sweep surfaces the broken
 // collection instead of hiding it.
 func claimsCollection(dir string) bool {

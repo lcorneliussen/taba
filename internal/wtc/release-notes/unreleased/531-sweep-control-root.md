@@ -4,7 +4,7 @@
   collections.** `upgrade --rollout`, `catch-up --all`, `env setup --all`,
   and `status --all` no longer report the default `.config`
   control root, an explicitly configured control root inside the workspace,
-  other dot-folders, or a folder whose `harness` directory carries no
+  other dot-folders, or a folder that has a `harness` directory but no
   collection marker (such as a tools-only folder) as a failed collection, so a
   rollout whose collections are all current exits 0. A claimed collection that
   cannot be opened is still reported and still fails the sweep

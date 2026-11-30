@@ -56,6 +56,8 @@ func TestWorkspaceSweepCollectionsSkipsReservedAndUnclaimedFolders531(t *testing
 	fixtureFile(t, filepath.Join(workspace, "plain", "README.md"), "no harness\n", 0644)
 	sweep531Folders(t, workspace)
 	sweep531Broken(t, workspace)
+	// A dot-folder is skipped even when it carries a collection marker.
+	fixtureFile(t, filepath.Join(workspace, ".backup", "harness", ".harness-repos.yml"), "repos: []\n", 0644)
 	c := &Context{Workspace: workspace, ConfigRoot: filepath.Join(workspace, ".config")}
 	dirs, err := c.WorkspaceSweepCollections()
 	if err != nil {
@@ -70,7 +72,7 @@ func TestWorkspaceSweepCollectionsSkipsReservedAndUnclaimedFolders531(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(sweep531Names(dirs), ","), ".cache,.config,broken,configured,described,healthy,tools,unreadable"; got != want {
+	if got, want := strings.Join(sweep531Names(dirs), ","), ".backup,.cache,.config,broken,configured,described,healthy,tools,unreadable"; got != want {
 		t.Fatalf("workspace candidates = %s, want %s", got, want)
 	}
 }
