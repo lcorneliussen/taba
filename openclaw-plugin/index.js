@@ -593,7 +593,12 @@ export default {
     const checkoutRestore = registerCheckoutRestore(api, { collectionOf, collectionIdentity, getSessionEntry, worktreeOf, worktreeRecovery, run, onSettled: () => { recoveryCache = null; } });
 
     const stateDir = api.runtime.state.resolveStateDir(process.env);
-    const publications = registerPublicationBridge(api,{run,getSessionEntry,stateDir});
+    // What this plugin changes that wtc status reads (a pull request enlisted,
+    // a catch-up, a service started or stopped) moves the status generation
+    // on: a status run of an older generation is not shared (wtcStatus).
+    let statusGeneration = 0;
+    const statusChanged = () => { statusGeneration++; };
+    const publications = registerPublicationBridge(api,{run,getSessionEntry,stateDir,onChange:statusChanged});
 
     // Repositories from the accounts the person connected that the gateway
     // has no search for itself. GitHub's is the gateway's projects.searchRemote.
@@ -738,24 +743,21 @@ export default {
       return value;
     };
 
-    // wtc status, run at most once at a time per exact command line: every
-    // conversation showing a collection, and the pull request watch, refresh
-    // it, and on a small gateway overlapping runs would each take as long as
-    // all of them together. A refresh that finds the same command running
-    // waits for it; one that comes after it settles, whatever the outcome,
-    // starts a new one. The collection's name and its --sub worktrees are all
+    // wtc status, shared by refreshes that overlap: every conversation showing
+    // a collection, and the pull request watch, refresh it, and on a small
+    // gateway overlapping runs would each take as long as all of them
+    // together. A refresh that finds the same command running waits for it;
+    // one that comes after it settles, whatever the outcome, starts a new
+    // one. The collection's name and its --sub worktrees are all
     // in the command line, so different collections never share a run. Each
     // caller parses the output itself, so none sees another's changes.
     //
-    // A run started before this plugin last changed what status reads (a
-    // pull request enlisted, a catch-up, a service started or stopped) is not
-    // joined: statusChanged() moves the generation on, and only a run of the
-    // current generation is shared. `fresh` never joins, for a recheck right
-    // before acting.
+    // A run started before this plugin last changed what status reads is not
+    // joined: only a run of the current generation is shared. `fresh` never
+    // joins, for a recheck right before acting. A run that is not joined keeps
+    // running beside the newer one.
     const STATUS_TIMEOUT_MS = 60000;
     const statusRuns = new Map();
-    let statusGeneration = 0;
-    const statusChanged = () => { statusGeneration++; };
     const wtcStatus = (argv, { fresh = false } = {}) => {
       const key = JSON.stringify(argv);
       let shared = statusRuns.get(key);
@@ -777,9 +779,9 @@ export default {
     // The collection a session is in, with what wtc status says about it.
     const loadCollection = async (agentId, sessionKey, { fresh = false } = {}) => {
       const { parentKey, parent, children } = await collectionOf(agentId, sessionKey);
-      // A refresh that enlisted a pull request, or waited for another's
-      // enlisting, reads status written after it.
-      if (await publications.flush(children)) statusChanged();
+      // Enlisting a pull request here, or waiting for another's, moves the
+      // status generation on: the status read below comes after it.
+      await publications.flush(children);
       const result = {
         schema: "wtc.collection/v1",
         collection: { sessionKey: parentKey, label: parent?.label ?? parent?.displayName ?? null },

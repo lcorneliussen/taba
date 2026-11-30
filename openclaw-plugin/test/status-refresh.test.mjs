@@ -11,13 +11,13 @@ const child = (parent, name, worktree) => ({
 
 // A plugin whose host answers `wtc status` with `status(argv)`; every other
 // command succeeds with no output.
-const register = (entries, status, other = async () => ({ code: 0, stdout: "", stderr: "" })) => {
+const register = (entries, status, other = async () => ({ code: 0, stdout: "", stderr: "" }), stateDir = "/nonexistent") => {
   const actions = new Map();
   const statusCalls = [];
   plugin.register({
     pluginConfig: { pullRequestPollMinutes: 0, pullRequestEvents: "off" },
     runtime: {
-      state: { resolveStateDir: () => "/nonexistent" },
+      state: { resolveStateDir: () => stateDir },
       agent: { session: { listSessionEntriesAsync: async () => entries, getSessionEntryAsync: async ({ sessionKey }) => entries.find((e) => e.sessionKey === sessionKey)?.entry } },
       system: {
         runCommandWithTimeout: async (argv, options) => {
@@ -97,8 +97,8 @@ test("refreshes of one collection that overlap share one status run", async () =
     assert.deepEqual(statusWarnings(r), []);
     assert.equal(r.repos[0].branch, "openclaw/9-x");
   }
-  // Each refresh gets its own copy of what the run said, down to the
-  // objects passed through as they are.
+  // Each refresh parses the run's output itself: even the objects passed
+  // through unchanged are equal but not the same.
   assert.deepEqual(results[0].repos[0].pullRequest, results[1].repos[0].pullRequest);
   assert.notEqual(results[0].repos[0].pullRequest, results[1].repos[0].pullRequest);
   // Once settled, the next refresh runs status again.
@@ -278,6 +278,70 @@ test("a refresh that enlists a pull request does not join a status run that star
     assert.equal(b.result.repos[0].pullRequest?.url, published.url);
   } finally {
     release?.();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a refresh after a service change does not join an earlier status run; reading logs changes nothing", async () => {
+  const { mkdirSync, mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const state = mkdtempSync(path.join(os.tmpdir(), "taba-status-svc-"));
+  mkdirSync(path.join(state, "wtc/ad-hoc/9-x"), { recursive: true });
+  let release;
+  try {
+    const held = new Promise((r) => { release = r; });
+    const { collection, act, statusCalls } = register(one, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1"), stderr: "" }; },
+      async () => ({ code: 0, stdout: "", stderr: "" }), state);
+    const pending = [collection("agent:main:c")];
+    await turns();
+    assert.equal(statusCalls.length, 1);
+    assert.equal((await act("svc-logs", "agent:main:c", { group: "site/web" })).ok, true);
+    pending.push(collection("agent:main:c"));
+    await turns();
+    assert.equal(statusCalls.length, 1, "reading logs changes nothing status reads");
+    assert.equal((await act("svc", "agent:main:c", { op: "up" })).ok, true);
+    pending.push(collection("agent:main:c"));
+    await turns();
+    assert.equal(statusCalls.length, 2, "the refresh after starting services reads status afresh");
+    release();
+    for (const r of await Promise.all(pending)) assert.deepEqual(statusWarnings(r), []);
+  } finally {
+    release?.();
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("a publish confirmation that enlists right away reports the change", async () => {
+  const { mkdirSync, mkdtempSync, rmSync, symlinkSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { registerPublicationBridge } = await import("../publication.js");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "taba-status-confirm-"));
+  try {
+    const worktree = path.join(dir, "worktrees/widget/task"), folder = path.join(dir, "wtc/ad-hoc/task");
+    mkdirSync(path.join(worktree, ".git"), { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    symlinkSync(worktree, path.join(folder, "widget"));
+    const entry = { projectId: "widget", workspaceDir: worktree, worktree: { branch: "openclaw/task" } };
+    const published = { status: "published", url: "https://github.com/example/widget/pull/7", branch: "topic" };
+    for (const code of [0, 1]) {
+      let changes = 0, enlistedWhenTold = null;
+      const handlers = new Map();
+      let enlisted = false;
+      registerPublicationBridge({ registerGatewayMethod: (name, handler) => handlers.set(name, handler) }, {
+        stateDir: dir, getSessionEntry: async () => entry,
+        run: async () => { enlisted = code === 0; return { code }; },
+        dispatch: async () => ({ ok: true, payload: published }),
+        onChange: () => { changes++; enlistedWhenTold = enlisted; },
+      });
+      let reply;
+      await handlers.get("wtc.github.confirm")({ params: { sessionKey: "agent:main:repo:widget", requestId: "r", requestDigest: "d" }, respond: (ok, payload) => { reply = payload; } });
+      assert.equal(reply.tracking.state, code === 0 ? "enlisted" : "pending");
+      assert.equal(changes, 1, `told once whatever the outcome (exit ${code})`);
+      assert.equal(enlistedWhenTold, code === 0);
+    }
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
