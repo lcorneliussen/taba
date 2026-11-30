@@ -62,6 +62,8 @@ func TestDevVersionSortsBetweenReleases(t *testing.T) {
 		"v0.2.12-rc.1-0-g71ccc593":       "0.2.12-rc.1+dev.g71ccc593",
 		"v0.2.12-rc.1-4-g71ccc593":       "0.2.12-rc.1.dev.4+dev.g71ccc593",
 		"v0.2.12-rc.1-0-g71ccc593-dirty": "0.2.12-rc.1.dev.0+dev.g71ccc593.dirty",
+		"v0.3.0-beta-4-gabc1234":         "0.3.0-beta.0.dev.4+dev.gabc1234",
+		"v1.0.0-beta-2-0-gabc1234":       "1.0.0-beta-2+dev.gabc1234",
 	} {
 		if got, err := DevVersion(describe); err != nil || got != want {
 			t.Fatalf("%s: got %q, %v; want %q", describe, got, err, want)
@@ -84,6 +86,8 @@ func TestDevVersionSortsBetweenReleases(t *testing.T) {
 		{"0.2.11", "0.2.12-rc.1.dev.4+dev.g71ccc593", true},
 		{"0.2.12-rc.2", "0.2.12-rc.1.dev.4+dev.g71ccc593", false},
 		{"0.2.12", "0.2.12-rc.1.dev.4+dev.g71ccc593", false},
+		{"0.3.0-beta.2", "0.3.0-beta.0.dev.4+dev.gabc1234", false},
+		{"0.3.0-beta", "0.3.0-beta.0.dev.4+dev.gabc1234", true},
 	} {
 		if got := DevBuildTakesOver(tc.running, build(tc.dev)); got != tc.want {
 			t.Fatalf("running %s, dev %s: takes over = %v", tc.running, tc.dev, got)

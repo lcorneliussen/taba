@@ -197,7 +197,7 @@ func DevBuildTakesOver(running string, build *DevBuild) bool {
 	return !want.LessThan(have)
 }
 
-var describePattern = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?-(\d+)-g([0-9a-f]+)(-dirty)?$`)
+var describePattern = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?-(\d+)-g([0-9a-f]+)(-dirty)?$`)
 
 // DevVersion turns `git describe --tags --long --dirty` into a semantic
 // version that sorts where the build belongs: exactly at a tag it equals that
@@ -221,6 +221,12 @@ func DevVersion(describe string) (string, error) {
 	case exact:
 		return fmt.Sprintf("%s.%s.%s+%s", major, minor, patch, meta), nil
 	case pre != "":
+		// rc.1 → rc.1.dev.N, which sorts below rc.2. After a non-numeric last
+		// identifier (beta), a numeric 0 keeps it below beta.2 as well.
+		ids := strings.Split(pre, ".")
+		if _, err := strconv.Atoi(ids[len(ids)-1]); err != nil {
+			pre += ".0"
+		}
 		return fmt.Sprintf("%s.%s.%s-%s.dev.%s+%s", major, minor, patch, pre, ahead, meta), nil
 	}
 	next, _ := strconv.Atoi(patch)
