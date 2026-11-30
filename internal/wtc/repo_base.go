@@ -220,7 +220,8 @@ func newRepositoryBaseSnapshotContext(ctx context.Context, collection string, re
 }
 
 // ResolveRepositoryBase reads only receivingCollection, never the caller's
-// environment, PR destination, shared owner or registry output files.
+// environment, PR destination or registry output files. Only an unmanaged
+// worktree's fallback reads its origin refs, which live in its Git owner.
 func ResolveRepositoryBase(receivingCollection string, registry Registry, selector string) (RepositoryBase, error) {
 	return resolveRepositoryBase(receivingCollection, registry, selector, false)
 }
@@ -325,6 +326,8 @@ func retainedAliasBase(repo Repo, store repoBaseStore) (string, bool) {
 
 // repositoryBaseFacts describes already validated state. Write callers capture
 // it under the lock and return it only after publishing that exact update.
+// external names an unmanaged worktree: only an entry marked unmanaged
+// applies, and its fallback is origin/HEAD until unmanagedDefaultRef refines it.
 func repositoryBaseFacts(repo Repo, store repoBaseStore, external bool) RepositoryBase {
 	result := RepositoryBase{Repository: repo.Name, RegistryRef: repo.DefaultRef, EffectiveRef: repo.DefaultRef, Source: "registry", ProductionRef: repo.ProductionRef, ReleaseRef: repo.ReleaseRef}
 	if result.EffectiveRef == "" {

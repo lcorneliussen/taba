@@ -2263,7 +2263,7 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		}
 		for _, row := range m.snapshot.Repos {
 			if row.AheadUnknown || row.BehindUnknown {
-				help = append(help, "? in ↑/↓: unknown, because the comparison ref does not resolve. Set one with "+branding.Text("{{command}} repo base set <repo> <ref>")+".")
+				help = append(help, "? in ↑/↓: unknown, because the comparison ref does not resolve. Set one with "+branding.Text("{{command}} repo base set <repo> <ref> --reason '…'")+".")
 				break
 			}
 		}

@@ -1802,3 +1802,15 @@ func TestStatusDevPendingRestartDoesNotStartAnotherDueRead(t *testing.T) {
 		t.Fatal("pending handover started another due read instead of idle revalidation")
 	}
 }
+
+func TestStatusTUIMarksUnknownBehindCount(t *testing.T) {
+	if got := statusTUIBehind(wtc.StatusRepo{BehindUnknown: true}); got != "?" {
+		t.Fatalf("unknown behind cell: %q", got)
+	}
+	if got := statusTUIBehind(wtc.StatusRepo{BehindUnknown: true, Conflict: true}); got != "✗?" {
+		t.Fatalf("unknown behind cell with a conflict: %q", got)
+	}
+	if got := statusTUIBehind(wtc.StatusRepo{Behind: 2}); got != "2" {
+		t.Fatalf("known behind cell: %q", got)
+	}
+}

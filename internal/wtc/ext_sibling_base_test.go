@@ -168,3 +168,85 @@ func TestExtSiblingRepositoryBaseRejectsNonWorktrees(t *testing.T) {
 		t.Fatal("rejected selectors wrote a store")
 	}
 }
+
+func TestExtSiblingBasePrecedence(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	path, source, owner := extMasterSibling(t, c, "widget", true)
+	fixtureGit(t, "-C", source, "branch", "main")
+	fixtureGit(t, "-C", source, "branch", "feature")
+	fixtureGit(t, "--git-dir="+owner, "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*")
+	ref := func() string {
+		t.Helper()
+		base, err := c.RepositoryBase("ext.widget")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base.EffectiveRef
+	}
+	// origin/HEAD wins over an existing origin/main.
+	if got := ref(); got != "origin/master" {
+		t.Fatalf("origin/HEAD did not take precedence: %s", got)
+	}
+	// A dangling origin/HEAD falls back to origin/main.
+	fixtureGit(t, "--git-dir="+owner, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
+	if got := ref(); got != "origin/main" {
+		t.Fatalf("dangling origin/HEAD fallback: %s", got)
+	}
+	// Stored unmanaged intent wins over both, and catch-up follows it.
+	fixtureGit(t, "--git-dir="+owner, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+	if _, err := c.SetRepositoryBase("ext.widget", "feature", "Feature line"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ref(); got != "origin/feature" {
+		t.Fatalf("stored intent lost precedence: %s", got)
+	}
+	fixtureGit(t, "-C", source, "switch", "-q", "feature")
+	tip := extAdvance(t, source, owner)
+	report, err := c.CatchUp(CatchUpOptions{Repos: []string{"ext.widget"}, NoSkills: true, NoMCP: true, NoEnv: true})
+	if err != nil || report.ExitStatus != 0 {
+		t.Fatalf("catch-up with stored unmanaged intent: %+v %v", report, err)
+	}
+	for _, outcome := range report.Outcomes {
+		if outcome.Kind == "repo" && outcome.TargetRef != "origin/feature" {
+			t.Fatalf("catch-up ignored stored intent: %+v", outcome)
+		}
+	}
+	if got := fixtureGit(t, "-C", path, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("ext. sibling at %s, want origin/feature %s", got, tip)
+	}
+}
+
+func TestExtSiblingOneSidedUnknownCount(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	path, _, _ := extMasterSibling(t, c, "widget", false)
+	// The branch's upstream resolves; the development base does not.
+	fixtureGit(t, "-C", path, "switch", "-q", "-c", "topic", "--track", "origin/master")
+	snapshot, err := c.StatusLocalSnapshot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := -1
+	for i, row := range snapshot.Repos {
+		if row.Dir == "ext.widget" {
+			index = i
+		}
+	}
+	if index < 0 {
+		t.Fatalf("status dropped ext.widget: %+v", snapshot.Repos)
+	}
+	row := snapshot.Repos[index]
+	if row.AheadUnknown || !row.BehindUnknown || row.AheadRef != "origin/master" {
+		t.Fatalf("one-sided unknown count: %+v", row)
+	}
+	if row.Next != nil || row.Choices != nil {
+		t.Fatalf("next step read from an unknown count: %+v", row.Next)
+	}
+	if text := snapshot.Markdown(); !strings.Contains(text, "behind unknown (origin/main does not resolve)") {
+		t.Fatalf("markdown hides the unknown behind count:\n%s", text)
+	}
+	// A resolvable PR base replaces the comparison and its unknown mark.
+	statusPRBase(&snapshot, index, "master")
+	if row := snapshot.Repos[index]; row.BehindUnknown || row.ComparisonRef != "origin/master" {
+		t.Fatalf("PR base recount kept the unknown mark: %+v", row)
+	}
+}

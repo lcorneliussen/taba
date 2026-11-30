@@ -100,8 +100,8 @@ type catchUpTarget struct {
 }
 
 // unmanagedDevelopmentRef is the ref an unmanaged sibling is measured and
-// caught up against. An unresolved origin/HEAD fallback keeps the shell
-// contract's origin/main, which catchUpLocalRef maps to local main for an
+// caught up against. An unresolved origin/HEAD fallback is replaced by the
+// shell contract's origin/main, which catchUpLocalRef maps to local main for an
 // owner without any remote; an owner with only other remotes still fails its
 // fetch.
 func unmanagedDevelopmentRef(base RepositoryBase) gitref.Ref {

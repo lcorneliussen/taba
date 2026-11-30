@@ -317,8 +317,8 @@ func statusLocalRepoContext(ctx context.Context, t catchUpTarget) (StatusRepo, e
 	} else if ahead, behind, ok := statusResourceCounts(ctx, t.path, upstream, t.ref); ok {
 		row.Ahead, row.Behind = ahead, behind
 	} else {
-		// An unmanaged sibling has no registry default to misconfigure: a
-		// comparison ref that does not resolve leaves its count unknown and
+		// On an unmanaged row, a comparison ref that does not resolve (a
+		// fallback or a stored unmanaged base) leaves its count unknown and
 		// keeps the row. Other count failures, and a registered repository's
 		// missing base, still fail it.
 		row.Ahead, err = statusCountContext(ctx, t.path, upstream.String()+"..HEAD")
@@ -428,7 +428,8 @@ func statusNextWithHeads(ctx context.Context, snapshot *StatusSnapshot, readHead
 				blocked = true
 			}
 		}
-		if r.ReviewOnly || blocked {
+		// A step read from an unknown count could hide unpublished work.
+		if r.ReviewOnly || blocked || r.AheadUnknown || r.BehindUnknown {
 			continue
 		}
 		f, err := statusFactsWithHeads(ctx, *r, readHeads)
