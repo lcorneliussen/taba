@@ -57,8 +57,9 @@ Read the receiving-local named policy and recorded status first. Configure an
 explicit entry with `taba svc tunnel <service> --name <name> --action configure
 --definition /absolute/entry.toml`; the canonical runtime instructions document
 its schema and provider inputs. Default writes are collection overrides. Project
-default changes require an explicit native `--project` request; collection UI
-ownership never grants that authority. Do not put token values in desired policy.
+default changes require an explicit native request, made with `taba project
+configure tunnel <service> <name> --definition /absolute/entry.toml`; collection
+UI ownership never grants that authority. Do not put token values in desired policy.
 
 ```bash
 taba svc tunnel web --name preview --public       # approve/start current definition

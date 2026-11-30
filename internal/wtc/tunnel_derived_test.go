@@ -149,12 +149,13 @@ func newDerivedFixture(t *testing.T) derivedFixture {
 			f.beta = c
 		}
 	}
-	// Configure the project default through the CLI writer.
+	// Configure the project default through ConfigureProjectTunnel, the
+	// entry point of `project configure tunnel`.
 	dir := t.TempDir()
 	for name, body := range map[string]string{"tailnet": fmt.Sprintf(derivedTailnetDefinition, socket), "external": derivedExternalDefinition} {
 		file := filepath.Join(dir, name+".toml")
 		fixtureFile(t, file, body, 0600)
-		if _, err := f.alpha.Tunnel(TunnelOptions{Service: "web", Name: name, Action: "configure", Project: true, DefinitionFile: file}); err != nil {
+		if _, err := f.alpha.ConfigureProjectTunnel(ProjectTunnelOptions{Service: "web", Name: name, DefinitionFile: file}); err != nil {
 			t.Fatal("configure project default", name, err)
 		}
 	}
