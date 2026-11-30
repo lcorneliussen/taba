@@ -15,7 +15,8 @@ import (
 )
 
 // projectCLI runs the project, projects and svc command groups in-process
-// from dir, returning stdout, cobra's own output (help) and the error.
+// from dir, returning what they wrote to the process's stdout and stderr, as
+// in production: cobra's writers are left unset.
 func projectCLI(t *testing.T, dir string, args ...string) (string, string, error) {
 	t.Helper()
 	t.Chdir(dir)
@@ -25,21 +26,22 @@ func projectCLI(t *testing.T, dir string, args ...string) (string, string, error
 	addRuntimeCommands(root, &asJSON)
 	addProjectsCommand(root, &asJSON)
 	addProjectCommand(root, &asJSON)
-	var help bytes.Buffer
 	root.SetArgs(args)
-	root.SetOut(&help)
-	root.SetErr(&help)
-	stdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
+	capture := func(stream **os.File) func() string {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous := *stream
+		*stream = w
+		var buf bytes.Buffer
+		done := make(chan struct{})
+		go func() { _, _ = io.Copy(&buf, r); close(done) }()
+		return func() string { *stream = previous; w.Close(); <-done; return buf.String() }
 	}
-	os.Stdout = w
+	stdout, stderr := capture(&os.Stdout), capture(&os.Stderr)
 	runErr := root.Execute()
-	os.Stdout = stdout
-	w.Close()
-	out, _ := io.ReadAll(r)
-	return string(out), help.String(), runErr
+	return stdout(), stderr(), runErr
 }
 
 func TestProjectConfigureTunnelCommandShape(t *testing.T) {
@@ -49,7 +51,7 @@ func TestProjectConfigureTunnelCommandShape(t *testing.T) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
-	_, help, _ := projectCLI(t, dir, "project", "configure", "tunnel", "--help")
+	help, _, _ := projectCLI(t, dir, "project", "configure", "tunnel", "--help")
 	for _, want := range []string{"<service> <name>", ".config/tunnels.toml", "--definition", "--disable", "svc tunnel"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("project configure tunnel help lacks %q:\n%s", want, help)
@@ -107,7 +109,7 @@ func TestSvcTunnelProjectFlagIsDeprecated(t *testing.T) {
 		t.Fatalf("svc tunnel help still documents --project:\n%s", tunnel.Long)
 	}
 	dir := t.TempDir()
-	_, help, _ := projectCLI(t, dir, "svc", "tunnel", "--help")
+	help, _, _ := projectCLI(t, dir, "svc", "tunnel", "--help")
 	if strings.Contains(help, "--project") {
 		t.Fatalf("svc tunnel --help lists --project:\n%s", help)
 	}
@@ -212,14 +214,25 @@ func TestProjectConfigureTunnelThroughTheCLI(t *testing.T) {
 		Data struct {
 			Scope, Policy, Repo, Service, Name string
 			Disabled                           bool
-			Items                              []any
+			Items                              []struct {
+				Repo       string `json:"repo"`
+				Managed    bool   `json:"managed_tunnel"`
+				TunnelName string `json:"tunnel_name"`
+			}
 		} `json:"data"`
 	}
 	if err != nil || json.Unmarshal([]byte(out), &result) != nil || !result.OK {
 		t.Fatalf("configure: %q %v", out, err)
 	}
-	if d := result.Data; d.Scope != "project" || d.Policy != policy || d.Repo != "widget" || d.Service != "web" || d.Name != "external" || d.Disabled || d.Items == nil {
+	if d := result.Data; d.Scope != "project" || d.Policy != policy || d.Repo != "widget" || d.Service != "web" || d.Name != "external" || d.Disabled {
 		t.Fatalf("unexpected result %+v", d)
+	}
+	inherited := false
+	for _, item := range result.Data.Items {
+		inherited = inherited || item.Managed && item.Repo == "widget" && item.TunnelName == "external"
+	}
+	if !inherited {
+		t.Fatalf("result lacks the collection's inherited external tunnel: %+v", result.Data.Items)
 	}
 	written, err := os.ReadFile(policy)
 	if err != nil || !strings.Contains(string(written), "[tunnels.widget.web.external]") || !strings.Contains(string(written), "devtunnel") {

@@ -19,8 +19,8 @@ taba project configure tunnel widget/web external --disable   # enabled = false
 Collection overrides and the tunnel's lifecycle stay with `taba svc tunnel`:
 
 ```sh
-taba svc tunnel widget/web --name external --action configure --definition mine.toml  # this collection only
-taba svc tunnel widget/web --name tailnet                                             # start
+taba svc tunnel widget/web --name external --action configure --definition /absolute/mine.toml  # this collection only
+taba svc tunnel widget/web --name tailnet                                                       # start
 taba svc tunnel widget/web --name tailnet --stop
 ```
 
