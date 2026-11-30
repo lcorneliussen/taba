@@ -265,6 +265,9 @@ func retireHost(session string) terminalHost {
 
 func retireHostTitle(host terminalHost) string {
 	kind := host.Kind()
+	if kind == "" {
+		return "Terminal"
+	}
 	return strings.ToUpper(kind[:1]) + kind[1:]
 }
 
