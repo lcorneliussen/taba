@@ -83,8 +83,11 @@ func sandboxCatchUp(gw *openclaw.HTTPGateway, cont, asJSON bool) error {
 // sandboxChecks is wtc doctor in a sandbox: the gateway's git service
 // answers for this session, and none of the credentials it knows that
 // could push is here: forge tokens in the environment, GIT_ASKPASS, a
-// credential helper and a gh login. A gh login is found the way gh finds
-// one, by gh auth token succeeding, offline and without reading the token.
+// credential helper and a gh login. A gh login counts when gh auth token
+// exits 0: that is this check's proxy for one, chosen because gh resolves it
+// locally (GH_TOKEN, the keyring, its config) without a network call, which
+// gh auth status makes. It runs for its exit status alone, so the token is
+// never read.
 func sandboxChecks(gw *openclaw.HTTPGateway, getenv func(string) string, env openClawEnv) []doctorCheck {
 	fetch := doctorCheck{Name: "fetch", Required: true}
 	if s, err := gw.Session(); err != nil {

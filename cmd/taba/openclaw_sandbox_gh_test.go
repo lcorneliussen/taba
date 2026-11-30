@@ -23,8 +23,9 @@ const fakeGhToken = "fake-gh-token-placeholder-542"
 
 // fakeGh puts a gh on the PATH that prints fakeGhToken to stdout and to
 // stderr, runs extra, and exits with code. Before it prints, it notes in the
-// returned file whether its stdout and its stderr are pipes, which is how a
-// child's output reaches a parent that reads it.
+// returned file where its stdout and its stderr go: "null" for the null
+// device, "pipe" for a pipe, which is how a child's output reaches a parent
+// that reads it, and "other" for anything else, a regular file among them.
 func fakeGh(t *testing.T, code int, extra string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -33,8 +34,8 @@ func fakeGh(t *testing.T, code int, extra string) string {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "streams")
 	script := "#!/bin/sh\n" +
-		"out=other; [ -p /dev/stdout ] && out=pipe\n" +
-		"err=other; [ -p /dev/stderr ] && err=pipe\n" +
+		"out=other; [ -p /dev/stdout ] && out=pipe; [ /dev/stdout -ef /dev/null ] && out=null\n" +
+		"err=other; [ -p /dev/stderr ] && err=pipe; [ /dev/stderr -ef /dev/null ] && err=null\n" +
 		"printf 'stdout:%s stderr:%s\\n' \"$out\" \"$err\" > '" + log + "'\n" +
 		"printf '%s\\n' '" + fakeGhToken + "'\n" +
 		"printf 'token: %s\\n' '" + fakeGhToken + "' >&2\n" +
@@ -82,8 +83,8 @@ func TestSandboxDoctorProbesGhWithoutReadingTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gh auth token was not run: %v", err)
 	}
-	if got := strings.TrimSpace(string(streams)); got != "stdout:other stderr:other" {
-		t.Fatalf("gh's output was piped back to doctor (%s): the token is read into memory", got)
+	if got := strings.TrimSpace(string(streams)); got != "stdout:null stderr:null" {
+		t.Fatalf("gh's output did not go to the null device (%s): doctor can read the token", got)
 	}
 }
 
@@ -153,8 +154,8 @@ func TestExitStatusKeepsOutputOut(t *testing.T) {
 			if readErr != nil {
 				t.Fatalf("gh was not run: %v", readErr)
 			}
-			if got := strings.TrimSpace(string(streams)); got != "stdout:other stderr:other" {
-				t.Fatalf("gh's output was piped back (%s)", got)
+			if got := strings.TrimSpace(string(streams)); got != "stdout:null stderr:null" {
+				t.Fatalf("gh's output did not go to the null device (%s)", got)
 			}
 		})
 	}
