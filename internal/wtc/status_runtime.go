@@ -3,6 +3,7 @@ package wtc
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -141,6 +142,12 @@ func RuntimeText(items []RuntimeItem) string {
 			}
 			fmt.Fprintf(&b, " · exposure: %s", runtimeTextSafe(exposure))
 		}
+		if item.TunnelListenerPort != 0 {
+			fmt.Fprintf(&b, " · port %d (%s)", item.TunnelListenerPort, runtimeTunnelProvenance(item, tunnelDerivedListenerPort))
+		}
+		if item.TunnelRegistration != "" {
+			fmt.Fprintf(&b, " · registration %s (%s)", runtimeTextSafe(item.TunnelRegistration), runtimeTunnelProvenance(item, tunnelDerivedRegistration))
+		}
 		if item.ExitCode != nil {
 			fmt.Fprintf(&b, " · exit %d", *item.ExitCode)
 		}
@@ -176,4 +183,13 @@ func runtimeTextSafe(value string) string {
 		}
 		return r
 	}, value)
+}
+
+// runtimeTunnelProvenance says whether a resolved tunnel option came from the
+// policy or was derived for this collection.
+func runtimeTunnelProvenance(item RuntimeItem, option string) string {
+	if slices.Contains(item.TunnelDerived, option) {
+		return "derived"
+	}
+	return "explicit"
 }

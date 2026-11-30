@@ -97,6 +97,8 @@ Select a configured entry with --name. --action accepts configure, register,
 start, stop, unregister or reconcile. Configure reads one named entry from an
 explicit TOML --definition file. --project writes receiving project defaults;
 otherwise configure and disable write only this collection's override.
+A project default may omit a Tailscale Serve listener_port or a persistent
+devtunnel registration; each collection then derives its own stable value.
 
 Stopping retains stable registration and records start-off for this collection.
 Unregister cleans owned resources using retained definitions. Public exposure
