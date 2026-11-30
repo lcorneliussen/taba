@@ -3,6 +3,7 @@ package wtc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -487,5 +488,29 @@ func TestTWGProfileFailedProbeRunsOncePerOperation(t *testing.T) {
 	}
 	if _, err := bitbucketReadPR(statusAuthOperation(context.Background()), "acme/alpha", "7"); err == nil || profileProbes(t, h) != 2 {
 		t.Fatalf("a later operation did not ask again after a failed probe: %v, %d probes", err, profileProbes(t, h))
+	}
+}
+
+// TestTWGProfileCancelledProbeIsNotARefusal keeps a caller's cancellation a
+// cancellation: not a credential refusal, and not remembered for the rest of
+// the operation.
+func TestTWGProfileCancelledProbeIsNotARefusal(t *testing.T) {
+	h := newNoBBHost(t)
+	useTWGProfiles(t, twgProfilesReply(twgWorkProfile.id, twgWorkProfile))
+	operation := statusAuthOperation(context.Background())
+	cancelled, cancel := context.WithCancel(operation)
+	cancel()
+	_, err := bitbucketReadPR(cancelled, "acme/alpha", "7")
+	if !errors.Is(err, context.Canceled) || ClassifyBitbucketRefusal(err, "").Cause == RefusalUnsupported {
+		t.Fatalf("cancelled read = %v; want a cancellation, not a refusal", err)
+	}
+	if got := statusObservationFailure(err); got.Reason == "bitbucket-unsupported-credential" {
+		t.Fatalf("a cancellation became a credential refusal: %+v", got)
+	}
+	if _, err := bitbucketReadPR(operation, "acme/alpha", "7"); err != nil {
+		t.Fatalf("the operation kept the cancellation: %v", err)
+	}
+	if !statusAuthEntry(operation, "pr", "bitbucket.org", "acme/alpha").known || profileProbes(t, h) != 1 {
+		t.Fatalf("after a cancellation the operation did not identify the profile once: %d probes", profileProbes(t, h))
 	}
 }

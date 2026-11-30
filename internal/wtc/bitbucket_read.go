@@ -152,6 +152,9 @@ func (s *bitbucketReadState) clientUnusable(ctx context.Context) error {
 	}
 	if s.statusProfile {
 		if _, err := s.twgProfile.resolve(ctx); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err // the caller's own end, not a refusal
+			}
 			return twgProfileRefusal(err)
 		}
 	}

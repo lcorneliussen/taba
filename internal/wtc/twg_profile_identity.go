@@ -128,16 +128,32 @@ var twgProfileCache = struct {
 }{entries: map[string]twgProfileCacheEntry{}}
 
 // twgProfileProbe resolves an operation's twg profile once; concurrent and
-// later readers of the operation share the answer.
+// later readers of the operation share the answer. A caller whose context
+// ended gets that context's error, which is not remembered: it is a
+// cancellation or deadline, not an answer about the profile, so a later
+// reader of the operation asks again.
 type twgProfileProbe struct {
-	once     sync.Once
+	mu       sync.Mutex
+	done     bool
 	identity twgProfileIdentity
 	err      error
 }
 
 func (p *twgProfileProbe) resolve(ctx context.Context) (twgProfileIdentity, error) {
-	p.once.Do(func() { p.identity, p.err = resolveTWGProfileIdentity(ctx, twgProfileProbeTimeoutAfter) })
-	return p.identity, p.err
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done {
+		return p.identity, p.err
+	}
+	if err := ctx.Err(); err != nil {
+		return twgProfileIdentity{}, err
+	}
+	identity, err := resolveTWGProfileIdentity(ctx, twgProfileProbeTimeoutAfter)
+	if err != nil && ctx.Err() != nil {
+		return twgProfileIdentity{}, ctx.Err()
+	}
+	p.identity, p.err, p.done = identity, err, true
+	return identity, err
 }
 
 // twgConfigDir is the directory twg reads its login profiles from.
