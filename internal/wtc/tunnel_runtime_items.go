@@ -222,6 +222,16 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 			item.TunnelRegistration = shown.Policy.Options.Registration
 		}
 		item.TunnelDerived = shown.Derived
+		// A hosting session serves its recorded definition until it is
+		// replaced: never show less reach than that while it exists.
+		item.Exposure, item.ExposureBasis = tunnelAccessExposure(shown.Policy.Access)
+		if exists && old.Active != nil && old.Operation != nil && old.Operation.Lifecycle != nil {
+			if served := old.Operation.Lifecycle.Definition.Entry.Policy.Access; tunnelWiderAccess(shown.Policy.Access, served) != shown.Policy.Access {
+				// The policy now declares less than the session serves.
+				item.Exposure, _ = tunnelAccessExposure(served)
+				item.ExposureBasis = ExposureRecorded
+			}
+		}
 		if exists && old.Active == nil && lifecycleSessionResources(old) {
 			item.State = "pending"
 			item.Lifecycle = "session cleanup receipts remain; reconcile retained effects"
@@ -242,6 +252,45 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 	named := items[baseItems:]
 	sort.SliceStable(named, func(i, j int) bool { return named[i].Path < named[j].Path })
 	return items
+}
+
+// tunnelAccessExposure is how far a named tunnel reaches according to its
+// declared access. Recorded state never probes the provider, so the basis is
+// the declaration; undeclared or unknown access stays unknown.
+func tunnelAccessExposure(access string) (string, string) {
+	switch access {
+	case "public":
+		return ExposurePublic, ExposureDeclared
+	case "protected":
+		return ExposureProtected, ExposureDeclared
+	case "account":
+		return ExposureAccount, ExposureDeclared
+	case "tailnet":
+		return ExposureTailnet, ExposureDeclared
+	}
+	return ExposureUnknown, ""
+}
+
+// tunnelWiderAccess is the access that reaches further. Unknown access is
+// treated as public, so it is the widest.
+func tunnelWiderAccess(a, b string) string {
+	rank := func(access string) int {
+		switch access {
+		case "tailnet":
+			return 1
+		case "account":
+			return 2
+		case "protected":
+			return 3
+		case "public":
+			return 4
+		}
+		return 5
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
 }
 
 // tunnelEntriesMatch compares a recorded entry with the current one, ignoring

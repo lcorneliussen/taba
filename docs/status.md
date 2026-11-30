@@ -214,9 +214,34 @@ LOCAL groups task marks by service: `w/T b` can mean web with a tunnel, then
 a background task. Default marks come from task names; uppercase default
 tunnel marks indicate public/unknown exposure. Marks can be configured.
 Color supplies state; SERVICES names the task, its most urgent member state,
-addresses and providers. Readiness begins with a startup probe; later address
-or login trouble can still show `no answer` or `login`. Provisioned resources
-are distinct from running services. Use `taba svc` and logs for detail.
+addresses and providers, one line per service. States stay short: `checking`
+while the runner starts and task state is not observable yet, `unknown` when
+the runner could not be read, `config error` for a refused declaration, and
+`no answer`, `login` or `failed` for observed trouble. Readiness begins with a
+startup probe; an address with `[public]` says who can reach it, not that it
+is healthy. Provisioned resources are distinct from running services.
+
+Reasons and errors are not printed in the rows. When there are problems, a
+`[d] Details` line counts them. `d` (or, with `--mouse`, a click on a
+service's repo, name or state) opens the service details. They list each problem
+once with the services it affects, its full evidence, exact target and the
+observation time. They also list every service and tunnel with its address,
+exposure and log command, and recommend the narrowest step. For a runner
+problem, that means inspecting the runner's evidence, which does not mean a
+restart is needed. Expired logins point to the provider's own login flow,
+refused declarations to the repository (or, for the collection's own settings,
+the collection) whose configuration to fix where the evidence points, and
+no-answer to the task's log. For
+a failure with no safe known fix, Enter asks the owning collection's agent to
+investigate the captured target and evidence with the overridable
+`svc.investigate` prompt. The view rereads the services first and sends nothing
+when the problem changed or cleared, and it does not repeat a pending request.
+A refresh keeps the selection on its problem and says when that problem cleared;
+quitting status cancels an investigation that has not been sent.
+Status never restarts, logs in, changes accounts or widens access. Plain
+`taba status` output lists the same problems below the table, and
+`taba status --json` carries each item's structured `diagnosis`: its `cause`,
+`scope`, `detail`, `next` and `target`.
 
 `n` opens explicit next-action choices; the view rechecks status before acting.
 Displaying status does not dispatch an agent prompt. Retirement observations
