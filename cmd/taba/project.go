@@ -98,10 +98,10 @@ func projectListCommand(asJSON *bool) *cobra.Command {
 		Long: branding.Text(`List projects. Locally the listing omits repositories; project show prints them.
 
 Locally this is the project that encloses the current directory, found from
-its project root or one of its collections: {{command}} keeps no machine-wide
-record of projects and does not scan for them, so the list has at most one
-entry and says so. An ad-hoc collection or an uninitialized directory lists
-none.
+anywhere under its root, including its collections. {{command}} keeps no
+machine-wide record of projects and does not scan for them, so the list has
+at most one entry and says so. An ad-hoc collection or an uninitialized
+directory lists none.
 
 Under OpenClaw, or in a sandbox whose WTC_GATEWAY_GIT names the gateway's
 service, it lists the gateway's configured projects and their repositories,
