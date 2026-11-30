@@ -69,7 +69,8 @@ func TestAddRepoSuggestsTheProjectThatListsIt(t *testing.T) {
 }
 
 // Under OpenClaw, projects is the gateway listing, and its JSON is the
-// projects. Elsewhere it inspects locally: see TestProjectsOutsideOpenClaw.
+// projects. Elsewhere, without WTC_GATEWAY_GIT, it inspects locally: see
+// TestProjectsOutsideOpenClaw.
 func TestProjectsCommand(t *testing.T) {
 	_, _ = harnessGateway(t)
 	withGatewayConfig(t, `{"harnesses": [{"name": "platform", "remote": "https://github.com/example-org/platform-harness"}]}`)
