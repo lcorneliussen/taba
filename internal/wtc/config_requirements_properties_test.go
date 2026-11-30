@@ -53,10 +53,10 @@ func TestConfigRequirementsPropertiesExample(t *testing.T) {
 	want := map[string][3]string{
 		"registry.username": {"secret", "required", "placeholder"},
 		"registry.token":    {"secret", "required", "placeholder"},
-		"sdk.dir":           {"config", "required", "placeholder"},
+		"sdk.dir":           {"config", "required", "nonsecret-default"},
 		"build.cache.token": {"secret", "optional", "placeholder"},
 		"build.parallel":    {"config", "optional", "nonsecret-default"},
-		"gradle.daemon":     {"config", "required", "nonsecret-default"},
+		"gradle.daemon":     {"config", "optional", "nonsecret-default"},
 	}
 	if len(schema.Requirements) != len(want) {
 		t.Fatalf("requirements: %+v", schema.Requirements)
@@ -66,23 +66,50 @@ func TestConfigRequirementsPropertiesExample(t *testing.T) {
 			t.Fatalf("%s: %+v", r.Name, r)
 		}
 	}
-	if schema.placeholders["registry.token"] != "<token with read:packages>" || schema.placeholders["sdk.dir"] != "<path to the SDK>" {
+	if schema.placeholders["registry.token"] != "<token with read:packages>" || schema.placeholders["build.cache.token"] != "<cache token>" || len(schema.placeholders) != 3 {
 		t.Fatalf("placeholders: %+v", schema.placeholders)
 	}
-	for name, body := range map[string]string{
-		"missing header":       "registry.token=<token>\n",
-		"unknown annotation":   "# taba:requirements v1\n# taba: mandatory\nregistry.token=<token>\n",
-		"duplicate annotation": "# taba:requirements v1\n# taba: optional optional\nregistry.token=<token>\n",
-		"json annotation":      "# taba:requirements v1\n# taba:source {\"files\":[]}\nregistry.token=<token>\n",
-		"dangling annotation":  "# taba:requirements v1\nregistry.token=<token>\n# taba: optional\n",
-		"duplicate key":        "# taba:requirements v1\nregistry.token=<token>\nregistry.token=<other>\n",
-		"no keys":              "# taba:requirements v1\n",
-		"unsupported key":      "# taba:requirements v1\nregistry\\ token=<token>\n",
-		"secret annotation":    "# taba:requirements v1\n# taba: secret\nregistry.token=value\n",
+	// The example is an ordinary file: comments are free text, nothing needs a
+	// header, and only a comment starting with "optional" right above a key
+	// changes it.
+	for name, tc := range map[string]struct {
+		body     string
+		required map[string]string
+	}{
+		"no header":           {"token=<token>\n", map[string]string{"token": "required"}},
+		"tool comments":       {"# taba:requirements v1\n# taba: optional\ntoken=<token>\n", map[string]string{"token": "required"}},
+		"optional variants":   {"# Optional - CI only\na=<x>\n!optional\nb=\n# optionally rotated\nc=<x>\n", map[string]string{"a": "optional", "b": "optional", "c": "required"}},
+		"optional in a block": {"# optional: release builds\n# ask the release team\nsign.key=<key>\n", map[string]string{"sign.key": "optional"}},
+		"blank line ends it":  {"# optional\n\nsign.key=<key>\n", map[string]string{"sign.key": "required"}},
+		"one key only":        {"# optional\na=<x>\nb=<y>\n", map[string]string{"a": "optional", "b": "required"}},
+		"repeated key":        {"token=<token>\ntoken=default\n", map[string]string{"token": "optional"}},
+		"unsupported key":     {"weird\\ key=<x>\n.dot=<x>\nok=<x>\n", map[string]string{"ok": "required"}},
+		"no keys":             {"# nothing to configure\n", map[string]string{}},
+		"empty means fill in": {"a=\nb= \\\n\n", map[string]string{"a": "required", "b": "required"}},
 	} {
-		if _, err := ParseConfigRequirements("local.properties.example", strings.NewReader(body)); err == nil {
-			t.Errorf("%s accepted", name)
+		schema, err := ParseConfigRequirements("local.properties.example", strings.NewReader(tc.body))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
 		}
+		got := map[string]string{}
+		for _, r := range schema.Requirements {
+			got[r.Name] = r.Required
+		}
+		if len(got) != len(tc.required) || len(got) != len(schema.Requirements) {
+			t.Errorf("%s: %+v", name, schema.Requirements)
+		}
+		for k, v := range tc.required {
+			if got[k] != v {
+				t.Errorf("%s: %s is %q, want %q", name, k, got[k], v)
+			}
+		}
+	}
+	if schema, _ := ParseConfigRequirements("local.properties.example", strings.NewReader("token=<token>\ntoken=default\n")); len(schema.placeholders) != 0 {
+		t.Errorf("overridden placeholder kept: %+v", schema.placeholders)
+	}
+	if _, err := ParseConfigRequirements("local.properties.example", strings.NewReader("bad=\\u12\n")); err == nil || err.(*RequirementError).Code != "malformed-example-assignment" {
+		t.Errorf("malformed example: %v", err)
 	}
 	for _, name := range []string{"local.properties.example.example", "local.yaml.example", "/abs/local.properties.example", ".properties.example"} {
 		if _, err := ParseConfigRequirements(name, strings.NewReader(string(data))); err == nil {
@@ -139,7 +166,7 @@ func TestConfigRequirementsPropertiesInput(t *testing.T) {
 	if _, err := ParsePropertiesInput(strings.NewReader(long)); err == nil || err.(*RequirementError).Code != "input-line-too-large" {
 		t.Errorf("long input line: %v", err)
 	}
-	if _, err := ParseConfigRequirements("local.properties.example", strings.NewReader("# taba:requirements v1\n"+long)); err == nil || err.(*RequirementError).Code != "example-line-too-large" {
+	if _, err := ParseConfigRequirements("local.properties.example", strings.NewReader(long)); err == nil || err.(*RequirementError).Code != "example-line-too-large" {
 		t.Errorf("long example line: %v", err)
 	}
 	big := strings.Repeat("# filler\n", requirementMaxBytes/9+1)
@@ -148,11 +175,6 @@ func TestConfigRequirementsPropertiesInput(t *testing.T) {
 	}
 	if _, err := ParseConfigRequirements("local.properties.example", strings.NewReader(big)); err == nil || err.(*RequirementError).Code != "example-too-large" {
 		t.Errorf("large example: %v", err)
-	}
-	// Ordinary comments may sit between an annotation and its key.
-	schema, err := ParseConfigRequirements("local.properties.example", strings.NewReader("# taba:requirements v1\n# taba: optional\n# why it is optional\n! more\ncache.token=<token>\n"))
-	if err != nil || len(schema.Requirements) != 1 || schema.Requirements[0].Required != "optional" {
-		t.Errorf("annotation across comments: %+v %v", schema, err)
 	}
 }
 
@@ -170,6 +192,7 @@ func TestConfigRequirementsPropertiesInventoryPerKey(t *testing.T) {
 			"registry.username": "synthetic-user-canary",
 			"registry.token":    "<token with read:packages>",
 			"sdk.dir":           "",
+			"gradle.daemon":     "enabled",
 			"unlisted.key":      "synthetic-unlisted-canary",
 		}},
 		{Source: schema.Sources.Files[1], State: "missing"},
@@ -181,7 +204,7 @@ func TestConfigRequirementsPropertiesInventoryPerKey(t *testing.T) {
 		"sdk.dir":           "empty",
 		"build.cache.token": "missing",
 		"build.parallel":    "missing",
-		"gradle.daemon":     "missing",
+		"gradle.daemon":     "present",
 	} {
 		if got := requirementItem(t, items, name); got.State != state || got.Source != "local.properties" {
 			t.Errorf("%s: %+v", name, got)
@@ -263,8 +286,8 @@ func TestConfigRequirementsPropertiesControlRootThenWorktree(t *testing.T) {
 	c, repo := requirementsExampleCollection(t, "local.properties.example")
 	// Discovery stays bounded to tracked root examples: nested and untracked
 	// ones need an explicit --example.
-	fixtureFile(t, filepath.Join(repo, "sub", "nested.properties.example"), "# taba:requirements v1\nnested.key=<x>\n", 0644)
-	fixtureFile(t, filepath.Join(repo, "untracked.properties.example"), "# taba:requirements v1\nuntracked.key=<x>\n", 0644)
+	fixtureFile(t, filepath.Join(repo, "sub", "nested.properties.example"), "nested.key=<x>\n", 0644)
+	fixtureFile(t, filepath.Join(repo, "untracked.properties.example"), "untracked.key=<x>\n", 0644)
 	if out, err := exec.Command("git", "-C", repo, "add", "sub/nested.properties.example").CombinedOutput(); err != nil {
 		t.Fatal(string(out), err)
 	}
@@ -280,7 +303,7 @@ func TestConfigRequirementsPropertiesControlRootThenWorktree(t *testing.T) {
 	if err != nil || !standalone.LintOK || len(standalone.Items) != 6 {
 		t.Fatalf("standalone properties lint: %+v %v", standalone, err)
 	}
-	// Fresh setup: every required key is missing, per key.
+	// Fresh setup: every key is missing, per key; only required ones fail.
 	inv, err = c.ListConfigRequirements(RequirementsOptions{})
 	if err != nil || inv.ReadinessOK {
 		t.Fatalf("fresh setup ready: %+v %v", inv, err)
@@ -357,6 +380,41 @@ func TestConfigRequirementsPropertiesControlRootThenWorktree(t *testing.T) {
 	for _, canary := range []string{"synthetic-user-canary", "synthetic-token-canary", "synthetic-worktree-canary", "/opt/sdk"} {
 		if strings.Contains(string(encoded), canary) {
 			t.Fatalf("value leaked: %s", canary)
+		}
+	}
+}
+
+func TestConfigRequirementsHarnessIgnore(t *testing.T) {
+	c, repo := requirementsExampleCollection(t, "local.properties.example")
+	fixtureFile(t, filepath.Join(repo, "tool.properties.example"), "tool.token=<token>\n", 0644)
+	if out, err := exec.Command("git", "-C", repo, "add", "tool.properties.example").CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	inv, err := c.ListConfigRequirements(RequirementsOptions{})
+	if err != nil || len(inv.Items) != 7 {
+		t.Fatalf("before ignore: %+v %v", inv, err)
+	}
+	// A harness can keep doctor from reading an example that is not a local
+	// configuration template, without changing the repository.
+	c.Config.Requirements.Ignore = []string{"widget:tool.*.example", "other:local.properties.example"}
+	inv, err = c.ListConfigRequirements(RequirementsOptions{})
+	if err != nil || len(inv.Items) != 6 || len(inv.Diagnostics) != 0 {
+		t.Fatalf("ignored example still read: %+v %v", inv, err)
+	}
+	for _, item := range inv.Items {
+		if item.Declaration != "local.properties.example" {
+			t.Fatalf("ignored example still read: %+v", item)
+		}
+	}
+	// An explicit selection is still read.
+	inv, err = c.ListConfigRequirements(RequirementsOptions{Examples: []string{"widget:tool.properties.example"}})
+	if err != nil || len(inv.Items) != 1 {
+		t.Fatalf("explicit selection of an ignored example: %+v %v", inv, err)
+	}
+	for _, bad := range []string{"widget", "widget:", "widget:[", "widget:/abs"} {
+		c.Config.Requirements.Ignore = []string{bad}
+		if _, err := c.ListConfigRequirements(RequirementsOptions{}); err == nil {
+			t.Errorf("ignore entry %q accepted", bad)
 		}
 	}
 }

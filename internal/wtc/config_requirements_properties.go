@@ -4,18 +4,27 @@ import (
 	"bufio"
 	"bytes"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
 // A Java properties example (`local.properties.example`) describes the actual
-// file named by dropping `.example`. Every key it lists is required; a `<…>`
-// value is a placeholder and makes the key a secret. A `# taba:` comment before
-// a key changes that default: `optional`, `config`, or both.
+// file named by dropping `.example`. It is an ordinary example file: nothing in
+// it is specific to taba. A key whose value is a `<…>` placeholder or empty has
+// to be filled in and is required; a placeholder key is treated as a secret. A
+// key with any other value documents a default and is optional. A plain
+// `# optional` comment in the comment block right above a key makes that key
+// optional as well.
+
+// propertiesOptional matches a comment line that starts with the word
+// "optional", such as `# optional` or `# Optional: only for release builds`.
+var propertiesOptional = regexp.MustCompile(`(?i)^[#!]\s*optional\b`)
 
 type propertiesEntry struct {
 	line    int
 	comment string // trimmed comment text, or "" for an assignment
+	blank   bool
 	key     string
 	value   string
 }
@@ -44,6 +53,7 @@ func parsePropertiesLines(data []byte, malformed string) ([]propertiesEntry, *Re
 		s := strings.TrimLeft(scan.Text(), " \t\f")
 		if !continuing {
 			if s == "" {
+				entries = append(entries, propertiesEntry{line: line, blank: true})
 				continue
 			}
 			if s[0] == '#' || s[0] == '!' {
@@ -174,75 +184,48 @@ func parsePropertiesRequirements(actual string, r io.Reader) (RequirementSchema,
 		{Path: actual, Scope: "project", Format: "properties"},
 		{Path: actual, Scope: "collection", Format: "properties", fallback: true},
 	}
-	header := false
-	var pending map[string]bool
-	pendingLine := 0
-	names := map[string]bool{}
-	last := 0
+	optional := false
+	index := map[string]int{}
 	for _, e := range entries {
-		last = e.line
-		if e.comment != "" {
-			if e.comment == "# taba:requirements v1" {
-				if header || len(names) > 0 {
-					return fail(e.line, "duplicate-or-misplaced-header")
-				}
-				header = true
-				continue
-			}
-			if !strings.HasPrefix(e.comment, "# taba:") {
-				continue
-			}
-			if !header {
-				return fail(e.line, "missing-version-header")
-			}
-			if !strings.HasPrefix(e.comment, "# taba: ") || pending != nil {
-				return fail(e.line, "unknown-annotation")
-			}
-			pending = map[string]bool{}
-			pendingLine = e.line
-			for _, token := range strings.FieldsFunc(strings.TrimPrefix(e.comment, "# taba: "), func(r rune) bool { return r == ' ' || r == ',' }) {
-				if token != "optional" && token != "config" || pending[token] {
-					return fail(e.line, "unknown-annotation")
-				}
-				pending[token] = true
-			}
-			if len(pending) == 0 {
-				return fail(e.line, "unknown-annotation")
+		switch {
+		case e.blank:
+			optional = false
+			continue
+		case e.comment != "":
+			if propertiesOptional.MatchString(e.comment) {
+				optional = true
 			}
 			continue
 		}
-		if !header {
-			return fail(e.line, "missing-version-header")
-		}
+		marked := optional
+		optional = false
+		// An ordinary example may list keys outside the matchable name set;
+		// they are skipped rather than rejected.
 		if !requirementPropertiesKey.MatchString(e.key) {
-			return fail(e.line, "malformed-example-assignment")
+			continue
 		}
-		if names[e.key] {
-			return fail(e.line, "contradictory-declaration")
-		}
-		req := ConfigRequirement{Name: e.key, Kind: "config", Required: "required", Scope: "project", Example: "nonsecret-default"}
+		req := ConfigRequirement{Name: e.key, Kind: "config", Required: "optional", Scope: "project", Example: "nonsecret-default"}
+		delete(result.placeholders, e.key)
 		if propertiesPlaceholder(e.value) {
 			req.Kind, req.Example = "secret", "placeholder"
 			result.placeholders[e.key] = e.value
 		}
-		if pending["config"] {
-			req.Kind = "config"
+		if req.Example == "placeholder" || e.value == "" {
+			req.Required = "required"
 		}
-		if pending["optional"] {
+		if marked {
 			req.Required = "optional"
 		}
-		pending = nil
-		names[e.key] = true
+		// A repeated key takes its last value, as in java.util.Properties.
+		if i, ok := index[e.key]; ok {
+			result.Requirements[i] = req
+			continue
+		}
+		index[e.key] = len(result.Requirements)
 		result.Requirements = append(result.Requirements, req)
-		if len(names) > requirementMaxKeys {
+		if len(result.Requirements) > requirementMaxKeys {
 			return fail(e.line, "too-many-requirements")
 		}
-	}
-	if pending != nil {
-		return fail(pendingLine, "incomplete-schema")
-	}
-	if !header || len(names) == 0 {
-		return fail(last, "incomplete-schema")
 	}
 	return result, nil
 }
@@ -268,7 +251,7 @@ func ParsePropertiesInput(r io.Reader) (map[string]string, error) {
 	}
 	result := map[string]string{}
 	for _, e := range entries {
-		if e.comment != "" || !requirementPropertiesKey.MatchString(e.key) {
+		if e.key == "" || !requirementPropertiesKey.MatchString(e.key) {
 			continue
 		}
 		result[e.key] = e.value

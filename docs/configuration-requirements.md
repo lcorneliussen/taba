@@ -13,9 +13,11 @@ use one inventory. The default `secrets list` remains a filename/link-state view
 and does not inspect contents.
 
 By default, only Git-tracked root `.env.example`, `.env.local.example` and
-`*.properties.example` files are considered. A `# taba:requirements v1` header
-opts the file into the schema.
-Unannotated legacy examples remain hints, not mandatory-key declarations.
+`*.properties.example` files are considered. A dotenv example opts into the
+schema with a `# taba:requirements v1` header; unannotated dotenv examples
+remain hints, not mandatory-key declarations. A properties example needs no
+header (see [Java properties examples](#java-properties-examples)). The harness
+can [skip examples](#skipping-examples) that default discovery would read.
 Explicit `--example repo:path` selects nonstandard owned paths instead of the
 default selection; repeat it to select several independent groups. Selected
 examples cannot claim the same actual source or key namespace. There is no
@@ -98,7 +100,9 @@ The optional file annotation declares a presence-only requirement:
 
 A file declaration names its own path, so it needs no `taba:source`. An example
 holding only the version header and `taba:file` lines is valid, which lets a
-repository without dotenv configuration declare required files. A `project`
+dotenv example declare required files without declaring keys. A file whose keys
+should be checked is better described by its own example, such as a
+[properties example](#java-properties-examples). A `project`
 file is looked for in the control root, so `taba doctor` reports it `missing`
 in a fresh setup and `present` once the control root provides it. Key
 declarations still need a `taba:source` line before them.
@@ -154,44 +158,65 @@ codes and line numbers; raw input and decoder error strings are omitted.
 ## Java properties examples
 
 `<name>.properties.example` describes the actual `<name>.properties` next to it,
-for example `local.properties.example` for `local.properties`. The name says
-which file it is, so no source annotation is needed and none is accepted.
+for example `local.properties.example` for `local.properties`. It is an
+ordinary example file: it needs no header, annotation or other text specific
+to taba, and its comments are best written for whoever copies it.
 
 ```properties
-# local.properties.example
-# taba:requirements v1
-# Package registry login and the local SDK path. Kept in the control root.
+# Copy to local.properties and fill in the <...> values.
+# local.properties is not committed.
 registry.username=<user>
 registry.token=<token with read:packages>
-# taba: config
-sdk.dir=<path to the SDK>
-# taba: optional
-build.cache.token=<optional cache token>
+sdk.dir=
+# optional: only needed for the remote build cache
+build.cache.token=<cache token>
+build.parallel=true
 ```
 
-Every key in the example is required. A value in `<…>` is a placeholder, and a
-placeholder key is a secret; any other value is a non-secret default. A
-`# taba:` comment before a key, with nothing but ordinary comments between them,
-changes that: `optional` makes the key optional, `config` classifies a
-placeholder key as configuration, and `# taba: optional config` does both. No
-other annotation is accepted in a properties example.
+The values say what is needed. A key whose value is a `<…>` placeholder or
+empty has to be filled in, so it is required; a placeholder key is treated as a
+secret. A key with any other value documents a working default and is optional.
+A comment starting with the word `optional` (`# optional`,
+`# Optional: release builds only`) in the comment block right above a key makes
+that key optional too. Other comments are free text. Keys outside the supported
+name set below are skipped.
 
 The actual file is looked up where `taba secrets link` provides it from: in the
 control root for the repository (`<control root>/<repository>/<path>`), else in
 the worktree. When the control-root file exists, a separate worktree copy is not
 consulted. Doctor reports each key: `present`, `missing` when the actual file or
 the key is absent, `empty`, or `placeholder` when the value still equals the
-example's placeholder. Keys in the actual file that the example does not list
-are not reported: the file belongs to its tool, which may write keys of its own.
+example's placeholder. Only required keys that are not `present` fail doctor.
+Keys in the actual file that the example does not list are not reported: the
+file belongs to its tool, which may write keys of its own.
 
 Properties syntax follows `java.util.Properties`: `#` and `!` comments, `=`,
 `:` or whitespace between key and value, a trailing backslash continuing the
-line, and `\t`, `\n`, `\r`, `\f`, `\uXXXX` and `\<character>` escapes. A key
-repeated in the actual file takes its last value. Keys are up to 128 ASCII
-letters, digits, `_`, `.` and `-`, and do not start with `.` or `-`. Values
-are never printed. A non-secret file with plain defaults (a whole
-`gradle.properties`) belongs in Git, not in an example.
+line, and `\t`, `\n`, `\r`, `\f`, `\uXXXX` and `\<character>` escapes. A
+repeated key takes its last value, in the example and in the actual file. Keys
+are up to 128 ASCII letters, digits, `_`, `.` and `-`, and do not start with
+`.` or `-`. Values are never printed. A non-secret file with plain defaults (a
+whole `gradle.properties`) belongs in Git, not in an example.
 YAML, TOML and JSON are not supported.
+
+## Skipping examples
+
+Default discovery reads every tracked root example it recognizes. When one of
+them is not a local configuration template, for example a
+`*.properties.example` that documents something else, the harness can skip it
+without changing the repository. In the harness config (`taba.toml` or
+`wtc.toml`):
+
+```toml
+[requirements]
+ignore = ["web:tool.properties.example", "api:*.properties.example"]
+```
+
+Each entry is `<repository>:<path>`, where the path may use `*`, `?` and `[…]`
+as in Go's `path.Match`. A repository alias, or `harness` for the harness, also
+matches. Skipped examples are neither linted nor reported. An explicit
+`--example` still reads the file, and so does `taba config lint` in a
+standalone checkout, which has no harness config.
 
 ## Limits
 
