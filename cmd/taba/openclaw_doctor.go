@@ -14,6 +14,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"taba.sh/taba/internal/branding"
+	"taba.sh/taba/internal/forgecli"
 	"taba.sh/taba/internal/openclaw"
 )
 
@@ -30,6 +31,8 @@ type doctorCheck struct {
 type openClawEnv struct {
 	lookPath func(string) (string, error)
 	run      func(name string, args ...string) (string, error)
+	// probe runs a command for its exit status alone; see exitStatus.
+	probe    func(name string, args ...string) error
 	readFile func(string) ([]byte, error)
 	// project is the gateway's clone of a repository, or "".
 	project func(remote string) string
@@ -45,11 +48,36 @@ func realOpenClawEnv() openClawEnv {
 			out, err := exec.CommandContext(ctx, name, args...).Output()
 			return string(out), err
 		},
+		probe:    exitStatus(60 * time.Second),
 		readFile: os.ReadFile,
 		project: func(remote string) string {
 			return openclaw.GatewayProjectDir(gatewayStateDir(), openclaw.ParseOrigin(remote))
 		},
 		version: version,
+	}
+}
+
+// exitStatus runs a command for its exit status alone, killed after timeout.
+// Its stdout and stderr go to the null device, so what it prints never
+// reaches this process: gh auth token prints a token, and a doctor that only
+// needs to know one exists has no reason to hold it. The error says how the
+// command ended and nothing it printed.
+func exitStatus(timeout time.Duration) func(name string, args ...string) error {
+	return func(name string, args ...string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		err := forgecli.CommandContext(ctx, name, args...).Run(nil)
+		var exitErr *exec.ExitError
+		switch {
+		case err == nil:
+			return nil
+		case ctx.Err() != nil:
+			return fmt.Errorf("%s did not finish within %s", name, timeout)
+		case errors.As(err, &exitErr):
+			return fmt.Errorf("%s exited with status %d", name, exitErr.ExitCode())
+		default:
+			return err
+		}
 	}
 }
 
