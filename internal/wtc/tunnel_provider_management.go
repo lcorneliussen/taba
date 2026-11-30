@@ -226,9 +226,10 @@ func (p *tunnelProviderRuntime) reserveTailscale(ctx context.Context, call tunne
 // state; WorkspaceCollections has already excluded retired folders. It does
 // not load that collection's registry, environment or secrets policy: the
 // journal location depends only on the collection directory, and an unrelated
-// configuration problem there must not block every other collection (#482). An absent journal is empty unless the collection's
-// runtime manifest says one is managed; any other read, ownership or schema
-// failure refuses and names the collection.
+// configuration problem there must not block every other collection (#482).
+// An absent journal is empty unless the collection's runtime manifest says one
+// is managed; any other read, ownership or schema failure refuses and names
+// the collection.
 func tunnelReservationJournal(ctx context.Context, receiver ReceivingContext, collection string) (tunnelState, bool, error) {
 	refuse := func(reason string, err error) (tunnelState, bool, error) {
 		detail := err.Error()
@@ -272,8 +273,8 @@ func tunnelReservationJournal(ctx context.Context, receiver ReceivingContext, co
 	return state, true, nil
 }
 
-// tunnelCollectionStatePresent reports whether dir carries a collection state
-// directory, whatever it holds.
+// tunnelCollectionStatePresent reports whether dir has a .wtc or .taba entry of
+// any type, whatever it holds.
 func tunnelCollectionStatePresent(dir string) (bool, error) {
 	for _, name := range []string{".wtc", ".taba"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
