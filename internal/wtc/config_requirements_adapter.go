@@ -258,6 +258,8 @@ func inspectConfigRequirements(c *Context, repos []requirementRepository, opt Re
 			input := RequirementInput{Source: source, State: "missing"}
 			// A fallback location is read only when the previous one is missing.
 			// An unverified control-root file therefore also hides a worktree copy.
+			// Static lint cannot open the control root and records it missing, so
+			// lint reads the worktree copy.
 			if source.fallback && (i == 0 || inputs[i-1].State != "missing") {
 				inputs = append(inputs, input)
 				continue

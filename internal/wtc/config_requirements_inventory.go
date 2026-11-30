@@ -79,11 +79,11 @@ func ParseRequirementInput(r io.Reader) (map[string]string, error) {
 type requirementValue struct{ value, source, scope, state, provenance string }
 
 // ConfigRequirementsInventory evaluates ordered authorized snapshots. Files
-// follow the canonical source order (last wins, even when empty; a fallback
-// source is read only when the previous one is missing, so it never overrides
-// a present file); only owned
-// process names participate. env must be supplied by an explicit opt-in
-// adapter. A nil map means the process source was not inspected.
+// follow the canonical source order: last wins, even when empty, except that a
+// fallback source is read only when the previous one is missing, so it never
+// overrides a present file. Only owned process names participate. env must be
+// supplied by an explicit opt-in adapter. A nil map means the process source
+// was not inspected.
 // fileStates contains presence-only observations for declared file paths.
 func ConfigRequirementsInventory(schema RequirementSchema, inputs []RequirementInput, env map[string]string, fileStates map[string]string) []RequirementItem {
 	effective := map[string]requirementValue{}

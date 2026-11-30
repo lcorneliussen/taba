@@ -171,7 +171,7 @@ build.cache.token=<optional cache token>
 
 Every key in the example is required. A value in `<…>` is a placeholder, and a
 placeholder key is a secret; any other value is a non-secret default. A
-`# taba:` comment immediately before a key (ordinary comments may intervene)
+`# taba:` comment before a key, with nothing but ordinary comments between them,
 changes that: `optional` makes the key optional, `config` classifies a
 placeholder key as configuration, and `# taba: optional config` does both. No
 other annotation is accepted in a properties example.

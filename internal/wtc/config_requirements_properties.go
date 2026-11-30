@@ -168,7 +168,8 @@ func parsePropertiesRequirements(actual string, r io.Reader) (RequirementSchema,
 	}
 	result := RequirementSchema{placeholders: map[string]string{}}
 	// The control root is where secrets link provides the file from; the
-	// worktree copy is used only when the control root has none.
+	// worktree copy is a fallback, read only when the control-root file is
+	// missing.
 	result.Sources.Files = []RequirementSource{
 		{Path: actual, Scope: "project", Format: "properties"},
 		{Path: actual, Scope: "collection", Format: "properties", fallback: true},
