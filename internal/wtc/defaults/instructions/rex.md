@@ -19,8 +19,9 @@ exactly when `taba open` would use Rex. `taba open`, `taba new` (which opens
 the new collection once one of the project's collections is in Rex, as it
 joins a running herdr session) and retirement from a collection's own pane
 then use Rex. A Rex terminal taba did not open counts as a plain terminal,
-so an ad-hoc collection retires in place there. `taba retire <other>` closes the collection's herdr workspace
-and its Rex session, whichever exist.
+so an ad-hoc collection retires in place there. `taba retire <other>`
+closes the collection's herdr workspace and its Rex session, whichever
+exist.
 
 taba never starts or stops the Rex server. A missing server is an error:
 start Rex (the app, `rex server start`, or `rex server run` on a machine
