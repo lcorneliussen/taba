@@ -55,10 +55,13 @@ func TestDevBuildBypassAliases(t *testing.T) {
 
 func TestDevVersionSortsBetweenReleases(t *testing.T) {
 	for describe, want := range map[string]string{
-		"v0.1.39-0-g69e3a79":       "0.1.39+dev.g69e3a79",
-		"v0.1.39-3-g69e3a79":       "0.1.40-dev.3+dev.g69e3a79",
-		"v0.1.39-0-g69e3a79-dirty": "0.1.40-dev.0+dev.g69e3a79.dirty",
-		"v1.2.9-12-gabc1234-dirty": "1.2.10-dev.12+dev.gabc1234.dirty",
+		"v0.1.39-0-g69e3a79":             "0.1.39+dev.g69e3a79",
+		"v0.1.39-3-g69e3a79":             "0.1.40-dev.3+dev.g69e3a79",
+		"v0.1.39-0-g69e3a79-dirty":       "0.1.40-dev.0+dev.g69e3a79.dirty",
+		"v1.2.9-12-gabc1234-dirty":       "1.2.10-dev.12+dev.gabc1234.dirty",
+		"v0.2.12-rc.1-0-g71ccc593":       "0.2.12-rc.1+dev.g71ccc593",
+		"v0.2.12-rc.1-4-g71ccc593":       "0.2.12-rc.1.dev.4+dev.g71ccc593",
+		"v0.2.12-rc.1-0-g71ccc593-dirty": "0.2.12-rc.1.dev.0+dev.g71ccc593.dirty",
 	} {
 		if got, err := DevVersion(describe); err != nil || got != want {
 			t.Fatalf("%s: got %q, %v; want %q", describe, got, err, want)
@@ -77,6 +80,10 @@ func TestDevVersionSortsBetweenReleases(t *testing.T) {
 		{"0.1.40", "0.1.40-dev.3+dev.g69e3a79", false},
 		{"0.1.41", "0.1.40-dev.3+dev.g69e3a79", false},
 		{"dev", "0.1.40-dev.3+dev.g69e3a79", false},
+		{"0.2.12-rc.1", "0.2.12-rc.1.dev.4+dev.g71ccc593", true},
+		{"0.2.11", "0.2.12-rc.1.dev.4+dev.g71ccc593", true},
+		{"0.2.12-rc.2", "0.2.12-rc.1.dev.4+dev.g71ccc593", false},
+		{"0.2.12", "0.2.12-rc.1.dev.4+dev.g71ccc593", false},
 	} {
 		if got := DevBuildTakesOver(tc.running, build(tc.dev)); got != tc.want {
 			t.Fatalf("running %s, dev %s: takes over = %v", tc.running, tc.dev, got)
