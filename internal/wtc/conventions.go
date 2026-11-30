@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"taba.sh/taba/internal/envcompat"
 )
@@ -284,7 +286,9 @@ func scanReferences(harness string, rel func(string) string) ([]ConventionFindin
 }
 
 // oldSkillName matches an old `wtc-<name>` for a skill this release ships as
-// `taba-<name>`; repository names such as wtc-cli are not skills.
+// `taba-<name>`; repository names such as wtc-cli are not skills. It is
+// deliberately unanchored and also matches inside longer names, because RE2
+// has no lookaround: count through countOldSkillNames, which rejects those.
 var oldSkillName = func() *regexp.Regexp {
 	var names []string
 	paths, _ := DefaultPaths()
@@ -297,9 +301,48 @@ var oldSkillName = func() *regexp.Regexp {
 	if len(names) == 0 {
 		return nil
 	}
-	sort.Strings(names)
-	return regexp.MustCompile(`\bwtc-(?:` + strings.Join(names, "|") + `)\b`)
+	// Longest first: alternation is leftmost-first, and a shorter name that
+	// prefixes a longer one would match and then be rejected by its neighbour.
+	sort.Slice(names, func(i, j int) bool {
+		if len(names[i]) != len(names[j]) {
+			return len(names[i]) > len(names[j])
+		}
+		return names[i] < names[j]
+	})
+	return regexp.MustCompile(`wtc-(?:` + strings.Join(names, "|") + `)`)
 }()
+
+// countOldSkillNames counts the old skill names in line that stand as a whole
+// name. A match inside a longer name, such as the `wtc-status-<uid>` cache
+// directory, `my-wtc-status`, `wtc-status_x` or `.wtc-status.json`, is not
+// one (#547). RE2 has no lookaround, so the neighbours are checked here
+// rather than matched, and a separator between two names stays available to
+// both.
+func countOldSkillNames(line string) int {
+	if oldSkillName == nil {
+		return 0
+	}
+	n := 0
+	for _, m := range oldSkillName.FindAllStringIndex(line, -1) {
+		before, _ := utf8.DecodeLastRuneInString(line[:m[0]])
+		after, _ := utf8.DecodeRuneInString(line[m[1]:])
+		// A dot before makes a file name (`.wtc-status.json`); a dot after
+		// may end a sentence, so only the leading one is part of the name.
+		if m[0] > 0 && (partOfName(before) || before == '.') {
+			continue
+		}
+		if m[1] < len(line) && partOfName(after) {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+// partOfName reports whether r continues an identifier or file name.
+func partOfName(r rune) bool {
+	return r == '-' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
 
 func countReferences(path string) (vars, cmds int, err error) {
 	vars, cmds, _, err = countAllReferences(path)
@@ -325,9 +368,7 @@ func countAllReferences(path string) (vars, cmds, skills int, err error) {
 		}
 		vars += len(wtcVariable.FindAllString(line, -1))
 		cmds += len(wtcCommand.FindAllString(line, -1))
-		if oldSkillName != nil {
-			skills += len(oldSkillName.FindAllString(line, -1))
-		}
+		skills += countOldSkillNames(line)
 	}
 	return vars, cmds, skills, scanner.Err()
 }
