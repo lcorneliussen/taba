@@ -1076,3 +1076,19 @@ func TestRexNewOpensOnlyBesideTheProjectsCollections(t *testing.T) {
 		t.Fatal("new did not open beside the project's collections")
 	}
 }
+
+func TestRexErrorsLeaveOutCommandsEnvironmentAndPastes(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"tab", "new", "-s", "s", "--shell=none", "--", "/usr/bin/env", "API_TOKEN=secret", "/bin/zsh", "-l"}, "tab new -s s --shell=none -- …"},
+		{[]string{"send", "-b", "p1", "--", "\x15export TOKEN=secret\r"}, "send -b p1 -- …"},
+		{[]string{"api", "call", "-s", "s", "block.event", `{"text":"secret"}`}, "api call -s s block.event {…}"},
+		{[]string{"block", "call", "-b", "p1", "state"}, "block call -b p1 state"},
+	} {
+		if got := rexShownArgs(tc.args); got != tc.want || strings.Contains(got, "secret") {
+			t.Errorf("rexShownArgs(%q) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}

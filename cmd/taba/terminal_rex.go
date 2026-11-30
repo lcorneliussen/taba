@@ -57,9 +57,27 @@ func (h *rexHost) rex(args ...string) ([]byte, error) {
 	command.Stderr = &stderr
 	out, err := command.Output()
 	if err != nil {
-		return out, fmt.Errorf("rex %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()+string(out)))
+		return out, fmt.Errorf("rex %s: %w: %s", rexShownArgs(args), err, strings.TrimSpace(stderr.String()+string(out)))
 	}
 	return out, nil
+}
+
+// rexShownArgs is how a failed rex call appears in an error. Everything
+// after "--" (the pane command with its environment, or text sent to a pane)
+// and JSON payloads (pasted prompts) can hold secrets, so they are elided.
+func rexShownArgs(args []string) string {
+	shown := make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg == "--" {
+			shown = append(shown, "-- …")
+			break
+		}
+		if strings.HasPrefix(arg, "{") {
+			arg = "{…}"
+		}
+		shown = append(shown, arg)
+	}
+	return strings.Join(shown, " ")
 }
 
 // withoutCallerBlock drops REX_BLOCK, which would make rex resolve names in
@@ -86,7 +104,7 @@ func (h *rexHost) rexJSON(result any, args ...string) error {
 		return err
 	}
 	if err := json.Unmarshal(out, result); err != nil {
-		return fmt.Errorf("rex %s returned invalid JSON: %w", strings.Join(args, " "), err)
+		return fmt.Errorf("rex %s returned invalid JSON: %w", rexShownArgs(args), err)
 	}
 	return nil
 }
