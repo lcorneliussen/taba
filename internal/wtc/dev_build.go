@@ -197,26 +197,40 @@ func DevBuildTakesOver(running string, build *DevBuild) bool {
 	return !want.LessThan(have)
 }
 
-var describePattern = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)-(\d+)-g([0-9a-f]+)(-dirty)?$`)
+var describePattern = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?-(\d+)-g([0-9a-f]+)(-dirty)?$`)
 
 // DevVersion turns `git describe --tags --long --dirty` into a semantic
 // version that sorts where the build belongs: exactly at a tag it equals that
 // release; past a tag, or with local changes, it sorts above that release and
-// below the next patch release.
+// below the next patch release. Past a prerelease tag (v0.2.12-rc.1) it sorts
+// above that prerelease and below the next one and the release.
 func DevVersion(describe string) (string, error) {
 	m := describePattern.FindStringSubmatch(strings.TrimSpace(describe))
 	if m == nil {
 		return "", fmt.Errorf("cannot derive a version from %q; the checkout needs a release tag", describe)
 	}
-	meta := "dev.g" + m[5]
-	if m[6] != "" {
+	major, minor, patch, pre, ahead := m[1], m[2], m[3], m[4], m[5]
+	meta := "dev.g" + m[6]
+	if m[7] != "" {
 		meta += ".dirty"
 	}
-	if m[4] == "0" && m[6] == "" {
-		return fmt.Sprintf("%s.%s.%s+%s", m[1], m[2], m[3], meta), nil
+	exact := ahead == "0" && m[7] == ""
+	switch {
+	case exact && pre != "":
+		return fmt.Sprintf("%s.%s.%s-%s+%s", major, minor, patch, pre, meta), nil
+	case exact:
+		return fmt.Sprintf("%s.%s.%s+%s", major, minor, patch, meta), nil
+	case pre != "":
+		// rc.1 → rc.1.dev.N, which sorts below rc.2. After a non-numeric last
+		// identifier (beta), a numeric 0 keeps it below beta.2 as well.
+		ids := strings.Split(pre, ".")
+		if _, err := strconv.Atoi(ids[len(ids)-1]); err != nil {
+			pre += ".0"
+		}
+		return fmt.Sprintf("%s.%s.%s-%s.dev.%s+%s", major, minor, patch, pre, ahead, meta), nil
 	}
-	patch, _ := strconv.Atoi(m[3])
-	return fmt.Sprintf("%s.%s.%d-dev.%s+%s", m[1], m[2], patch+1, m[4], meta), nil
+	next, _ := strconv.Atoi(patch)
+	return fmt.Sprintf("%s.%s.%d-dev.%s+%s", major, minor, next+1, ahead, meta), nil
 }
 
 // DevBuildSource finds the CLI checkout (either module path) among the
