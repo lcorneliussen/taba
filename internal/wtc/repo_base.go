@@ -219,9 +219,9 @@ func newRepositoryBaseSnapshotContext(ctx context.Context, collection string, re
 	return &repositoryBaseSnapshot{ctx: ctx, collection: collection, registry: copyRegistry, store: store}, nil
 }
 
-// ResolveRepositoryBase reads only receivingCollection, never the caller's
-// environment, PR destination or registry output files. Only an unmanaged
-// worktree's fallback reads its origin refs, which live in its Git owner.
+// ResolveRepositoryBase reads receivingCollection, never the caller's
+// environment, PR destination or registry output files. An unmanaged
+// worktree's fallback also reads its origin refs, which live in its Git owner.
 func ResolveRepositoryBase(receivingCollection string, registry Registry, selector string) (RepositoryBase, error) {
 	return resolveRepositoryBase(receivingCollection, registry, selector, false)
 }

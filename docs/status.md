@@ -40,9 +40,10 @@ retirement observations have their own sections when available.
 
 JSON names `ahead_ref`, `ahead_basis` (`upstream` or `development-tip`) and
 `upstream_state`; `ahead_unknown` and `behind_unknown` mark an unmanaged
-worktree's count left at 0 because its ref does not resolve. Ahead and behind need not use the same ref. Neither count
-is a changed-file count or a general proof that work needs pushing. Raw counts
-can remain after squash landing; see [squash status](squash-status.md).
+worktree's count left at 0 because its ref does not resolve. Ahead and behind
+need not use the same ref. Neither count is a changed-file count or a general
+proof that work needs pushing. Raw counts can remain after squash landing; see
+[squash status](squash-status.md).
 
 ## Read PR signals as a sentence
 
@@ -452,7 +453,8 @@ in the terminal's scrollback after you return, within the terminal's own
 scrollback and clipboard limits.
 
 Repository JSON facts expose `comparison_ref` and, for registered repositories
-and unmanaged worktrees, `development_base`. These fields reflect a collection override when one is set.
+and unmanaged worktrees, `development_base`. These fields reflect a collection
+override when one is set.
 Repository rows stay one line each. A `*` after the `↓` count marks a count
 taken against the override; an open PR's base replaces the comparison ref and
 then the count is unmarked. The ref and reason are details: `?` in the live view

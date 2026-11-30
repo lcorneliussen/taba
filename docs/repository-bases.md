@@ -9,10 +9,10 @@ taba repo base show widget
 taba repo base clear widget
 ```
 
-Use `--collection <directory>` to name the receiving collection. Names and aliases
-must identify exactly one registered repository, or name an existing unmanaged
-Git worktree in the collection (see [Unmanaged worktrees](#unmanaged-worktrees)).
-`set` accepts a branch name or
+Use `--collection <directory>` to name the receiving collection. Names and
+aliases must identify exactly one registered repository, or name an existing
+unmanaged Git worktree in the collection (see [Unmanaged
+worktrees](#unmanaged-worktrees)). `set` accepts a branch name or
 `origin/<branch>` and requires a nonempty reason of at most 1024 UTF-8 bytes,
 without control characters. It records intent only: it does not fetch, switch,
 reset, merge, push or modify existing dirty or unpublished work. The branch must
@@ -105,12 +105,12 @@ receiving-local resolver: explicit override, registry `default_ref`, then
 keeping `origin/main` when nothing resolves. When an unmanaged worktree's
 comparison ref does not resolve, status keeps its row and marks its ahead or
 behind count unknown (`ahead_unknown`, `behind_unknown`) instead of failing; a
-registered repository's missing base remains an error. Status exposes the configured base and reason separately from
-its PR comparison ref. Ahead counts retain their upstream basis when a branch
-tracks an upstream. An open PR's actual destination remains authoritative for
-catch-up and PR comparisons; it never creates an override. Merged branches
-return to the effective tip only when existing landing and work-preservation
-checks succeed.
+registered repository's missing base remains an error. Status exposes the
+configured base and reason separately from its PR comparison ref. Ahead counts
+retain their upstream basis when a branch tracks an upstream. An open PR's
+actual destination remains authoritative for catch-up and PR comparisons; it
+never creates an override. Merged branches return to the effective tip only when
+existing landing and work-preservation checks succeed.
 
 New PR preparation reads `taba --json repo base show <repo>` and uses
 `data.effective_ref` without `origin/` as the default target. An existing PR's

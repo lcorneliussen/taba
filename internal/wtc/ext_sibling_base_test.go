@@ -1,10 +1,14 @@
 package wtc
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"taba.sh/taba/internal/gitref"
 )
 
 // extMasterSibling checks out an unmanaged ext. sibling whose owner's only
@@ -248,5 +252,28 @@ func TestExtSiblingOneSidedUnknownCount(t *testing.T) {
 	statusPRBase(&snapshot, index, "master")
 	if row := snapshot.Repos[index]; row.BehindUnknown || row.ComparisonRef != "origin/master" {
 		t.Fatalf("PR base recount kept the unknown mark: %+v", row)
+	}
+}
+
+// Only a comparison ref that does not resolve leaves a count unknown. A
+// failed count against a resolving ref, or a canceled read, still fails.
+func TestExtSiblingCountFailureStillFails(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	path, _, _ := extMasterSibling(t, c, "widget", true)
+	target := catchUpTarget{collection: filepath.Base(c.Collection), path: path, repo: "ext.widget", ref: gitref.RemoteBranch("origin", "master")}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if row, err := statusLocalRepoContext(canceled, target); err == nil {
+		t.Fatalf("canceled read reported as unknown counts: %+v", row)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim := t.TempDir()
+	fixtureFile(t, filepath.Join(shim, "git"), "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = rev-list ] && exit 1; done\nexec '"+realGit+"' \"$@\"\n", 0755)
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if row, err := statusLocalRepoContext(context.Background(), target); err == nil || !strings.Contains(err.Error(), "count") {
+		t.Fatalf("failed count against a resolving ref was hidden: %+v %v", row, err)
 	}
 }
