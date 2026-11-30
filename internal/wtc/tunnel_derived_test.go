@@ -149,7 +149,8 @@ func newDerivedFixture(t *testing.T) derivedFixture {
 			f.beta = c
 		}
 	}
-	// Configure the project default through `project configure tunnel`.
+	// Configure the project default through ConfigureProjectTunnel, the
+	// entry point of `project configure tunnel`.
 	dir := t.TempDir()
 	for name, body := range map[string]string{"tailnet": fmt.Sprintf(derivedTailnetDefinition, socket), "external": derivedExternalDefinition} {
 		file := filepath.Join(dir, name+".toml")

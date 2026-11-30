@@ -10,7 +10,8 @@ import (
 
 // ProjectTunnelOptions selects one named project tunnel default: a complete
 // definition read from DefinitionFile, or Disable for an `enabled = false`
-// entry that turns the inherited default off in every collection.
+// entry that turns the inherited default off in each collection without an
+// entry of its own.
 type ProjectTunnelOptions struct {
 	Service        string
 	Name           string
@@ -56,6 +57,16 @@ func (c *Context) ConfigureProjectTunnel(opt ProjectTunnelOptions) (ProjectTunne
 		return result, err
 	}
 	result.Repo, result.Service = repo.repo, service
+	// Resolution falls back to the only repository, so a mistyped service
+	// would otherwise get a default that never matches, and the intended
+	// entry would stay as it was. Discovery does not source the env files.
+	plan, _, err := c.runtimePlanResolving("dekit", false, false)
+	if err != nil {
+		return result, err
+	}
+	if !declaredTunnelServices(plan)[repo.repo+"/"+service] {
+		return result, fmt.Errorf(branding.Text("%s/%s is not a service of this collection: run this in a collection that declares it, or enlist it with {{command}} svc add"), repo.dir, service)
+	}
 	tunnel := TunnelOptions{Service: opt.Service, Name: opt.Name, Action: "disable", Project: true}
 	if !opt.Disable {
 		tunnel.Action = "configure"

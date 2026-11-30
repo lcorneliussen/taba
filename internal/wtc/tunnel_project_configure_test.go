@@ -109,7 +109,8 @@ func TestProjectConfigureTunnelRefusesInvalidRequests(t *testing.T) {
 		"neither":            {Service: "web", Name: "external"},
 		"both":               {Service: "web", Name: "external", DefinitionFile: other, Disable: true},
 		"entry not selected": {Service: "web", Name: "external", DefinitionFile: other},
-		"unknown service":    {Service: "nope", Name: "other", DefinitionFile: other},
+		"unknown service":    {Service: "nope", Name: "external", Disable: true},
+		"unknown qualified":  {Service: "widget/nope", Name: "external", Disable: true},
 	} {
 		if _, err := f.alpha.ConfigureProjectTunnel(opt); err == nil {
 			t.Fatal(label, "accepted")
