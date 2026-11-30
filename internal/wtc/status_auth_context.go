@@ -318,8 +318,12 @@ func statusTWGProfileRefusal(read bitbucketReadSelection) error {
 	if read.err != nil || read.Client != bitbucketClientTWG || read.Credential != bitbucketCredentialPersonal || os.Getenv("TWG_BBC_TOKEN") != "" {
 		return nil
 	}
-	return &bitbucketReadError{cause: "status reads Bitbucket through twg only with TWG_BBC_USER and TWG_BBC_TOKEN in the environment; a twg profile login cannot be identified, so status could neither cache nor share its reads"}
+	return &bitbucketReadError{cause: bitbucketCauseTWGProfile}
 }
+
+// bitbucketCauseTWGProfile is why status refuses a twg profile login.
+const bitbucketCauseTWGProfile = "status reads Bitbucket through twg only with TWG_BBC_USER and TWG_BBC_TOKEN in the environment; a twg profile login cannot be identified, so status could neither cache nor share its reads"
+
 func statusAuthForContext(ctx context.Context, forge string) statusAuthContext {
 	if state, ok := ctx.Value(statusAuthOperationKey{}).(*statusAuthOperationState); ok {
 		return state.selection[forge]

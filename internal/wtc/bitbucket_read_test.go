@@ -527,8 +527,12 @@ func TestBitbucketCacheContextsFollowTheReadCredential(t *testing.T) {
 	// reads (#584); REST checks keep their own shared context.
 	t.Setenv("BB_USERNAME", "synthetic-user")
 	t.Setenv("BB_API_TOKEN", "synthetic-rest-token")
-	if _, err := bitbucketReadPR(statusAuthOperation(context.Background()), "acme/alpha", "7"); err == nil || !strings.Contains(err.Error(), "TWG_BBC_TOKEN") {
-		t.Fatalf("status read through a twg profile login = %v; want a refusal naming TWG_BBC_TOKEN", err)
+	_, err := bitbucketReadPR(statusAuthOperation(context.Background()), "acme/alpha", "7")
+	if refusal := ClassifyBitbucketRefusal(err, ""); err == nil || refusal.Cause != RefusalUnsupported || !strings.Contains(refusal.Message, "TWG_BBC_TOKEN") {
+		t.Fatalf("status read through a twg profile login = %v (%+v); want an unsupported-credential refusal naming TWG_BBC_TOKEN", err, refusal)
+	}
+	if got := statusObservationFailure(err); got.Reason != "bitbucket-unsupported-credential" {
+		t.Fatalf("row reason = %+v", got)
 	}
 	write("checks", "acme/alpha", `{"head":"y"}`)
 	if read("checks", "acme/alpha") != `{"head":"y"}` {

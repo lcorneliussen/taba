@@ -604,7 +604,12 @@ func statusReadUnlistedContext(ctx context.Context, intent StatusRefreshIntent, 
 	if errors.Is(err, errForgeBudget) || errors.Is(err, errForgeCooling) {
 		return refused.apply(statusDeferredDetail(record))
 	}
-	return statusUnknownDetail(record)
+	unknown := statusUnknownDetail(record)
+	// A refused Bitbucket read names its cause even with nothing cached.
+	if failure := statusObservationFailure(err); strings.HasPrefix(failure.Reason, "bitbucket-") {
+		unknown.Reason = failure.Reason
+	}
+	return unknown
 }
 
 // statusLockUnavailableDetail keeps a retained merge or defers, naming the
