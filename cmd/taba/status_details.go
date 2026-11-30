@@ -130,28 +130,19 @@ func statusRuntimeObservedText(at, now time.Time) string {
 	return text
 }
 
-// statusRuntimeDetailsHint is the main view's pointer to the details: how
-// many problems there are and what they are, in one line.
+// statusRuntimeDetailsHint is the main view's pointer to the details: only
+// how many problems there are. Their causes and evidence belong to the
+// details view, never clipped onto the main view.
 func statusRuntimeDetailsHint(runtime []wtc.RuntimeItem, width int) string {
 	problems := statusRuntimeProblems(runtime)
 	if len(problems) == 0 {
 		return ""
 	}
-	var parts []string
-	for _, p := range problems {
-		part := statusRuntimeCause(p.diagnosis.Cause)
-		if len(p.items) > 1 {
-			part += fmt.Sprintf(" (%d affected)", len(p.items))
-		} else {
-			part = p.items[0].Path + ": " + part
-		}
-		parts = append(parts, part)
-	}
 	noun := "problems"
 	if len(problems) == 1 {
 		noun = "problem"
 	}
-	return statusTUIFit(statusTUISafe(fmt.Sprintf("[d] Details · %d service %s · %s", len(problems), noun, strings.Join(parts, " · "))), width)
+	return statusTUIFit(fmt.Sprintf("[d] Details · %d service %s", len(problems), noun), width)
 }
 
 // statusRuntimeWrap wraps sanitized text to width, indenting every line.
@@ -165,7 +156,11 @@ func statusRuntimeWrap(text, indent string, width int) []string {
 
 // statusRuntimeDetailLines draws the details view. Each problem is one
 // selectable row; selected marks the one Enter acts on.
-func statusRuntimeDetailLines(runtime []wtc.RuntimeItem, width int, styled bool, selected int, observed, now time.Time, pending map[string]bool) ([]string, []statusTUIRow) {
+//
+// notice, the result of the last key, follows the problems it is about, not
+// the full service list, so revealing it rarely hides the selected problem.
+// The returned notice row is empty without a notice.
+func statusRuntimeDetailLines(runtime []wtc.RuntimeItem, width int, styled bool, selected int, observed, now time.Time, pending map[string]bool, notice string) ([]string, []statusTUIRow, statusTUIRow) {
 	wrap := func(text, indent string) []string { return statusRuntimeWrap(text, indent, width) }
 	heading := func(text string) string {
 		if styled {
@@ -188,6 +183,15 @@ func statusRuntimeDetailLines(runtime []wtc.RuntimeItem, width int, styled bool,
 		rows[i].start, rows[i].end = rows[i].start+len(lines), rows[i].end+len(lines)
 	}
 	lines = append(lines, problemLines...)
+	var noticeRow statusTUIRow
+	if notice != "" {
+		lines = append(lines, "")
+		noticeRow = statusTUIRow{key: "details-notice", start: len(lines)}
+		for _, paragraph := range strings.Split(notice, "\n") {
+			lines = append(lines, wrap(paragraph, "")...)
+		}
+		noticeRow.end = len(lines)
+	}
 	lines = append(lines, "", heading("SERVICES AND TUNNELS"))
 	for _, item := range runtime {
 		if item.Kind == "configuration" {
@@ -210,7 +214,7 @@ func statusRuntimeDetailLines(runtime []wtc.RuntimeItem, width int, styled bool,
 		}
 		lines = append(lines, wrap(strings.Join(parts, " · "), "  ")...)
 	}
-	return lines, rows
+	return lines, rows, noticeRow
 }
 
 // statusRuntimeProblemNote lists the problems below the plain table, which
@@ -342,6 +346,18 @@ func statusRuntimeInvestigate(ctx context.Context, c *wtc.Context, selected stat
 	}
 }
 
+// statusTUIRevealScroll scrolls as little as possible to show body lines
+// start..end, or their start when they do not fit.
+func statusTUIRevealScroll(v statusTUIViewport, start, end int) int {
+	switch {
+	case start < v.scroll || end-start > v.body:
+		return start
+	case end > v.scroll+v.body:
+		return end - v.body
+	}
+	return v.scroll
+}
+
 // revealDetail scrolls the selected problem into view.
 func (m *statusTUIModel) revealDetail() {
 	content := m.contentLayout()
@@ -351,28 +367,87 @@ func (m *statusTUIModel) revealDetail() {
 		return
 	}
 	row := content.detailRows[m.selectedDetail]
-	start, end := row.start-v.header, row.end-v.header
-	switch {
-	case start < v.scroll || end-start > v.body:
-		m.scroll = start
-	case end > v.scroll+v.body:
-		m.scroll = end - v.body
-	default:
-		m.scroll = v.scroll
-	}
+	m.scroll = statusTUIRevealScroll(v, row.start-v.header, row.end-v.header)
 	m.scroll = m.viewport(content).scroll
 	m.hover = ""
+}
+
+// revealDetailNotice scrolls the details notice into view: it is the only
+// feedback for Enter and x.
+func (m *statusTUIModel) revealDetailNotice() {
+	if !m.showDetails || m.showLog || m.detailNotice == "" {
+		return
+	}
+	content := m.contentLayout()
+	v := m.viewport(content)
+	for _, row := range content.rows {
+		if row.key == "details-notice" && v.body > 0 {
+			m.scroll = statusTUIRevealScroll(v, row.start-v.header, row.end-v.header)
+			m.scroll = m.viewport(content).scroll
+			m.hover = ""
+		}
+	}
+}
+
+// statusRuntimeProblemKey names one listed problem, evidence included.
+func statusRuntimeProblemKey(p statusRuntimeProblem) string {
+	return p.identity() + "\x00" + p.diagnosis.Detail
+}
+
+// selectDetail selects problem i and remembers which problem that is, so a
+// refresh that reorders the list does not move Enter to another problem.
+func (m *statusTUIModel) selectDetail(i int) {
+	problems := statusRuntimeProblems(m.snapshot.Runtime)
+	m.selectedDetail, m.selectedDetailKey = min(max(0, i), max(0, len(problems)-1)), ""
+	if m.selectedDetail < len(problems) {
+		m.selectedDetailKey = statusRuntimeProblemKey(problems[m.selectedDetail])
+	}
+}
+
+// followDetail keeps the selection on its problem after a refresh: the same
+// problem, or the same cause and target with newer evidence. When it cleared,
+// the nearest remaining problem is selected and the notice says so.
+func (m *statusTUIModel) followDetail() {
+	key := m.selectedDetailKey
+	if key == "" {
+		m.selectDetail(m.selectedDetail)
+		return
+	}
+	problems := statusRuntimeProblems(m.snapshot.Runtime)
+	found := -1
+	for i, p := range problems {
+		if statusRuntimeProblemKey(p) == key {
+			found = i
+			break
+		}
+		// The key starts with the identity's fixed number of fields.
+		if found < 0 && strings.HasPrefix(key, p.identity()+"\x00") {
+			found = i
+		}
+	}
+	if found >= 0 {
+		m.selectDetail(found)
+		return
+	}
+	m.selectDetail(m.selectedDetail)
+	if m.showDetails {
+		m.detailNotice = "The selected problem changed or cleared; the selection moved. Check it before pressing Enter."
+		if len(problems) == 0 {
+			m.detailNotice = "The selected problem cleared; no service problems remain."
+		}
+	}
 }
 
 // openDetails shows the details view with the first problem that affects
 // the given service group selected, or the first problem.
 func (m *statusTUIModel) openDetails(collection, group string) {
 	m.showDetails, m.showNext, m.showLog, m.showHelp = true, false, false, false
-	m.selectedDetail, m.scroll = 0, 0
+	m.scroll = 0
+	m.selectDetail(0)
 	for i, p := range statusRuntimeProblems(m.snapshot.Runtime) {
 		for _, item := range p.items {
 			if group != "" && item.Collection == collection && item.Group == group {
-				m.selectedDetail = i
+				m.selectDetail(i)
 				m.revealDetail()
 				return
 			}
@@ -389,15 +464,16 @@ func (m statusTUIModel) detailsKey(key string) (statusTUIModel, tea.Cmd, bool) {
 	case "esc", "d":
 		m.showDetails, m.scroll = false, 0
 	case "up", "k":
-		m.selectedDetail = max(0, m.selectedDetail-1)
+		m.selectDetail(m.selectedDetail - 1)
 		m.revealDetail()
 	case "down", "j":
-		m.selectedDetail = min(max(0, len(problems)-1), m.selectedDetail+1)
+		m.selectDetail(m.selectedDetail + 1)
 		m.revealDetail()
 	case "x":
 		if m.selectedDetail < len(problems) {
 			delete(m.detailPending, problems[m.selectedDetail].identity())
 			m.detailNotice = "Retry enabled. Check the agent conversation before asking again."
+			m.revealDetailNotice()
 		}
 	case "enter":
 		if m.detailRunning || m.selectedDetail >= len(problems) || m.devBlocksActions() {
@@ -406,15 +482,23 @@ func (m statusTUIModel) detailsKey(key string) (statusTUIModel, tea.Cmd, bool) {
 		p := problems[m.selectedDetail]
 		if p.diagnosis.Next != wtc.DiagnosisNextInvestigate {
 			m.detailNotice = "Status does not run this step: " + statusRuntimeRecommendation(p) + "."
+			m.revealDetailNotice()
 			return m, nil, true
 		}
 		if m.detailPending[p.identity()] {
 			m.detailNotice = "An investigation of this problem is pending. Check the agent conversation; x allows an explicit retry."
+			m.revealDetailNotice()
 			return m, nil, true
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		// Quitting cancels the investigation with the rest of the UI.
+		parent := m.uiContext
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithCancel(parent)
 		m.detailCancel, m.detailRunning = cancel, true
 		m.detailNotice = "Rechecking the problem before asking the agent…"
+		m.revealDetailNotice()
 		return m, statusRuntimeInvestigate(ctx, m.context, p, statusDetailsDefaultRunner()), true
 	default:
 		return m, nil, false
@@ -439,6 +523,7 @@ func (m statusTUIModel) detailsDone(msg statusDetailsDoneMsg) statusTUIModel {
 		}
 		m.detailPending[msg.pending] = true
 	}
+	m.revealDetailNotice()
 	return m
 }
 

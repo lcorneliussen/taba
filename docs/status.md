@@ -233,6 +233,8 @@ a failure with no safe known fix, Enter asks the owning collection's agent to
 investigate the captured target and evidence with the overridable
 `svc.investigate` prompt. The view rereads the services first and sends nothing
 when the problem changed or cleared, and it does not repeat a pending request.
+A refresh keeps the selection on its problem and says when that problem cleared;
+quitting status cancels an investigation that has not been sent.
 Status never restarts, logs in, changes accounts or widens access. Plain
 `taba status` output lists the same problems below the table, and
 `taba status --json` carries each item's structured `diagnosis`: its `cause`,

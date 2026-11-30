@@ -111,6 +111,7 @@ type statusTUIModel struct {
 	selectedNext      int
 	showDetails       bool // service details: problems, evidence, next steps
 	selectedDetail    int
+	selectedDetailKey string // the selected problem, followed across refreshes
 	detailRunning     bool
 	detailNotice      string
 	detailPending     map[string]bool
@@ -624,6 +625,7 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.snapshot.RuntimeObservedAt = msg.at
 		m.runtimeSeen = true
 		m.prunePending()
+		m.followDetail()
 		m.restoreScroll(anchor)
 		if m.devRestart != nil {
 			next, command := m.finishDevUpdate()
@@ -1140,6 +1142,9 @@ func (m statusTUIModel) quit() (tea.Model, tea.Cmd) {
 	m.devAutoExit, m.devRestart = false, nil
 	if m.nextCancel != nil {
 		m.nextCancel()
+	}
+	if m.detailCancel != nil {
+		m.detailCancel()
 	}
 	return m, tea.Quit
 }
@@ -2347,21 +2352,19 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		}
 		base := len(lines)
 		selected := min(m.selectedDetail, max(0, len(statusRuntimeProblems(m.snapshot.Runtime))-1))
-		detailLines, positions := statusRuntimeDetailLines(m.snapshot.Runtime, width, true, selected, observed, m.paintTime(), m.detailPending)
+		detailLines, positions, notice := statusRuntimeDetailLines(m.snapshot.Runtime, width, true, selected, observed, m.paintTime(), m.detailPending, m.detailNotice)
 		var detailRows []statusTUIRow
 		for _, row := range positions {
 			row.start, row.end = row.start+base, row.end+base
 			detailRows = append(detailRows, row)
 		}
 		rows = append(rows, detailRows...)
-		lines = append(lines, detailLines...)
-		if m.detailNotice != "" {
-			lines = append(lines, "")
-			noticeStart = len(lines)
-			for _, paragraph := range strings.Split(m.detailNotice, "\n") {
-				lines = append(lines, strings.Split(ansi.Wrap(statusTUISafe(paragraph), width, ""), "\n")...)
-			}
+		if notice.key != "" {
+			notice.start, notice.end = notice.start+base, notice.end+base
+			noticeStart = notice.start
+			rows = append(rows, notice)
 		}
+		lines = append(lines, detailLines...)
 		return statusTUIContent{lines: lines, rows: rows, detailRows: detailRows, noticeStart: noticeStart}
 	}
 	if m.showNext {

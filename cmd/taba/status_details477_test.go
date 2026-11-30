@@ -132,7 +132,7 @@ func TestStatusRuntimeDetailsDeduplicateAndRecommend477(t *testing.T) {
 	}
 	observed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local)
 	for _, width := range []int{48, 120} {
-		lines, rows := statusRuntimeDetailLines(runtime, width, false, 0, observed, observed.Add(90*time.Second), nil)
+		lines, rows, _ := statusRuntimeDetailLines(runtime, width, false, 0, observed, observed.Add(90*time.Second), nil, "")
 		text := strings.Join(lines, "\n")
 		flat := strings.Join(strings.Fields(text), " ")
 		if strings.Count(flat, "runner reports starting; task state is unavailable") != 1 {
@@ -192,6 +192,16 @@ func TestStatusRuntimeDetailsKeyboardAndPointer477(t *testing.T) {
 	main := ansi.Strip(strings.Join(m.contentLines(), "\n"))
 	if !strings.Contains(main, "[d] Details · 5 service problems") || !strings.Contains(ansi.Strip(m.View().Content), "d details") {
 		t.Fatalf("details not discoverable:\n%s", main)
+	}
+	// The pointer stays a count: no clipped problem prose on the main view.
+	for _, width := range []int{48, 80, 240} {
+		hint := strings.TrimRight(statusRuntimeDetailsHint(m.snapshot.Runtime, width), " ")
+		if hint != "[d] Details · 5 service problems" {
+			t.Errorf("width %d: details hint carries prose: %q", width, hint)
+		}
+	}
+	if hint := strings.TrimRight(statusRuntimeDetailsHint(statusDetails477Fixture()[3:5], 80), " "); hint != "[d] Details · 2 service problems" {
+		t.Errorf("hint: %q", hint)
 	}
 	m, _ = statusDetails477Key(t, m, "d")
 	if !m.showDetails || !strings.Contains(ansi.Strip(strings.Join(m.contentLines(), "\n")), "SERVICE DETAILS") {
@@ -322,4 +332,128 @@ func TestStatusRuntimeInvestigateRevalidates477(t *testing.T) {
 	if len(next.(statusTUIModel).detailPending) != 0 {
 		t.Fatal("pending handoff kept after the problem cleared")
 	}
+}
+
+// statusDetails477Open is a details view on the fixture with problem i
+// selected.
+func statusDetails477Open(t *testing.T, height, i int) statusTUIModel {
+	t.Helper()
+	m := statusTUIModel{width: 100, height: height, snapshot: wtc.StatusSnapshot{Collection: "task", Runtime: statusDetails477Fixture()}, paintAt: time.Now()}
+	m, _ = statusDetails477Key(t, m, "d")
+	for range i {
+		m, _ = statusDetails477Key(t, m, "down")
+	}
+	return m
+}
+
+// Quitting the TUI cancels an investigation in flight, so nothing is sent
+// to the agent after the person left.
+func TestStatusRuntimeQuitCancelsInvestigation477(t *testing.T) {
+	m := statusDetails477Open(t, 60, 3)
+	m.uiContext, m.uiCancel = context.WithCancel(context.Background())
+	m, command := statusDetails477Key(t, m, "enter")
+	if command == nil || !m.detailRunning || m.detailCancel == nil {
+		t.Fatalf("investigation not started: %q", m.detailNotice)
+	}
+	cancelled := false
+	started := m.detailCancel
+	m.detailCancel = func() { cancelled = true; started() }
+	if _, command = statusDetails477Key(t, m, "q"); command == nil || !cancelled {
+		t.Fatal("quit left the investigation running")
+	}
+}
+
+// A refresh that reorders, changes or shrinks the problem list keeps the
+// selection on its problem, or says that it moved; Enter never acts on a
+// problem the view does not mark.
+func TestStatusRuntimeDetailsSelectionFollowsRefresh477(t *testing.T) {
+	m := statusDetails477Open(t, 60, 3)
+	selected := func(m statusTUIModel) statusRuntimeProblem {
+		t.Helper()
+		problems := statusRuntimeProblems(m.snapshot.Runtime)
+		if m.selectedDetail >= len(problems) {
+			t.Fatalf("selection %d outside %d problems", m.selectedDetail, len(problems))
+		}
+		return problems[m.selectedDetail]
+	}
+	failed := selected(m)
+	if failed.diagnosis.Cause != wtc.DiagnosisFailed {
+		t.Fatalf("selected %+v", failed.diagnosis)
+	}
+	refresh := func(m statusTUIModel, items []wtc.RuntimeItem) statusTUIModel {
+		t.Helper()
+		next, _ := m.Update(statusRuntimeMsg{items: items, at: time.Now()})
+		return next.(statusTUIModel)
+	}
+	// A new problem listed first shifts every index.
+	earlier := wtc.RuntimeItem{Collection: "task", Repo: "widget", Dir: "widget", Path: "widget/aaa/server", Group: "widget/aaa", Kind: "service", State: "missing",
+		Diagnosis: &wtc.RuntimeDiagnosis{Cause: wtc.DiagnosisTaskMissing, Scope: wtc.DiagnosisScopeTask, Next: wtc.DiagnosisNextInspect, Target: "widget/aaa/server"}}
+	m = refresh(m, append([]wtc.RuntimeItem{earlier}, statusDetails477Fixture()...))
+	if p := selected(m); p.identity() != failed.identity() || m.selectedDetail != 4 {
+		t.Fatalf("selection drifted to %d %+v", m.selectedDetail, p.diagnosis)
+	}
+	if text := ansi.Strip(strings.Join(m.contentLines(), "\n")); !strings.Contains(text, "› [task] failed") && !strings.Contains(text, "› [task] task failed") {
+		t.Errorf("mark not on the failed problem:\n%s", text)
+	}
+	// Newer evidence for the same problem keeps it selected.
+	fresh := statusDetails477Fixture()
+	d := *fresh[5].Diagnosis
+	d.Detail = "synthetic newer evidence"
+	fresh[5].Diagnosis = &d
+	m = refresh(m, fresh)
+	if p := selected(m); p.identity() != failed.identity() || p.diagnosis.Detail != "synthetic newer evidence" || m.detailNotice != "" {
+		t.Fatalf("selection lost with newer evidence: %+v %q", p.diagnosis, m.detailNotice)
+	}
+	// The selected problem cleared and the list shrank below the index:
+	// the selection stays inside the list and the view says it moved.
+	m = refresh(m, statusDetails477Fixture()[:5])
+	if p := selected(m); p.identity() == failed.identity() || !strings.Contains(m.detailNotice, "selection moved") {
+		t.Fatalf("cleared problem kept or silent: %+v %q", p.diagnosis, m.detailNotice)
+	}
+	// Enter acts on the problem the view marks: the login step is explained.
+	marked := selected(m)
+	m, command := statusDetails477Key(t, m, "enter")
+	if command != nil || !strings.Contains(m.detailNotice, statusRuntimeRecommendation(marked)) {
+		t.Fatalf("Enter did not act on the marked problem: %q", m.detailNotice)
+	}
+	// Every problem gone.
+	m = refresh(m, statusDetails477Fixture()[6:7])
+	if m.selectedDetail != 0 || !strings.Contains(m.detailNotice, "no service problems remain") {
+		t.Fatalf("empty list: %d %q", m.selectedDetail, m.detailNotice)
+	}
+	if _, command := statusDetails477Key(t, m, "enter"); command != nil {
+		t.Fatal("Enter acted without a problem")
+	}
+}
+
+// The notice is the only feedback for Enter and x; it is scrolled into view
+// on a short terminal, next to the problem it is about.
+func TestStatusRuntimeDetailsNoticeVisible477(t *testing.T) {
+	visible := func(m statusTUIModel, want string) {
+		t.Helper()
+		view := strings.Join(strings.Fields(ansi.Strip(m.View().Content)), " ")
+		if !strings.Contains(view, want) {
+			t.Fatalf("notice %q not visible:\n%s", want, ansi.Strip(m.View().Content))
+		}
+	}
+	for _, i := range []int{0, 4} {
+		m := statusDetails477Open(t, 16, i)
+		marked := statusRuntimeProblems(m.snapshot.Runtime)[i]
+		m, _ = statusDetails477Key(t, m, "enter")
+		visible(m, "Status does not run this step")
+		if marked.diagnosis.Next == wtc.DiagnosisNextEdit {
+			visible(m, "› [configuration]")
+		}
+	}
+	// An investigation result arrives after the person scrolled away.
+	m := statusDetails477Open(t, 16, 3)
+	m.scroll = 0
+	next, _ := m.Update(statusDetailsDoneMsg{err: errors.New("the problem changed or cleared; refresh and choose again")})
+	visible(next.(statusTUIModel), "the problem changed or cleared")
+	// x confirms the retry where it can be seen.
+	m = statusDetails477Open(t, 16, 3)
+	m.detailPending = map[string]bool{statusRuntimeProblems(m.snapshot.Runtime)[3].identity(): true}
+	m.scroll = 0
+	m, _ = statusDetails477Key(t, m, "x")
+	visible(m, "Retry enabled")
 }
