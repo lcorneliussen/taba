@@ -44,9 +44,10 @@ func TestEnlistVerifiedFillsOmittedFieldsFromForge(t *testing.T) {
 	c, checkout := enlistedIdentityFixture(t, true)
 	// The checkout sits on an unrelated branch: the forge's head wins.
 	fixtureGit(t, "-C", checkout, "switch", "-q", "-c", "unrelated")
-	stubEnlistLookup(t, prForgeHead{Branch: "feature/real", URL: "https://github.com/example/widget/pull/7", Title: "Synthetic  forge\ttitle"}, nil)
+	// The forge's URL differs from the one derived from the remote.
+	stubEnlistLookup(t, prForgeHead{Branch: "feature/real", URL: "https://github.com/Example/Widget/pull/7", Title: "Synthetic  forge\ttitle"}, nil)
 	got, warning, err := c.EnlistPRVerified(PRRecord{Repo: "widget", Number: "7"})
-	want := PRRecord{Repo: "widget", Number: "7", Branch: "feature/real", URL: "https://github.com/example/widget/pull/7", Title: "Synthetic forge title"}
+	want := PRRecord{Repo: "widget", Number: "7", Branch: "feature/real", URL: "https://github.com/Example/Widget/pull/7", Title: "Synthetic forge title"}
 	if err != nil || warning != "" || got != want {
 		t.Fatalf("enlist = %+v, %q, %v; want %+v", got, warning, err, want)
 	}
