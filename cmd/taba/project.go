@@ -18,8 +18,8 @@ import (
 func addProjectCommand(root *cobra.Command, asJSON *bool) {
 	project := &cobra.Command{Use: "project", Short: "Inspect this project and configure defaults its collections inherit",
 		Long: branding.Text(`A {{command}} project is a named set of repositories that collections work in.
-Its root holds the project's configuration and a registry listing those
-repositories. A directory is one of:
+Its root marks the project; a registry lists those repositories, kept at the
+root or read from the project's own repository. A directory is one of:
 
   project root        the project's own folder, outside any collection
   member collection   a collection that belongs to a project
@@ -115,12 +115,13 @@ as {{command}} projects does.`),
 func projectShowCommand(asJSON *bool) *cobra.Command {
 	return &cobra.Command{Use: "show", Short: "Show where this directory sits and the repositories its registry lists",
 		Long: branding.Text(`Show the current directory's place in the project model (project root, member
-collection, ad-hoc collection or uninitialized), the enclosing project's root,
-mode and registry, and the repositories that registry lists. In an ad-hoc
-collection those are the collection's own.
+collection, ad-hoc collection or uninitialized), the enclosing project's root
+and mode, the registry that governs the directory and the repositories it
+lists. In an ad-hoc collection that registry is the collection's own. A
+conflicting or incomplete location fails.
 
-It only reads local files and the project's shared harness owner; it fetches
-nothing.`),
+It only reads local files and, when the registry lives in the project
+repository's bare owner, a commit of that owner; it fetches nothing.`),
 		Example: branding.Text(`  {{command}} project show
   {{command}} project show --json`),
 		Args: cobra.NoArgs,
@@ -159,8 +160,9 @@ func runProjectShow(asJSON bool) error {
 	return emitInspection(inspection, projectShowSummary(inspection, err), err, asJSON)
 }
 
-// emitInspection reports a conflicting or incomplete location as a failure
-// that still carries what was found.
+// emitInspection reports a conflicting or incomplete location as a failure:
+// the JSON envelope still carries what was found, and text mode returns the
+// location and error as the command's error.
 func emitInspection(data any, summary string, err error, asJSON bool) error {
 	if asJSON {
 		if emitErr := emit(envelope{OK: err == nil, Data: data, Summary: summary}, true); emitErr != nil {

@@ -1,9 +1,11 @@
 # Projects
 
 A **taba project** is a named set of repositories that collections work in.
-The project's root holds its configuration and a **registry** that lists those
-repositories. A **collection** is one task's worktrees; it either belongs to a
-project or is **ad hoc** and keeps its own registry.
+The project's root marks it and holds its configuration. A **registry** lists
+those repositories: kept under the root, or read from the project's own
+repository (a directory in the project or a commit of its bare owner). A
+**collection** is one task's worktrees; it either belongs to a project or is
+**ad hoc** and keeps its own registry.
 
 Projects do not depend on the terminal host. The same commands work in herdr,
 in a plain terminal and under OpenClaw. Only the source of the listing changes:

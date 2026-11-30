@@ -148,8 +148,8 @@ repositories, so that what the person asks to work on can be matched to a
 project before {{command}} add-repo starts a collection.
 
 Elsewhere it is {{command}} project list: the project enclosing the current
-directory, found locally. {{command}} project show prints that project's
-repositories.`),
+directory, found locally. {{command}} project show prints the repositories
+listed by the registry that governs the directory.`),
 
 		Args: cobra.NoArgs,
 	}
