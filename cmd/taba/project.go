@@ -29,7 +29,8 @@ repositories. A directory is one of:
 list and show only read: they fetch nothing, create no descriptor and adopt
 no checkout. Locally they know the project enclosing the current directory;
 there is no machine-wide list of projects. Under OpenClaw, list shows the
-gateway's configured projects instead.
+gateway's configured projects instead, as it does in a sandbox whose
+WTC_GATEWAY_GIT names the gateway's service.
 
 configure writes defaults to the project root's .config folder; a
 collection's own configuration still overrides them.
@@ -99,8 +100,9 @@ record of projects and does not scan for them, so the list has at most one
 entry and says so. An ad-hoc collection or an uninitialized directory lists
 none.
 
-Under OpenClaw it lists the gateway's configured projects and their
-repositories, as {{command}} projects does.`),
+Under OpenClaw, or in a sandbox whose WTC_GATEWAY_GIT names the gateway's
+service, it lists the gateway's configured projects and their repositories,
+as {{command}} projects does.`),
 		Example: branding.Text(`  {{command}} project list
   {{command}} project list --json`),
 		Args: cobra.NoArgs,
@@ -122,9 +124,9 @@ nothing.`),
 		RunE: func(cmd *cobra.Command, args []string) error { return runProjectShow(*asJSON) }}
 }
 
-// runProjectList is project list and bare projects. Under OpenClaw, or in a
-// sandbox configured for the gateway's authenticated service, the gateway is
-// the source; everywhere else local discovery is.
+// runProjectList is project list and bare projects. Under OpenClaw, or
+// wherever WTC_GATEWAY_GIT names the gateway's sandbox Git service, the
+// gateway is the source; everywhere else local discovery is.
 func runProjectList(asJSON bool) error {
 	if gatewayProjectSource() {
 		return runGatewayProjects(asJSON)

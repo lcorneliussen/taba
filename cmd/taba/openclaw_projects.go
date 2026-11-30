@@ -142,7 +142,8 @@ func addProjectsCommand(root *cobra.Command, asJSON *bool) {
 A collection works in one project, with worktrees of the repositories a task
 needs, or is ad hoc and takes any repository.
 
-Under OpenClaw, projects lists the gateway's configured projects and their
+Under OpenClaw, or in a sandbox whose WTC_GATEWAY_GIT names the gateway's
+service, projects lists the gateway's configured projects and their
 repositories, so that what the person asks to work on can be matched to a
 project before {{command}} add-repo starts a collection.
 

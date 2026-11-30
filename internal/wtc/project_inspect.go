@@ -37,20 +37,22 @@ type ProjectRepository struct {
 
 // ProjectInspection describes a directory's place in the local project model:
 // a project root, a member collection of a project, a standalone ad-hoc
-// collection, or an uninitialized directory.
+// collection, or an uninitialized directory. For conflicting or incomplete
+// metadata InspectProject returns an error with Location set and no Project.
 type ProjectInspection struct {
 	Source     string       `json:"source"`
 	Scope      string       `json:"scope"`
 	Directory  string       `json:"directory"`
 	Location   LocationKind `json:"location"`
 	Collection string       `json:"collection,omitempty"`
-	// Project is the enclosing project; nil for an ad-hoc collection or an
-	// uninitialized directory.
+	// Project is the enclosing project; nil for an ad-hoc collection, an
+	// uninitialized directory, or a conflicting or incomplete location.
 	Project *LocalProject `json:"project,omitempty"`
-	// Repos is what the governing registry lists: a project root's own, the
-	// project's for a member collection with a descriptor, and the
-	// collection's own for an ad-hoc collection or a member collection in the
-	// legacy layout, which reads its project repository worktree.
+	// Repos is what the governing registry lists: a project root's own (for a
+	// legacy root, read from its harness owner's snapshot), the project's for a
+	// member collection with a descriptor, and the collection's own for an
+	// ad-hoc collection or a member collection in the legacy layout, which
+	// reads its project repository worktree.
 	Repos []ProjectRepository `json:"repos"`
 	// RegistryError explains why Repos could not be read.
 	RegistryError string `json:"registry_error,omitempty"`
@@ -102,10 +104,7 @@ func InspectProject(dir string, repos bool) (ProjectInspection, error) {
 	if !repos || result.Location == LocationUninitialized {
 		return result, nil
 	}
-	list, registry, err := inspectRepositories(location, result.Project)
-	if registry != "" && result.Project != nil {
-		result.Project.Registry = registry
-	}
+	list, err := inspectRepositories(location, result.Project)
 	if err != nil {
 		result.RegistryError = err.Error()
 		return result, nil
@@ -118,68 +117,69 @@ func InspectProject(dir string, repos bool) (ProjectInspection, error) {
 
 // inspectRepositories reads the registry that governs location. A collection
 // is opened as every command opens it; a project root reads its own registry
-// or harness snapshot. The second result names a registry found on the way.
-func inspectRepositories(location Location, project *LocalProject) ([]Repo, string, error) {
+// or harness snapshot; a legacy root records the snapshot it read in
+// project.Registry.
+func inspectRepositories(location Location, project *LocalProject) ([]Repo, error) {
 	if location.Collection != "" {
 		c, err := OpenCollection(location.Collection)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
-		return c.Registry.Repos, "", nil
+		return c.Registry.Repos, nil
 	}
 	if project == nil {
-		return nil, "", nil
+		return nil, nil
 	}
 	if project.Mode == "legacy" {
 		if project.Harness == "" {
-			return nil, "", fmt.Errorf("the project root records no harness owner")
+			return nil, fmt.Errorf("the project root records no harness owner")
 		}
 		source, err := resolveRootSource(project.Root, project.Harness)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		owner := filepath.Join(project.Root, source.Owner)
 		p := &ProjectContext{Source: ProjectSource{Owner: owner, Ref: source.Commit}}
-		registry := owner + "@" + source.Commit + ":.harness-repos.yml"
-		return snapshotRepositories(p, registry)
+		project.Registry = owner + "@" + source.Commit + ":.harness-repos.yml"
+		return snapshotRepositories(p)
 	}
 	p := location.Project
 	if p.Source.Owner != "" {
-		return snapshotRepositories(p, "")
+		return snapshotRepositories(p)
 	}
 	resolved, err := canonicalPath(p.RegistryPath)
 	if err != nil || !withinPath(p.Root, resolved) {
-		return nil, "", fmt.Errorf("project registry escapes the project")
+		return nil, fmt.Errorf("project registry escapes the project")
 	}
 	info, err := os.Stat(p.RegistryPath)
 	if os.IsNotExist(err) && p.Mode == "local" {
 		// A local project lists no repositories until one is added.
-		return nil, "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("cannot read the project registry: %w", err)
+		return nil, fmt.Errorf("cannot read the project registry: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("project registry must be a regular file")
+		return nil, fmt.Errorf("project registry must be a regular file")
 	}
 	data, err := os.ReadFile(p.RegistryPath)
 	if err != nil {
-		return nil, "", fmt.Errorf("cannot read the project registry: %w", err)
+		return nil, fmt.Errorf("cannot read the project registry: %w", err)
 	}
 	registry, err := ParseRegistry(data)
-	return registry.Repos, "", err
+	return registry.Repos, err
 }
 
-func snapshotRepositories(p *ProjectContext, name string) ([]Repo, string, error) {
+func snapshotRepositories(p *ProjectContext) ([]Repo, error) {
 	data, _, err := p.snapshotFile(".harness-repos.yml", ".harness-repos.yml")
 	if err != nil {
-		return nil, name, err
+		return nil, err
 	}
 	if data == nil {
-		return nil, name, fmt.Errorf("the harness snapshot has no .harness-repos.yml")
+		return nil, fmt.Errorf("the harness snapshot has no .harness-repos.yml")
 	}
 	registry, err := ParseRegistry(data)
-	return registry.Repos, name, err
+	return registry.Repos, err
 }
 
 // sharedOwnersRoot is the nearest folder holding a .bare directory, the same

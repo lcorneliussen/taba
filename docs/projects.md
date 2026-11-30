@@ -7,8 +7,10 @@ project or is **ad hoc** and keeps its own registry.
 
 Projects do not depend on the terminal host. The same commands work in herdr,
 in a plain terminal and under OpenClaw. Only the source of the listing changes:
-local discovery on your machine, or the gateway's configured projects under
-OpenClaw.
+the gateway's configured projects under OpenClaw or in a sandbox whose
+`WTC_GATEWAY_GIT` names the gateway's service (see
+[sandbox project discovery](sandbox-projects.md)), and local discovery
+everywhere else.
 
 ## Where a directory sits
 
@@ -35,9 +37,9 @@ renamed or aliased by these commands.
 
 | Command | Status | What it does |
 | --- | --- | --- |
-| `taba project list [--json]` | shipped | Lists projects. Locally: the project enclosing the current directory, so at most one, and it says so. Under OpenClaw: the gateway's configured projects. |
+| `taba project list [--json]` | shipped | Lists projects. Locally: the project enclosing the current directory, so at most one, and it says so. Under OpenClaw or with `WTC_GATEWAY_GIT` set: the gateway's configured projects. |
 | `taba project show [--json]` | shipped | The current location kind, the enclosing project's root, mode and registry, and the repositories that registry lists. In an ad-hoc collection, its own repositories. |
-| `taba projects [--json]` | shipped | Compatibility listing. Under OpenClaw, the gateway listing with its JSON unchanged; elsewhere it is `taba project list`. It takes no subcommands. |
+| `taba projects [--json]` | shipped | Compatibility listing. Under OpenClaw or with `WTC_GATEWAY_GIT` set, the gateway listing with its JSON unchanged; elsewhere it is `taba project list`. It takes no subcommands. |
 | `taba project configure tunnel` | shipped | Writes a project tunnel default; see [tunnel project defaults](tunnel-project-defaults.md). |
 | Initialize a project workspace | planned, [#392](https://github.com/lcorneliussen/taba/issues/392) | No command yet. |
 | Adopt an existing checkout | planned, [#569](https://github.com/lcorneliussen/taba/issues/569) | No command yet. |
