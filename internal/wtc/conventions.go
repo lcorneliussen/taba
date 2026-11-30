@@ -286,7 +286,9 @@ func scanReferences(harness string, rel func(string) string) ([]ConventionFindin
 }
 
 // oldSkillName matches an old `wtc-<name>` for a skill this release ships as
-// `taba-<name>`; repository names such as wtc-cli are not skills.
+// `taba-<name>`; repository names such as wtc-cli are not skills. It is
+// deliberately unanchored and also matches inside longer names, because RE2
+// has no lookaround: count through countOldSkillNames, which rejects those.
 var oldSkillName = func() *regexp.Regexp {
 	var names []string
 	paths, _ := DefaultPaths()
@@ -324,6 +326,8 @@ func countOldSkillNames(line string) int {
 	for _, m := range oldSkillName.FindAllStringIndex(line, -1) {
 		before, _ := utf8.DecodeLastRuneInString(line[:m[0]])
 		after, _ := utf8.DecodeRuneInString(line[m[1]:])
+		// A dot before makes a file name (`.wtc-status.json`); a dot after
+		// may end a sentence, so only the leading one is part of the name.
 		if m[0] > 0 && (partOfName(before) || before == '.') {
 			continue
 		}
