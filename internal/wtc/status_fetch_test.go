@@ -1,11 +1,18 @@
 package wtc
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestStatusRefreshRefsUsesSharedOwnerAgeGate(t *testing.T) {
@@ -179,5 +186,158 @@ func TestStatusAllReadsOtherServicesWithItsOwnBinary(t *testing.T) {
 	}
 	if !kinds["service"] || !kinds["resources"] {
 		t.Fatalf("sweep lost the other collection's services or resources: %+v", all.Runtime)
+	}
+}
+
+// stalledRemote accepts connections and never answers, like a remote whose
+// server hangs. It reports each connection it accepted.
+func stalledRemote(t *testing.T) (string, <-chan net.Conn) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	conns := make(chan net.Conn, 64)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { conn.Close() })
+			conns <- conn
+		}
+	}()
+	return "http://" + listener.Addr().String() + "/repo.git", conns
+}
+
+func stalledOwner(t *testing.T, url string) string {
+	t.Helper()
+	t.Setenv("TMPDIR", t.TempDir())
+	owner := filepath.Join(t.TempDir(), "owner.git")
+	fixtureGit(t, "init", "-q", "--bare", owner)
+	fixtureGit(t, "--git-dir="+owner, "remote", "add", "origin", url)
+	return owner
+}
+
+func TestStatusFetchStopsTransportHelperOfStalledRemote(t *testing.T) {
+	url, conns := stalledRemote(t)
+	owner := stalledOwner(t, url)
+	// Cancel well before git's own stall limit (the 30 s timeout), so only
+	// stopping the process group can close the helper's connection.
+	ctx, cancel := context.WithCancel(context.Background())
+	reached := make(chan net.Conn, 1)
+	go func() {
+		select {
+		case conn := <-conns:
+			reached <- conn
+			time.Sleep(500 * time.Millisecond)
+		case <-time.After(10 * time.Second):
+		}
+		cancel()
+	}()
+	attempted, err := statusFetchOwner(ctx, owner, time.Hour, nil)
+	if !attempted || err == nil {
+		t.Fatalf("stalled fetch = %v, %v; want a canceled attempt", attempted, err)
+	}
+	var conn net.Conn
+	select {
+	case conn = <-reached:
+	default:
+		t.Fatal("fetch never reached the remote")
+	}
+	// The helper that held the connection is gone once the fetch returned:
+	// its socket closes rather than staying open on the stalled remote.
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 4096)
+	for {
+		if _, err := conn.Read(buf); err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatal("transport helper still holds the connection after the fetch returned")
+			}
+			break
+		}
+	}
+}
+
+func TestStatusFetchTriesAFailingRemoteOncePerAge(t *testing.T) {
+	url, conns := stalledRemote(t)
+	owner := stalledOwner(t, url)
+	old := statusFetchTimeout
+	statusFetchTimeout = time.Second
+	t.Cleanup(func() { statusFetchTimeout = old })
+
+	if attempted, err := statusFetchOwner(context.Background(), owner, time.Hour, nil); !attempted || err == nil {
+		t.Fatalf("first fetch = %v, %v; want a failed attempt", attempted, err)
+	}
+	<-conns
+	for i := 0; i < 3; i++ {
+		if attempted, err := statusFetchOwner(context.Background(), owner, time.Hour, nil); attempted || err != nil {
+			t.Fatalf("pass %d refetched a remote that failed within the age: %v, %v", i, attempted, err)
+		}
+	}
+	select {
+	case <-conns:
+		t.Fatal("a later pass contacted the failing remote again")
+	default:
+	}
+	if attempted, _ := statusFetchOwner(context.Background(), owner, 0, nil); !attempted {
+		t.Fatal("a zero age did not force a new attempt")
+	}
+}
+
+func TestStatusFetchSkipsOwnerAnotherProcessIsFetching(t *testing.T) {
+	url, conns := stalledRemote(t)
+	owner := stalledOwner(t, url)
+	if !statusSecureCacheDir(statusForgeCacheDir()) {
+		t.Fatal("cache dir")
+	}
+	digest := sha256.Sum256([]byte(owner))
+	lockPath := filepath.Join(statusForgeCacheDir(), "fetch-"+hex.EncodeToString(digest[:16])+".lock")
+	// Another process holds the owner's fetch lock: an open file description of
+	// its own, so flock conflicts as it would across processes.
+	other, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if err := unix.Flock(int(other.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if attempted, err := statusFetchOwner(context.Background(), owner, 0, nil); attempted || err != nil {
+		t.Fatalf("fetch while another process fetches = %v, %v; want a skip", attempted, err)
+	}
+	select {
+	case <-conns:
+		t.Fatal("skipped fetch contacted the remote")
+	default:
+	}
+}
+
+func TestStatusFetchCanceledAttemptDoesNotThrottle(t *testing.T) {
+	url, conns := stalledRemote(t)
+	owner := stalledOwner(t, url)
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if attempted, err := statusFetchOwner(canceled, owner, time.Hour, nil); attempted || err == nil {
+		t.Fatalf("canceled fetch = %v, %v; want no attempt", attempted, err)
+	}
+	// Canceled mid-fetch: the attempt is not recorded either.
+	ctx, stop := context.WithCancel(context.Background())
+	go func() { <-conns; stop() }()
+	if attempted, err := statusFetchOwner(ctx, owner, time.Hour, nil); !attempted || err == nil {
+		t.Fatalf("fetch canceled mid-way = %v, %v; want a canceled attempt", attempted, err)
+	}
+	// git writes FETCH_HEAD when a fetch starts, which gates the next pass
+	// on its own; remove it to check that the attempt marker does not.
+	if err := os.Remove(filepath.Join(owner, "FETCH_HEAD")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	old := statusFetchTimeout
+	statusFetchTimeout = time.Second
+	t.Cleanup(func() { statusFetchTimeout = old })
+	if attempted, _ := statusFetchOwner(context.Background(), owner, time.Hour, nil); !attempted {
+		t.Fatal("a canceled fetch throttled the next pass")
 	}
 }

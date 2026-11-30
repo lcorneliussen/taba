@@ -171,9 +171,8 @@ type StatusPRRow struct {
 	ObservationReason string `json:"observation_reason,omitempty"`
 	RetryAt           string `json:"retry_at,omitempty"`
 	// LocalMergeEvidence reports local Git hints (a gone upstream, a head
-	// contained in the development tip) in JSON. It schedules a provider read
-	// only when the open list is served stale; it is never a forge state and
-	// grants no action.
+	// contained in the development tip) in JSON as evidence only: it schedules
+	// no provider read, is never a forge state and grants no action.
 	LocalMergeEvidence string `json:"local_merge_evidence,omitempty"`
 }
 
@@ -505,8 +504,10 @@ func statusFactsWithHeads(ctx context.Context, r StatusRepo, readHeads statusHea
 
 // StatusPreferNewerObservations protects presentation from an older collector
 // completion. It never grants local action authority from retained UI facts.
+// A pane keeps rows it read itself across passes with equal credential inputs,
+// also in an unknown credential context, whose observations are not shared.
 func StatusPreferNewerObservations(incoming, current StatusSnapshot) StatusSnapshot {
-	if incoming.Collection != current.Collection || incoming.authContext != current.authContext || strings.HasPrefix(incoming.authContext, "unknown-") {
+	if incoming.Collection != current.Collection || statusSnapshotAuthInputs(incoming) != statusSnapshotAuthInputs(current) {
 		return incoming
 	}
 	knownMerge := func(row StatusPRRow) bool {
@@ -639,11 +640,14 @@ func StatusSnapshotAuthCurrent(snapshot StatusSnapshot) bool {
 	if snapshot.authContext == "" {
 		return true
 	}
-	inputs := snapshot.authInputs
-	if inputs == "" {
-		inputs = snapshot.authContext
+	return statusSnapshotAuthInputs(snapshot) == statusAuthSnapshotScope(context.Background())
+}
+
+func statusSnapshotAuthInputs(snapshot StatusSnapshot) string {
+	if snapshot.authInputs != "" {
+		return snapshot.authInputs
 	}
-	return inputs == statusAuthSnapshotScope(context.Background())
+	return snapshot.authContext
 }
 
 // StatusWithoutChangedAuth removes provider observations and derived actions

@@ -84,9 +84,12 @@ func statusAuthCacheKey() []byte {
 	return key
 }
 
-// Unknown selection is deliberately distinct from an authenticated context.
-// In particular, a login name in a config file cannot identify a keychain
-// credential or distinguish two tokens with different permission scopes.
+// Unknown selection is deliberately distinct from an authenticated context: its
+// observations live only in the current operation, never in the shared cache
+// or a later operation. A known context is keyed by the configuration that
+// selects the credential. Environment and file tokens are part of it; a
+// keychain token is not, so a token replaced in the keychain for the same
+// account, even one with narrower permission scopes, keeps the context.
 type statusAuthContext struct {
 	scope string
 	known bool
@@ -111,8 +114,12 @@ func statusResolveAuthContextWith(forge string, selection bitbucketReadSelection
 	known := false
 	switch forge {
 	case "github.com":
-		// Include both supported sources and store provenance conservatively. No
-		// equality claim is made for a credential hidden in encrypted storage.
+		// The context is the configuration that selects the credential: the
+		// environment tokens, the gh config directory and its hosts.yml and
+		// config.yml. A keychain login names its host and user in hosts.yml, so
+		// it is a known context too (#562); switching account, host or store
+		// changes the digest. A token replaced inside the keychain for the same
+		// account does not, and observations are shared across it.
 		token := os.Getenv("GH_TOKEN")
 		if token == "" {
 			token = os.Getenv("GITHUB_TOKEN")
@@ -138,9 +145,10 @@ func statusResolveAuthContextWith(forge string, selection bitbucketReadSelection
 		if token == "" && hostsOK && configOK {
 			var hostsConfig map[string]struct {
 				Token string `yaml:"oauth_token"`
+				User  string `yaml:"user"`
 			}
 			if yaml.Unmarshal(hosts, &hostsConfig) == nil {
-				known = hostsConfig[forge].Token != ""
+				known = hostsConfig[forge].Token != "" || hostsConfig[forge].User != ""
 			}
 		}
 		// Unresolved host routing cannot establish which host's keychain is used.
@@ -298,8 +306,24 @@ func statusAuthOperation(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(bitbucketReadKey{}).(*bitbucketReadState); ok {
 		return ctx
 	}
-	return context.WithValue(ctx, bitbucketReadKey{}, &bitbucketReadState{selection: read, tokens: map[string]*bitbucketRepoToken{}})
+	return context.WithValue(ctx, bitbucketReadKey{}, &bitbucketReadState{selection: read, refused: statusTWGProfileRefusal(read), tokens: map[string]*bitbucketRepoToken{}})
 }
+
+// statusTWGProfileRefusal refuses status reads through a twg profile login.
+// taba cannot tell whose profile it is, so every read through it would stay
+// private to one refresh: each pass of each pane would read every PR again
+// and exhaust the shared Bitbucket allowance (#584). An environment token is
+// identified, so its reads are cached and shared.
+func statusTWGProfileRefusal(read bitbucketReadSelection) error {
+	if read.err != nil || read.Client != bitbucketClientTWG || read.Credential != bitbucketCredentialPersonal || os.Getenv("TWG_BBC_TOKEN") != "" {
+		return nil
+	}
+	return &bitbucketReadError{cause: bitbucketCauseTWGProfile}
+}
+
+// bitbucketCauseTWGProfile is why status refuses a twg profile login.
+const bitbucketCauseTWGProfile = "status reads Bitbucket through twg only with TWG_BBC_USER and TWG_BBC_TOKEN in the environment; a twg profile login cannot be identified, so status could neither cache nor share its reads"
+
 func statusAuthForContext(ctx context.Context, forge string) statusAuthContext {
 	if state, ok := ctx.Value(statusAuthOperationKey{}).(*statusAuthOperationState); ok {
 		return state.selection[forge]

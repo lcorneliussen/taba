@@ -100,6 +100,8 @@ func ClassifyBitbucketRefusal(err error, credential string) BitbucketRefusal {
 		return BitbucketRefusal{RefusalProvider, status, fmt.Sprintf("Bitbucket answered HTTP %d (a provider-side failure); retried later", status)}
 	case strings.Contains(text, bitbucketCauseNoCredential):
 		return BitbucketRefusal{Cause: RefusalNoCredential, Message: "no Bitbucket read credential for this repository: the host's git credential helper has none"}
+	case strings.Contains(text, bitbucketCauseTWGProfile):
+		return BitbucketRefusal{Cause: RefusalUnsupported, Message: "status cannot use a twg profile login: set TWG_BBC_USER and TWG_BBC_TOKEN in the environment"}
 	case strings.Contains(text, "need the twg client") || strings.Contains(text, "unsupported "+bitbucketReadCredentialVariable) || strings.Contains(text, bitbucketCauseCredentialFail) || strings.Contains(text, "gave no username"):
 		return BitbucketRefusal{Cause: RefusalUnsupported, Message: "the configured Bitbucket read credential cannot be used: " + text}
 	case classified != nil && classified.cause == bitbucketCauseAuth:

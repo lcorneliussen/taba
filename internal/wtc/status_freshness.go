@@ -45,14 +45,13 @@ func statusObserveDetailContext(ctx context.Context, detail statusPRDetail, slug
 	if err != nil || saved.State != detail.State || saved.HeadCommit != detail.HeadCommit {
 		return detail
 	}
-	return statusNewerListedContext(ctx, statusObserveAt(detail, observed, "detail-cache"), slug, forge)
+	return statusNewerListedContext(ctx, statusObserveAt(detail, observed, "detail-cache", forge), slug, forge)
 }
 
 // A list that confirms an unchanged open state does not itself rewrite the
-// detail entry (its checks and reviews keep their own age; a due full refresh
-// in the same pass still can). The confirmation itself is kept separately, so
-// a later fallback reports the newest observation of that state rather than
-// the older detail read.
+// detail entry (its checks and reviews keep their own age). The confirmation
+// itself is kept separately, so a later fallback reports the newest
+// observation of that state rather than the older detail read.
 func statusListedValue(detail statusPRDetail) []byte {
 	head := detail.HeadCommit
 	if !statusListedHead(head) {
@@ -109,17 +108,17 @@ func statusNewerListedContext(ctx context.Context, detail statusPRDetail, slug, 
 		return detail
 	}
 	freshness := detail.Freshness
-	detail = statusObserveAt(detail, at, "open-list")
+	detail = statusObserveAt(detail, at, "open-list", forge)
 	detail.Freshness = freshness
 	return detail
 }
 
-func statusObserveAt(detail statusPRDetail, observed time.Time, source string) statusPRDetail {
+func statusObserveAt(detail statusPRDetail, observed time.Time, source, forge string) statusPRDetail {
 	detail.ObservedAt = observed.UTC().Format(time.RFC3339Nano)
 	detail.StateSource = source
 	if detail.Freshness == "" {
 		detail.Freshness = "cached"
-		if time.Since(observed) >= statusForgeCacheAge() {
+		if time.Since(observed) >= statusOpenListAge(forge) {
 			detail.Freshness = "stale"
 		}
 	}
@@ -177,7 +176,7 @@ func statusReadObservedDetailKindContext(ctx context.Context, kind string, recor
 	if err != nil {
 		return statusPRDetail{}, false
 	}
-	detail = statusObserveAt(detail, observed, "detail-cache")
+	detail = statusObserveAt(detail, observed, "detail-cache", forge)
 	if kind == "pr" {
 		detail = statusNewerListedContext(ctx, detail, slug, forge)
 	}
@@ -265,7 +264,11 @@ func StatusPRObservationDetail(row StatusPRRow) string {
 		reason = "unknown"
 	}
 	reasonLabel := "; reason "
-	if row.State == "MERGED" && (row.Merge != nil && *row.Merge == "MERGED" || !statusObservationUnavailable(row.Freshness)) && row.ObservationReason != "" && row.ObservationReason != "provider-confirmed" {
+	// A retained terminal fact (a known merge or closure) is rechecked, not
+	// missing: the reason explains the recheck.
+	terminal := row.State == "MERGED" && (row.Merge != nil && *row.Merge == "MERGED" || !statusObservationUnavailable(row.Freshness)) ||
+		StatusPRKnownClosure(row, time.Now())
+	if terminal && row.ObservationReason != "" && row.ObservationReason != "provider-confirmed" {
 		reasonLabel = "; recheck reason "
 	}
 	text := row.Repo + "#" + row.Number + ": " + row.Freshness + "; " + observation + reasonLabel + reason
