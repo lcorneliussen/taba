@@ -314,3 +314,30 @@ func TestStatusFetchSkipsOwnerAnotherProcessIsFetching(t *testing.T) {
 	default:
 	}
 }
+
+func TestStatusFetchCanceledAttemptDoesNotThrottle(t *testing.T) {
+	url, conns := stalledRemote(t)
+	owner := stalledOwner(t, url)
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if attempted, err := statusFetchOwner(canceled, owner, time.Hour, nil); attempted || err == nil {
+		t.Fatalf("canceled fetch = %v, %v; want no attempt", attempted, err)
+	}
+	// Canceled mid-fetch: the attempt is not recorded either.
+	ctx, stop := context.WithCancel(context.Background())
+	go func() { <-conns; stop() }()
+	if attempted, err := statusFetchOwner(ctx, owner, time.Hour, nil); !attempted || err == nil {
+		t.Fatalf("fetch canceled mid-way = %v, %v; want a canceled attempt", attempted, err)
+	}
+	// git writes FETCH_HEAD when a fetch starts, which gates the next pass
+	// on its own; remove it to check that the attempt marker does not.
+	if err := os.Remove(filepath.Join(owner, "FETCH_HEAD")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	old := statusFetchTimeout
+	statusFetchTimeout = time.Second
+	t.Cleanup(func() { statusFetchTimeout = old })
+	if attempted, _ := statusFetchOwner(context.Background(), owner, time.Hour, nil); !attempted {
+		t.Fatal("a canceled fetch throttled the next pass")
+	}
+}

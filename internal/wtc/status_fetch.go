@@ -59,6 +59,9 @@ func (c *Context) StatusRefreshRefsWithAge(all bool, maxAge time.Duration) (Stat
 	seen := map[string]bool{}
 	c.statusProgress("Checking remote refs")
 	for _, target := range targets {
+		if err := statusCanceled(c.resourceContext(), nil); err != nil {
+			return report, err
+		}
 		if target.noRemote {
 			continue // No remote to fetch from; local branches are the only refs.
 		}
@@ -84,8 +87,8 @@ func (c *Context) StatusRefreshRefsWithAge(all bool, maxAge time.Duration) (Stat
 	return report, nil
 }
 
-// statusFetchTimeout bounds one owner fetch, including the transport helpers
-// git starts.
+// statusFetchTimeout bounds one owner fetch: git and the transport helpers
+// that stay in its process group.
 var statusFetchTimeout = 30 * time.Second
 
 // statusFetchOwner fetches one shared owner unless its refs or its last
@@ -126,6 +129,9 @@ func statusFetchOwner(ctx context.Context, common string, maxAge time.Duration, 
 	if info, err := os.Lstat(attempt); err == nil && time.Since(info.ModTime()) < maxAge {
 		return false, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return false, err // Canceled before contacting the remote: no attempt.
+	}
 	if err := os.WriteFile(attempt, nil, 0600); err != nil {
 		return false, err
 	}
@@ -136,7 +142,13 @@ func statusFetchOwner(ctx context.Context, common string, maxAge time.Duration, 
 	if starting != nil {
 		starting()
 	}
-	return true, statusFetchGit(ctx, common)
+	err = statusFetchGit(ctx, common)
+	if ctx.Err() != nil {
+		// Canceled, not finished or timed out: the remote was not shown to
+		// fail, so the next pass may try it again.
+		_ = os.Remove(attempt)
+	}
+	return true, err
 }
 
 // statusFetchGit runs git fetch as the leader of its own process group and
