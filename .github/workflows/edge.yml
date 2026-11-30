@@ -159,12 +159,13 @@ jobs:
       needs.evidence.result == 'success' && needs.package.result == 'success'
     runs-on: ubuntu-latest
     environment: edge
-    # Serialized per version. One group for every version would cancel all but
-    # the newest of several publications waiting behind it, so rapid merges
-    # would lose edge builds.
+    # One publication at a time. The default queue keeps only the newest
+    # waiting publication and cancels the others, so rapid merges would lose
+    # edge builds; `queue: max` keeps up to 100 waiting.
     concurrency:
-      group: edge-publish-${{ needs.package.outputs.version }}
+      group: edge-publish
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
       id-token: write

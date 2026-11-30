@@ -134,7 +134,8 @@ gh workflow run edge.yml --ref main -f sha=<full commit SHA>
    the workflow (`tools/edge-release evidence`). A rerun of CI completes again
    for a commit; when that commit already has an edge build, the automatic run
    stops here without packaging and notes the existing version. A manual run
-   for such a commit is refused at publication.
+   for such a commit packages it, and then fails at the tag check when
+   publication is on.
 2. **Package.** The workflow checks out the commit, names it (`tools/edge-release
    version`) and builds it with `.goreleaser.edge.yaml` in snapshot mode. Nothing
    is published at this step. It then verifies the platforms, checksums and
@@ -148,12 +149,13 @@ gh workflow run edge.yml --ref main -f sha=<full commit SHA>
    `--latest=false`. GitHub creates a missing environment without
    protection rules when a job names it. So create the `edge` environment,
    with only `main` allowed to deploy, **before** you set the variable.
-   Required reviewers on it make every automatic build wait for an approval;
-   without them, each green `main` commit is published unattended.
+   Required reviewers on it make every automatic publication wait for an
+   approval; without them, each green `main` commit is published unattended.
 
 Each commit runs on its own. Commits merged in quick succession are built
 side by side and never cancel each other, whichever CI run finishes first.
 Runs for the same commit, automatic or manual, never run at the same time.
+Publications run one at a time, and every one that waits is kept.
 
 A pull request that changes the edge packaging runs step 2 and nothing
 else, so every change to it builds an unpublished package. Only commits that

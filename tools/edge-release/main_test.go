@@ -485,6 +485,9 @@ func TestEdgeWorkflowStartsFromGreenMainCI(t *testing.T) {
 	if published["if"] != "github.event_name == 'workflow_run'" {
 		t.Errorf("only an automatic run skips an already published commit: %v", published["if"])
 	}
+	if sha := published["env"].(map[string]any)["SHA"]; sha != "${{ steps.check.outputs.sha }}" {
+		t.Errorf("the skip must look for the checked commit's tag, not %v", sha)
+	}
 	if out := evidence["outputs"].(map[string]any)["published"]; out != "${{ steps.published.outputs.tag }}" {
 		t.Errorf("evidence must hand the published tag to package: %v", out)
 	}
@@ -506,7 +509,8 @@ func TestEdgeWorkflowNeverCancelsAnotherCommit(t *testing.T) {
 		t.Errorf("workflow concurrency = %v, want %v", got, want)
 	}
 	publish := wf["jobs"].(map[string]any)["publish"].(map[string]any)
-	want = map[string]any{"group": "edge-publish-${{ needs.package.outputs.version }}", "cancel-in-progress": false}
+	// Publications are serialized, and every waiting one is kept.
+	want = map[string]any{"group": "edge-publish", "cancel-in-progress": false, "queue": "max"}
 	if got := publish["concurrency"]; !reflect.DeepEqual(got, want) {
 		t.Errorf("publish concurrency = %v, want %v", got, want)
 	}
