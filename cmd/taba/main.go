@@ -365,6 +365,7 @@ func run() error {
 	addOpenCommand(root, &asJSON)
 	addBrowseCommand(root, &asJSON)
 	addRuntimeCommands(root, &asJSON)
+	addProjectCommand(root, &asJSON)
 	addHarnessCommands(root, &asJSON)
 	addReleaseNotesCommand(root, &asJSON)
 	addUpgradeCommand(root, &asJSON)
