@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -325,6 +326,7 @@ type fakeDevTunnels struct {
 	tunnels map[string]int
 	created []string
 	deleted []string
+	ops     []string // "create <id>" and "delete <id>" in call order
 }
 
 func (f *fakeDevTunnels) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -352,6 +354,7 @@ func (f *fakeDevTunnels) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		f.tunnels[id] = body.Ports[0].Number
 		f.created = append(f.created, id)
+		f.ops = append(f.ops, "create "+id)
 		return reply(200, tunnel(body.Ports[0].Number))
 	case http.MethodGet:
 		if port, exists := f.tunnels[id]; exists {
@@ -361,6 +364,7 @@ func (f *fakeDevTunnels) RoundTrip(r *http.Request) (*http.Response, error) {
 	case http.MethodDelete:
 		delete(f.tunnels, id)
 		f.deleted = append(f.deleted, id)
+		f.ops = append(f.ops, "delete "+id)
 		return reply(200, "{}")
 	}
 	return reply(400, "{}")
@@ -403,6 +407,33 @@ func TestTunnelProjectDefaultDerivesStableDevTunnelRegistrationPerCollection(t *
 	}
 	if names["alpha"] == names["beta"] {
 		t.Fatal("two collections derived the same registration", names)
+	}
+
+	// When status cannot resolve the service target, it shows the recorded
+	// derived name and compares the policies as written: no false change.
+	unresolved := RuntimeItem{Collection: "alpha", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/server", Kind: "service"}
+	found := false
+	for _, item := range f.alpha.recordedTunnelItems([]RuntimeItem{unresolved}) {
+		if item.ManagedTunnel && item.TunnelName == "external" {
+			found = true
+			if item.DesiredDefinitionID != "" || item.TunnelRegistration != names["alpha"] || !slices.Equal(item.TunnelDerived, []string{tunnelDerivedRegistration}) || strings.Contains(item.Lifecycle, "definition changed") {
+				t.Fatalf("unresolved status row %+v", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing unresolved status row")
+	}
+
+	// Configuring the same project default again is inert: the retained
+	// registration is not cleaned up just because its name was derived.
+	resave := filepath.Join(t.TempDir(), "external.toml")
+	fixtureFile(t, resave, derivedExternalDefinition, 0600)
+	if _, err := f.alpha.Tunnel(TunnelOptions{Service: "web", Name: "external", Action: "configure", Project: true, DefinitionFile: resave}); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.deleted) != 0 || !acceptanceEntry(t, f.alpha, "external").Registered {
+		t.Fatal("re-saving an unchanged derived default cleaned up its registration", api.deleted)
 	}
 
 	// Restarts and upgrades reuse the recorded name while it is registered,
@@ -459,7 +490,89 @@ func TestTunnelProjectDefaultDerivesStableDevTunnelRegistrationPerCollection(t *
 	if err := derivedDevAction(t, f.beta, api, "register", digest); err != nil {
 		t.Fatal(err)
 	}
-	if api.deleted[len(api.deleted)-1] != names["beta"] || api.created[len(api.created)-1] != "widget-fixed" {
-		t.Fatal("derived registration was not cleaned up before the explicit one", api.created, api.deleted)
+	cleanup, create := slices.Index(api.ops, "delete "+names["beta"]), slices.Index(api.ops, "create widget-fixed")
+	if cleanup < 0 || create < 0 || cleanup > create {
+		t.Fatal("derived registration was not cleaned up before the explicit one", api.ops)
+	}
+}
+
+// A persistent devtunnel registered before names were derived has no recorded
+// name. While it is retained and its policy is unchanged, the upgrade keeps
+// its definition: no new approval and no new URL.
+func TestTunnelProjectDefaultKeepsUnnamedLegacyDevTunnelRegistration(t *testing.T) {
+	f := newDerivedFixture(t)
+	api := &fakeDevTunnels{tunnels: map[string]int{}}
+	if err := derivedDevAction(t, f.alpha, api, "register", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Rewrite the record into the shape an earlier taba left behind.
+	legacy := ""
+	err := f.alpha.tunnelRuntimeStore().Update(context.Background(), func(s *tunnelState) error {
+		e := lifecycleEntry(s, tunnelKey{"widget", "web", "external"})
+		d := e.Operation.Lifecycle.Definition
+		d.Entry.Policy.Options.Registration, d.Entry.Derived = "", nil
+		digest, err := d.digest()
+		if err != nil {
+			return err
+		}
+		e.Operation.Lifecycle.Definition, e.Operation.Definition, e.Definition, e.Consent.Definition = d, digest, digest, digest
+		if event := e.Operation.Lifecycle.Event; event != nil {
+			event.Definition = digest
+		}
+		legacy = digest
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, digest := derivedDefinition(t, f.alpha, "external")
+	if d.Entry.Policy.Options.Registration != "" || len(d.Entry.Derived) != 0 || digest != legacy {
+		t.Fatalf("upgrade turned a retained unnamed registration into a definition change: %+v", d.Entry)
+	}
+	if item := derivedItem(t, f.alpha, "external"); item.Lifecycle != "" {
+		t.Fatal("status reports a change for an unchanged legacy registration", item.Lifecycle)
+	}
+	// Once that registration is gone, the name is derived.
+	if err := derivedDevAction(t, f.alpha, api, "unregister", ""); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ = derivedDefinition(t, f.alpha, "external"); !slices.Equal(d.Entry.Derived, []string{tunnelDerivedRegistration}) {
+		t.Fatal("name not derived after the legacy registration was removed", d.Entry)
+	}
+}
+
+// The listener port also derives from a literal x-wtc.url port; a target
+// without a port cannot derive one.
+func TestTunnelDerivedListenerPortFromLiteralURL(t *testing.T) {
+	for _, tc := range []struct{ name, target, want string }{
+		{"literal url port", "http://127.0.0.1:3000", ""},
+		{"no explicit port", "http://127.0.0.1", "cannot be derived"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := runtimeFixture(t)
+			fixtureFile(t, filepath.Join(c.Collection, "widget/.harness/dekit.tasks.yaml"), "tasks:\n web/server:\n  cmd: [echo, synthetic]\n  x-wtc: {url: '"+tc.target+"'}\n", 0644)
+			entry := tunnelPolicyEntry{Provider: "tailscale", Mode: "serve", Access: "tailnet", Inputs: tunnelInputRefs{Socket: "/synthetic/tailscaled.sock", NodeID: "synthetic-node", DNSName: "node.synthetic.ts.net"}}
+			if err := c.SetTunnelPolicy("widget", "web", "preview", entry, false); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := c.namedTunnelPlan()
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries, err := c.effectiveTunnels(plan)
+			if err != nil || len(entries) != 1 {
+				t.Fatal(entries, err)
+			}
+			d, err := c.tunnelDefinitionFor(entries[0], plan)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("want error mentioning %q, got %v", tc.want, err)
+				}
+				return
+			}
+			if err != nil || d.Entry.Policy.Options.ListenerPort != 3000 || !slices.Equal(d.Entry.Derived, []string{tunnelDerivedListenerPort}) {
+				t.Fatalf("listener port not derived from the literal URL: %+v %v", d.Entry, err)
+			}
+		})
 	}
 }

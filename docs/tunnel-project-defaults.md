@@ -41,23 +41,33 @@ or in a collection override.
 
 The port is the one the service's local target uses: the value of its
 `x-wtc.port_env` variable in the collection env, or the port in its `x-wtc.url`
-or `x-wtc.url_env`. Collections get their own port ranges and keep them, so two
-collections never share a listener. A target without an explicit port cannot
-derive one. Set `options.listener_port` instead.
+or `x-wtc.url_env`. Collections get their own port ranges and keep them, so with
+`port_env` two collections never share a listener. A literal `x-wtc.url` port
+is the same in every collection; give such a service a collection override with
+its own `listener_port`. A target without an explicit port cannot derive one.
+Set `options.listener_port` instead.
 
 ## Derived registration name
 
 The name has lowercase letters, digits and single hyphens and is at most 60
 characters. Its readable part is the local user name, the collection folder
 name and the service, shortened when it is too long. The hash suffix covers the
-collection's tunnel owner and the full `<repo>/<service>/<name>` entry, so two
-collections with the same folder name, two repositories with the same service
-and two entries for one service never share a registration.
+local user name, the collection's tunnel owner and the full
+`<repo>/<service>/<name>` entry, so two collections with the same folder name,
+two repositories with the same service and two entries for one service never
+share a registration.
+
+The name is part of the `*.devtunnels.ms` URL, so anyone who gets the link sees
+the local user name and the collection folder name. For a public tunnel whose
+URL should not carry them, set `options.registration` explicitly.
 
 The name is recorded with the registration. While that registration is
 retained, taba reuses the recorded name, even if the user name or the
-derivation changes. After `--action unregister` nothing is retained, and the
-next registration derives the name again.
+derivation changes. A devtunnel registered without a name by an
+earlier taba keeps its recorded definition while it is retained and its policy
+is unchanged, so upgrading does not ask for approval again. After
+`--action unregister` nothing is retained, and the next registration derives
+the name.
 
 ## Status and approval
 

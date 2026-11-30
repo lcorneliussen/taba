@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,8 +47,10 @@ func (c *Context) resolveDerivedTunnelOptions(d *tunnelDefinition, local *url.UR
 	e.Derived = nil
 	switch {
 	case e.Policy.Provider == "tailscale" && e.Policy.Options.ListenerPort == 0:
-		// Mirror the service's collection port, which collections allocate
-		// once and keep. Two collections therefore never share a listener.
+		// Mirror the service's local port. A port_env target uses the
+		// collection's own port, which collections allocate once and keep,
+		// so two collections never share a listener. A literal x-wtc.url
+		// port is the same in every collection.
 		port, err := strconv.Atoi(local.Port())
 		if err != nil || port < 1 || port > 65535 {
 			return fmt.Errorf("Tailscale Serve listener port cannot be derived: the service target has no explicit port; set options.listener_port")
@@ -55,33 +58,48 @@ func (c *Context) resolveDerivedTunnelOptions(d *tunnelDefinition, local *url.UR
 		e.Policy.Options.ListenerPort = port
 		e.Derived = append(e.Derived, tunnelDerivedListenerPort)
 	case e.Policy.Provider == "devtunnel" && e.Policy.Mode == "persistent" && e.Policy.Options.Registration == "":
-		e.Policy.Options.Registration = c.derivedDevTunnelRegistration(d.Owner, e.Key)
-		e.Derived = append(e.Derived, tunnelDerivedRegistration)
+		if name, derive := c.devTunnelRegistrationFor(d.Owner, e.Key, e.Policy); derive {
+			e.Policy.Options.Registration = name
+			e.Derived = append(e.Derived, tunnelDerivedRegistration)
+		}
 	}
 	return nil
 }
 
-// derivedDevTunnelRegistration reuses the name recorded when this entry was
-// first registered while that registration is retained, so a later change to
-// the derivation inputs or rules never moves a live URL. Otherwise it derives
-// the name afresh.
-func (c *Context) derivedDevTunnelRegistration(owner string, key tunnelKey) string {
+// devTunnelRegistrationFor names a persistent devtunnel whose policy omits
+// the registration. While a registration is retained its recorded name is
+// kept, so a later change to the derivation inputs or rules never moves a
+// live URL:
+//   - a derived name is reused;
+//   - a registration made before names were derived has no recorded name.
+//     While its written policy is unchanged it keeps that definition, so an
+//     upgrade is not a definition change. derive is then false.
+//
+// Otherwise the name is derived afresh.
+func (c *Context) devTunnelRegistrationFor(owner string, key tunnelKey, policy tunnelPolicyEntry) (name string, derive bool) {
 	if state, err := c.readTunnelJournal(); err == nil {
 		if old := lifecycleEntry(&state, key); old != nil && old.needsCleanup() && old.Operation != nil && old.Operation.Lifecycle != nil {
 			recorded := old.Operation.Lifecycle.Definition.Entry
-			if recorded.Policy.Provider == "devtunnel" && recorded.Policy.Mode == "persistent" && slices.Contains(recorded.Derived, tunnelDerivedRegistration) && devTunnelID(recorded.Policy.Options.Registration) {
-				return recorded.Policy.Options.Registration
+			if recorded.Policy.Provider == "devtunnel" && recorded.Policy.Mode == "persistent" {
+				if slices.Contains(recorded.Derived, tunnelDerivedRegistration) && devTunnelID(recorded.Policy.Options.Registration) {
+					return recorded.Policy.Options.Registration, true
+				}
+				written := recorded.declaredPolicy()
+				written.Enabled, policy.Enabled = nil, nil
+				if recorded.Policy.Options.Registration == "" && len(recorded.Derived) == 0 && reflect.DeepEqual(written, policy) {
+					return "", false
+				}
 			}
 		}
 	}
-	return derivedDevTunnelID(tunnelLocalUser(), filepath.Base(c.Collection), owner, key)
+	return derivedDevTunnelID(tunnelLocalUser(), filepath.Base(c.Collection), owner, key), true
 }
 
 // derivedDevTunnelID is <user>-<collection>-<service>-<hash>: readable,
 // lowercase letters, digits and single hyphens, at most 60 characters. The
-// hash covers the collection's tunnel owner and the full entry key, so two
-// collections with the same name, two repositories with the same service and
-// two entries for one service still get distinct names.
+// hash covers the local user name, the collection's tunnel owner and the full
+// entry key, so two collections with the same name, two repositories with the
+// same service and two entries for one service still get distinct names.
 func derivedDevTunnelID(username, collection, owner string, key tunnelKey) string {
 	parts := []string{}
 	for _, part := range []string{username, collection, key.Service} {
