@@ -590,14 +590,15 @@ export default {
         return { ok: false, error: "Reload the Collection view: checkout restore now runs as an authenticated gateway request" };
       },
     });
-    const checkoutRestore = registerCheckoutRestore(api, { collectionOf, collectionIdentity, getSessionEntry, worktreeOf, worktreeRecovery, run, onSettled: () => { recoveryCache = null; } });
-
-    const stateDir = api.runtime.state.resolveStateDir(process.env);
-    // What this plugin changes that wtc status reads (a pull request enlisted,
-    // a catch-up, a service started or stopped) moves the status generation
-    // on: a status run of an older generation is not shared (wtcStatus).
+    // What this plugin changes that wtc status reads (a checkout restored, a
+    // pull request enlisted, a catch-up, a service started or stopped) moves
+    // the status generation on: a status run of an older generation is not
+    // shared (wtcStatus).
     let statusGeneration = 0;
     const statusChanged = () => { statusGeneration++; };
+    const checkoutRestore = registerCheckoutRestore(api, { collectionOf, collectionIdentity, getSessionEntry, worktreeOf, worktreeRecovery, run, onSettled: () => { recoveryCache = null; statusChanged(); } });
+
+    const stateDir = api.runtime.state.resolveStateDir(process.env);
     const publications = registerPublicationBridge(api,{run,getSessionEntry,stateDir,onChange:statusChanged});
 
     // Repositories from the accounts the person connected that the gateway
