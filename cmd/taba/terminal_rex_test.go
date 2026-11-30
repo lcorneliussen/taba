@@ -1171,3 +1171,22 @@ func TestRexFailuresKeepPaneOutputOutOfTheError(t *testing.T) {
 		t.Fatalf("error = %v; want the sent text left out", err)
 	}
 }
+
+func TestRexMessagesLoseTheValuesTheArgumentsHide(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		args    []string
+	}{
+		{`invalid params: {"text":"paste secret here"}`, []string{"api", "call", "block.event", `{"block_id":"block:1","event":{"payload":{"text":"paste secret here"}}}`}},
+		{`cannot run: API_TOKEN=s3cret-value`, []string{"tab", "new", "--", "/usr/bin/env", "API_TOKEN=s3cret-value", "/bin/zsh"}},
+		{`value s3cret-value rejected`, []string{"tab", "new", "--", "/usr/bin/env", "API_TOKEN=s3cret-value", "/bin/zsh"}},
+		{"refused \"export TOKEN=s3cret\"", []string{"send", "-b", "p", "--", "\x15export TOKEN=s3cret\r"}},
+	} {
+		if got := rexScrubbed(tc.message, tc.args); strings.Contains(got, "secret") || strings.Contains(got, "s3cret") {
+			t.Errorf("rexScrubbed(%q) = %q", tc.message, got)
+		}
+	}
+	if got := rexScrubbed(`block target "block:9" not found`, []string{"send", "-b", "block:9", "--", "ls\r"}); got != `block target "block:9" not found` {
+		t.Errorf("a visible argument was scrubbed: %q", got)
+	}
+}

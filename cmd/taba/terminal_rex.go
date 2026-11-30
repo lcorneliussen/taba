@@ -59,7 +59,7 @@ func (h *rexHost) rex(args ...string) ([]byte, error) {
 	if err != nil {
 		// Only rex's own message: what it printed to stdout before failing
 		// can be pane contents (capture), which may hold secrets.
-		return out, fmt.Errorf("rex %s: %w: %s", rexShownArgs(args), err, strings.TrimSpace(stderr.String()))
+		return out, fmt.Errorf("rex %s: %w: %s", rexShownArgs(args), err, rexScrubbed(strings.TrimSpace(stderr.String()), args))
 	}
 	return out, nil
 }
@@ -80,6 +80,58 @@ func rexShownArgs(args []string) string {
 		shown = append(shown, arg)
 	}
 	return strings.Join(shown, " ")
+}
+
+// rexScrubbed removes from rex's message the values rexShownArgs hides, in
+// case rex quotes a parameter it rejected: the words after "--", the value
+// of each KEY=VALUE among them, and the strings inside JSON payloads.
+func rexScrubbed(message string, args []string) string {
+	var hidden []string
+	for i, arg := range args {
+		if arg == "--" {
+			for _, word := range args[i+1:] {
+				hidden = append(hidden, strings.Trim(word, "\x15\r\n"))
+				if _, value, ok := strings.Cut(word, "="); ok {
+					hidden = append(hidden, value)
+				}
+			}
+			break
+		}
+		if strings.HasPrefix(arg, "{") {
+			hidden = append(hidden, arg)
+			var payload any
+			if json.Unmarshal([]byte(arg), &payload) == nil {
+				hidden = append(hidden, rexJSONStrings(payload)...)
+			}
+		}
+	}
+	slices.SortFunc(hidden, func(a, b string) int { return len(b) - len(a) })
+	for _, value := range hidden {
+		if len(value) >= 3 {
+			message = strings.ReplaceAll(message, value, "…")
+		}
+	}
+	return message
+}
+
+func rexJSONStrings(value any) []string {
+	switch v := value.(type) {
+	case string:
+		return []string{v}
+	case map[string]any:
+		var all []string
+		for _, item := range v {
+			all = append(all, rexJSONStrings(item)...)
+		}
+		return all
+	case []any:
+		var all []string
+		for _, item := range v {
+			all = append(all, rexJSONStrings(item)...)
+		}
+		return all
+	}
+	return nil
 }
 
 // withoutCallerBlock drops REX_BLOCK, which would make rex resolve names in
