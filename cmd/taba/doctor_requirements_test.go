@@ -298,7 +298,7 @@ func TestConfigRequirementsPropertiesCLI(t *testing.T) {
 	write(filepath.Join(harness, ".harness-repos.yml"), "repos:\n  - name: app\n    remote: https://example.invalid/app.git\n    default_ref: origin/main\n")
 	write(filepath.Join(harness, "wtc.toml"), "")
 	write(filepath.Join(repo, ".gitignore"), "local.properties\n")
-	write(filepath.Join(repo, "local.properties.example"), "# taba:requirements v1\n# Package registry login, kept in the control root.\nregistry.username=<user>\nregistry.token=<token with read:packages>\n# taba: optional\ncache.token=<optional cache token>\n")
+	write(filepath.Join(repo, "local.properties.example"), "# Copy to local.properties and fill in the <...> values.\nregistry.username=<user>\nregistry.token=<token with read:packages>\n# optional: only for the remote build cache\ncache.token=<cache token>\n")
 	for _, args := range [][]string{{"init", "-q"}, {"add", "local.properties.example", ".gitignore"}} {
 		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
 			t.Fatal(string(out), err)
@@ -365,5 +365,12 @@ func TestConfigRequirementsPropertiesCLI(t *testing.T) {
 	out = run(true, "doctor")
 	if line := row(out, "cache.token"); !strings.Contains(line, "optional") || !strings.Contains(line, "missing/applicable") {
 		t.Fatalf("optional row: %s", line)
+	}
+	// The harness can tell doctor to skip an example it should not read.
+	write(project, "registry.username=synthetic-user-canary\n")
+	run(false, "doctor")
+	write(filepath.Join(harness, "wtc.toml"), "[requirements]\nignore = [\"app:local.properties.example\"]\n")
+	if out = run(true, "doctor"); strings.Contains(out, "app/registry.") {
+		t.Fatalf("ignored example still reported:\n%s", out)
 	}
 }

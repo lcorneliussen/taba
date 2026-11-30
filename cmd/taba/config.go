@@ -16,7 +16,7 @@ type requirementsFlags struct {
 }
 
 func addRequirementsFlags(cmd *cobra.Command, flags *requirementsFlags) {
-	cmd.Flags().StringArrayVar(&flags.examples, "example", nil, "Select a canonical example as repo:path (repeatable; default: tracked opted-in root dotenv and .properties examples)")
+	cmd.Flags().StringArrayVar(&flags.examples, "example", nil, "Select a canonical example as repo:path (repeatable; default: tracked root .properties examples and opted-in dotenv examples, except [requirements] ignore entries)")
 	cmd.Flags().BoolVar(&flags.process, "process-environment", false, "Inspect only explicitly declared owned process inputs (values are never printed)")
 }
 func addConfigCommands(root *cobra.Command, asJSON *bool) {
