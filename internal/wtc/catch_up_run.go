@@ -41,7 +41,11 @@ func (c *Context) catchUpDefaultRef(t catchUpTarget) (gitref.Ref, error) {
 		return gitref.Ref{}, err
 	}
 	if _, err := target.Repository(t.repo); err != nil {
-		return catchUpLocalRef(t, gitref.RemoteBranch("origin", "main")), nil
+		base, err := target.RepositoryBase(filepath.Base(t.path), true)
+		if err != nil {
+			return catchUpLocalRef(t, gitref.RemoteBranch("origin", "main")), nil
+		}
+		return catchUpLocalRef(t, unmanagedDevelopmentRef(base)), nil
 	}
 	base, err := target.RepositoryBase(t.repo)
 	if err != nil {
