@@ -347,6 +347,9 @@ func retireCloser(host terminalHost) func(name, expectedID string) (bool, string
 
 func retireHostTitle(host terminalHost) string {
 	kind := host.Kind()
+	if kind == "" {
+		return "Terminal"
+	}
 	return strings.ToUpper(kind[:1]) + kind[1:]
 }
 
