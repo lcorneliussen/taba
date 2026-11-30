@@ -6,10 +6,11 @@ import (
 	"sort"
 )
 
-// WorkspaceCollections returns direct child collections with a harness directory.
-// Each caller opens the target independently so an invalid collection does not
-// prevent the rest of a workspace sweep. Folders a retire left behind are not
-// collections, whatever they still hold.
+// WorkspaceCollections returns the direct child folders with a harness
+// directory: candidates, not confirmed collections. Callers that act on a
+// folder open or discover it first, independently, so an invalid one does not
+// prevent the rest of a workspace sweep. Folders a retire
+// left behind are not collections, whatever they still hold.
 func WorkspaceCollections(workspace string) ([]string, error) {
 	entries, err := os.ReadDir(workspace)
 	if err != nil {
