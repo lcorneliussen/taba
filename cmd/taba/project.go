@@ -172,12 +172,11 @@ func emitInspection(data any, summary string, err error, asJSON bool) error {
 // localProjectList is the local listing. Source and scope tell it apart from
 // the gateway listing, whose JSON is unchanged.
 type localProjectList struct {
-	Source     string           `json:"source"`
-	Scope      string           `json:"scope"`
-	Directory  string           `json:"directory"`
-	Location   wtc.LocationKind `json:"location"`
-	Collection string           `json:"collection,omitempty"`
-	// SharedOwners: see wtc.ProjectInspection.
+	Source       string             `json:"source"`
+	Scope        string             `json:"scope"`
+	Directory    string             `json:"directory"`
+	Location     wtc.LocationKind   `json:"location"`
+	Collection   string             `json:"collection,omitempty"`
 	SharedOwners string             `json:"shared_owners,omitempty"`
 	Projects     []wtc.LocalProject `json:"projects"`
 }

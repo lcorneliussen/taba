@@ -17,8 +17,9 @@ type LocalProject struct {
 	Root      string `json:"root"`
 	Mode      string `json:"mode"`
 	ConfigDir string `json:"config_dir,omitempty"`
-	// Registry is the file that lists the project's repositories, or
-	// <owner>@<commit>:<file> when it is read from a harness snapshot.
+	// Registry is the file whose repositories show reports, or
+	// <owner>@<commit>:<file> when it is read from a harness snapshot. In a
+	// legacy member collection it is that collection's own worktree copy.
 	Registry string         `json:"registry,omitempty"`
 	Source   *ProjectSource `json:"source,omitempty"`
 	// Harness names the harness owner of a legacy project root.
@@ -46,8 +47,10 @@ type ProjectInspection struct {
 	// Project is the enclosing project; nil for an ad-hoc collection or an
 	// uninitialized directory.
 	Project *LocalProject `json:"project,omitempty"`
-	// Repos is what the current registry lists: the project's for a project
-	// root or member collection, the collection's own for an ad-hoc one.
+	// Repos is what the governing registry lists: a project root's own, the
+	// project's for a member collection with a descriptor, and the
+	// collection's own for an ad-hoc collection or a member collection in the
+	// legacy layout, which reads its project repository worktree.
 	Repos []ProjectRepository `json:"repos"`
 	// RegistryError explains why Repos could not be read.
 	RegistryError string `json:"registry_error,omitempty"`

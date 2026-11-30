@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,70 +108,140 @@ func TestProjectsOutsideOpenClaw(t *testing.T) {
 	}
 }
 
-// project show distinguishes the four kinds of location and prints the
-// repositories of the registry that governs it.
+// treeState names every path under dir with its size and modification time.
+func treeState(t *testing.T, dir string) []string {
+	t.Helper()
+	var state []string
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		state = append(state, fmt.Sprintf("%s %d %d", rel, info.Size(), info.ModTime().UnixNano()))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// project show and projects report every location kind in text and JSON, and
+// neither writes anything under the inspected tree.
 func TestProjectShowLocations(t *testing.T) {
 	clearHosts(t, true)
 	root, member := syntheticProject(t)
-	for dir, want := range map[string]string{root: "project", member: "member-collection"} {
-		out, _, err := projectCLI(t, dir, "project", "show", "--json")
-		env := decodeInspection(t, out)
-		if err != nil || !env.OK || env.Data.Location != want || env.Data.Project == nil || env.Data.Project.Root != root || len(env.Data.Repos) != 1 || env.Data.Repos[0].Name != "widget" {
-			t.Fatalf("%s: %v %+v", dir, err, env)
-		}
-	}
-	text, _, err := projectCLI(t, member, "project", "show")
-	for _, want := range []string{"Location: member collection " + member, "Project:  " + filepath.Base(root) + " (local) at " + root, "Registry: ", "  widget  https://example.invalid/widget.git — The widget service"} {
-		if err != nil || !strings.Contains(text, want) {
-			t.Errorf("show text lacks %q (%v):\n%s", want, err, text)
-		}
-	}
 
-	// An ad-hoc collection has no project.
-	adhoc := filepath.Join(t.TempDir(), "fix")
-	t.Setenv("WTC_DATA_HOME", filepath.Join(filepath.Dir(adhoc), "data"))
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(filepath.Dir(adhoc), "config"))
+	adhocParent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	adhoc := filepath.Join(adhocParent, "fix")
+	t.Setenv("WTC_DATA_HOME", filepath.Join(t.TempDir(), "data"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	if _, err := wtc.InitAdHoc(adhoc); err != nil {
 		t.Fatal(err)
 	}
-	out, _, err := projectCLI(t, adhoc, "project", "show", "--json")
-	if env := decodeInspection(t, out); err != nil || env.Data.Location != "standalone-ad-hoc" || env.Data.Project != nil {
-		t.Fatalf("ad hoc: %v %+v", err, env)
-	}
-	out, _, err = projectCLI(t, adhoc, "projects", "--json")
-	if env := decodeInspection(t, out); err != nil || len(env.Data.Projects) != 0 || env.Data.Location != "standalone-ad-hoc" {
-		t.Fatalf("ad hoc list: %v %+v", err, env)
-	}
-	if text, _, err := projectCLI(t, adhoc, "projects"); err != nil || !strings.Contains(text, "standalone ad-hoc collection") {
-		t.Fatalf("ad hoc text: %v\n%s", err, text)
-	}
 
-	// An ordinary checkout or unrelated folder: honest and empty.
 	plain := t.TempDir()
-	out, _, err = projectCLI(t, plain, "projects", "--json")
-	if env := decodeInspection(t, out); err != nil || !env.OK || env.Data.Location != "uninitialized" || len(env.Data.Projects) != 0 {
-		t.Fatalf("uninitialized: %v %+v", err, env)
+	owners, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	text, _, err = projectCLI(t, plain, "project", "show")
-	for _, want := range []string{"Location: uninitialized", "init", "not a\ncommand yet", "no machine-wide project list"} {
-		if err != nil || !strings.Contains(text, want) {
-			t.Errorf("uninitialized show lacks %q (%v):\n%s", want, err, text)
-		}
+	if err := os.MkdirAll(filepath.Join(owners, ".bare"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(plain); len(entries) != 0 {
-		t.Fatalf("inspection wrote into an uninitialized folder: %v", entries)
+	underOwners := filepath.Join(owners, "notes")
+	if err := os.MkdirAll(underOwners, 0o755); err != nil {
+		t.Fatal(err)
 	}
 
-	// Conflicting descriptors fail, and JSON still says where.
+	unreadable := t.TempDir()
+	writeFile(t, filepath.Join(unreadable, wtc.ProjectDescriptorFile), "schema_version = 1\nmode = 'harness'\n[harness]\npath = 'project-config'\n")
+	if err := os.MkdirAll(filepath.Join(unreadable, "project-config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	conflict := t.TempDir()
 	writeFile(t, filepath.Join(conflict, wtc.ProjectDescriptorFile), "schema_version = 1\nmode = 'local'\n")
 	writeFile(t, filepath.Join(conflict, wtc.CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n")
-	out, _, err = projectCLI(t, conflict, "project", "show", "--json")
-	if env := decodeInspection(t, out); err == nil || env.OK || env.Data.Location != "conflict" {
-		t.Fatalf("conflict: %v %+v", err, env)
+
+	incompleteRoot := t.TempDir()
+	writeFile(t, filepath.Join(incompleteRoot, wtc.ProjectDescriptorFile), "schema_version = 99\n")
+	incomplete := filepath.Join(incompleteRoot, "task")
+	writeFile(t, filepath.Join(incomplete, wtc.CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n")
+
+	cases := []struct {
+		name, tree, dir, location string
+		project, fails            bool
+		repos                     int
+		show, list                []string
+	}{
+		{name: "project root", tree: root, dir: root, location: "project", project: true, repos: 1,
+			show: []string{"Location: project root", "Project:  " + filepath.Base(root) + " (local) at " + root, "Registry: " + filepath.Join(root, ".taba/config/repos.yml"), "  widget  https://example.invalid/widget.git — The widget service"},
+			list: []string{"(local project) at " + root + " — project root", "project show", "no machine-wide project list"}},
+		{name: "member collection", tree: root, dir: member, location: "member-collection", project: true, repos: 1,
+			show: []string{"Location: member collection " + member, "Project:  " + filepath.Base(root) + " (local) at " + root, "  widget  https://example.invalid/widget.git — The widget service"},
+			list: []string{"member collection " + member, "no machine-wide project list"}},
+		{name: "ad-hoc collection", tree: adhocParent, dir: adhoc, location: "standalone-ad-hoc",
+			show: []string{"Location: ad-hoc collection " + adhoc, "Project:  none (ad hoc)", "Repositories: none listed yet"},
+			list: []string{"No project: " + adhoc + " is a standalone ad-hoc collection", "project show"}},
+		{name: "uninitialized", tree: plain, dir: plain, location: "uninitialized",
+			show: []string{"Location: uninitialized", "init", "not a\ncommand yet", "no machine-wide project list"},
+			list: []string{"not in a", "no machine-wide project list"}},
+		{name: "shared owners", tree: owners, dir: underOwners, location: "uninitialized",
+			show: []string{"Location: uninitialized", owners + " holds shared owners in .bare/", "env root --harness <owner>"},
+			list: []string{owners + " holds shared owners in .bare/"}},
+		{name: "unreadable registry", tree: unreadable, dir: unreadable, location: "project", project: true,
+			show: []string{"Location: project root", "(harness)", "Repositories unavailable: "},
+			list: []string{"(harness project)"}},
+		{name: "conflict", tree: conflict, dir: conflict, location: "conflict", fails: true},
+		{name: "incomplete", tree: incompleteRoot, dir: incomplete, location: "incomplete", fails: true},
 	}
-	if _, _, err := projectCLI(t, conflict, "projects"); err == nil || !strings.Contains(err.Error(), "project location is conflict") {
-		t.Fatalf("conflict listed without its location: %v", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := treeState(t, tc.tree)
+			out, _, err := projectCLI(t, tc.dir, "project", "show", "--json")
+			env := decodeInspection(t, out)
+			if (err != nil) != tc.fails || env.OK == tc.fails || env.Data.Source != "local" || env.Data.Location != tc.location || (env.Data.Project != nil) != tc.project || len(env.Data.Repos) != tc.repos {
+				t.Fatalf("show --json: %v %+v", err, env)
+			}
+			text, _, textErr := projectCLI(t, tc.dir, "project", "show")
+			listJSON, _, listErr := projectCLI(t, tc.dir, "projects", "--json")
+			list := decodeInspection(t, listJSON)
+			if (listErr != nil) != tc.fails || list.Data.Location != tc.location || (len(list.Data.Projects) == 1) != tc.project {
+				t.Fatalf("projects --json: %v %+v", listErr, list)
+			}
+			listText, _, listTextErr := projectCLI(t, tc.dir, "projects")
+			if tc.fails {
+				for _, err := range []error{textErr, listTextErr} {
+					if err == nil || !strings.Contains(err.Error(), "project location is "+tc.location) {
+						t.Errorf("text error lacks the location: %v", err)
+					}
+				}
+			} else {
+				if textErr != nil || listTextErr != nil {
+					t.Fatalf("text: %v %v", textErr, listTextErr)
+				}
+				for _, want := range tc.show {
+					if !strings.Contains(text, want) {
+						t.Errorf("show text lacks %q:\n%s", want, text)
+					}
+				}
+				for _, want := range tc.list {
+					if !strings.Contains(listText, want) {
+						t.Errorf("projects text lacks %q:\n%s", want, listText)
+					}
+				}
+			}
+			if after := treeState(t, tc.tree); !slices.Equal(before, after) {
+				t.Fatalf("inspection changed %s:\nbefore %v\nafter  %v", tc.tree, before, after)
+			}
+		})
 	}
 }
 
