@@ -14,9 +14,9 @@ import (
 // taba-specific syntax; requirements follow from its values. A key whose value
 // is a `<…>` placeholder or empty has to be filled in and is required; a
 // placeholder key is treated as a secret. A key with any other value documents
-// a default and is optional. The one comment that carries meaning is a plain
-// `# optional` in the comment block right above a key, which makes that key
-// optional as well.
+// a default and is optional. The one comment that carries meaning starts with
+// the word `optional` (`# optional`, `! Optional: …`); in the comment block
+// right above a key it makes that key optional as well.
 
 // propertiesOptional matches a comment line that starts with the word
 // "optional", such as `# optional` or `# Optional: only for release builds`.
