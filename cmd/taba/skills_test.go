@@ -112,3 +112,51 @@ func TestSkillsDiffJSONIsReadOnly(t *testing.T) {
 		t.Fatalf("skills diff changes = %s, %v", out, err)
 	}
 }
+
+func TestSkillsRenderRunsHooksInCollectionAndLinksCursorHookFile(t *testing.T) {
+	collection := filepath.Join(t.TempDir(), "demo")
+	harness := filepath.Join(collection, "harness")
+	files := map[string]string{
+		".harness-repos.yml":              "repos:\n  - name: widget\n    remote: https://example.invalid/widget.git\n    default_ref: origin/main\n",
+		"hooks/agent-env.json":            "{\"hooks\":{}}\n",
+		"hooks/cursor-hooks.json":         "{\"version\":1,\"hooks\":{}}\n",
+		"hooks/wtc/skills.render.pre.sh":  "#!/bin/sh\nprintf '%s\\n' \"$(pwd -P)\" >> .skills-render-pre\n",
+		"hooks/wtc/skills.render.post.sh": "#!/bin/sh\n[ -f .skills-render-pre ] || exit 41\nprintf '%s|%s\\n' \"$(pwd -P)\" \"$(readlink .cursor/hooks.json)\" >> .skills-render-post\n",
+	}
+	for path, body := range files {
+		full := filepath.Join(harness, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The command runs from the package directory, not the collection.
+	if out, err := exec.Command("go", "run", ".", "skills", "render", "--collection", collection, "--dry-run").CombinedOutput(); err != nil {
+		t.Fatalf("dry run: %v\n%s", err, out)
+	}
+	for _, path := range []string{".skills-render-pre", ".skills-render-post", ".cursor"} {
+		if _, err := os.Lstat(filepath.Join(collection, path)); !os.IsNotExist(err) {
+			t.Fatalf("dry run wrote %s: %v", path, err)
+		}
+	}
+	if out, err := exec.Command("go", "run", ".", "skills", "render", "--collection", collection).CombinedOutput(); err != nil {
+		t.Fatalf("render: %v\n%s", err, out)
+	}
+	dir, err := filepath.EvalSymlinks(collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		".skills-render-pre":  dir + "\n",
+		".skills-render-post": dir + "|../harness/hooks/cursor-hooks.json\n",
+	} {
+		if got, err := os.ReadFile(filepath.Join(collection, path)); err != nil || string(got) != want {
+			t.Fatalf("%s = %q, want %q (%v)", path, got, want, err)
+		}
+	}
+	if got, err := os.Readlink(filepath.Join(collection, ".claude", "settings.json")); err != nil || got != "../harness/hooks/agent-env.json" {
+		t.Fatalf("Claude hook file = %q (%v)", got, err)
+	}
+}

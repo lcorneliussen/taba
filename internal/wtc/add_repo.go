@@ -157,7 +157,7 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	if err := target.RunHook("secrets.link.post", nil); err != nil {
 		return result, err
 	}
-	if _, err := target.RenderSkills(SkillRenderOptions{}); err != nil {
+	if _, err := target.RenderSkillsWithHooks(SkillRenderOptions{}); err != nil {
 		return result, err
 	}
 	if _, err := os.Stat(filepath.Join(target.Harness, ".mcp-servers.yml")); err == nil {
