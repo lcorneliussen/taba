@@ -155,6 +155,33 @@ func statusMergeGlyph(value string) string {
 	return ""
 }
 
+// statusPRFactsLabel is a repository row's PR: number, draft, checks, merge,
+// review and observation age. Empty when the row has no PR.
+func statusPRFactsLabel(pr *StatusPRFacts) string {
+	if pr == nil || pr.Number == "" {
+		return ""
+	}
+	bits := []string{"#" + pr.Number}
+	if pr.Draft {
+		bits = append(bits, "◇ draft")
+	}
+	if g := statusShownGlyph(pr.Checks); g != "" {
+		bits = append(bits, g)
+	}
+	if g := statusMergeGlyph(pr.Merge); g != "" {
+		bits = append(bits, g)
+	}
+	if label := statusReviewLabels[pr.Review]; label != "" {
+		bits = append(bits, label)
+	} else if g := statusShownGlyph(pr.Review); g != "" {
+		bits = append(bits, g)
+	}
+	if label := statusFreshnessLabel(pr.Freshness, pr.ObservedAt); label != "" {
+		bits = append(bits, label)
+	}
+	return strings.Join(bits, " ")
+}
+
 func statusMarkdownLink(url *string, label string) string {
 	if url != nil && *url != "" {
 		return "[" + label + "](" + *url + ")"
@@ -253,26 +280,8 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 		} else if row.Operation != "" {
 			parts = append(parts, "⚠ in-progress "+row.Operation)
 		}
-		if row.PR != nil && row.PR.Number != "" {
-			bits := []string{"#" + row.PR.Number}
-			if row.PR.Draft {
-				bits = append(bits, "◇ draft")
-			}
-			if g := statusShownGlyph(row.PR.Checks); g != "" {
-				bits = append(bits, g)
-			}
-			if g := statusMergeGlyph(row.PR.Merge); g != "" {
-				bits = append(bits, g)
-			}
-			if label := statusReviewLabels[row.PR.Review]; label != "" {
-				bits = append(bits, label)
-			} else if g := statusShownGlyph(row.PR.Review); g != "" {
-				bits = append(bits, g)
-			}
-			if label := statusFreshnessLabel(row.PR.Freshness, row.PR.ObservedAt); label != "" {
-				bits = append(bits, label)
-			}
-			parts = append(parts, "PR "+strings.Join(bits, " "))
+		if label := statusPRFactsLabel(row.PR); label != "" {
+			parts = append(parts, "PR "+label)
 		}
 		builds := []string{}
 		if label := statusBuildLabel(row.Tip); label != "" {

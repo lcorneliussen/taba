@@ -18,13 +18,19 @@ import (
 	"taba.sh/taba/internal/wtc"
 )
 
+// statusInteractiveTerminal reports whether stdin and stdout are terminals,
+// which makes a bare status open the live view. Tests replace it.
+var statusInteractiveTerminal = func() bool {
+	return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+}
+
 // Explicit previews do not write snapshots that a status pane could mistake
 // for a completed one-shot collection.
 func addStatusCommand(root *cobra.Command, asJSON *bool) {
 	var local, forge, all, md, ansi, reposOnly, cached, noFetch, tui, procs, noClick, click, mouse, noWatch, silent bool
 	var watchSeconds, fetchAgeSeconds int
 	cmd := &cobra.Command{Use: "status [collection]", Short: "Inspect worktree collection status",
-		Long: branding.Text("Show repository and PR status for this collection, a named collection, or --all. Bare {{command}} status opens the live view when stdin and stdout are terminals; --no-watch prints one pass. Explicit JSON, Markdown, ANSI, preview, and cached modes remain one-shot. Interactive one-shot runs log collector progress on stderr; --silent suppresses it. --cached reads snapshots without Git or forge calls. In the live view, press l for the refresh log (with --mouse, clicking refreshing also opens it); press v to select beyond the visible rows. Captured output prints one pass. Watch defaults can be set in WTC_CONFIG_ROOT/wtc.env with WTC_STATUS_WATCH, WTC_STATUS_WATCH_BG, and WTC_STATUS_NO_CLICK."),
+		Long: branding.Text("Show repository and PR status for this collection, a named collection, or --all. Bare {{command}} status opens the live view when stdin and stdout are terminals; --no-watch prints one pass. Explicit JSON, Markdown, ANSI, preview, and cached modes remain one-shot. Interactive one-shot runs log collector progress on stderr; --silent suppresses it. --cached reads snapshots without Git or forge calls. In the live view, press l for the refresh log (with --mouse, clicking refreshing also opens it); press v to select beyond the visible rows. Captured output prints one pass. In a Git checkout outside every collection, status prints that repository's branch, upstream, working tree and branch PR, and exits 0. Watch defaults can be set in WTC_CONFIG_ROOT/wtc.env with WTC_STATUS_WATCH, WTC_STATUS_WATCH_BG, and WTC_STATUS_NO_CLICK."),
 		Args: cobra.MaximumNArgs(1)}
 	cmd.Flags().BoolVar(&local, "local", false, "Preview local Git facts (no forge facts or cache writes)")
 	cmd.Flags().BoolVar(&forge, "forge", false, "Preview local Git and PR facts (no snapshot writes)")
@@ -50,7 +56,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		if currentHost() == openclaw.HostOpenClaw {
 			return gatewayStatus(args, subs, *asJSON)
 		}
-		terminal := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+		terminal := statusInteractiveTerminal()
 		implicitTUI := terminal && !cmd.Flags().Changed("tui") && !cmd.Flags().Changed("watch") &&
 			!noWatch && !local && !forge && !cached && !md && !ansi && !*asJSON && !silent
 		interactive := !noWatch && (tui || watchSeconds > 0 || implicitTUI) && terminal
@@ -85,6 +91,28 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		cwd, err := os.Getwd()
 		if err != nil {
 			return err
+		}
+		// Outside every collection the live view has nothing to show, so it
+		// never starts: no alternate screen and no terminal queries whose
+		// replies could outlive the process. A plain Git checkout gets its
+		// single-repository status; anything else keeps the discovery error.
+		if wtc.StatusOutsideCollection(cwd) {
+			interactive = false
+			if len(args) == 0 && !all && !cached && !procs {
+				if (tui || watchSeconds > 0) && (local || forge || md || ansi || *asJSON) {
+					return fmt.Errorf("--tui/--watch cannot be combined with preview, cached, Markdown, or JSON output")
+				}
+				format := statusStandaloneMarkdown
+				switch {
+				case *asJSON:
+					format = statusStandaloneJSON
+				case ansi || (!md && term.IsTerminal(os.Stdout.Fd())):
+					format = statusStandaloneText
+				}
+				if handled, err := runStatusStandalone(os.Stdout, cwd, !local, format); handled {
+					return err
+				}
+			}
 		}
 		var c *wtc.Context
 		if interactive {
