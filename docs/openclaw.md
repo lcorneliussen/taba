@@ -928,11 +928,12 @@ longer available, or the destination is occupied. A destination is occupied
 when its recorded path holds something other than the checkout: a non-empty
 directory without `.git`, such as a build cache a still-running dev server
 wrote after eviction, or a path that is not a directory. The plugin refuses
-that before dispatching, and reports the same when the native restore refuses
-it, naming the path and confirming that nothing changed and the snapshot is
-preserved. Move what is there aside, then restore again. An empty directory is
-left to the native restore. A changed record or branch is refused before
-anything runs.
+that before dispatching. When the native restore refuses it instead, the
+plugin reports the same once the record it reads back still shows the checkout
+evicted with its snapshot. Either way the result names the path and confirms
+that nothing changed and the snapshot is preserved. Move what is there aside,
+then restore again. An empty directory is left to the native restore. A
+changed record or branch is refused before anything runs.
 When a reply is unclear, the plugin reads the native record again and reports
 what it finds: restored, still evicted, or unknown. It never retries by itself.
 A directory that is merely missing, with no verified recovery record, does not
