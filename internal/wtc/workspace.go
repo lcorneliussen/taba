@@ -7,14 +7,11 @@ import (
 	"strings"
 )
 
-// WorkspaceCollections returns the direct child folders that claim to be a
-// collection: candidates, not confirmed collections. Callers that act on a
+// WorkspaceCollections returns the direct child folders with a harness
+// directory: candidates, not confirmed collections. Callers that act on a
 // folder open or discover it first, independently, so an invalid one does not
-// prevent the rest of a workspace sweep, and a claimed but broken one is still
-// reported. Dot-folders (.bare, the default .config control root) are never
-// collections, nor is a folder whose harness directory carries no collection
-// marker, such as a tools-only folder. Folders a retire left behind are not
-// collections, whatever they still hold.
+// prevent the rest of a workspace sweep. Folders a retire
+// left behind are not collections, whatever they still hold.
 func WorkspaceCollections(workspace string) ([]string, error) {
 	entries, err := os.ReadDir(workspace)
 	if err != nil {
@@ -22,12 +19,12 @@ func WorkspaceCollections(workspace string) ([]string, error) {
 	}
 	var collections []string
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if !entry.IsDir() {
 			continue
 		}
 		dir := filepath.Join(workspace, entry.Name())
 		info, err := os.Lstat(filepath.Join(dir, "harness"))
-		if err == nil && info.IsDir() && !RetiredFolder(dir) && claimsCollection(dir) {
+		if err == nil && info.IsDir() && !RetiredFolder(dir) {
 			collections = append(collections, dir)
 		}
 	}
@@ -35,25 +32,13 @@ func WorkspaceCollections(workspace string) ([]string, error) {
 	return collections, nil
 }
 
-// claimsCollection reports whether a folder with a harness directory says it
-// is a collection: a collection descriptor, a config directory or harness
-// registry, or a harness that is a Git worktree. A marker that cannot be read
-// still claims, so the sweep surfaces the broken collection instead of
-// hiding it.
-func claimsCollection(dir string) bool {
-	if descriptorPresent(dir, CollectionDescriptorFile) {
-		return true
-	}
-	if present, err := legacyCollectionMarker(dir); present || err != nil {
-		return true
-	}
-	_, err := os.Lstat(filepath.Join(dir, "harness", ".git"))
-	return !os.IsNotExist(err)
-}
-
-// WorkspaceSweepCollections is WorkspaceCollections for a sweep started from
-// this collection: it also leaves out the configured control root, which may
-// sit inside the workspace under any name and hold a harness folder of its own.
+// WorkspaceSweepCollections narrows WorkspaceCollections to the folders a
+// workspace sweep started from this collection acts on. It leaves out
+// dot-folders (.bare, the default .config control root), the configured
+// control root wherever it sits in the workspace, and folders whose harness
+// directory carries no collection marker, such as a tools-only folder. A
+// folder that claims to be a collection stays a candidate even when it cannot
+// be opened, so the sweep still reports it.
 func (c *Context) WorkspaceSweepCollections() ([]string, error) {
 	dirs, err := WorkspaceCollections(c.Workspace)
 	if err != nil {
@@ -65,16 +50,30 @@ func (c *Context) WorkspaceSweepCollections() ([]string, error) {
 			root = scope.Root
 		}
 	}
-	if root == "" {
-		return dirs, nil
-	}
-	collections := dirs[:0]
+	var collections []string
 	for _, dir := range dirs {
-		if !sameCanonicalPath(dir, root) {
-			collections = append(collections, dir)
+		if strings.HasPrefix(filepath.Base(dir), ".") || root != "" && sameCanonicalPath(dir, root) || !claimsCollection(dir) {
+			continue
 		}
+		collections = append(collections, dir)
 	}
 	return collections, nil
+}
+
+// claimsCollection reports whether a folder with a harness directory says it
+// is a collection: a collection descriptor, a config directory or harness
+// registry, or any harness/.git entry (a worktree link, even a broken one). A
+// marker that cannot be read still claims, so the sweep surfaces the broken
+// collection instead of hiding it.
+func claimsCollection(dir string) bool {
+	if descriptorPresent(dir, CollectionDescriptorFile) {
+		return true
+	}
+	if present, err := legacyCollectionMarker(dir); present || err != nil {
+		return true
+	}
+	_, err := os.Lstat(filepath.Join(dir, "harness", ".git"))
+	return !os.IsNotExist(err)
 }
 
 // RetiredFolders returns direct child folders that carry a retire marker.

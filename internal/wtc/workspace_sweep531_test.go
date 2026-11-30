@@ -37,23 +37,41 @@ func sweep531Names(dirs []string) []string {
 	return names
 }
 
-func TestWorkspaceCollectionsSkipsReservedAndUnclaimedFolders531(t *testing.T) {
+func TestWorkspaceSweepCollectionsSkipsReservedAndUnclaimedFolders531(t *testing.T) {
 	workspace := t.TempDir()
 	fixtureFile(t, filepath.Join(workspace, ".bare", "harness.git", "HEAD"), "ref: refs/heads/main\n", 0644)
 	fixtureFile(t, filepath.Join(workspace, "healthy", "harness", ".harness-repos.yml"), "repos: []\n", 0644)
 	fixtureFile(t, filepath.Join(workspace, "described", ".taba", "collection.toml"), "schema_version = 1\n", 0644)
-	if err := os.MkdirAll(filepath.Join(workspace, "described", "harness"), 0755); err != nil {
+	// A config directory alone claims the folder.
+	if err := os.MkdirAll(filepath.Join(workspace, "configured", ".wtc", "config"), 0755); err != nil {
 		t.Fatal(err)
+	}
+	// A collection directory that cannot be read as one still claims it.
+	fixtureFile(t, filepath.Join(workspace, "unreadable", ".wtc"), "not a directory\n", 0644)
+	for _, name := range []string{"described", "configured", "unreadable"} {
+		if err := os.MkdirAll(filepath.Join(workspace, name, "harness"), 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	fixtureFile(t, filepath.Join(workspace, "plain", "README.md"), "no harness\n", 0644)
 	sweep531Folders(t, workspace)
 	sweep531Broken(t, workspace)
-	dirs, err := WorkspaceCollections(workspace)
+	c := &Context{Workspace: workspace, ConfigRoot: filepath.Join(workspace, ".config")}
+	dirs, err := c.WorkspaceSweepCollections()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(sweep531Names(dirs), ","), "broken,described,healthy"; got != want {
+	if got, want := strings.Join(sweep531Names(dirs), ","), "broken,configured,described,healthy,unreadable"; got != want {
 		t.Fatalf("sweep candidates = %s, want %s", got, want)
+	}
+	// The unfiltered inventory behind tunnel reservation and doctor --all
+	// still sees every folder with a harness directory.
+	dirs, err = WorkspaceCollections(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(sweep531Names(dirs), ","), ".cache,.config,broken,configured,described,healthy,tools,unreadable"; got != want {
+		t.Fatalf("workspace candidates = %s, want %s", got, want)
 	}
 }
 

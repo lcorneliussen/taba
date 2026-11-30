@@ -117,12 +117,39 @@ func sweep531Rows(t *testing.T, command string, stdout string) map[string]bool {
 	return names
 }
 
+// sweep531ExplicitRoot configures a control root inside the workspace under
+// an ordinary name, holding a harness folder with a registry of its own.
+func sweep531ExplicitRoot(t *testing.T, workspace string) {
+	t.Helper()
+	control := filepath.Join(workspace, "control")
+	sweep531File(t, filepath.Join(control, "harness", ".harness-repos.yml"), "repos: []\n", 0644)
+	// The policy file is local to each harness worktree and kept out of status.
+	sweep531File(t, filepath.Join(workspace, ".bare", "agent-harness.git", "info", "exclude"), "wtc.toml\n", 0644)
+	for _, name := range []string{"main", "healthy"} {
+		sweep531File(t, filepath.Join(workspace, name, "harness", "wtc.toml"), "[secrets]\nroot = '"+control+"'\n", 0644)
+	}
+}
+
 func TestWorkspaceSweepCommandsSkipControlRoot531(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "taba")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	workspace := sweep531Workspace(t)
+	for _, layout := range []string{"default", "explicit"} {
+		t.Run(layout, func(t *testing.T) {
+			workspace := sweep531Workspace(t)
+			reserved := []string{".config", ".cache", ".bare", "tools"}
+			if layout == "explicit" {
+				sweep531ExplicitRoot(t, workspace)
+				reserved = append(reserved, "control")
+			}
+			sweep531Commands(t, bin, workspace, reserved)
+		})
+	}
+}
+
+func sweep531Commands(t *testing.T, bin, workspace string, reserved []string) {
+	t.Helper()
 	home, path := t.TempDir(), sweep531Path(t)
 	run := func(args ...string) sweep531Result {
 		cmd := exec.Command(bin, args...)
@@ -139,7 +166,6 @@ func TestWorkspaceSweepCommandsSkipControlRoot531(t *testing.T) {
 		{"env", "setup", "--all", "--dry-run", "--json"},
 		{"status", "--all", "--no-fetch", "--json"},
 	}
-	reserved := []string{".config", ".cache", ".bare", "tools"}
 
 	for _, args := range sweeps {
 		command := strings.Join(args[:2], " ")

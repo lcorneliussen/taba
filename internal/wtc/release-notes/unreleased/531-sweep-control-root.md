@@ -2,7 +2,7 @@
 
 - **Workspace sweeps skip the control root and folders that are not
   collections.** `upgrade --rollout`, `catch-up --all`, `env setup --all`,
-  `status --all` and `mcp render --all` no longer report the default `.config`
+  and `status --all` no longer report the default `.config`
   control root, an explicitly configured control root inside the workspace,
   other dot-folders, or a folder whose `harness` directory carries no
   collection marker (such as a tools-only folder) as a failed collection, so a
