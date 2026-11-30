@@ -1,11 +1,17 @@
 name: Edge
 # Opt-in edge builds of one green main commit (docs/edge-builds.md).
 # A pull request that touches the packaging builds and verifies an
-# unpublished edge package. A manual run from main checks the commit's CI
-# evidence and packages it; it publishes only while the repository variable
-# TABA_EDGE_PUBLISH is 'true', through the protected `edge` environment.
-# Edge never creates a v* tag, release notes or a Homebrew formula.
+# unpublished edge package. Every successful CI push run on main starts an
+# edge build of its commit; a manual run from main builds a named commit, to
+# retry or backfill. Both check the commit's CI evidence and package it; they
+# publish only while the repository variable TABA_EDGE_PUBLISH is 'true',
+# through the protected `edge` environment. Edge never creates a v* tag,
+# release notes or a Homebrew formula.
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       sha:
@@ -21,12 +27,22 @@ on:
       - tools/release-provenance/**
 permissions:
   contents: read
+# One run per source commit at a time, whichever event started it; commits
+# never wait on or cancel each other.
 concurrency:
-  group: edge-${{ github.event_name }}-${{ inputs.sha || github.ref }}
+  group: edge-${{ github.event.workflow_run.head_sha || inputs.sha || github.ref }}
   cancel-in-progress: false
 jobs:
   evidence:
-    if: github.event_name == 'workflow_dispatch'
+    # A completed CI run starts edge only when it is a successful push to
+    # main of this repository; pull request runs and forks never qualify.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.id == github.repository_id)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -34,6 +50,7 @@ jobs:
     outputs:
       sha: ${{ steps.check.outputs.sha }}
       run: ${{ steps.check.outputs.run }}
+      published: ${{ steps.published.outputs.tag }}
     steps:
       - name: Require the trusted main workflow
         env:
@@ -43,6 +60,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -51,7 +69,7 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ inputs.sha }}
+          SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected a full lowercase commit SHA"; exit 1; }
           git merge-base --is-ancestor "$SHA" HEAD || { echo "::error::$SHA is not on main"; exit 1; }
@@ -59,11 +77,25 @@ jobs:
           run="$(go run ./tools/edge-release evidence -sha "$SHA" -repo "$GITHUB_REPOSITORY" -runs "$RUNNER_TEMP/runs.json")"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "run=$run" >> "$GITHUB_OUTPUT"
+      # A rerun of CI completes again for the same commit. Its edge build is
+      # already published, so the automatic run stops here instead of failing
+      # at the tag check. A manual run still reaches that check and fails.
+      - name: Skip a commit that already has an edge build
+        id: published
+        if: github.event_name == 'workflow_run'
+        env:
+          SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          tag="$(git tag --list "*-edge.*.g${SHA:0:12}" | head -n 1)"
+          if [ -n "$tag" ]; then
+            echo "::notice::$SHA is already published as edge build $tag"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
 
   package:
     needs: evidence
     if: >-
-      !cancelled() && (needs.evidence.result == 'success' ||
+      !cancelled() && ((needs.evidence.result == 'success' && needs.evidence.outputs.published == '') ||
       (github.event_name == 'pull_request' && needs.evidence.result == 'skipped'))
     runs-on: ubuntu-latest
     outputs:
@@ -121,13 +153,16 @@ jobs:
   publish:
     needs: [evidence, package]
     if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      vars.TABA_EDGE_PUBLISH == 'true' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
+      github.ref == 'refs/heads/main' && vars.TABA_EDGE_PUBLISH == 'true' &&
       needs.evidence.result == 'success' && needs.package.result == 'success'
     runs-on: ubuntu-latest
     environment: edge
+    # Serialized per version. One group for every version would cancel all but
+    # the newest of several publications waiting behind it, so rapid merges
+    # would lose edge builds.
     concurrency:
-      group: edge-publish
+      group: edge-publish-${{ needs.package.outputs.version }}
       cancel-in-progress: false
     permissions:
       contents: write

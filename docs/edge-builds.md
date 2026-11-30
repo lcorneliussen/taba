@@ -33,7 +33,8 @@ Each edge build is a GitHub prerelease that holds:
 - A build provenance attestation for every archive.
 
 An edge build is never replaced. A second publication of the same version is
-refused.
+refused. Each commit has its own version, so builds of different commits
+never collide.
 
 ## What edge never changes
 
@@ -117,8 +118,11 @@ prereleases.
 
 ## Produce an edge build
 
-The `Edge` workflow (`.github/workflows/edge.yml`) takes the commit as input.
-Run it from `main`:
+The `Edge` workflow (`.github/workflows/edge.yml`) builds one commit. It
+starts on its own when a CI push run on `main` completes successfully, and
+builds that run's commit. A failed or cancelled CI run, a pull request run and
+a run from a fork start nothing. To retry a commit or build an older one, run
+it from `main` with the commit as input:
 
 ```sh
 gh workflow run edge.yml --ref main -f sha=<full commit SHA>
@@ -127,7 +131,10 @@ gh workflow run edge.yml --ref main -f sha=<full commit SHA>
 1. **Evidence.** The commit must be on `main`, and the CI workflow must have a
    push run on `main` for exactly that commit. Every such run must have
    completed successfully. A missing, running, failed or mismatched run stops
-   the workflow (`tools/edge-release evidence`).
+   the workflow (`tools/edge-release evidence`). A rerun of CI completes again
+   for a commit; when that commit already has an edge build, the automatic run
+   stops here without packaging and notes the existing version. A manual run
+   for such a commit is refused at publication.
 2. **Package.** The workflow checks out the commit, names it (`tools/edge-release
    version`) and builds it with `.goreleaser.edge.yaml` in snapshot mode. Nothing
    is published at this step. It then verifies the platforms, checksums and
@@ -140,8 +147,13 @@ gh workflow run edge.yml --ref main -f sha=<full commit SHA>
    Then it attests the archives and creates the prerelease with
    `--latest=false`. GitHub creates a missing environment without
    protection rules when a job names it. So create the `edge` environment,
-   with required reviewers and only `main` allowed to deploy, **before**
-   you set the variable.
+   with only `main` allowed to deploy, **before** you set the variable.
+   Required reviewers on it make every automatic build wait for an approval;
+   without them, each green `main` commit is published unattended.
+
+Each commit runs on its own. Commits merged in quick succession are built
+side by side and never cancel each other, whichever CI run finishes first.
+Runs for the same commit, automatic or manual, never run at the same time.
 
 A pull request that changes the edge packaging runs step 2 and nothing
 else, so every change to it builds an unpublished package. Only commits that
