@@ -84,7 +84,7 @@ func TestStatusRuntimeRowsPreservePRClicksAndWidth(t *testing.T) {
 			t.Fatalf("URL not shortened to its host: %q", plain)
 		}
 		layout := statusTUIRuntimeLayout(snapshot, width)
-		if got := model.buildClickTarget(layout.tunnelStart("")+2, detail); got != "https://widget.example.test" {
+		if got := model.buildClickTarget(layout.tunnelsStart()+2, detail); got != "https://widget.example.test" {
 			t.Fatalf("tunnel URL opened %q", got)
 		}
 		if got := model.buildClickTarget(layout.localStart(), detail); got != "" {
@@ -114,61 +114,6 @@ func TestStatusRuntimeURLLabels(t *testing.T) {
 	}
 }
 
-func TestStatusRuntimeHasAColumnPerTunnelProvider(t *testing.T) {
-	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("NO_COLOR", "")
-	item := func(name, kind, provider, url string, public bool) wtc.RuntimeItem {
-		return wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/" + name, Group: "widget/web", Kind: kind, State: "ready", URL: url, Provider: provider, Exposure: map[bool]string{true: wtc.ExposurePublic, false: wtc.ExposureTailnet}[public]}
-	}
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", BranchDisplay: "feature", Tree: "clean"}},
-		Runtime: []wtc.RuntimeItem{item("server", "service", "", "http://127.0.0.1:3000", false),
-			item("tailnet", "endpoint", "tailscale", "https://workstation.example.ts.net:8443", false),
-			item("preview", "endpoint", "cloudflare", "https://calm-river.trycloudflare.com", true)}}
-	model := statusTUIModel{width: 120, height: 40, snapshot: snapshot}
-	lines := model.contentLines()
-	header, row, y := "", "", -1
-	for i, line := range lines {
-		if plain := ansi.Strip(line); strings.HasPrefix(plain, "w/t/P widget") {
-			header, row, y = ansi.Strip(lines[i-1]), plain, i
-		}
-	}
-	if y < 0 {
-		t.Fatalf("service line missing: %q", lines)
-	}
-	column := func(name string) int { return len([]rune(header[:strings.Index(header, name)])) }
-	cell := func(name string) string { return strings.Fields(string([]rune(row)[column(name):]))[0] }
-	if cell("URL") != ":3000" || cell("TAILSCALE") != ":8443" || cell("CLOUDFLARE") != "calm-river" {
-		t.Fatalf("columns wrong: %q / %q", header, row)
-	}
-	for name, want := range map[string]string{"URL": "http://127.0.0.1:3000", "TAILSCALE": "https://workstation.example.ts.net:8443", "CLOUDFLARE": "https://calm-river.trycloudflare.com"} {
-		if got := model.buildClickTarget(column(name), y); got != want {
-			t.Errorf("%s opened %q", name, got)
-		}
-	}
-	if !strings.Contains(lines[y], "\x1b[32mcalm-river [public]") || !strings.Contains(lines[y], "\x1b[32m:8443") {
-		t.Errorf("healthy tunnels are not green or public exposure is unlabeled: %q", lines[y])
-	}
-	if hover := statusRuntimeHover(snapshot.Runtime[2]); !strings.Contains(hover, "public, reachable from the internet") {
-		t.Errorf("hover does not say public: %q", hover)
-	}
-	if hover := statusRuntimeHover(snapshot.Runtime[1]); !strings.Contains(hover, "tailnet only") {
-		t.Errorf("hover does not say protected: %q", hover)
-	}
-	// A configured tunnel nobody started has no column; one that starts by
-	// default shows its state until it has an address.
-	snapshot.Runtime[2].State, snapshot.Runtime[2].URL = "idle", ""
-	render := func() string {
-		return ansi.Strip(strings.Join(statusTUIModel{width: 120, height: 40, snapshot: snapshot}.contentLines(), "\n"))
-	}
-	if plain := render(); strings.Contains(plain, "CLOUDFLARE") || !strings.Contains(plain, "TAILSCALE") {
-		t.Fatalf("idle tunnel shown or running one missing: %s", plain)
-	}
-	snapshot.Runtime[2].Autostart = true
-	if plain := render(); !strings.Contains(plain, "CLOUDFLARE") || !strings.Contains(plain, ":8443     stopped") {
-		t.Fatalf("default tunnel not shown with its state: %s", plain)
-	}
-}
-
 func TestStatusRuntimeTunnelExposureLabelsAndHealthTone(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "")
@@ -176,14 +121,14 @@ func TestStatusRuntimeTunnelExposureLabelsAndHealthTone(t *testing.T) {
 		name, exposure, state, answering, login, label, tone string
 		noURL                                                bool
 	}{
-		{name: "healthy public", exposure: wtc.ExposurePublic, state: "ready", label: "preview [public]", tone: statusToneSuccess},
-		{name: "public starting", exposure: wtc.ExposurePublic, state: "starting", label: "preview [public]", tone: statusToneWarning},
-		{name: "public failed", exposure: wtc.ExposurePublic, state: "failed", label: "preview [public]", tone: statusToneFailure},
-		{name: "public unreachable", exposure: wtc.ExposurePublic, state: "ready", answering: "no", label: "preview [public]", tone: statusToneFailure},
-		{name: "public needs login", exposure: wtc.ExposurePublic, state: "ready", login: "login expired", label: "preview [public]", tone: statusToneFailure},
-		{name: "unknown exposure", state: "ready", label: "preview [exposure unknown]", tone: statusToneWarning},
-		{name: "protected", exposure: wtc.ExposureProtected, state: "ready", label: "preview", tone: statusToneSuccess},
-		{name: "public stopped", exposure: wtc.ExposurePublic, state: "idle", label: "stopped [public]", tone: statusToneDim, noURL: true},
+		{name: "healthy public", exposure: wtc.ExposurePublic, state: "ready", label: "cloudflare [public]", tone: statusToneSuccess},
+		{name: "public starting", exposure: wtc.ExposurePublic, state: "starting", label: "cloudflare [public]", tone: statusToneWarning},
+		{name: "public failed", exposure: wtc.ExposurePublic, state: "failed", label: "cloudflare [public]", tone: statusToneFailure},
+		{name: "public unreachable", exposure: wtc.ExposurePublic, state: "ready", answering: "no", label: "cloudflare [public]", tone: statusToneFailure},
+		{name: "public needs login", exposure: wtc.ExposurePublic, state: "ready", login: "login expired", label: "cloudflare [public]", tone: statusToneFailure},
+		{name: "unknown exposure", state: "ready", label: "cloudflare [public?]", tone: statusToneWarning},
+		{name: "protected", exposure: wtc.ExposureProtected, state: "ready", label: "cloudflare", tone: statusToneSuccess},
+		{name: "public stopped", exposure: wtc.ExposurePublic, state: "idle", label: "cloudflare [public]", tone: statusToneDim, noURL: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			item := wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", Provider: "cloudflare", URL: "https://preview.trycloudflare.com", State: tc.state, Exposure: tc.exposure, Answering: tc.answering, Login: tc.login}
@@ -203,23 +148,8 @@ func TestStatusRuntimeTunnelExposureLabelsAndHealthTone(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	item := wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", State: "ready", URL: "https://preview.trycloudflare.com", Exposure: wtc.ExposurePublic}
 	text := strings.Join(statusTUIRuntimeLines(wtc.StatusSnapshot{Runtime: []wtc.RuntimeItem{item}}, 120, true), "\n")
-	if !strings.Contains(ansi.Strip(text), "preview [public]") || strings.Contains(text, "\x1b[32m") {
+	if !strings.Contains(ansi.Strip(text), "cloudflare [public]") || strings.Contains(text, "\x1b[32m") {
 		t.Fatalf("exposure should remain visible without color: %q", text)
-	}
-}
-
-func TestStatusRuntimeSlugs(t *testing.T) {
-	for raw, want := range map[string]string{
-		"https://workstation.example.ts.net:42433": ":42433",
-		"https://workstation.example.ts.net":       "workstation",
-		"https://calm-river.trycloudflare.com":     "calm-river",
-		"https://1a2b.ngrok-free.app":              "1a2b",
-		"https://abc-3000.euw.devtunnels.ms":       "abc-3000",
-		"https://preview.example.test/path":        "preview.example.test",
-	} {
-		if got := statusRuntimeSlug(raw); got != want {
-			t.Errorf("%s: got %q, want %q", raw, got, want)
-		}
 	}
 }
 

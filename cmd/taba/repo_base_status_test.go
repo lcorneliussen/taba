@@ -326,7 +326,7 @@ func TestRepositoryBaseStatusMappingAndScrolling(t *testing.T) {
 				}
 				if row.service != nil {
 					layout := statusTUIRuntimeLayout(snapshot, width)
-					if target := model.buildClickTarget(layout.tunnelStart("")+2, y); target != "https://example.invalid" && width >= 80 {
+					if target := model.buildClickTarget(layout.tunnelsStart()+2, y); target != "https://example.invalid" && width >= 80 {
 						t.Fatalf("service link shifted: %s", target)
 					}
 				}
