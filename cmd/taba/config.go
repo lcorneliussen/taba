@@ -16,7 +16,7 @@ type requirementsFlags struct {
 }
 
 func addRequirementsFlags(cmd *cobra.Command, flags *requirementsFlags) {
-	cmd.Flags().StringArrayVar(&flags.examples, "example", nil, "Select a canonical example as repo:path (repeatable; default: tracked opted-in root dotenv examples)")
+	cmd.Flags().StringArrayVar(&flags.examples, "example", nil, "Select a canonical example as repo:path (repeatable; default: tracked opted-in root dotenv and .properties examples)")
 	cmd.Flags().BoolVar(&flags.process, "process-environment", false, "Inspect only explicitly declared owned process inputs (values are never printed)")
 }
 func addConfigCommands(root *cobra.Command, asJSON *bool) {
@@ -95,7 +95,15 @@ func printRequirementsRows(result wtc.RequirementsInventory) {
 			if item.Condition != nil {
 				requirement += " when " + item.Condition.Key + "=" + item.Condition.Equals
 			}
-			fmt.Fprintf(out, "%s/%s\t%s/%s\t%s\t%s/%s\t%s\t%s/%s (declared %s; %s)\t%s; %s; %s; %s\n", item.Repository, item.Name, item.Target, item.Kind, requirement, item.State, item.Applicability, item.Declaration, item.Source, item.Scope, item.DeclaredScope, item.Provenance, item.Purpose, item.Affects, item.Hint, item.Doc)
+			// Properties examples carry no purpose, affects, hint or doc; do not
+			// print empty separators.
+			guidance := []string{}
+			for _, s := range []string{item.Purpose, item.Affects, item.Hint, item.Doc} {
+				if s != "" {
+					guidance = append(guidance, s)
+				}
+			}
+			fmt.Fprintf(out, "%s/%s\t%s/%s\t%s\t%s/%s\t%s\t%s/%s (declared %s; %s)\t%s\n", item.Repository, item.Name, item.Target, item.Kind, requirement, item.State, item.Applicability, item.Declaration, item.Source, item.Scope, item.DeclaredScope, item.Provenance, strings.Join(guidance, "; "))
 		}
 		_ = out.Flush()
 	}
