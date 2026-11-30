@@ -6,7 +6,7 @@
 // host's CLI holds, not the person's. So restoration is a plugin Gateway
 // method that requires operator.admin and dispatches through the SDK, which
 // refuses synthetic clients; the host checks the caller's own scopes again.
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 export const RESTORE_METHOD = "wtc.checkout.restore";
@@ -17,10 +17,36 @@ const probeNativeDispatch = async () => typeof (await import("openclaw/plugin-sd
 const UNAVAILABLE = "This gateway cannot restore checkouts from Collection";
 const text = (error) => [error?.code, error?.details?.code, error?.details?.reason, error?.message ?? error].filter(Boolean).join(" ");
 
+// Something other than the checkout stands at its recorded path, such as a
+// build cache a running dev server wrote after eviction. The native restore
+// refuses such a destination without touching it or the snapshot.
+const occupied = (destination, what) => ({ kind: "occupied", message: `The restore destination ${destination ? `${destination} ` : ""}${what}; nothing changed and the saved snapshot is preserved. Move it aside, then restore again` });
+
+// Whether anything, even a dangling symbolic link, is at the path.
+const exists = (p) => { try { lstatSync(p); return true; } catch { return false; } };
+
+// Why the native restore would refuse the destination's contents, or null to
+// leave the destination to it: a missing path or an empty directory, and a
+// present checkout (.git), which the caller reports itself. Mirrors the native
+// check on contents: a non-empty directory is occupied, and anything that is
+// not itself a directory (lstat, so a symbolic link too) is refused. The native
+// check also refuses a path git still lists as a worktree, even when empty;
+// only it can see that, and reconciliation reports it. A path that cannot be
+// inspected is left to the native restore to judge.
+function occupant(destination) {
+  let stat, names;
+  try { stat = lstatSync(destination); } catch { return null; }
+  if (!stat.isDirectory()) return "is not a directory";
+  try { names = readdirSync(destination); } catch { return null; }
+  return names.length && !names.includes(".git") ? "is not empty and holds no checkout" : null;
+}
+
 // The cause of a failed native call, in words for the person. Whether anything
 // changed is not decided here: the caller uses refusedBeforeEffects or reads
-// the native record back.
-export function classifyRestoreFailure(error) {
+// the native record back. The occupied message says nothing changed, so it is
+// returned only for an error raised before dispatch, a refusal before effects,
+// or a record read back that shows the checkout still evicted.
+export function classifyRestoreFailure(error, destination) {
   const t = text(error);
   if (/unknown method|method not found|METHOD_NOT_FOUND|dispatch is reserved|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED/i.test(t))
     return { kind: "capability", message: `${UNAVAILABLE}: update OpenClaw and the taba plugin together, or restore it from OpenClaw's Worktrees settings` };
@@ -28,6 +54,9 @@ export function classifyRestoreFailure(error) {
     return { kind: "permission", message: "Permission denied: restoring a checkout requires gateway admin permission" };
   if (/unauthori[sz]ed|AUTH_|authenticat|requires an authenticated plugin request scope|ECONNREFUSED|connect failed/i.test(t))
     return { kind: "authentication", message: "Gateway authentication failed; reconnect and refresh before restoring" };
+  // Before the snapshot case: the occupied refusal says the snapshot was preserved.
+  if (/destination is occupied/i.test(t)) return occupied(destination, "is occupied");
+  if (/destination is not a directory/i.test(t)) return occupied(destination, "is not a directory");
   if (/not restorable|snapshot/i.test(t))
     return { kind: "snapshot", message: "The saved snapshot is no longer available; the checkout was not restored" };
   return { kind: "unknown", message: "Native restore did not confirm a result" };
@@ -103,6 +132,8 @@ export function registerCheckoutRestore(api, { collectionOf, collectionIdentity,
       if (fresh.hasActiveRun || fresh.hasActiveSubagentRun || fresh.activeRunIds?.length) return { status: "refused", kind: "busy", message: "Wait for this checkout's active run to finish before restoring", mutation: "none" };
       const record = before.find(r => r.id === id);
       if (await snapshotPresent(record) === false) return { status: "failed", kind: "snapshot", message: "The saved snapshot is no longer available; the checkout was not restored", mutation: "none" };
+      const blocked = occupant(destination);
+      if (blocked) return { status: "refused", ...occupied(destination, blocked), mutation: "none" };
       assertCurrent();
       let restored, failure;
       try { restored = await native("worktrees.restore", { id }, { timeoutMs: 300000 }); } catch (error) { failure = error; }
@@ -110,16 +141,23 @@ export function registerCheckoutRestore(api, { collectionOf, collectionIdentity,
       if (!failure) return verified(restored)
         ? { status: "restored", message: "Checkout restored from its saved snapshot", mutation: "applied" }
         : { status: "failed", kind: "unknown", message: "Native restore returned an unexpected result; inspect the checkout before retrying", mutation: "unknown" };
-      const classified = classifyRestoreFailure(failure);
+      const classified = classifyRestoreFailure(failure, destination);
       // A refusal before effects changed nothing; anything else is reconciled
       // against what the native service now records, and never replayed.
       if (refusedBeforeEffects(failure)) return { status: "failed", ...classified, mutation: "none", detail: sanitize(failure) };
       let after;
       try { after = (await records()).find(r => r.id === id); } catch { after = undefined; }
       if (verified(after)) return { status: "restored", message: "Checkout restored from its saved snapshot (confirmed after an unclear reply)", mutation: "applied", detail: sanitize(failure) };
-      if (after && Number.isFinite(after.removedAt) && after.snapshotRef && !existsSync(destination)) {
+      // A destination the native service refused as occupied is still there, so
+      // it does not by itself mean the restore did something: the record read
+      // back decides, as it does for an absent destination. That includes an
+      // empty directory, which the native check refuses when git still lists
+      // it as a worktree.
+      const refusedOccupied = classified.kind === "occupied" && exists(destination) && !existsSync(path.join(destination, ".git"));
+      if (after && Number.isFinite(after.removedAt) && after.snapshotRef && (refusedOccupied || !existsSync(destination))) {
         const present = await snapshotPresent(after);
         if (present === false) return { status: "failed", kind: "snapshot", message: "The saved snapshot is no longer available; the checkout was not restored", mutation: "none", detail: sanitize(failure) };
+        if (refusedOccupied) return { status: "failed", ...classified, mutation: "none", detail: sanitize(failure) };
         // The snapshot was not shown to be missing, whatever the native text says.
         return { status: "failed", kind: "unknown", message: "Native restore failed; the checkout is still evicted and its snapshot is recorded", mutation: "none", detail: sanitize(failure) };
       }
