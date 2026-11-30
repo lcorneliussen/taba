@@ -130,7 +130,8 @@ func openHostFor(opt openOptions) terminalHost {
 
 type herdrHost struct {
 	session string
-	// call replaces the herdr command in tests.
+	// call overrides the herdr command; status-next passes its runner
+	// (openHerdr by default, fakes in tests).
 	call func(string, ...string) (openHerdrResponse, error)
 }
 
