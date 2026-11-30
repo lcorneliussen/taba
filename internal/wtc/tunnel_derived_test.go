@@ -43,7 +43,7 @@ management_file = "provider/manage.token"
 cleanup_file = "provider/cleanup.token"
 `
 
-// Before #582 the omitted listener port was refused when the policy was read.
+// A project default may omit the Tailscale Serve listener port.
 func TestTunnelProjectDefaultAcceptsOmittedListenerPort(t *testing.T) {
 	policy, err := parseTunnelPolicy("/synthetic/project/.config/tunnels.toml", []byte(fmt.Sprintf(derivedTailnetDefinition, "/synthetic/tailscaled.sock")))
 	if err != nil {
@@ -150,7 +150,7 @@ func newDerivedFixture(t *testing.T) derivedFixture {
 		}
 	}
 	// The issue's reproduction: configure the project default through the CLI
-	// writer. Before #582 the tailnet entry was refused here.
+	// writer.
 	dir := t.TempDir()
 	for name, body := range map[string]string{"tailnet": fmt.Sprintf(derivedTailnetDefinition, socket), "external": derivedExternalDefinition} {
 		file := filepath.Join(dir, name+".toml")
@@ -531,6 +531,16 @@ func TestTunnelProjectDefaultKeepsUnnamedLegacyDevTunnelRegistration(t *testing.
 	}
 	if item := derivedItem(t, f.alpha, "external"); item.Lifecycle != "" {
 		t.Fatal("status reports a change for an unchanged legacy registration", item.Lifecycle)
+	}
+	// A changed written policy is a definition change anyway, so the
+	// replacement gets a derived name rather than another unnamed one.
+	policy := d.Entry.declaredPolicy()
+	policy.Access = "account"
+	if err := f.alpha.SetTunnelPolicy("widget", "web", "external", policy, false); err != nil {
+		t.Fatal(err)
+	}
+	if d, digest = derivedDefinition(t, f.alpha, "external"); !slices.Equal(d.Entry.Derived, []string{tunnelDerivedRegistration}) || !devTunnelID(d.Entry.Policy.Options.Registration) || digest == legacy {
+		t.Fatalf("changed policy kept the legacy unnamed definition: %+v", d.Entry)
 	}
 	// Once that registration is gone, the name is derived.
 	if err := derivedDevAction(t, f.alpha, api, "unregister", ""); err != nil {

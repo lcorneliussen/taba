@@ -207,7 +207,8 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 			}
 		}
 		// Without a resolved desired definition, the recorded one still names
-		// the live values while the written policy is unchanged.
+		// the live values: while the written policy is unchanged, or when the
+		// entry is no longer wanted and only its retained cleanup remains.
 		shown := resolved
 		if exists && !isResolved && old.Operation != nil && old.Operation.Lifecycle != nil {
 			if recorded := old.Operation.Lifecycle.Definition.Entry; !wanted || tunnelEntriesMatch(recorded, e, false) {
