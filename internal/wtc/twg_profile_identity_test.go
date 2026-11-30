@@ -162,6 +162,12 @@ func TestTWGProfileContextsIsolateIdentities(t *testing.T) {
 		t.Setenv("TWG_PROFILE", "other")
 		check("another profile")
 	})
+	t.Run("bitbucket user", func(t *testing.T) {
+		// Without a token, TWG_BBC_USER changes the user twg sends with the
+		// profile's token.
+		t.Setenv("TWG_BBC_USER", "synthetic-other-user")
+		check("another TWG_BBC_USER")
+	})
 	t.Run("account", func(t *testing.T) {
 		account := twgWorkProfile
 		account.user = "carol@example.com"
@@ -364,7 +370,7 @@ func TestBitbucketClientReportFlagsAProfileStatusRefuses(t *testing.T) {
 		{name: "profile without bitbucket", reply: twgProfilesReply(noBitbucket.id, noBitbucket), want: "status will refuse its Bitbucket reads: status cannot identify the twg profile login (" + twgProfileNoBitbucket},
 		{name: "no profile", reply: twgProfilesReply(""), want: twgProfileNoDefault},
 		{name: "probe fails", want: twgProfileProbeFailed},
-		{name: "environment token", token: "synthetic-twg-token", ok: true, want: "with TWG_BBC_USER and TWG_BBC_TOKEN from the environment"},
+		{name: "environment token", token: "synthetic-twg-token", ok: true, want: "with TWG_BBC_TOKEN from the environment"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearBitbucketClientEnv(t)
@@ -397,7 +403,8 @@ func TestBitbucketClientReportFlagsAProfileStatusRefuses(t *testing.T) {
 // TestSelectTWGProfile pins which saved profile is selected, or why none is,
 // for each way twg selects one locally.
 func TestSelectTWGProfile(t *testing.T) {
-	stg := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000003", name: "staging", user: "dana@example.com", site: "example-site", env: "stg", bitbucket: true}
+	// pat, so only the environment guard (not the OAuth tie-break) refuses.
+	stg := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000003", name: "staging", user: "dana@example.com", site: "example-site", env: "stg", auth: "pat", bitbucket: true}
 	basic := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000004", name: "basic", user: "erin@example.com", site: "example-other", auth: "pat", bitbucket: true}
 	twin := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000005", name: "twin", user: "frank@example.com", site: "example-other", bitbucket: true}
 	org := twgOtherProfile

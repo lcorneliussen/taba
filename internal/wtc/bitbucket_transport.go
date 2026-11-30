@@ -132,9 +132,11 @@ func machineBitbucketSetting(root, variable string) (value, source string, err e
 
 // BitbucketClientReport describes the Bitbucket client selection for doctor.
 // It reads only local configuration and, when TWG is selected, asks the
-// selected executable for its version once; it never contacts a forge, reads
-// credentials or probes an account. ok is false when a migrated read would be
-// refused; the check is advisory.
+// selected executable for its version once and, when status would read
+// through a twg profile login, runs `twg auth profile list` once, as status
+// does (#610). It never contacts a forge, reads credentials or names the
+// profile. ok is false when a migrated or status read would be refused; the
+// check is advisory.
 func BitbucketClientReport(root string) (ok bool, detail string) {
 	selection, err := selectedBitbucketClient(root)
 	from := " from " + selection.Source
@@ -173,7 +175,7 @@ func BitbucketClientReport(root string) (ok bool, detail string) {
 		return true, detail
 	}
 	if os.Getenv("TWG_BBC_TOKEN") != "" {
-		return true, detail + "; status reads Bitbucket with TWG_BBC_USER and TWG_BBC_TOKEN from the environment"
+		return true, detail + "; status reads Bitbucket with TWG_BBC_TOKEN from the environment"
 	}
 	// The same identification status makes before it reads through a twg
 	// profile login (#610), so doctor flags a login status would refuse.
