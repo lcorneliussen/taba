@@ -82,52 +82,69 @@ func rexShownArgs(args []string) string {
 	return strings.Join(shown, " ")
 }
 
-// rexScrubbed removes from rex's message the values rexShownArgs hides, in
-// case rex quotes a parameter it rejected: the words after "--", the value
-// of each KEY=VALUE among them, and the strings inside JSON payloads.
+// rexScrubbed removes from rex's message the secrets the shown arguments
+// hide, in case rex quotes a parameter it rejected: environment values and
+// text sent to a pane after "--", and the strings in JSON payloads other than
+// ids. Each is removed as written, line by line, and in its quoted and JSON
+// encodings. Program paths and ids stay, so the message still says what failed.
 func rexScrubbed(message string, args []string) string {
 	var hidden []string
 	for i, arg := range args {
 		if arg == "--" {
 			for _, word := range args[i+1:] {
-				hidden = append(hidden, strings.Trim(word, "\x15\r\n"))
-				if _, value, ok := strings.Cut(word, "="); ok {
+				if key, value, ok := strings.Cut(word, "="); ok && key != "" && !strings.ContainsAny(key, " /\x15") {
 					hidden = append(hidden, value)
+				} else if len(args) > 0 && args[0] == "send" {
+					hidden = append(hidden, word)
 				}
 			}
 			break
 		}
 		if strings.HasPrefix(arg, "{") {
-			hidden = append(hidden, arg)
 			var payload any
 			if json.Unmarshal([]byte(arg), &payload) == nil {
-				hidden = append(hidden, rexJSONStrings(payload)...)
+				hidden = append(hidden, rexJSONStrings("", payload)...)
+			} else {
+				hidden = append(hidden, arg)
 			}
 		}
 	}
-	slices.SortFunc(hidden, func(a, b string) int { return len(b) - len(a) })
+	var forms []string
 	for _, value := range hidden {
-		if len(value) >= 3 {
-			message = strings.ReplaceAll(message, value, "…")
+		pieces := append([]string{value}, strings.FieldsFunc(value, func(r rune) bool { return r == '\n' || r == '\r' || r == '\x15' })...)
+		for _, piece := range pieces {
+			encoded, _ := json.Marshal(piece)
+			quoted := strconv.Quote(piece)
+			forms = append(forms, piece, string(encoded[1:len(encoded)-1]), quoted[1:len(quoted)-1])
+		}
+	}
+	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	for _, form := range forms {
+		if len(strings.TrimSpace(form)) >= 3 {
+			message = strings.ReplaceAll(message, form, "…")
 		}
 	}
 	return message
 }
 
-func rexJSONStrings(value any) []string {
+// rexJSONStrings lists a payload's strings except ids, which taba makes up.
+func rexJSONStrings(key string, value any) []string {
 	switch v := value.(type) {
 	case string:
+		if key == "id" || strings.HasSuffix(key, "_id") || key == "type" {
+			return nil
+		}
 		return []string{v}
 	case map[string]any:
 		var all []string
-		for _, item := range v {
-			all = append(all, rexJSONStrings(item)...)
+		for k, item := range v {
+			all = append(all, rexJSONStrings(k, item)...)
 		}
 		return all
 	case []any:
 		var all []string
 		for _, item := range v {
-			all = append(all, rexJSONStrings(item)...)
+			all = append(all, rexJSONStrings(key, item)...)
 		}
 		return all
 	}

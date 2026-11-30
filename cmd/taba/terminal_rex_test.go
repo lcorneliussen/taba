@@ -1157,36 +1157,49 @@ func TestRexRetireWorkerFinishesAnUnreportedAgentOnAQuietScreen(t *testing.T) {
 
 func TestRexFailuresKeepPaneOutputOutOfTheError(t *testing.T) {
 	bin := t.TempDir()
-	script := "#!/bin/sh\necho 'API_TOKEN=secret on screen'\necho 'capture failed' >&2\nexit 1\n"
+	script := "#!/bin/sh\necho 'API_TOKEN=secret on screen'\necho \"rejected: $*\" >&2\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(bin, "rex"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	_, err := (&rexHost{}).VisibleText("block:1")
-	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "capture failed") {
+	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "rejected: --autostart=false block call -b block:1") {
 		t.Fatalf("error = %v; want rex's message without the pane output", err)
 	}
 	err = (&rexHost{}).Run("block:1", "export API_TOKEN=secret")
-	if err == nil || strings.Contains(err.Error(), "secret") {
-		t.Fatalf("error = %v; want the sent text left out", err)
+	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "rejected: --autostart=false send -b block:1 --") {
+		t.Fatalf("error = %v; want rex's message without the sent text", err)
 	}
 }
 
 func TestRexMessagesLoseTheValuesTheArgumentsHide(t *testing.T) {
+	paste := []string{"api", "call", "-s", "session:1", "block.event", `{"block_id":"block:1","event":{"type":"paste","payload":{"text":"first secret line\nsecond \"secret\"\tline"}}}`}
+	start := []string{"tab", "new", "--shell=none", "--", "/usr/bin/env", "API_TOKEN=s3cret-value", "NOTE=two words", "/bin/zsh", "-l"}
+	send := []string{"send", "-b", "block:1", "--", "\x15export TOKEN=s3cret\tx\r"}
 	for _, tc := range []struct {
 		message string
 		args    []string
 	}{
-		{`invalid params: {"text":"paste secret here"}`, []string{"api", "call", "block.event", `{"block_id":"block:1","event":{"payload":{"text":"paste secret here"}}}`}},
-		{`cannot run: API_TOKEN=s3cret-value`, []string{"tab", "new", "--", "/usr/bin/env", "API_TOKEN=s3cret-value", "/bin/zsh"}},
-		{`value s3cret-value rejected`, []string{"tab", "new", "--", "/usr/bin/env", "API_TOKEN=s3cret-value", "/bin/zsh"}},
-		{"refused \"export TOKEN=s3cret\"", []string{"send", "-b", "p", "--", "\x15export TOKEN=s3cret\r"}},
+		{`invalid params: {"text":"first secret line\nsecond \"secret\"\tline"}`, paste},
+		{"rejected text \"first secret line\\nsecond \\\"secret\\\"\\tline\"", paste},
+		{"line: second \"secret\"\tline", paste},
+		{`cannot run: API_TOKEN=s3cret-value`, start},
+		{`value s3cret-value rejected`, start},
+		{`refused "export TOKEN=s3cret\tx"`, send},
+		{`refused "\x15export TOKEN=s3cret\tx\r"`, send},
 	} {
 		if got := rexScrubbed(tc.message, tc.args); strings.Contains(got, "secret") || strings.Contains(got, "s3cret") {
 			t.Errorf("rexScrubbed(%q) = %q", tc.message, got)
 		}
 	}
-	if got := rexScrubbed(`block target "block:9" not found`, []string{"send", "-b", "block:9", "--", "ls\r"}); got != `block target "block:9" not found` {
-		t.Errorf("a visible argument was scrubbed: %q", got)
+	for message, args := range map[string][]string{
+		`block target "block:1" not found`:                            send,
+		`decoding args: block ID must start with "block:": "block:1"`: paste,
+		`/bin/zsh: no such file or directory`:                         start,
+		`/usr/bin/env: two words: not found`:                          {"tab", "new", "--", "/usr/bin/env", "/bin/zsh"},
+	} {
+		if got := rexScrubbed(message, args); got != message {
+			t.Errorf("a visible part was scrubbed: %q -> %q", message, got)
+		}
 	}
 }
