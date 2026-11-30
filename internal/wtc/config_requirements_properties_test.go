@@ -396,7 +396,7 @@ func TestConfigRequirementsHarnessIgnore(t *testing.T) {
 	}
 	// A harness can keep doctor from reading an example that is not a local
 	// configuration template, without changing the repository.
-	c.Config.Requirements.Ignore = []string{"widget:tool.*.example", "other:local.properties.example"}
+	c.Config.Requirements.Ignore = []string{"widget:tool.*.example", "harness:local.properties.example"}
 	inv, err = c.ListConfigRequirements(RequirementsOptions{})
 	if err != nil || len(inv.Items) != 6 || len(inv.Diagnostics) != 0 {
 		t.Fatalf("ignored example still read: %+v %v", inv, err)
@@ -411,10 +411,26 @@ func TestConfigRequirementsHarnessIgnore(t *testing.T) {
 	if err != nil || len(inv.Items) != 1 {
 		t.Fatalf("explicit selection of an ignored example: %+v %v", inv, err)
 	}
-	for _, bad := range []string{"widget", "widget:", "widget:[", "widget:/abs"} {
+	for _, bad := range []string{"widget", "widget:", "widget:[", "widget:/abs", "other:local.properties.example"} {
 		c.Config.Requirements.Ignore = []string{bad}
 		if _, err := c.ListConfigRequirements(RequirementsOptions{}); err == nil {
 			t.Errorf("ignore entry %q accepted", bad)
 		}
+	}
+	// Entries match through aliases and the `harness` name, keyed by the
+	// canonical repository name.
+	for i := range c.Registry.Repos {
+		if c.Registry.Repos[i].Name == "widget" {
+			c.Registry.Repos[i].Aliases = []string{"gadget"}
+		}
+	}
+	c.Config.Requirements.Ignore = []string{"gadget:tool.*.example", "harness:*.env.example"}
+	ignore, err := c.requirementsIgnore("harness-example")
+	if err != nil || len(ignore) != 2 || ignore["widget"][0] != "tool.*.example" || ignore["harness-example"][0] != "*.env.example" {
+		t.Fatalf("alias and harness matching: %v %v", ignore, err)
+	}
+	inv, err = c.ListConfigRequirements(RequirementsOptions{})
+	if err != nil || len(inv.Items) != 6 {
+		t.Fatalf("alias entry not applied: %+v %v", inv, err)
 	}
 }

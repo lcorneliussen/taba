@@ -214,7 +214,7 @@ ignore = ["web:tool.properties.example", "api:*.properties.example"]
 
 Each entry is `<repository>:<path>`, where the path may use `*`, `?` and `[…]`
 as in Go's `path.Match`. A repository alias, or `harness` for the harness, also
-matches. Skipped examples are neither linted nor reported. An explicit
+matches; a name that is not in the registry is an error. Skipped examples are neither linted nor reported. An explicit
 `--example` still reads the file, and so does `taba config lint` in a
 standalone checkout, which has no harness config.
 

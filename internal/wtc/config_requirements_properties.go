@@ -10,11 +10,12 @@ import (
 )
 
 // A Java properties example (`local.properties.example`) describes the actual
-// file named by dropping `.example`. It is an ordinary example file: nothing in
-// it is specific to taba. A key whose value is a `<…>` placeholder or empty has
-// to be filled in and is required; a placeholder key is treated as a secret. A
-// key with any other value documents a default and is optional. A plain
-// `# optional` comment in the comment block right above a key makes that key
+// file named by dropping `.example`. It is an ordinary example file with no
+// taba-specific syntax; requirements follow from its values. A key whose value
+// is a `<…>` placeholder or empty has to be filled in and is required; a
+// placeholder key is treated as a secret. A key with any other value documents
+// a default and is optional. The one comment that carries meaning is a plain
+// `# optional` in the comment block right above a key, which makes that key
 // optional as well.
 
 // propertiesOptional matches a comment line that starts with the word
@@ -23,15 +24,15 @@ var propertiesOptional = regexp.MustCompile(`(?i)^[#!]\s*optional\b`)
 
 type propertiesEntry struct {
 	line    int
-	comment string // trimmed comment text, or "" for an assignment
-	blank   bool
+	comment string // trimmed comment text, or "" for an assignment or blank line
+	blank   bool   // an empty line, which ends a comment block
 	key     string
 	value   string
 }
 
-// parsePropertiesLines splits Java properties text into logical entries:
-// whole-line `#`/`!` comments and key/value assignments with continuation
-// lines joined and escapes decoded. Errors carry only a line and fixed code.
+// parsePropertiesLines splits Java properties text into logical entries: blank
+// lines, whole-line `#`/`!` comments, and key/value assignments with
+// continuation lines joined and escapes decoded. Errors carry only a line and fixed code.
 func parsePropertiesLines(data []byte, malformed string) ([]propertiesEntry, *RequirementError) {
 	scan := bufio.NewScanner(bytes.NewReader(data))
 	scan.Buffer(make([]byte, 1024), requirementMaxLine)

@@ -90,7 +90,9 @@ func (c *Context) ListConfigRequirements(opt RequirementsOptions) (RequirementsI
 }
 
 // requirementsIgnore validates `[requirements] ignore` and groups its patterns
-// by the canonical repository name, so an alias or `harness` also matches.
+// by the canonical repository name, so an alias or `harness` also matches. A
+// name no registry repository answers to is most likely a typo and is an
+// error; `harness` is always accepted.
 func (c *Context) requirementsIgnore(harnessName string) (map[string][]string, error) {
 	result := map[string][]string{}
 	for _, entry := range c.Config.Requirements.Ignore {
@@ -99,10 +101,15 @@ func (c *Context) requirementsIgnore(harnessName string) (map[string][]string, e
 		if !ok || err != nil || pattern == "" || strings.HasPrefix(pattern, "/") {
 			return nil, fmt.Errorf("[requirements] ignore entries are <repo>:<path pattern>")
 		}
+		known := name == "harness"
 		for _, repo := range c.Registry.Repos {
 			if repo.Answers(name) || name == "harness" && repo.Name == harnessName {
 				result[repo.Name] = append(result[repo.Name], pattern)
+				known = true
 			}
+		}
+		if !known {
+			return nil, fmt.Errorf("[requirements] ignore names a repository that is not in the registry")
 		}
 	}
 	return result, nil

@@ -1,5 +1,5 @@
-# Copy to local.properties and fill in the <...> values. local.properties is
-# not committed; keys with a value here have a working default.
+# Copy to local.properties and fill in the <...> and empty values.
+# local.properties is not committed; other values are working defaults.
 registry.username=<user>
 registry.token = <token with read:packages>
 ! Path to a locally installed SDK.
