@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The marker probe runs before the live view, so it must agree with full
@@ -211,5 +212,47 @@ func TestStatusStandaloneRendersTreeAndUnknownCounts(t *testing.T) {
 	status.Repo.UpstreamState, status.Repo.AheadRef, status.Repo.AheadUnknown, status.Repo.BehindUnknown = "tracking", "origin/topic", false, false
 	if text = status.Text(); !strings.Contains(text, "→ origin/topic  ↑2 vs origin/topic  ↓0 vs origin/main") {
 		t.Fatalf("counts against different refs must each name theirs:\n%s", text)
+	}
+}
+
+// A deadline during the PR lookup keeps the local facts already read and
+// reports the PR as unavailable rather than failing the command.
+func TestStatusStandaloneDeadlineDuringPRLookupKeepsLocalFacts(t *testing.T) {
+	dir := statusStandaloneFixture(t, "https://github.com/example/app.git")
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	local, _, err := StatusStandaloneContext(context.Background(), dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := filepath.Join(t.TempDir(), "gh-started")
+	fixtureFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\n: > '"+calls+"'\nexec sleep 30\n", 0755)
+	go func() {
+		for {
+			if _, err := os.Stat(calls); err == nil {
+				cancel()
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	status, ok, err := StatusStandaloneContext(ctx, dir, true)
+	if err != nil || !ok {
+		t.Fatalf("deadline during the PR lookup failed the report: ok=%v err=%v", ok, err)
+	}
+	if status.PRLookup != "unavailable" || status.Repo.PR != nil {
+		t.Fatalf("PR lookup after the deadline: %s %+v", status.PRLookup, status.Repo.PR)
+	}
+	if r := status.Repo; r.Branch != local.Repo.Branch || r.Ahead != local.Repo.Ahead || r.Changed != local.Repo.Changed || r.ComparisonRef != local.Repo.ComparisonRef {
+		t.Fatalf("local facts changed: %+v vs %+v", r, local.Repo)
+	}
+	if !strings.Contains(status.Text(), "forge unavailable") {
+		t.Fatalf("report:\n%s", status.Text())
 	}
 }

@@ -88,6 +88,10 @@ func StatusStandaloneContext(ctx context.Context, start string, withForge bool) 
 		}
 	}
 	status.Repo = row
+	if err := ctx.Err(); err != nil {
+		// The local facts may be incomplete.
+		return status, true, err
+	}
 	switch {
 	case !withForge:
 		status.PRLookup = "skipped"
@@ -97,8 +101,13 @@ func StatusStandaloneContext(ctx context.Context, start string, withForge bool) 
 		status.PRLookup = "unsupported"
 	default:
 		status.PRLookup = statusStandalonePR(ctx, &status.Repo)
+		if ctx.Err() != nil && status.PRLookup != "found" {
+			status.PRLookup = "unavailable"
+		}
 	}
-	return status, true, ctx.Err()
+	// The local facts are complete: a deadline during the PR lookup degrades
+	// the PR to unavailable instead of discarding the report.
+	return status, true, nil
 }
 
 // statusStandaloneTracking keeps one invariant: a tracking branch's ahead and
