@@ -187,14 +187,26 @@ func TestSkillsRenderPreHookVetoStopsNewAndAddRepo(t *testing.T) {
 
 func TestSkillsRenderPostHookFailureDoesNotUndoNewOrAddRepo(t *testing.T) {
 	c := newWorkspaceFixture(t)
-	installSkillsRenderFixture(t, c, map[string]string{"hooks/wtc/skills.render.post.sh": "#!/bin/sh\nexit 36\n"})
+	// The hook leaves a marker before failing, so a pass proves it ran.
+	installSkillsRenderFixture(t, c, map[string]string{"hooks/wtc/skills.render.post.sh": "#!/bin/sh\ntouch .skills-render-post-failed\nexit 36\n"})
+	marker := func(command string, r NewResult) {
+		t.Helper()
+		if _, err := os.Stat(filepath.Join(r.Collection, ".skills-render-post-failed")); err != nil {
+			t.Fatalf("%s did not run the post-hook: %v", command, err)
+		}
+		if err := os.Remove(filepath.Join(r.Collection, ".skills-render-post-failed")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	r, err := c.NewCollection(NewOptions{Slug: "warned"})
 	if err != nil {
 		t.Fatalf("post-hook failure failed new: %v", err)
 	}
+	marker("new", r)
 	if _, err := c.AddRepositories(AddRepoOptions{Collection: "warned", Repos: []string{"widget"}}); err != nil {
 		t.Fatalf("post-hook failure failed add-repo: %v", err)
 	}
+	marker("add-repo", r)
 	if _, err := os.Stat(filepath.Join(r.Collection, "widget", "init-ran")); err != nil {
 		t.Fatalf("add-repo did not complete: %v", err)
 	}
