@@ -30,7 +30,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 	var local, forge, all, md, ansi, reposOnly, cached, noFetch, tui, procs, noClick, click, mouse, noWatch, silent bool
 	var watchSeconds, fetchAgeSeconds int
 	cmd := &cobra.Command{Use: "status [collection]", Short: "Inspect worktree collection status",
-		Long: branding.Text("Show repository and PR status for this collection, a named collection, or --all. Bare {{command}} status opens the live view when stdin and stdout are terminals; --no-watch prints one pass. Explicit JSON, Markdown, ANSI, preview, and cached modes remain one-shot. Interactive one-shot runs log collector progress on stderr; --silent suppresses it. --cached reads snapshots without Git or forge calls. In the live view, press l for the refresh log (with --mouse, clicking refreshing also opens it); press v to select beyond the visible rows. Captured output prints one pass. In a Git checkout outside every collection, status prints that repository's branch, upstream, working tree and branch PR, and exits 0. Watch defaults can be set in WTC_CONFIG_ROOT/wtc.env with WTC_STATUS_WATCH, WTC_STATUS_WATCH_BG, and WTC_STATUS_NO_CLICK."),
+		Long: branding.Text("Show repository and PR status for this collection, a named collection, or --all. Bare {{command}} status opens the live view when stdin and stdout are terminals; --no-watch prints one pass. Explicit JSON, Markdown, ANSI, preview, and cached modes remain one-shot. Interactive one-shot runs log collector progress on stderr; --silent suppresses it. --cached reads snapshots without Git or forge calls. In the live view, press l for the refresh log (with --mouse, clicking refreshing also opens it); press v to select beyond the visible rows. Captured output prints one pass. In a Git checkout outside every collection, status prints that repository's branch, upstream and working tree, plus the branch's open PR when origin is on GitHub or Bitbucket (not with --local), and exits 0. Watch defaults can be set in WTC_CONFIG_ROOT/wtc.env with WTC_STATUS_WATCH, WTC_STATUS_WATCH_BG, and WTC_STATUS_NO_CLICK."),
 		Args: cobra.MaximumNArgs(1)}
 	cmd.Flags().BoolVar(&local, "local", false, "Preview local Git facts (no forge facts or cache writes)")
 	cmd.Flags().BoolVar(&forge, "forge", false, "Preview local Git and PR facts (no snapshot writes)")
@@ -94,8 +94,11 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		}
 		// Outside every collection the live view has nothing to show, so it
 		// never starts: no alternate screen and no terminal queries whose
-		// replies could outlive the process. A plain Git checkout gets its
-		// single-repository status; anything else keeps the discovery error.
+		// replies could outlive the process. Without a collection argument,
+		// --all, --cached or --procs, a --tui/--watch request combined with
+		// another output mode is refused first, as inside a collection; then a
+		// plain Git checkout gets its single-repository status. Everything else
+		// falls through to discovery, which returns its error.
 		if wtc.StatusOutsideCollection(cwd) {
 			interactive = false
 			if len(args) == 0 && !all && !cached && !procs {

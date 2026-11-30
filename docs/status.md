@@ -32,9 +32,10 @@ changes including untracked files, and the open PR for the branch with its
 checks and review state. Local facts come from the checkout's refs without a
 fetch, and no status snapshot is written; the PR lookup refreshes the same
 shared forge cache as collection status. A last line notes that the folder is
-not a collection and suggests `taba init`. `--local` skips the PR read, `--md`
-and `--json` select the format, and the live view does not start: there is
-nothing to watch. A failed forge read shows the PR as unknown and keeps the
+not a collection and suggests `taba init`. The PR is read only when origin is
+on GitHub or Bitbucket; `--local` skips it. `--md`, `--ansi` and `--json`
+select the format, and the live view does not start: there is nothing to
+watch. A failed forge read shows the PR as unknown and keeps the
 local facts.
 
 Outside any Git repository status keeps its error. So do

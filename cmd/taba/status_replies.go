@@ -17,8 +17,8 @@ import (
 // answers (`CSI ? 2026 ; 2 $ y` ...) are left in its input for the shell to
 // read as typed text. So when a status program quits with a query still
 // unanswered, it first asks for the primary device attributes (DA1), which
-// every terminal answers in order after the answers before it, and keeps
-// reading until that answer or statusReplyDrainTimeout.
+// terminals answer in order after the answers before it, and keeps reading
+// until that answer or statusReplyDrainTimeout.
 
 // statusReplyDrainTimeout bounds the wait for a terminal that does not answer.
 var statusReplyDrainTimeout = 300 * time.Millisecond
