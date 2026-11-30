@@ -143,6 +143,9 @@ type bitbucketReadState struct {
 }
 
 // clientUnusable is why no read through the selected client may run, or nil.
+// In a status operation reading through a twg profile login, the first call
+// identifies the profile with `twg auth profile list` (bounded by
+// twgProfileProbeTimeoutAfter); the operation reuses that answer.
 func (s *bitbucketReadState) clientUnusable(ctx context.Context) error {
 	if s.selection.err != nil {
 		return s.selection.err

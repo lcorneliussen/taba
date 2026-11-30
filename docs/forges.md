@@ -82,8 +82,9 @@ lookup or an organization mapping to choose one, the profile has no Bitbucket
 login, or `TWG_OUTBOUND_AUTH`/`TWG_AUTH_DISABLED` replaces it (#584). Kept
 only in one operation's memory, such a login's reads would be repeated on
 every pass of every status pane and exhaust the shared Bitbucket allowance.
-`TWG_BBC_USER` and `TWG_BBC_TOKEN` in the environment take precedence over
-any profile; that token is fingerprinted itself. Native REST reads
+`TWG_BBC_TOKEN` in the environment (with `TWG_BBC_USER`) takes precedence
+over any profile and is fingerprinted itself; `TWG_BBC_USER` alone changes
+the user `twg` sends with the profile's token and is part of its identity. Native REST reads
 (`BB_USERNAME`/`BB_API_TOKEN`) and the host read credential below still need
 their own tokens. Review, doctor and other commands use the profile as
 before.

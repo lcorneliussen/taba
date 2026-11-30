@@ -251,17 +251,19 @@ func TestTWGProfileSiteRouting(t *testing.T) {
 	if !other.known || !work.known || other == work {
 		t.Fatalf("named profiles: %+v %+v", other, work)
 	}
-	t.Setenv("TWG_PROFILE", "")
+	// TWG_SITE is part of the context, so compare under the same TWG_SITE:
+	// routed by site must equal the matching profile named explicitly.
 	for _, site := range []string{"example-other", "example-other.atlassian.net", "https://example-other.atlassian.net/"} {
 		t.Setenv("TWG_SITE", site)
+		t.Setenv("TWG_PROFILE", "other")
+		named := twgProfileScope(t)
+		t.Setenv("TWG_PROFILE", "work")
+		wrong := twgProfileScope(t)
+		t.Setenv("TWG_PROFILE", "")
 		got := twgProfileScope(t)
-		if !got.known || got == work {
-			t.Fatalf("TWG_SITE=%s did not select the matching profile: %+v", site, got)
+		if !got.known || got != named || got == wrong {
+			t.Fatalf("TWG_SITE=%s did not select the matching profile", site)
 		}
-	}
-	t.Setenv("TWG_PROFILE", "work")
-	if got := twgProfileScope(t); !got.known || got == other {
-		t.Fatal("TWG_PROFILE must win over TWG_SITE")
 	}
 }
 
@@ -389,5 +391,88 @@ func TestBitbucketClientReportFlagsAProfileStatusRefuses(t *testing.T) {
 				t.Fatalf("an environment token still probed the profile: %q", lines)
 			}
 		})
+	}
+}
+
+// TestSelectTWGProfile pins which saved profile is selected, or why none is,
+// for each way twg selects one locally.
+func TestSelectTWGProfile(t *testing.T) {
+	stg := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000003", name: "staging", user: "dana@example.com", site: "example-site", env: "stg", bitbucket: true}
+	basic := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000004", name: "basic", user: "erin@example.com", site: "example-other", auth: "pat", bitbucket: true}
+	twin := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000005", name: "twin", user: "frank@example.com", site: "example-other", bitbucket: true}
+	org := twgOtherProfile
+	org.orgID = "synthetic-org"
+	catalog := func(defaultID string, profiles ...syntheticTWGProfile) twgProfileCatalog {
+		t.Helper()
+		var c twgProfileCatalog
+		if err := json.Unmarshal([]byte(twgProfilesReply(defaultID, profiles...)), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	withSavedSite := catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile)
+	withSavedSite.Data.Profiles[1].Sites = []struct {
+		Site    string `json:"site"`
+		CloudID string `json:"cloudId"`
+	}{{Site: "example-saved.atlassian.net", CloudID: "22222222-2222-4222-8222-222222222222"}}
+	for _, tc := range []struct {
+		name          string
+		catalog       twgProfileCatalog
+		profile, site string
+		want, reason  string
+	}{
+		{name: "default", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile), want: "work"},
+		{name: "named", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile), profile: "other", want: "other"},
+		{name: "named case-insensitively", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile), profile: "OTHER", want: "other"},
+		{name: "default by name", catalog: catalog(twgOtherProfile.id, twgWorkProfile, twgOtherProfile), profile: "default", site: "example-site", want: "other"},
+		{name: "named over site", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile), profile: "work", site: "example-other", want: "work"},
+		{name: "site prefix", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile), site: "example-other", want: "other"},
+		{name: "site host", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile), site: "EXAMPLE-OTHER.atlassian.net", want: "other"},
+		{name: "site url", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile), site: "https://example-other.atlassian.net/", want: "other"},
+		{name: "site cloud id", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile), site: "11111111-1111-4111-8111-000000000002", want: "other"},
+		{name: "saved site", catalog: withSavedSite, site: "example-saved", want: "other"},
+		{name: "saved site cloud id", catalog: withSavedSite, site: "22222222-2222-4222-8222-222222222222", want: "other"},
+		{name: "default among site matches", catalog: catalog(twin.id, twgOtherProfile, twin), site: "example-other", want: "twin"},
+		{name: "only oauth among site matches", catalog: catalog(twgWorkProfile.id, twgWorkProfile, basic, twgOtherProfile), site: "example-other", want: "other"},
+		{name: "ambiguous site matches", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile, twin), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site in two environments", catalog: catalog(twgWorkProfile.id, twgWorkProfile, stg), site: "example-site", reason: twgProfileSiteUnresolved},
+		{name: "site with organization", catalog: catalog(twgWorkProfile.id, twgWorkProfile, org), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site unmatched", catalog: catalog(twgWorkProfile.id, twgWorkProfile), site: "example-unknown", reason: twgProfileSiteUnresolved},
+		{name: "site ari", catalog: catalog(twgWorkProfile.id, twgWorkProfile), site: "ari:cloud:platform::site/11111111-1111-4111-8111-000000000001", reason: twgProfileSiteUnresolved},
+		{name: "site with path", catalog: catalog(twgWorkProfile.id, twgWorkProfile), site: "https://example-site.atlassian.net/wiki", reason: twgProfileSiteUnresolved},
+		{name: "named missing", catalog: catalog(twgWorkProfile.id, twgWorkProfile), profile: "absent", reason: twgProfileNamedMissing},
+		{name: "duplicate names", catalog: catalog(twgWorkProfile.id, twgWorkProfile, syntheticTWGProfile{id: twgOtherProfile.id, name: "WORK", user: "bob@example.com", site: "example-other", bitbucket: true}), reason: twgProfileUnrecognized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _, err := selectTWGProfile(tc.catalog, tc.profile, tc.site)
+			if tc.reason != "" {
+				if twgProfileReason(err) != tc.reason {
+					t.Fatalf("selected %q (%v); want refusal %q", got.Name, err, tc.reason)
+				}
+				return
+			}
+			if err != nil || got.Name != tc.want {
+				t.Fatalf("selected %q (%v); want %q", got.Name, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestTWGProfileFailedProbeRunsOncePerOperation keeps a failing probe, which
+// is not remembered across operations, to one run per operation.
+func TestTWGProfileFailedProbeRunsOncePerOperation(t *testing.T) {
+	h := newNoBBHost(t) // no profiles: the fake twg's profile list fails
+	ctx := statusAuthOperation(context.Background())
+	for i := 0; i < 3; i++ {
+		if _, err := bitbucketReadPR(ctx, "acme/alpha", "7"); err == nil {
+			t.Fatal("a failing probe let a read run")
+		}
+		statusAuthEntry(ctx, "pr", "bitbucket.org", "acme/alpha")
+	}
+	if n := profileProbes(t, h); n != 1 {
+		t.Fatalf("one operation ran a failing probe %d times", n)
+	}
+	if _, err := bitbucketReadPR(statusAuthOperation(context.Background()), "acme/alpha", "7"); err == nil || profileProbes(t, h) != 2 {
+		t.Fatalf("a later operation did not ask again after a failed probe: %v, %d probes", err, profileProbes(t, h))
 	}
 }

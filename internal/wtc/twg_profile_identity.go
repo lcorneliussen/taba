@@ -108,7 +108,7 @@ func twgProfileReason(err error) string {
 	return twgProfileProbeFailed
 }
 
-// twgProfileProbeTimeout bounds one `twg auth profile list`.
+// twgProfileProbeTimeoutAfter bounds one `twg auth profile list`.
 var twgProfileProbeTimeoutAfter = 5 * time.Second
 
 // twgProfileCacheTTL bounds how long a process reuses an answer while the
@@ -181,8 +181,9 @@ func twgProfileStamp(configDir, home string) (string, bool) {
 }
 
 // resolveTWGProfileIdentity identifies the twg profile login a Bitbucket
-// read through twg would use, asking twg at most once per timeout and,
-// within twgProfileCacheTTL, not again while nothing it depends on changed.
+// read through twg would use. Each probe is bounded by timeout; an answer
+// (not a failed probe) is reused for twgProfileCacheTTL while nothing it
+// depends on changed.
 func resolveTWGProfileIdentity(ctx context.Context, timeout time.Duration) (twgProfileIdentity, error) {
 	if twgTruthy(os.Getenv("TWG_OUTBOUND_AUTH")) || twgTruthy(os.Getenv("TWG_AUTH_DISABLED")) {
 		return twgProfileIdentity{}, &twgProfileError{reason: twgProfileReplaced}
