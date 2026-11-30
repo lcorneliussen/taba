@@ -319,6 +319,19 @@ func TestStatusRuntimeInvestigateRevalidates477(t *testing.T) {
 	if done := statusRuntimeInvestigate(cancelled, c, failed, run)().(statusDetailsDoneMsg); done.err == nil || prompt != "" || done.pending != "" {
 		t.Fatalf("cancelled investigation sent: %+v %q", done, prompt)
 	}
+	// Cancelled while the handoff looks for the agent pane: nothing is sent.
+	cancelled, cancel = context.WithCancel(context.Background())
+	herdr := run.next.herdr
+	run.next.herdr = func(session string, argv ...string) (openHerdrResponse, error) {
+		if argv[0] == "pane" {
+			cancel()
+		}
+		return herdr(session, argv...)
+	}
+	if done := statusRuntimeInvestigate(cancelled, c, failed, run)().(statusDetailsDoneMsg); done.err == nil || prompt != "" || done.pending != "" {
+		t.Fatalf("investigation cancelled during handoff sent: %+v %q", done, prompt)
+	}
+	run.next.herdr = herdr
 	done := statusRuntimeInvestigate(context.Background(), c, failed, run)().(statusDetailsDoneMsg)
 	if done.err != nil || done.pending != failed.identity() || !strings.Contains(done.text, "Sent to task / codex (author)") {
 		t.Fatalf("current problem not sent: %+v", done)

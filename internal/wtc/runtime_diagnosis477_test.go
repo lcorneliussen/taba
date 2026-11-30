@@ -131,6 +131,10 @@ func TestRuntimeDeclarationErrorTargetsItsOwner477(t *testing.T) {
 		if d == nil || d.Cause != DiagnosisDeclaration || d.Next != DiagnosisNextEdit || d.Target != want || d.Detail != "synthetic refusal" {
 			t.Errorf("dir %q: %+v, want target %q", dir, d, want)
 		}
+		// An error without text is reported without a diagnosis.
+		if item := c.runtimeDeclarationError(dir, errors.New("")); item.Kind != "configuration" || item.Diagnosis != nil {
+			t.Errorf("dir %q: empty error: %+v", dir, item)
+		}
 	}
 }
 

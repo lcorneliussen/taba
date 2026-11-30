@@ -84,8 +84,8 @@ func (c *Context) runtimeDeclarationError(dir string, err error) RuntimeItem {
 		dir = "runtime"
 	}
 	item := RuntimeItem{Collection: collection, Dir: dir, Path: dir + "/@declarations", Group: dir, Kind: "configuration", State: "unknown", Error: err.Error()}
-	item.Diagnosis = runtimeDiagnosis(item)
-	if owner == "" {
+	// An error without text has no diagnosis to carry.
+	if item.Diagnosis = runtimeDiagnosis(item); item.Diagnosis != nil && owner == "" {
 		item.Diagnosis.Target = collection
 	}
 	return item
