@@ -158,7 +158,8 @@ listed by the registry that governs the directory.`),
 	root.AddCommand(cmd)
 }
 
-// runGatewayProjects is the OpenClaw gateway listing; its JSON is a contract
+// runGatewayProjects is the gateway listing, used under OpenClaw or when
+// WTC_GATEWAY_GIT names the gateway's sandbox service; its JSON is a contract
 // with the plugin and sandbox discovery.
 func runGatewayProjects(asJSON bool) error {
 	projects, err := gatewayProjects()
