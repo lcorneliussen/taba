@@ -306,7 +306,19 @@ func statusAuthOperation(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(bitbucketReadKey{}).(*bitbucketReadState); ok {
 		return ctx
 	}
-	return context.WithValue(ctx, bitbucketReadKey{}, &bitbucketReadState{selection: read, tokens: map[string]*bitbucketRepoToken{}})
+	return context.WithValue(ctx, bitbucketReadKey{}, &bitbucketReadState{selection: read, refused: statusTWGProfileRefusal(read), tokens: map[string]*bitbucketRepoToken{}})
+}
+
+// statusTWGProfileRefusal refuses status reads through a twg profile login.
+// taba cannot tell whose profile it is, so every read through it would stay
+// private to one refresh: each pass of each pane would read every PR again
+// and exhaust the shared Bitbucket allowance (#584). An environment token is
+// identified, so its reads are cached and shared.
+func statusTWGProfileRefusal(read bitbucketReadSelection) error {
+	if read.err != nil || read.Client != bitbucketClientTWG || read.Credential != bitbucketCredentialPersonal || os.Getenv("TWG_BBC_TOKEN") != "" {
+		return nil
+	}
+	return &bitbucketReadError{cause: "status reads Bitbucket through twg only with TWG_BBC_USER and TWG_BBC_TOKEN in the environment; a twg profile login cannot be identified, so status could neither cache nor share its reads"}
 }
 func statusAuthForContext(ctx context.Context, forge string) statusAuthContext {
 	if state, ok := ctx.Value(statusAuthOperationKey{}).(*statusAuthOperationState); ok {

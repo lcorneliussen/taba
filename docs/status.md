@@ -166,10 +166,11 @@ read is cached under the PR's `updated_on` and serves later runs until a
 reopen or re-decline changes `updated_on` (assumed from Bitbucket's
 last-update field; not verified against a live provider) or the credential
 changes. An incomplete or malformed reply is not cached: the next status run
-retries it once, within the same request budget and cooldowns. A `twg`
-profile has no local identity and `bb` does not report whether its activity
-list was cut short, so under either a decline stays unknown and costs no
-activity read. The time is also unknown when the log shows a later reopen,
+retries it once, within the same request budget and cooldowns. Status
+refuses a `twg` profile login, which has no local identity (see
+[forges.md](forges.md)), and `bb` does not report whether its activity list
+was cut short, so under `bb` a decline stays unknown and costs no activity
+read. The time is also unknown when the log shows a later reopen,
 has an undated state update, fills its 200-entry page or cannot be read.
 Rows with unknown or malformed times follow the dated ones, and equal or
 unknown times keep a stable repository and number order.
