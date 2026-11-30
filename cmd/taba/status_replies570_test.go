@@ -249,7 +249,7 @@ func TestStatusOutsideCollectionStartsNoLiveView(t *testing.T) {
 	}
 	stdout := filepath.Join(root, "stdout")
 	// The checkout has no origin, so even the bare form reads no forge.
-	for _, args := range [][]string{{"status"}, {"status", "--local"}, {"status", "--tui", "--local", "--ansi"}, {"--json", "status", "--local"}} {
+	for _, args := range [][]string{{"status"}, {"status", "--local"}, {"status", "--tui", "--local", "--ansi"}, {"status", "--tui", "--no-watch", "--local", "--md"}, {"--json", "status", "--local"}} {
 		file, err := os.Create(stdout)
 		if err != nil {
 			t.Fatal(err)
@@ -261,7 +261,9 @@ func TestStatusOutsideCollectionStartsNoLiveView(t *testing.T) {
 		os.Stdout = saved
 		file.Close()
 		data, _ := os.ReadFile(stdout)
-		if strings.Contains(strings.Join(args, " "), "--tui") {
+		// As inside a collection, the combination is refused only where the
+		// live view would start; --no-watch prints one pass.
+		if strings.Contains(strings.Join(args, " "), "--tui") && !strings.Contains(strings.Join(args, " "), "--no-watch") {
 			if err == nil || !strings.Contains(err.Error(), "cannot be combined") {
 				t.Fatalf("%v: %v", args, err)
 			}

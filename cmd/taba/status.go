@@ -95,14 +95,14 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		// Outside every collection the live view has nothing to show, so it
 		// never starts: no alternate screen and no terminal queries whose
 		// replies could outlive the process. Without a collection argument,
-		// --all, --cached or --procs, a --tui/--watch request combined with
-		// another output mode is refused first, as inside a collection; then a
-		// plain Git checkout gets its single-repository status. Everything else
-		// falls through to discovery, which returns its error.
+		// --all, --cached or --procs, an interactive --tui/--watch request
+		// combined with another output mode is refused first, as inside a
+		// collection; then a plain Git checkout gets its single-repository
+		// status. Everything else falls through to discovery, which returns its
+		// error.
 		if wtc.StatusOutsideCollection(cwd) {
-			interactive = false
 			if len(args) == 0 && !all && !cached && !procs {
-				if (tui || watchSeconds > 0) && (local || forge || md || ansi || *asJSON) {
+				if interactive && (local || forge || md || ansi || *asJSON) {
 					return fmt.Errorf("--tui/--watch cannot be combined with preview, cached, Markdown, or JSON output")
 				}
 				format := statusStandaloneMarkdown
@@ -116,6 +116,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 					return err
 				}
 			}
+			interactive = false
 		}
 		var c *wtc.Context
 		if interactive {

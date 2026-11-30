@@ -4,7 +4,8 @@
   `taba status` now prints that repository's branch and upstream, ahead/behind,
   working-tree changes and the open PR for the branch with its checks and
   review state, plus a line suggesting `taba init`, and exits 0. Outside Git,
-  and for `taba status <collection>`, it still reports the error.
+  and for `taba status <collection>`, `--all`, `--cached` and `--procs`, it
+  still reports the error.
   ([#570](https://github.com/lcorneliussen/taba/issues/570)).
 - **No stray terminal answers after a fast exit.** A status that quit within
   milliseconds, such as one that failed to find its collection, no longer

@@ -101,8 +101,8 @@ func StatusStandaloneContext(ctx context.Context, start string, withForge bool) 
 	return status, true, ctx.Err()
 }
 
-// statusStandaloneTracking counts a tracking branch in both directions against
-// its own upstream. The collection row counts behind against the development
+// statusStandaloneTracking keeps one invariant: a tracking branch's ahead and
+// behind counts are both taken against its own upstream. The collection row counts behind against the development
 // tip unless Git's batched status already compared with the upstream; a single
 // checkout has no development tip to report. If the upstream cannot be read
 // the row keeps its counts, and the report names each count's ref.
@@ -122,9 +122,10 @@ func statusStandaloneTracking(ctx context.Context, root string, row *StatusRepo)
 	row.AheadRef, row.ComparisonRef = upstream.Short(), upstream.Short()
 }
 
-// statusStandaloneTip is the comparison ref of a detached or untracked
-// checkout: origin's default branch, else origin/main or origin/master. A ref
-// that does not resolve leaves the counts unknown rather than failing.
+// statusStandaloneTip is the development tip every checkout is first compared
+// with: origin's default branch, else origin/main or origin/master. It stays
+// the comparison for a detached, untracked or gone-upstream branch. A ref that
+// does not resolve leaves the counts unknown rather than failing.
 func statusStandaloneTip(ctx context.Context, root string) gitref.Ref {
 	if head, err := statusGitContext(ctx, root, "symbolic-ref", "--quiet", gitref.RemoteBranch("origin", "HEAD").String()); err == nil {
 		if ref, err := gitref.Parse(head); err == nil && strings.HasPrefix(ref.String(), gitref.RemotePrefix("origin")) {
