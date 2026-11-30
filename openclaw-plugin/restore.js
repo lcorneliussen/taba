@@ -44,7 +44,8 @@ function occupant(destination) {
 // The cause of a failed native call, in words for the person. Whether anything
 // changed is not decided here: the caller uses refusedBeforeEffects or reads
 // the native record back. The occupied message says nothing changed, so it is
-// returned only once one of those confirms it.
+// returned only for an error raised before dispatch, a refusal before effects,
+// or a record read back that shows the checkout still evicted.
 export function classifyRestoreFailure(error, destination) {
   const t = text(error);
   if (/unknown method|method not found|METHOD_NOT_FOUND|dispatch is reserved|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED/i.test(t))
