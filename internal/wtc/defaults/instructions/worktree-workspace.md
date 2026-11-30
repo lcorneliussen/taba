@@ -112,9 +112,12 @@ This works because the tools are worktree-driven, not registry-driven:
 - `write_collection_env` iterates the registry, so an unmanaged repo simply
   gets no port — which is correct; it has no `port_offset` to claim.
 
-Unregistered worktrees retain the `origin/main` fallback for status, so the `↓ behind` column measures
-against `main` regardless of the repo's actual working branch. An `ext.`
-sibling that develops on `develop` will read as behind when it is not.
+An unregistered worktree has no registry `default_ref`. Status and catch-up
+measure it against the remote default branch `origin/HEAD` names, else
+`origin/main`. An `ext.` sibling that develops elsewhere — `develop`, or a
+`master` default without `origin/HEAD` — takes a collection-local base:
+`taba repo base set ext.<name> <branch> --reason '…'`. When no ref
+resolves, status keeps the row and shows its ahead/behind as unknown.
 
 ## Creating a collection
 

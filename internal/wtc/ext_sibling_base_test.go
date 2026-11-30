@@ -1,0 +1,170 @@
+package wtc
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// extMasterSibling checks out an unmanaged ext. sibling whose owner's only
+// development branch is master. originHEAD records origin/HEAD in the owner,
+// as a clone does; without it no default branch resolves.
+func extMasterSibling(t *testing.T, c *Context, name string, originHEAD bool) (path, source, owner string) {
+	t.Helper()
+	source = filepath.Join(c.Workspace, "ext-source-"+name)
+	fixtureGit(t, "init", "-q", "-b", "master", source)
+	fixtureFile(t, filepath.Join(source, "README.md"), name+"\n", 0644)
+	fixtureGit(t, "-C", source, "add", "-A")
+	fixtureGit(t, "-C", source, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
+	owner = filepath.Join(c.Workspace, ".bare", "ext-"+name+".git")
+	fixtureGit(t, "init", "-q", "--bare", owner)
+	fixtureGit(t, "--git-dir="+owner, "remote", "add", "origin", source)
+	fixtureGit(t, "--git-dir="+owner, "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*")
+	if originHEAD {
+		fixtureGit(t, "--git-dir="+owner, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+	}
+	path = filepath.Join(c.Collection, "ext."+name)
+	fixtureGit(t, "--git-dir="+owner, "worktree", "add", "-q", "--detach", path, "origin/master")
+	return path, source, owner
+}
+
+func extAdvance(t *testing.T, source, owner string) string {
+	t.Helper()
+	fixtureFile(t, filepath.Join(source, "NEXT.md"), "next\n", 0644)
+	fixtureGit(t, "-C", source, "add", "-A")
+	fixtureGit(t, "-C", source, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "next")
+	fixtureGit(t, "--git-dir="+owner, "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*")
+	return fixtureGit(t, "-C", source, "rev-parse", "HEAD")
+}
+
+func extStatusRow(t *testing.T, c *Context, dir string) StatusRepo {
+	t.Helper()
+	snapshot, err := c.StatusLocalSnapshot(false)
+	if err != nil {
+		t.Fatalf("status failed with an unmanaged sibling: %v", err)
+	}
+	for _, row := range snapshot.Repos {
+		if row.Dir == dir {
+			return row
+		}
+	}
+	t.Fatalf("status dropped %s: %+v", dir, snapshot.Repos)
+	return StatusRepo{}
+}
+
+func TestExtSiblingFollowsOriginHEAD(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	path, source, owner := extMasterSibling(t, c, "widget", true)
+	row := extStatusRow(t, c, "ext.widget")
+	if row.ComparisonRef != "origin/master" || row.Behind != 0 || row.AheadUnknown || row.BehindUnknown {
+		t.Fatalf("ext. sibling not measured against origin/HEAD: %+v", row)
+	}
+	if base := row.DevelopmentBase; base == nil || base.EffectiveRef != "origin/master" || base.Source != "fallback" {
+		t.Fatalf("ext. sibling base: %+v", row.DevelopmentBase)
+	}
+	if row.BranchDisplay != "⌂ master" {
+		t.Fatalf("detached ext. sibling shown as %q", row.BranchDisplay)
+	}
+	tip := extAdvance(t, source, owner)
+	if row := extStatusRow(t, c, "ext.widget"); row.Behind != 1 {
+		t.Fatalf("ext. sibling behind count: %+v", row)
+	}
+	report, err := c.CatchUp(CatchUpOptions{Repos: []string{"ext.widget"}, NoSkills: true, NoMCP: true, NoEnv: true})
+	if err != nil || report.ExitStatus != 0 {
+		t.Fatalf("catch-up of a master-default ext. sibling: %+v %v", report, err)
+	}
+	for _, outcome := range report.Outcomes {
+		if outcome.Kind == "repo" && (outcome.Outcome != "updated" || outcome.TargetRef != "origin/master") {
+			t.Fatalf("catch-up targeted the wrong ref: %+v", outcome)
+		}
+	}
+	if got := fixtureGit(t, "-C", path, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("ext. sibling at %s, want origin/master %s", got, tip)
+	}
+}
+
+func TestExtSiblingUnresolvedBaseKeepsStatusRow(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	extMasterSibling(t, c, "widget", false)
+	row := extStatusRow(t, c, "ext.widget")
+	if !row.AheadUnknown || !row.BehindUnknown || row.Ahead != 0 || row.Behind != 0 {
+		t.Fatalf("unresolved base did not leave ahead/behind unknown: %+v", row)
+	}
+	snapshot, err := c.StatusLocalSnapshot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.StaleCount != 0 {
+		t.Fatalf("unknown counts reported as stale: %d", snapshot.StaleCount)
+	}
+	if text := snapshot.Markdown(); !strings.Contains(text, "ahead/behind unknown") {
+		t.Fatalf("markdown hides unknown counts:\n%s", text)
+	}
+}
+
+func TestExtSiblingRepositoryBaseSetShowClear(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	path, source, owner := extMasterSibling(t, c, "widget", false)
+	base, err := c.RepositoryBase("ext.widget")
+	if err != nil || base.Repository != "ext.widget" || base.Source != "fallback" || base.EffectiveRef != "origin/HEAD" {
+		t.Fatalf("show of an unmanaged worktree: %+v %v", base, err)
+	}
+	base, err = c.SetRepositoryBase("ext.widget", "master", "Default branch is master")
+	if err != nil || base.EffectiveRef != "origin/master" || base.Source != "collection" || base.Reason != "Default branch is master" {
+		t.Fatalf("set on an unmanaged worktree: %+v %v", base, err)
+	}
+	for _, browse := range []bool{false, true} {
+		if base, err := c.RepositoryBase("ext.widget", browse); err != nil || base.EffectiveRef != "origin/master" || base.Source != "collection" {
+			t.Fatalf("stored base lost for unmanaged worktree (browse=%v): %+v %v", browse, base, err)
+		}
+	}
+	extAdvance(t, source, owner)
+	row := extStatusRow(t, c, "ext.widget")
+	if row.AheadUnknown || row.BehindUnknown || row.Behind != 1 || row.ComparisonRef != "origin/master" {
+		t.Fatalf("status ignored the collection base: %+v", row)
+	}
+	if row.DevelopmentBase == nil || row.DevelopmentBase.Source != "collection" {
+		t.Fatalf("status base source: %+v", row.DevelopmentBase)
+	}
+	outcome, err := c.ClearRepositoryBase("ext.widget")
+	if err != nil || outcome.Orphaned || outcome.Resolution == nil || outcome.Resolution.Source != "fallback" {
+		t.Fatalf("clear of an unmanaged worktree: %+v %v", outcome, err)
+	}
+	if body, _ := os.ReadFile(filepath.Join(c.Collection, ".wtc", "repo-bases.toml")); strings.Contains(string(body), "ext.widget") {
+		t.Fatalf("clear kept the entry: %s", body)
+	}
+
+	// Intent stored for a folder that is later removed is an orphan.
+	if _, err := c.SetRepositoryBase("ext.widget", "master", "Default branch is master"); err != nil {
+		t.Fatal(err)
+	}
+	fixtureGit(t, "--git-dir="+owner, "worktree", "remove", "--force", path)
+	if _, err := c.RepositoryBase("ext.widget"); err == nil || !strings.Contains(err.Error(), "clear ext.widget") {
+		t.Fatalf("removed unmanaged worktree hid its orphan: %v", err)
+	}
+	if outcome, err := c.ClearRepositoryBase("ext.widget"); err != nil || !outcome.Orphaned {
+		t.Fatalf("orphan cleanup for a removed unmanaged worktree: %+v %v", outcome, err)
+	}
+}
+
+func TestExtSiblingRepositoryBaseRejectsNonWorktrees(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	if err := os.Mkdir(filepath.Join(c.Collection, "ext.plain"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, selector := range []string{"ext.missing", "ext.plain"} {
+		if _, err := c.SetRepositoryBase(selector, "master", "Not a worktree"); err == nil {
+			t.Fatalf("set accepted %s", selector)
+		}
+		if _, err := c.RepositoryBase(selector); err == nil {
+			t.Fatalf("show accepted %s", selector)
+		}
+		if _, err := c.ClearRepositoryBase(selector); err == nil {
+			t.Fatalf("clear accepted %s", selector)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(c.Collection, ".wtc", "repo-bases.toml")); err == nil {
+		t.Fatal("rejected selectors wrote a store")
+	}
+}

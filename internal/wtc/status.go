@@ -57,11 +57,13 @@ type StatusRepo struct {
 	Branch          string          `json:"branch"`
 	BranchDisplay   string          `json:"branch_display"`
 	Ahead           int             `json:"ahead"`
+	AheadUnknown    bool            `json:"ahead_unknown,omitempty"`
 	AheadRef        string          `json:"ahead_ref,omitempty"`
 	AheadBasis      string          `json:"ahead_basis,omitempty"`
 	UpstreamState   string          `json:"upstream_state,omitempty"`
 	Landing         *StatusLanding  `json:"landing,omitempty"`
 	Behind          int             `json:"behind"`
+	BehindUnknown   bool            `json:"behind_unknown,omitempty"`
 	Tree            string          `json:"tree"`
 	Changed         int             `json:"changed"`
 	Conflict        bool            `json:"conflict,omitempty"`
@@ -231,6 +233,16 @@ func statusCountContext(ctx context.Context, worktree, rangeSpec string) (int, e
 	return n, nil
 }
 
+// statusRefMissing reports a ref that names no commit in worktree. A
+// canceled read is not evidence that the ref is missing.
+func statusRefMissing(ctx context.Context, worktree string, ref gitref.Ref) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	_, err := statusGitContext(ctx, worktree, "rev-parse", "--verify", "--quiet", ref.String()+"^{commit}")
+	return err != nil && ctx.Err() == nil
+}
+
 func statusLocalRepo(t catchUpTarget) (StatusRepo, error) {
 	return statusLocalRepoContext(context.Background(), t)
 }
@@ -305,14 +317,20 @@ func statusLocalRepoContext(ctx context.Context, t catchUpTarget) (StatusRepo, e
 	} else if ahead, behind, ok := statusResourceCounts(ctx, t.path, upstream, t.ref); ok {
 		row.Ahead, row.Behind = ahead, behind
 	} else {
+		// An unmanaged sibling has no registry default to misconfigure: a
+		// comparison ref that does not resolve leaves its count unknown and
+		// keeps the row. Other count failures, and a registered repository's
+		// missing base, still fail it.
 		row.Ahead, err = statusCountContext(ctx, t.path, upstream.String()+"..HEAD")
-		if err != nil {
+		if err != nil && (t.managed || !statusRefMissing(ctx, t.path, upstream)) {
 			return StatusRepo{}, fmt.Errorf("%s ahead count: %w", t.path, err)
 		}
+		row.AheadUnknown = err != nil
 		row.Behind, err = statusCountContext(ctx, t.path, "HEAD.."+t.ref.String())
-		if err != nil {
+		if err != nil && (t.managed || !statusRefMissing(ctx, t.path, t.ref)) {
 			return StatusRepo{}, fmt.Errorf("%s development-tip count: %w", t.path, err)
 		}
+		row.BehindUnknown = err != nil
 	}
 	if batched {
 		row.Changed, row.Conflict = local.changed, local.conflict
