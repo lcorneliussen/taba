@@ -382,7 +382,8 @@ The detailed terminal status table labels internet-reachable tunnels with
 protected tunnel; failures and login problems retain their error color.
 Running tunnels marked `[public?]` (exposure unknown, treated as public)
 remain warning-colored until their access policy is known. A named tunnel's
-exposure comes from the `access` its tunnel policy declares.
+exposure comes from the `access` its tunnel policy declares; while a running
+session still serves a wider recorded access, status shows that one.
 Rows carry short states only. `d` in the live status view opens the service
 details: each problem once with the services it affects, full evidence,
 exact targets, observation time, logs and the recommended next step.

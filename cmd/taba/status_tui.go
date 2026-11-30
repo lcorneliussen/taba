@@ -109,38 +109,40 @@ type statusTUIModel struct {
 	showLog           bool
 	showNext          bool
 	selectedNext      int
-	showDetails       bool // service details: problems, evidence, next steps
-	selectedDetail    int
-	// The selected problem's identity and evidence, followed across refreshes.
+	nextRunning       bool
+	nextNotice        string
+	nextSelected      map[string]wtc.StatusRepo
+	nextPreview       []wtc.StatusRepo
+	nextPending       map[string]bool
+	nextCancel        context.CancelFunc
+	progressLog       []string
+	progressStep      string
+	progressKey       string
+	devAllowed        bool
+	devCollection     string
+	devChecking       bool
+	devCheckAt        time.Time
+	devMessage        string
+	devError          bool
+	devRestart        *statusDevRestart
+	devAutoExit       bool
+	devResume         *statusTUIPresentation
+	startedAt         time.Time
+	errorText         string
+	hover             string
+	press             statusTUIPress
+	mouseCapture      bool // --mouse: in-app wheel, click targets and hover text
+
+	// Service details: problems, evidence and next steps. The selected
+	// problem's identity and evidence follow it across refreshes.
+	showDetails            bool
+	selectedDetail         int
 	selectedDetailIdentity string
 	selectedDetailEvidence string
 	detailRunning          bool
 	detailNotice           string
 	detailPending          map[string]bool
 	detailCancel           context.CancelFunc
-	nextRunning            bool
-	nextNotice             string
-	nextSelected           map[string]wtc.StatusRepo
-	nextPreview            []wtc.StatusRepo
-	nextPending            map[string]bool
-	nextCancel             context.CancelFunc
-	progressLog            []string
-	progressStep           string
-	progressKey            string
-	devAllowed             bool
-	devCollection          string
-	devChecking            bool
-	devCheckAt             time.Time
-	devMessage             string
-	devError               bool
-	devRestart             *statusDevRestart
-	devAutoExit            bool
-	devResume              *statusTUIPresentation
-	startedAt              time.Time
-	errorText              string
-	hover                  string
-	press                  statusTUIPress
-	mouseCapture           bool // --mouse: in-app wheel, click targets and hover text
 }
 
 // statusTUIPress is a left-button press waiting for its release. Targets act

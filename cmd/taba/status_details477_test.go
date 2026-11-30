@@ -19,9 +19,10 @@ const statusDetails477LongError = "synthetic upstream refused the connection whi
 
 // statusDetails477Fixture is a synthetic collection with every problem the
 // issue names: shared runner startup, a long error, expired login, refused
-// configuration, no answer and a failed tunnel task. Diagnoses come from the
-// same code status uses; runner startup is recorded where the runner is read,
-// as its JSON carries it.
+// configuration, no answer and a failed tunnel task. wtc.RuntimeDiagnose,
+// the code status uses, diagnoses every item except the three runner-starting
+// ones: their diagnosis is written here as the runner read records it (and
+// JSON carries it), since that flag is internal to the read.
 func statusDetails477Fixture() []wtc.RuntimeItem {
 	starting := func(path, group, kind string) wtc.RuntimeItem {
 		return wtc.RuntimeItem{Collection: "task", Repo: "widget", Dir: "widget", Path: path, Group: group, Kind: kind, State: "checking",

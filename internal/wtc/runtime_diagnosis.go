@@ -52,7 +52,8 @@ const (
 // RuntimeDiagnosis is a structured account of a runtime item's problem: the
 // cause, where it lives, the full evidence and the narrowest recommended
 // step. Items without a problem, and transient states such as a task that is
-// starting, carry none.
+// starting, carry none; a runner that is starting is a runner-level cause and
+// does carry one.
 type RuntimeDiagnosis struct {
 	Cause string `json:"cause"`
 	Scope string `json:"scope"`
@@ -113,10 +114,11 @@ func runtimeDiagnosis(item RuntimeItem) *RuntimeDiagnosis {
 	case item.State == "missing":
 		d.Cause, d.Next = DiagnosisTaskMissing, DiagnosisNextInspect
 	case item.Lifecycle != "" && item.Lifecycle != "disabled":
-		// A recorded operation awaits reconciliation: inspect it, do not
-		// repeat it.
+		// A tunnel whose lifecycle diverged has no safe deterministic fix.
 		d.Cause, d.Next = DiagnosisTunnelLifecycle, DiagnosisNextInvestigate
 		if item.State == "pending" {
+			// A recorded operation awaits reconciliation: inspect it, do
+			// not repeat it.
 			d.Next = DiagnosisNextInspect
 		}
 	case live && item.Login != "":

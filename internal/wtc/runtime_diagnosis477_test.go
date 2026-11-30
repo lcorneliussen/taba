@@ -175,3 +175,54 @@ esac
 	c.statusRuntime(&snapshot, true)
 	check("workspace sweep", snapshot.Runtime)
 }
+
+// A live hosting session serves its recorded definition: narrowing the
+// policy does not hide that the running tunnel still reaches further.
+func TestRecordedLiveTunnelKeepsWiderExposure477(t *testing.T) {
+	c := runtimeFixture(t)
+	served := testTunnelDefinition()
+	served.Owner = c.tunnelOwner()
+	narrowed := served.Entry.Policy
+	narrowed.Access = "protected"
+	if err := c.SetTunnelPolicy("widget", "web", "preview", narrowed, false); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := served.digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exposure := func() string {
+		t.Helper()
+		for _, item := range c.recordedTunnelItems(c.runtimeDeclarations()) {
+			if item.ManagedTunnel && item.TunnelName == "preview" {
+				return item.Exposure
+			}
+		}
+		t.Fatal("named tunnel not listed")
+		return ""
+	}
+	write := func(active *tunnelAddress) {
+		t.Helper()
+		state := tunnelState{Schema: 1, Owner: served.Owner, Entries: []tunnelEntryState{{Key: served.Entry.Key, Provider: "cloudflare", Mode: "named", Definition: digest, Registered: true, Active: active,
+			Operation: &tunnelOperation{ID: "start", Action: "start", Definition: digest, Lifecycle: &tunnelLifecycleOperation{Definition: served, Stages: []string{"start", "event-started", "publish"}}}}}}
+		state.Entries[0].Operation.Lifecycle.Before, _ = tunnelSnapshotForEvent(nil)
+		data, err := encodeTunnelState(state, served.Owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixtureFile(t, c.tunnelJournalPath(), string(data), 0600)
+	}
+	address, err := parseTunnelAddress("https://web.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(&address)
+	if got := exposure(); got != ExposurePublic {
+		t.Fatalf("live public session shown as %q", got)
+	}
+	// Without a hosting session only the declared access applies.
+	write(nil)
+	if got := exposure(); got != ExposureProtected {
+		t.Fatalf("closed tunnel shown as %q", got)
+	}
+}

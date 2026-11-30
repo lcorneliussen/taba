@@ -222,7 +222,13 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 			item.TunnelRegistration = shown.Policy.Options.Registration
 		}
 		item.TunnelDerived = shown.Derived
-		item.Exposure, item.ExposureBasis = tunnelAccessExposure(shown.Policy.Access)
+		// A hosting session serves its recorded definition until it is
+		// replaced: never show less reach than that while it exists.
+		access := shown.Policy.Access
+		if exists && old.Active != nil && old.Operation != nil && old.Operation.Lifecycle != nil {
+			access = tunnelWiderAccess(access, old.Operation.Lifecycle.Definition.Entry.Policy.Access)
+		}
+		item.Exposure, item.ExposureBasis = tunnelAccessExposure(access)
 		if exists && old.Active == nil && lifecycleSessionResources(old) {
 			item.State = "pending"
 			item.Lifecycle = "session cleanup receipts remain; reconcile retained effects"
@@ -260,6 +266,28 @@ func tunnelAccessExposure(access string) (string, string) {
 		return ExposureTailnet, ExposureDeclared
 	}
 	return ExposureUnknown, ""
+}
+
+// tunnelWiderAccess is the access that reaches further. Unknown access is
+// treated as public, so it is the widest.
+func tunnelWiderAccess(a, b string) string {
+	rank := func(access string) int {
+		switch access {
+		case "tailnet":
+			return 1
+		case "account":
+			return 2
+		case "protected":
+			return 3
+		case "public":
+			return 4
+		}
+		return 5
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
 }
 
 // tunnelEntriesMatch compares a recorded entry with the current one, ignoring
