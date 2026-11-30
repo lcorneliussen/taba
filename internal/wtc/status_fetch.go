@@ -92,7 +92,7 @@ var statusFetchTimeout = 30 * time.Second
 // attempt are younger than maxAge, or another process is fetching it now. An
 // attempt counts whether or not it succeeded, so a remote that stalls is tried
 // once per maxAge across every status process, not on every pass of each
-// (#ISSUE). It reports whether it started a fetch.
+// (#583). It reports whether it started a fetch.
 func statusFetchOwner(ctx context.Context, common string, maxAge time.Duration, starting func()) (bool, error) {
 	if info, err := os.Stat(filepath.Join(common, "FETCH_HEAD")); err == nil && time.Since(info.ModTime()) < maxAge {
 		return false, nil
