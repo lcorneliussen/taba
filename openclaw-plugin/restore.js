@@ -25,12 +25,14 @@ const occupied = (destination, what) => ({ kind: "occupied", message: `The resto
 // Whether anything, even a dangling symbolic link, is at the path.
 const exists = (p) => { try { lstatSync(p); return true; } catch { return false; } };
 
-// Why the native restore would refuse the destination, or null when it may
-// proceed: a missing path or an empty directory is restored into, and a
-// present checkout (.git) is left to the caller's own checks. Mirrors the
-// native check: a non-empty directory is occupied, and anything that is not
-// itself a directory (lstat, so a symbolic link too) is refused. A path that
-// cannot be inspected is left to the native restore to judge.
+// Why the native restore would refuse the destination's contents, or null to
+// leave the destination to it: a missing path or an empty directory, and a
+// present checkout (.git), which the caller reports itself. Mirrors the native
+// check on contents: a non-empty directory is occupied, and anything that is
+// not itself a directory (lstat, so a symbolic link too) is refused. The native
+// check also refuses a path git still lists as a worktree, even when empty;
+// only it can see that, and reconciliation reports it. A path that cannot be
+// inspected is left to the native restore to judge.
 function occupant(destination) {
   let stat, names;
   try { stat = lstatSync(destination); } catch { return null; }
@@ -41,7 +43,8 @@ function occupant(destination) {
 
 // The cause of a failed native call, in words for the person. Whether anything
 // changed is not decided here: the caller uses refusedBeforeEffects or reads
-// the native record back.
+// the native record back. The occupied message says nothing changed, so it is
+// returned only once one of those confirms it.
 export function classifyRestoreFailure(error, destination) {
   const t = text(error);
   if (/unknown method|method not found|METHOD_NOT_FOUND|dispatch is reserved|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED/i.test(t))

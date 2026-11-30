@@ -931,7 +931,8 @@ wrote after eviction, or a path that is not a directory. The plugin refuses
 that before dispatching, and reports the same when the native restore refuses
 it, naming the path and confirming that nothing changed and the snapshot is
 preserved. Move what is there aside, then restore again. An empty directory is
-restored into. A changed record or branch is refused before anything runs.
+left to the native restore. A changed record or branch is refused before
+anything runs.
 When a reply is unclear, the plugin reads the native record again and reports
 what it finds: restored, still evicted, or unknown. It never retries by itself.
 A directory that is merely missing, with no verified recovery record, does not

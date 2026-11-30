@@ -258,6 +258,7 @@ const occupy = {
   "a non-empty directory without .git": (dest) => { mkdirSync(path.join(dest, "site", ".next", "cache"), { recursive: true }); writeFileSync(path.join(dest, "site", ".next", "cache", "x"), "x"); },
   "a file": (dest) => { mkdirSync(path.dirname(dest), { recursive: true }); writeFileSync(dest, "x"); },
   "a symbolic link": (dest) => { mkdirSync(path.dirname(dest), { recursive: true }); const empty = `${dest}.target`; mkdirSync(empty); symlinkSync(empty, dest); },
+  "a dangling symbolic link": (dest) => { mkdirSync(path.dirname(dest), { recursive: true }); symlinkSync(`${dest}.missing`, dest); },
 };
 
 test("an occupied destination is refused before dispatch, naming the path and the preserved snapshot", async () => {
@@ -296,6 +297,7 @@ test("a native occupied refusal is reconciled as occupied, not as an unknown out
   for (const [name, message, fill] of [
     ["non-empty directory", "Exact restore destination is occupied; source and snapshot preserved", occupy["a non-empty directory without .git"]],
     ["not a directory", "Exact restore destination is not a directory", occupy["a symbolic link"]],
+    ["dangling link", "Exact restore destination is not a directory", occupy["a dangling symbolic link"]],
     // The native check also refuses an empty directory git still lists as a worktree.
     ["empty registered directory", "Exact restore destination is occupied; source and snapshot preserved", (dest) => mkdirSync(dest, { recursive: true })],
   ]) {
@@ -328,6 +330,16 @@ test("a native occupied refusal is reconciled as occupied, not as an unknown out
 });
 
 test("an occupied refusal does not vouch for a destination the native record no longer explains", async () => {
+  // A checkout appeared at the destination while the record stays evicted:
+  // the refusal no longer explains what is there.
+  const s1 = setup({ dispatch: (method, params, s, e) => {
+    if (method === "worktrees.list") return { ok: true, payload: { worktrees: [s.record] } };
+    mkdirSync(path.join(e.workspaceDir, ".git"), { recursive: true });
+    return { ok: false, error: { code: "UNAVAILABLE", message: "Exact restore destination is occupied; source and snapshot preserved" } };
+  } });
+  const appeared = await s1.call();
+  assert.equal(appeared.payload.kind, "unknown", JSON.stringify(appeared.payload));
+  assert.equal(appeared.payload.mutation, "unknown");
   // The record reads back as live but no checkout is at the destination:
   // something did change, and an occupied explanation would hide it.
   const { call } = setup({ dispatch: (method, params, s, e) => {

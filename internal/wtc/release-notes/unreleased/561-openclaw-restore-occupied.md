@@ -7,5 +7,5 @@
   and the snapshot is preserved, instead of "Restore outcome unknown". A
   non-empty directory without `.git`, or a path that is not a directory, is
   refused before OpenClaw's native restore is called; an empty directory is
-  still restored into. Move what is there aside, then restore again
+  still left to the native restore. Move what is there aside, then restore again
   ([#561](https://github.com/lcorneliussen/taba/issues/561)).
