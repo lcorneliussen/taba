@@ -222,6 +222,7 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 			item.TunnelRegistration = shown.Policy.Options.Registration
 		}
 		item.TunnelDerived = shown.Derived
+		item.Exposure, item.ExposureBasis = tunnelAccessExposure(shown.Policy.Access)
 		if exists && old.Active == nil && lifecycleSessionResources(old) {
 			item.State = "pending"
 			item.Lifecycle = "session cleanup receipts remain; reconcile retained effects"
@@ -242,6 +243,23 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 	named := items[baseItems:]
 	sort.SliceStable(named, func(i, j int) bool { return named[i].Path < named[j].Path })
 	return items
+}
+
+// tunnelAccessExposure is how far a named tunnel reaches according to its
+// declared access. Recorded state never probes the provider, so the basis is
+// the declaration; undeclared or unknown access stays unknown.
+func tunnelAccessExposure(access string) (string, string) {
+	switch access {
+	case "public":
+		return ExposurePublic, ExposureDeclared
+	case "protected":
+		return ExposureProtected, ExposureDeclared
+	case "account":
+		return ExposureAccount, ExposureDeclared
+	case "tailnet":
+		return ExposureTailnet, ExposureDeclared
+	}
+	return ExposureUnknown, ""
 }
 
 // tunnelEntriesMatch compares a recorded entry with the current one, ignoring

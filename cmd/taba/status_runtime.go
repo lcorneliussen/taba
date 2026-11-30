@@ -9,7 +9,8 @@ import (
 )
 
 // statusRuntimeGroup is one line of the detail table: a service with its
-// tunnels, or a repository's resource hooks.
+// tunnels, or a repository's resource hooks. The line carries short states
+// only; reasons, errors and recommendations are in the details view.
 type statusRuntimeGroup struct {
 	repo, name string
 	members    []wtc.RuntimeItem
@@ -17,7 +18,6 @@ type statusRuntimeGroup struct {
 	localLive  bool              // the service with the local URL is running
 	localTone  string            // its state colour
 	tunnels    []wtc.RuntimeItem // shown endpoints, in task order
-	notes      []string
 }
 
 func statusRuntimeGroups(snapshot wtc.StatusSnapshot) []statusRuntimeGroup {
@@ -39,11 +39,6 @@ func statusRuntimeGroups(snapshot wtc.StatusSnapshot) []statusRuntimeGroup {
 		} else if item.URL != "" && g.local == "" {
 			g.local, g.localLive = item.URL, statusRuntimeLive(item)
 			_, g.localTone = statusRuntimeMark(item)
-		}
-		for _, note := range []string{item.Reason, item.Error} {
-			if note != "" {
-				g.notes = append(g.notes, note)
-			}
 		}
 	}
 	return groups
@@ -257,6 +252,9 @@ func (l statusRuntimeLayout) urlAt(g statusRuntimeGroup, x int) string {
 // statusRuntimeState shortens the hook fact the way the repo summary does.
 func statusRuntimeState(item wtc.RuntimeItem) string {
 	switch {
+	case item.Kind == "configuration" && item.Error != "":
+		// A refused declaration, not an unobserved task.
+		return "config error"
 	case item.State == "unknown":
 		return "unknown"
 	case item.TunnelIntent == "stale":
@@ -352,12 +350,6 @@ func statusTUIRuntimeLines(snapshot wtc.StatusSnapshot, width int, styled bool, 
 				used = span.start + span.width - l.tunnelsStart()
 			}
 			tail += strings.Repeat(" ", max(0, l.tunnels-used))
-		}
-		if notes := statusTUISafe(strings.Join(g.notes, " · ")); notes != "" {
-			if styled {
-				notes = statusTUIStyle(notes, statusToneDim)
-			}
-			tail += " " + notes
 		}
 		line := marks + " " + repo + " " + name + " " + stateCell + " " + local
 		if tail != "" {
@@ -551,6 +543,9 @@ func statusRuntimeExposure(item wtc.RuntimeItem) string {
 		wtc.ExposurePublic:    "public, reachable from the internet",
 	}[item.Exposure]
 	if reach == "" {
+		if item.ManagedTunnel {
+			return what + ", exposure unknown (treated as public; declare its access in the tunnel policy)"
+		}
 		return what + ", exposure unknown (treated as public; set x-wtc public: false if it is protected)"
 	}
 	how := map[string]string{

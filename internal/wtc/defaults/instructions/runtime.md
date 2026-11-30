@@ -378,7 +378,12 @@ The detailed terminal status table labels internet-reachable tunnels with
 `[public]`. A healthy public tunnel uses the same health color as a healthy
 protected tunnel; failures and login problems retain their error color.
 Running tunnels marked `[public?]` (exposure unknown, treated as public)
-remain warning-colored until their access policy is known.
+remain warning-colored until their access policy is known. A named tunnel's
+exposure comes from the `access` its tunnel policy declares.
+Rows carry short states only. `d` in the live status view opens the service
+details: each problem once with the services it affects, full evidence,
+exact targets, observation time, logs and the recommended next step.
+`taba status --json` carries the same structured `diagnosis` per item.
 Plain service output also names each endpoint's exposure, including when
 terminal colors are disabled.
 
