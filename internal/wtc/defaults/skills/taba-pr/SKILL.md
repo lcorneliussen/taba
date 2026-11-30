@@ -135,8 +135,14 @@ gh pr create --base <working-branch> --fill --title "<issue-id>: <what changed>"
 
 ```bash
 gh pr view --json number --jq .number   # the number gh just created
-taba pr enlist <repo> <n> --branch <working-branch>
+taba pr enlist <repo> <n>               # from the repo worktree, on the PR's head branch
 ```
+
+`enlist` reads the PR from the forge and records its head branch, URL and
+title. Never pass the base: `--branch` is the PR's **head** branch, and an
+explicit one that disagrees with the forge is refused. If the forge cannot be
+read, the row is recorded unverified with a warning — pass
+`--branch <head-branch> --url … --title …` yourself then.
 
 This is how `taba-catch-up` and `taba-status` find this PR later — a local
 mapping in `<collection>/.wtc-prs`, not a forge label.

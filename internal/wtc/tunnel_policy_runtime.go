@@ -346,6 +346,9 @@ func (c *Context) tunnelDefinitionFor(e tunnelEffectiveEntry, plan *runtimeManif
 			return d, fmt.Errorf("devtunnel host requires an explicit IPv4/localhost HTTP port without a backend path")
 		}
 	}
+	if err = c.resolveDerivedTunnelOptions(&d, local); err != nil {
+		return d, err
+	}
 	d.HooksDigest, err = c.tunnelCallbackDigest(d.Directory, e.Policy.Events)
 	if err != nil {
 		return d, err
