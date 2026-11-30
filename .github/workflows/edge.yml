@@ -1,5 +1,6 @@
 name: Edge
-# Opt-in edge builds of one green main commit (docs/edge-builds.md).
+# Edge builds of green main commits (docs/edge-builds.md); publishing them
+# is opt-in.
 # A pull request that touches the packaging builds and verifies an
 # unpublished edge package. Every successful CI push run on main starts an
 # edge build of its commit; a manual run from main builds a named commit, to
@@ -28,8 +29,9 @@ on:
 permissions:
   contents: read
 # Automatic and manual runs are grouped per source commit, whichever event
-# started them, so different commits never wait on or cancel each other.
-# Pull request runs queue per pull request.
+# started them, so different commits are built side by side and never cancel
+# each other. Their publications wait in one queue (see publish). Pull request
+# runs queue per pull request.
 concurrency:
   group: edge-${{ github.event.workflow_run.head_sha || inputs.sha || github.ref }}
   cancel-in-progress: false
