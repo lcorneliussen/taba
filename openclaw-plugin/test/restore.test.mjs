@@ -329,6 +329,20 @@ test("a native occupied refusal is reconciled as occupied, not as an unknown out
   assert.equal(restores(state), 1);
 });
 
+test("files left by any other native failure keep the outcome unknown", async () => {
+  // The record still shows the checkout evicted, but only an occupied refusal
+  // explains what is at the destination; this may be a partial restore.
+  const { state, call } = setup({ dispatch: (method, params, s, e) => {
+    if (method === "worktrees.list") return { ok: true, payload: { worktrees: [s.record] } };
+    occupy["a non-empty directory without .git"](e.workspaceDir);
+    return { ok: false, error: { code: "UNAVAILABLE", message: "git checkout failed" } };
+  } });
+  const out = await call();
+  assert.equal(out.payload.kind, "unknown", JSON.stringify(out.payload));
+  assert.equal(out.payload.mutation, "unknown");
+  assert.equal(restores(state), 1);
+});
+
 test("an occupied refusal does not vouch for a destination the native record no longer explains", async () => {
   // A checkout appeared at the destination while the record stays evicted:
   // the refusal no longer explains what is there.
