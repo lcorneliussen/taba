@@ -225,9 +225,8 @@ func (p *tunnelProviderRuntime) reserveTailscale(ctx context.Context, call tunne
 // outside the receiving project and plain project folders without collection
 // state; WorkspaceCollections has already excluded retired folders. It does
 // not load that collection's registry, environment or secrets policy: the
-// journal location depends only on the collection
-// directory, and an unrelated configuration problem there must not block every
-// other collection (#482). An absent journal is empty unless the collection's
+// journal location depends only on the collection directory, and an unrelated
+// configuration problem there must not block every other collection (#482). An absent journal is empty unless the collection's
 // runtime manifest says one is managed; any other read, ownership or schema
 // failure refuses and names the collection.
 func tunnelReservationJournal(ctx context.Context, receiver ReceivingContext, collection string) (tunnelState, bool, error) {
@@ -246,8 +245,8 @@ func tunnelReservationJournal(ctx context.Context, receiver ReceivingContext, co
 	if err == nil && location.Collection == "" {
 		// A plain folder of the project that merely holds a harness/ directory,
 		// such as a control root with per-repository inputs, is not a
-		// collection and owns no reservations (#581). Collection runtime state
-		// there is unverifiable evidence and still refuses.
+		// collection and owns no reservations (#581). Collection state there is
+		// unverifiable evidence and still refuses.
 		var evidence bool
 		if evidence, err = tunnelCollectionStatePresent(abs); err == nil && !evidence {
 			return tunnelState{}, false, nil

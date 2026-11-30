@@ -36,8 +36,8 @@ func owner581Run(c *Context, p *tunnelProviderRuntime, action string) error {
 func TestTunnelOwner581CollectionEntryStartsBesideControlRootWithHarnessFolder(t *testing.T) {
 	c, p, d := reservation482Receiver(t)
 	root := owner581ControlRoot(t, c)
-	// The project policy lock beside it is expected; the folder itself is
-	// neither read as a journal nor changed.
+	// The project policy lock beside it is expected; its harness/ subfolder
+	// is left unchanged.
 	before := reservation482Tree(t, filepath.Join(root, "harness"))
 	if err := owner581Run(c, p, "start"); err != nil {
 		t.Fatal("collection-scoped tailnet entry did not start:", err)
@@ -58,31 +58,35 @@ func TestTunnelOwner581CollectionEntryStartsBesideControlRootWithHarnessFolder(t
 }
 
 func TestTunnelOwner581ReconcileRecoversPendingEntry(t *testing.T) {
-	c, p, _ := reservation482Receiver(t)
-	root := owner581ControlRoot(t, c)
-	// Collection runtime state in a non-collection folder is unverifiable
-	// evidence: start still refuses, names the folder, and leaves the entry
-	// pending exactly as in the report.
-	if err := os.MkdirAll(filepath.Join(root, ".wtc", "runtime"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	err := owner581Run(c, p, "start")
-	if err == nil || !strings.Contains(err.Error(), "tunnel reservation owner") || !strings.Contains(err.Error(), `".config"`) {
-		t.Fatal("folder with collection runtime state was not refused:", err)
-	}
-	if reservation482Reserved(t, c) {
-		t.Fatal("refused reservation was recorded")
-	}
-	if err := os.RemoveAll(filepath.Join(root, ".wtc")); err != nil {
-		t.Fatal(err)
-	}
-	if err := owner581Run(c, p, "reconcile"); err != nil {
-		t.Fatal("reconcile did not recover the pending entry:", err)
-	}
-	if err := owner581Run(c, p, "start"); err != nil {
-		t.Fatal("start after reconcile failed:", err)
-	}
-	if !reservation482Reserved(t, c) {
-		t.Fatal("reservation receipt was not recorded")
+	for _, state := range []string{".wtc", ".taba"} {
+		t.Run(state, func(t *testing.T) {
+			c, p, _ := reservation482Receiver(t)
+			root := owner581ControlRoot(t, c)
+			// Collection state in a non-collection folder is unverifiable
+			// evidence: start still refuses, names the folder, and leaves the
+			// entry pending exactly as in the report.
+			if err := os.MkdirAll(filepath.Join(root, state), 0700); err != nil {
+				t.Fatal(err)
+			}
+			err := owner581Run(c, p, "start")
+			if err == nil || !strings.Contains(err.Error(), "tunnel reservation owner") || !strings.Contains(err.Error(), `".config"`) {
+				t.Fatal("folder with collection state was not refused:", err)
+			}
+			if reservation482Reserved(t, c) {
+				t.Fatal("refused reservation was recorded")
+			}
+			if err := os.RemoveAll(filepath.Join(root, state)); err != nil {
+				t.Fatal(err)
+			}
+			if err := owner581Run(c, p, "reconcile"); err != nil {
+				t.Fatal("reconcile did not recover the pending entry:", err)
+			}
+			if err := owner581Run(c, p, "start"); err != nil {
+				t.Fatal("start after reconcile failed:", err)
+			}
+			if !reservation482Reserved(t, c) {
+				t.Fatal("reservation receipt was not recorded")
+			}
+		})
 	}
 }
