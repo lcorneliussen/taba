@@ -188,6 +188,7 @@ func assertNoPoison(t *testing.T, where, text string) {
 
 func TestBitbucketReadsWithoutBBUseTWGByDefault(t *testing.T) {
 	h := newNoBBHost(t)
+	t.Setenv("TWG_BBC_TOKEN", "synthetic-twg-token") // status refuses a twg profile login (#584)
 	ctx := statusAuthOperation(context.Background())
 	raw, err := statusFetchPRContext(ctx, PRRecord{Repo: "alpha", Number: "7"}, "acme/alpha", "bitbucket.org")
 	if err != nil {
@@ -406,6 +407,7 @@ func TestBitbucketListReadsFailClosedOnLimitsAndIdentity(t *testing.T) {
 // read must be caught, not silently pass.
 func TestNoBBHostContainmentCatchesEscapes(t *testing.T) {
 	h := newNoBBHost(t)
+	t.Setenv("TWG_BBC_TOKEN", "synthetic-twg-token") // status refuses a twg profile login (#584)
 	out, err := exec.Command("curl", "https://example.invalid").CombinedOutput()
 	if err == nil {
 		t.Fatalf("curl was not poisoned: %s", out)
@@ -521,13 +523,12 @@ func TestBitbucketCacheContextsFollowTheReadCredential(t *testing.T) {
 		t.Fatal("personal reads must not see host-credential observations")
 	}
 
-	// Personal TWG with a profile taba cannot fingerprint: PR detail stays
-	// operation-private, REST checks keep their own shared context.
+	// Personal TWG with a profile taba cannot fingerprint: status refuses its
+	// reads (#584); REST checks keep their own shared context.
 	t.Setenv("BB_USERNAME", "synthetic-user")
 	t.Setenv("BB_API_TOKEN", "synthetic-rest-token")
-	write("pr", "acme/alpha", `{"id":9}`)
-	if read("pr", "acme/alpha") != "" {
-		t.Fatal("an unfingerprinted TWG profile must keep PR detail operation-private")
+	if _, err := bitbucketReadPR(statusAuthOperation(context.Background()), "acme/alpha", "7"); err == nil || !strings.Contains(err.Error(), "TWG_BBC_TOKEN") {
+		t.Fatalf("status read through a twg profile login = %v; want a refusal naming TWG_BBC_TOKEN", err)
 	}
 	write("checks", "acme/alpha", `{"head":"y"}`)
 	if read("checks", "acme/alpha") != `{"head":"y"}` {
@@ -820,6 +821,7 @@ func TestBitbucketAPITokenCredentialAuthenticatesAsItsUser(t *testing.T) {
 
 func TestStatusRowNamesARefusedBitbucketRead(t *testing.T) {
 	newNoBBHost(t)
+	t.Setenv("TWG_BBC_TOKEN", "synthetic-twg-token")
 	t.Setenv("FAKE_TWG_MODE", "denied")
 	t.Setenv("FAKE_TWG_STATUS", "404")
 	_, err := statusFetchPRContext(statusAuthOperation(context.Background()), PRRecord{Repo: "alpha", Number: "7"}, "acme/alpha", "bitbucket.org")
