@@ -240,6 +240,14 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 		if row.Behind > 0 {
 			parts = append(parts, fmt.Sprintf("↓%d", row.Behind))
 		}
+		switch {
+		case row.AheadUnknown && row.BehindUnknown:
+			parts = append(parts, fmt.Sprintf("ahead/behind unknown (%s does not resolve)", row.ComparisonRef))
+		case row.AheadUnknown:
+			parts = append(parts, fmt.Sprintf("ahead unknown (%s does not resolve)", row.AheadRef))
+		case row.BehindUnknown:
+			parts = append(parts, fmt.Sprintf("behind unknown (%s does not resolve)", row.ComparisonRef))
+		}
 		if row.Conflict {
 			parts = append(parts, "✗ unresolved conflicts")
 		} else if row.Operation != "" {

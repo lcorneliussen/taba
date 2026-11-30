@@ -34,13 +34,16 @@ retirement observations have their own sections when available.
 | `↑2` | Two commits ahead of the upstream, or the development-ref fallback. |
 | `↓1` | One commit behind the development tip or an open PR's base. |
 | `↓1*` / `·*` | The behind count uses a collection-local base override. `?` in the live view lists each override's ref and reason. |
+| `?` in the ahead or behind cell | Unknown: an unmanaged worktree's comparison ref does not resolve. The row stays; Markdown names the ref. |
 | `✗3` / `✗` in the behind cell | A local or PR conflict, retaining a nonzero behind count when available. A PR conflict does not imply a dirty checkout. |
 | `[gone]` after the branch | Git reports the configured upstream missing. It does not establish remote preservation of local work. |
 
 JSON names `ahead_ref`, `ahead_basis` (`upstream` or `development-tip`) and
-`upstream_state`. Ahead and behind need not use the same ref. Neither count
-is a changed-file count or a general proof that work needs pushing. Raw counts
-can remain after squash landing; see [squash status](squash-status.md).
+`upstream_state`; `ahead_unknown` and `behind_unknown` mark an unmanaged
+worktree's count left at 0 because its ref does not resolve. Ahead and behind
+need not use the same ref. Neither count is a changed-file count or a general
+proof that work needs pushing. Raw counts can remain after squash landing; see
+[squash status](squash-status.md).
 
 ## Read PR signals as a sentence
 
@@ -450,8 +453,9 @@ copying reads the forge or starts another refresh. The written output remains
 in the terminal's scrollback after you return, within the terminal's own
 scrollback and clipboard limits.
 
-Repository JSON facts expose `comparison_ref` and, for registered repositories,
-`development_base`. These fields reflect a collection override when one is set.
+Repository JSON facts expose `comparison_ref` and, for registered repositories
+and unmanaged worktrees, `development_base`. These fields reflect a collection
+override when one is set.
 Repository rows stay one line each. A `*` after the `↓` count marks a count
 taken against the override; an open PR's base replaces the comparison ref and
 then the count is unmarked. The ref and reason are details: `?` in the live view

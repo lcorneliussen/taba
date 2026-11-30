@@ -1802,3 +1802,29 @@ func TestStatusDevPendingRestartDoesNotStartAnotherDueRead(t *testing.T) {
 		t.Fatal("pending handover started another due read instead of idle revalidation")
 	}
 }
+
+func TestStatusTUIMarksUnknownBehindCount(t *testing.T) {
+	if got := statusTUIBehind(wtc.StatusRepo{BehindUnknown: true}); got != "?" {
+		t.Fatalf("unknown behind cell: %q", got)
+	}
+	if got := statusTUIBehind(wtc.StatusRepo{BehindUnknown: true, Conflict: true}); got != "✗?" {
+		t.Fatalf("unknown behind cell with a conflict: %q", got)
+	}
+	if got := statusTUIBehind(wtc.StatusRepo{Behind: 2}); got != "2" {
+		t.Fatalf("known behind cell: %q", got)
+	}
+	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Dir: "ext.gadget", Branch: "topic", BranchDisplay: "topic",
+		AheadUnknown: true, BehindUnknown: true, Tree: "clean"}}}
+	lines := statusTUIRepoLines(snapshot, 100, false)
+	if row := lines[len(lines)-1]; !strings.Contains(row, "ext.gadget") || strings.Count(row, "?") != 2 {
+		t.Fatalf("unknown ahead/behind cells not shown: %q", row)
+	}
+	help := statusTUIModel{snapshot: snapshot, width: 200, height: 80, showHelp: true}.View().Content
+	if !strings.Contains(help, "repo base set <repo> <ref> --reason") {
+		t.Fatalf("help omits the unknown-count hint:\n%s", help)
+	}
+	snapshot.Repos[0].AheadUnknown, snapshot.Repos[0].BehindUnknown = false, false
+	if help := (statusTUIModel{snapshot: snapshot, width: 200, height: 80, showHelp: true}).View().Content; strings.Contains(help, "? in ↑/↓") {
+		t.Fatal("unknown-count hint shown without unknown counts")
+	}
+}

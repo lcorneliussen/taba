@@ -1073,7 +1073,7 @@ func statusPRBase(snapshot *StatusSnapshot, index int, base string) {
 	if r.Behind > 0 {
 		snapshot.StaleCount--
 	}
-	r.Behind, r.baseRef = behind, ref
+	r.Behind, r.BehindUnknown, r.baseRef = behind, false, ref
 	r.ComparisonRef = ref.Short()
 	if behind > 0 {
 		snapshot.StaleCount++
