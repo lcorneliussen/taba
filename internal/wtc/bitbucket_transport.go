@@ -167,7 +167,20 @@ func BitbucketClientReport(root string) (ok bool, detail string) {
 			return false, "advisory: twg" + from + ", but its version could not be read"
 		}
 	}
-	return true, "twg" + from + "; version supported"
+	detail = "twg" + from + "; version supported"
+	read := selectedBitbucketRead(root)
+	if read.err != nil || read.Client != bitbucketClientTWG || read.Credential != bitbucketCredentialPersonal {
+		return true, detail
+	}
+	if os.Getenv("TWG_BBC_TOKEN") != "" {
+		return true, detail + "; status reads Bitbucket with TWG_BBC_USER and TWG_BBC_TOKEN from the environment"
+	}
+	// The same identification status makes before it reads through a twg
+	// profile login (#610), so doctor flags a login status would refuse.
+	if _, err := resolveTWGProfileIdentity(context.Background(), bitbucketDoctorTimeout); err != nil {
+		return false, "advisory: twg" + from + "; version supported, but status will refuse its Bitbucket reads: " + bitbucketCauseTWGProfile + " (" + twgProfileReason(err) + "); " + twgProfileRemedy
+	}
+	return true, detail + "; status reads Bitbucket through the twg profile login, keyed by the identity twg reports"
 }
 
 // bitbucketDoctorTimeout bounds doctor's one version subprocess.

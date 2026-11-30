@@ -45,6 +45,11 @@ exit 97
 const fakeTWGScript = `#!/bin/sh
 log="$FAKE_TWG_LOG"
 if [ "$1" = "--version" ]; then echo 1.4.4; exit 0; fi
+if [ "$1 $2 $3" = "auth profile list" ]; then
+  printf 'profile-list:%s:%s\n' "${TWG_CONFIG_DIR-}" "${TWG_PROFILE-}" >> "$log"
+  [ -n "$FAKE_TWG_PROFILES" ] || { echo '{"ok":false,"error":{"code":"AUTH_PROFILE_MISSING"}}'; exit 1; }
+  cat "$FAKE_TWG_PROFILES"; exit 0
+fi
 ws=""; prev=""
 for a in "$@"; do [ "$prev" = "--workspace" ] && ws="$a"; prev="$a"; done
 if [ "$ws" != "acme" ]; then printf 'network-tool:twg-target:%s\n' "$ws" >> "$FAKE_NETWORK_LOG"; exit 98; fi
@@ -146,11 +151,14 @@ func newNoBBHost(t *testing.T) noBBHost {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	unsetEnv(t, "TABA_BITBUCKET_TRANSPORT", "WTC_BITBUCKET_TRANSPORT", "TABA_BITBUCKET_READ_CREDENTIAL", "WTC_BITBUCKET_READ_CREDENTIAL", "TWG_BBC_TOKEN", "TWG_BBC_USER")
+	unsetEnv(t, "TABA_BITBUCKET_TRANSPORT", "WTC_BITBUCKET_TRANSPORT", "TABA_BITBUCKET_READ_CREDENTIAL", "WTC_BITBUCKET_READ_CREDENTIAL", "TWG_BBC_TOKEN", "TWG_BBC_USER",
+		"TWG_CONFIG_DIR", "TWG_PROFILE", "TWG_SITE", "TWG_OUTBOUND_AUTH", "TWG_AUTH_DISABLED")
 	if path, _ := exec.LookPath("bb"); path != filepath.Join(h.bin, "bb") {
 		t.Fatalf("synthetic host must shadow bb with its poison tool, found %q", path)
 	}
 	twgVersionChecks = sync.Map{}
+	resetTWGProfileCache(t)
+	t.Setenv("FAKE_TWG_PROFILES", "")
 	bitbucketHostCredentials = sync.Map{}
 	t.Cleanup(func() { bitbucketHostCredentials = sync.Map{} })
 	t.Setenv("FAKE_TOKEN_DIR", "")
@@ -523,8 +531,9 @@ func TestBitbucketCacheContextsFollowTheReadCredential(t *testing.T) {
 		t.Fatal("personal reads must not see host-credential observations")
 	}
 
-	// Personal TWG with a profile taba cannot fingerprint: status refuses its
-	// reads (#584); REST checks keep their own shared context.
+	// Personal TWG with a profile status cannot identify (this twg lists
+	// none): status refuses its reads (#584, #610); REST checks keep their
+	// own shared context.
 	t.Setenv("BB_USERNAME", "synthetic-user")
 	t.Setenv("BB_API_TOKEN", "synthetic-rest-token")
 	_, err := bitbucketReadPR(statusAuthOperation(context.Background()), "acme/alpha", "7")

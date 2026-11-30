@@ -59,20 +59,34 @@ other. The selection is resolved once per operation (one status refresh, one
 review command, one catch-up) and frozen for it, so a changed selection
 applies to the next operation and nothing observed through the previous
 client is reused: the selection and the read credential are part of the
-status authenticated context, and because neither a TWG profile nor a host
-token can be fingerprinted locally, observations made through TWG are kept
-only in that operation's memory (see
+status authenticated context, and observations made through TWG are shared
+only under a credential status can identify (see
 [status-auth-cache.md](status-auth-cache.md)). GitHub operations never
 consult the selection.
 
-Status therefore refuses a TWG profile login: with the `twg` client and the
-personal credential, it reads Bitbucket only when `TWG_BBC_USER` and
-`TWG_BBC_TOKEN` are in the environment, and otherwise every status read
-through `twg` fails with a message naming them (#584). Kept only in one
-operation's memory, a profile's reads would be repeated on every pass of every
-status pane and exhaust the shared Bitbucket allowance. An environment token
-is fingerprinted, so its reads are cached and shared. Review, doctor and other
-commands still use the profile.
+Status keys a TWG profile login by the identity TWG reports for it (#610).
+With the `twg` client, the personal credential and no `TWG_BBC_TOKEN` in the
+environment, status asks `twg auth profile list` (which discloses no
+credential) and selects the profile as `twg` does for a Bitbucket command:
+`TWG_PROFILE` by name (`default` for the saved default), otherwise the saved
+profile `TWG_SITE` matches locally, otherwise the active environment's
+default. Its observations are then cached and shared, across refreshes and
+panes, under the `twg` configuration directory (`TWG_CONFIG_DIR`, else
+`$XDG_CONFIG_HOME/twg` or `~/.config/twg`), that profile, its account and its
+site (see [status-auth-cache.md](status-auth-cache.md)); another directory,
+profile, account or site is another context. Status still refuses the login,
+on every Bitbucket row and with a message naming the reason, when it cannot be
+identified that way: `twg` is missing or its reply is not understood, no
+profile is selected, `TWG_PROFILE` names none, `TWG_SITE` would need a network
+lookup or an organization mapping to choose one, the profile has no Bitbucket
+login, or `TWG_OUTBOUND_AUTH`/`TWG_AUTH_DISABLED` replaces it (#584). Kept
+only in one operation's memory, such a login's reads would be repeated on
+every pass of every status pane and exhaust the shared Bitbucket allowance.
+`TWG_BBC_USER` and `TWG_BBC_TOKEN` in the environment take precedence over
+any profile; that token is fingerprinted itself. Native REST reads
+(`BB_USERNAME`/`BB_API_TOKEN`) and the host read credential below still need
+their own tokens. Review, doctor and other commands use the profile as
+before.
 
 ## Host read credential
 
@@ -140,9 +154,14 @@ or check one.
 `taba doctor` in a collection shows a `bitbucket-client` row with the
 selected client and where it came from (environment, `taba.env`/`wtc.env` or
 default). When TWG is selected it also runs `twg --version` once and reports
-whether that version is supported. The row is advisory: it never fails doctor,
-and it never contacts a forge, reads credentials or probes an account. A
-configured value that is not understood is reported without echoing it.
+whether that version is supported. When status would read through a TWG
+profile login, it also runs `twg auth profile list` once, as status does, and
+flags a login status would refuse with the reason, instead of `ok` (#610); an
+identified profile, or `TWG_BBC_USER` and `TWG_BBC_TOKEN` in the environment,
+is reported as such without naming the profile, account or site. The row is
+advisory: it never fails doctor, and it never contacts a forge, reads
+credentials or probes an account. A configured value that is not understood
+is reported without echoing it.
 
 ## Migrated operations
 
@@ -387,7 +406,7 @@ disposable status cache's key, so clearing the status cache keeps every
 identity; a rotated token, another user, repository or control root gives
 another one. The key is never needed to read anything; deleting it, or an
 invalid key file (never overwritten), only makes each refusal news once more.
-Any other context (a TWG profile login taba cannot see, an unavailable
+Any other context (a TWG profile login, an unavailable
 credential or key) is `u:` plus a digest of the client selection only, which
 never equals a `k:` identity. PR news tells the conversation once
 per read identity and access cause — not per poll, not again after a restart

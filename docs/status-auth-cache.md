@@ -16,7 +16,13 @@ account keeps the context, even one with narrower permission scopes (a
 fine-grained token, or one without SSO authorization): it is then served lists
 cached under the earlier token. Both belong to the same account and OS user. A
 hosts file that names another host, or `GH_HOST` naming another host, leaves
-the context unknown. Bitbucket includes the local candidates used by direct
+the context unknown. A Bitbucket read through a `twg` profile login (the
+`twg` client without `TWG_BBC_TOKEN` in the environment) is keyed by the
+identity `twg auth profile list` reports for the profile `twg` selects: the
+`twg` configuration directory, the profile, its account, site, environment
+and auth method, and `TWG_PROFILE`, `TWG_SITE` and `TWG_BBC_USER` (#610). A
+profile status cannot identify that way is refused rather than read into an
+unknown context; see [forges.md](forges.md). Bitbucket includes the local candidates used by direct
 HTTP reads and the external CLI; OAuth refresh credentials are not treated as
 an established stable context. Unknown contexts cannot reuse known or legacy
 observations. Unknown credentials can still supply live status. Their
@@ -33,6 +39,11 @@ its own open lists. It also reads a PR that left its list in every pass, unless
 a recorded merge or decline covers the PR. The same aggregate request limits
 apply; a deferred refresh stays visibly deferred.
 This does not add an authentication probe on a frame, cache hit or status pane.
+The one exception is a `twg` profile login: the first Bitbucket entry of a
+status operation runs `twg auth profile list`, a local command that discloses
+no credential, under a 5-second limit. A process reuses its answer for up to
+a minute while the environment, the `twg` executable and the files `twg`
+keeps its profiles in are unchanged.
 
 Detail, lists, checks, builds, terminal observations, ordering receipts and
 inflight record locks use the same partition. An observation operation pins its
