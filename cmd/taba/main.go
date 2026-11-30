@@ -119,7 +119,7 @@ func run() error {
 			}
 			return emit(envelope{OK: true, Data: result, Summary: envSummary(result)}, asJSON)
 		}
-		collections, err := wtc.WorkspaceCollections(c.Workspace)
+		collections, err := c.WorkspaceSweepCollections()
 		if err != nil {
 			return err
 		}
