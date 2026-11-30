@@ -430,6 +430,8 @@ func openStartAgent(target *wtc.Context, opt openOptions, pane string) error {
 		case !errors.As(err, &failure):
 			return retry.Unknown, err
 		case failure.Code == "agent_not_ready":
+			// Only a host that keeps agents by name (herdr) can tell
+			// whether the start went through; elsewhere the error stands.
 			if registry, ok := host.(agentRegistry); ok {
 				err = openReconcileStartedAgent(target, registry, name, kind, pane, err)
 			}
