@@ -1,0 +1,81 @@
+# Projects
+
+A **taba project** is a named set of repositories that collections work in.
+The project's root holds its configuration and a **registry** that lists those
+repositories. A **collection** is one task's worktrees; it either belongs to a
+project or is **ad hoc** and keeps its own registry.
+
+Projects do not depend on the terminal host. The same commands work in herdr,
+in a plain terminal and under OpenClaw. Only the source of the listing changes:
+local discovery on your machine, or the gateway's configured projects under
+OpenClaw.
+
+## Where a directory sits
+
+`taba project show` reports one of these location kinds. `--json` uses the
+names in the second column.
+
+| Location | `location` | What makes it one |
+| --- | --- | --- |
+| Project root | `project` | `.taba/project.toml` (any directory below it, outside a collection), or a folder whose generated `.mise/config.toml` records the project's harness (older layout) |
+| Member collection | `member-collection` | `.taba/collection.toml` pointing at an enclosing project, or a collection in the older layout whose project repository worktree carries `.harness-repos.yml` |
+| Ad-hoc collection | `standalone-ad-hoc` | a collection made by `taba init`, with its own `.wtc/config/repos.yml` |
+| Uninitialized | `uninitialized` | none of the above, such as an ordinary Git checkout or an unrelated folder |
+
+Malformed or contradictory metadata reports `conflict` or `incomplete` and
+fails; nothing is guessed past it.
+
+The registry depends on the project's mode: a `local` project reads
+`.taba/config/repos.yml`, and a `harness` project reads `.harness-repos.yml`
+from its configured project repository. That repository may have any name;
+the older layout's `harness` folder is only one example. No registry file is
+renamed or aliased by these commands.
+
+## Commands in this version
+
+| Command | Status | What it does |
+| --- | --- | --- |
+| `taba project list [--json]` | shipped | Lists projects. Locally: the project enclosing the current directory, so at most one, and it says so. Under OpenClaw: the gateway's configured projects. |
+| `taba project show [--json]` | shipped | The current location kind, the enclosing project's root, mode and registry, and the repositories that registry lists. In an ad-hoc collection, its own repositories. |
+| `taba projects [--json]` | shipped | Compatibility listing. Under OpenClaw, the gateway listing with its JSON unchanged; elsewhere it is `taba project list`. It takes no subcommands. |
+| `taba project configure tunnel` | shipped | Writes a project tunnel default; see [tunnel project defaults](tunnel-project-defaults.md). |
+| Initialize a project workspace | planned, [#392](https://github.com/lcorneliussen/taba/issues/392) | No command yet. |
+| Adopt an existing checkout | planned, [#569](https://github.com/lcorneliussen/taba/issues/569) | No command yet. |
+| Promote an ad-hoc collection | planned, [#152](https://github.com/lcorneliussen/taba/issues/152) | No command yet. |
+
+`taba harness init` is unchanged: it scaffolds the files of a new project
+repository and does nothing else.
+
+## Read-only and local scope
+
+`list` and `show` only read. They fetch nothing, create no descriptor, adopt no
+checkout and never infer a project from a repository's name. Locally there is no
+machine-wide record of projects, and nothing scans your directories to build
+one. `list` therefore reports `"scope": "enclosing"`: the result is the project
+that encloses the current directory, not every project on the machine. From an
+uninitialized directory, the result is an honest empty list with setup guidance.
+If the folder holds shared owners in `.bare/` but records no project harness,
+the guidance names `taba env root --harness <owner>`.
+
+## JSON
+
+The local listing is tagged so agents can tell it from the gateway listing,
+which keeps its existing shape (`data.projects` with `harness`, `ref`, `default`
+and `repos`):
+
+```json
+{"ok": true, "data": {
+  "source": "local", "scope": "enclosing",
+  "directory": "/work/example/task", "location": "member-collection",
+  "collection": "/work/example/task",
+  "projects": [{"name": "example", "root": "/work/example", "mode": "local",
+                "config_dir": "/work/example/.taba/config",
+                "registry": "/work/example/.taba/config/repos.yml"}]}}
+```
+
+`taba project show --json` has the same `source`, `scope`, `directory`,
+`location` and `collection` fields. It also has `project` (absent for an ad-hoc
+collection or an uninitialized directory) and `repos`, each with `name`,
+`remote`, `default_ref`, `role` and `aliases`. When the registry cannot be read,
+`registry_error` gives the reason and `repos` is empty. A conflicting location
+returns `"ok": false` with `location` set, and exits non-zero.

@@ -1,26 +1,43 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
+	"taba.sh/taba/internal/openclaw"
 	"taba.sh/taba/internal/wtc"
 )
 
-// addProjectCommand adds the singular project group: configuration every
-// collection of the project inherits. The plural projects group is the
-// OpenClaw gateway listing and stays separate.
+// addProjectCommand adds the singular project group: read-only inspection of
+// the project a directory belongs to, and configuration every collection of
+// the project inherits. The plural projects command is its listing shortcut.
 func addProjectCommand(root *cobra.Command, asJSON *bool) {
-	project := &cobra.Command{Use: "project", Short: "Configure defaults every collection of this project inherits",
-		Long: branding.Text(`Configure defaults that every collection of this project inherits, written to
-the project root's .config folder. A collection's own configuration still
-overrides them. Run it in any collection of the project.
+	project := &cobra.Command{Use: "project", Short: "Inspect this project and configure defaults its collections inherit",
+		Long: branding.Text(`A {{command}} project is a named set of repositories that collections work in.
+Its root holds the project's configuration and a registry listing those
+repositories. A directory is one of:
 
-{{command}} projects is a different command: under OpenClaw it lists the
-gateway's projects.`),
+  project root        the project's own folder, outside any collection
+  member collection   a collection that belongs to a project
+  ad-hoc collection   a standalone collection with its own registry
+  uninitialized       none of these
+
+list and show only read: they fetch nothing, create no descriptor and adopt
+no checkout. Locally they know the project enclosing the current directory;
+there is no machine-wide list of projects. Under OpenClaw, list shows the
+gateway's configured projects instead.
+
+configure writes defaults to the project root's .config folder; a
+collection's own configuration still overrides them.
+
+Initializing a new project and adopting an existing checkout as one are not
+commands yet. {{command}} init makes an ad-hoc collection.`),
 		Args: cobra.NoArgs}
+	project.AddCommand(projectListCommand(asJSON), projectShowCommand(asJSON))
 	configure := &cobra.Command{Use: "configure", Short: "Write a project default", Args: cobra.NoArgs}
 
 	var opt wtc.ProjectTunnelOptions
@@ -70,6 +87,194 @@ stopping, unregistering or reconciling a tunnel, stay with
 	configure.AddCommand(tunnel)
 	project.AddCommand(configure)
 	root.AddCommand(project)
+}
+
+func projectListCommand(asJSON *bool) *cobra.Command {
+	return &cobra.Command{Use: "list", Short: "List projects: the enclosing local one, or the gateway's under OpenClaw",
+		Long: branding.Text(`List projects without their repositories' details.
+
+Locally this is the project that encloses the current directory, found from
+its project root or one of its collections: {{command}} keeps no machine-wide
+record of projects and does not scan for them, so the list has at most one
+entry and says so. An ad-hoc collection or an uninitialized directory lists
+none.
+
+Under OpenClaw it lists the gateway's configured projects and their
+repositories, as {{command}} projects does.`),
+		Example: branding.Text(`  {{command}} project list
+  {{command}} project list --json`),
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return runProjectList(*asJSON) }}
+}
+
+func projectShowCommand(asJSON *bool) *cobra.Command {
+	return &cobra.Command{Use: "show", Short: "Show where this directory sits and the repositories its registry lists",
+		Long: branding.Text(`Show the current directory's place in the project model (project root, member
+collection, ad-hoc collection or uninitialized), the enclosing project's root,
+mode and registry, and the repositories that registry lists. In an ad-hoc
+collection those are the collection's own.
+
+It only reads local files and the project's shared harness owner; it fetches
+nothing.`),
+		Example: branding.Text(`  {{command}} project show
+  {{command}} project show --json`),
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return runProjectShow(*asJSON) }}
+}
+
+// runProjectList is project list and bare projects. Under OpenClaw, or in a
+// sandbox configured for the gateway's authenticated service, the gateway is
+// the source; everywhere else local discovery is.
+func runProjectList(asJSON bool) error {
+	if gatewayProjectSource() {
+		return runGatewayProjects(asJSON)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	inspection, err := wtc.InspectProject(cwd, false)
+	list := localProjectList{Source: inspection.Source, Scope: inspection.Scope, Directory: inspection.Directory, Location: inspection.Location, Collection: inspection.Collection, SharedOwners: inspection.SharedOwners, Projects: []wtc.LocalProject{}}
+	if inspection.Project != nil {
+		list.Projects = append(list.Projects, *inspection.Project)
+	}
+	return emitInspection(list, localProjectListSummary(list, err), err, asJSON)
+}
+
+func gatewayProjectSource() bool {
+	return currentHost() == openclaw.HostOpenClaw || openclaw.GatewayFromEnv(os.Getenv) != nil
+}
+
+func runProjectShow(asJSON bool) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	inspection, err := wtc.InspectProject(cwd, true)
+	return emitInspection(inspection, projectShowSummary(inspection, err), err, asJSON)
+}
+
+// emitInspection reports a conflicting or incomplete location as a failure
+// that still carries what was found.
+func emitInspection(data any, summary string, err error, asJSON bool) error {
+	if asJSON {
+		if emitErr := emit(envelope{OK: err == nil, Data: data, Summary: summary}, true); emitErr != nil {
+			return emitErr
+		}
+		return err
+	}
+	if err != nil {
+		return errors.New(summary)
+	}
+	return emit(envelope{OK: true, Summary: summary}, false)
+}
+
+// localProjectList is the local listing. Source and scope tell it apart from
+// the gateway listing, whose JSON is unchanged.
+type localProjectList struct {
+	Source     string           `json:"source"`
+	Scope      string           `json:"scope"`
+	Directory  string           `json:"directory"`
+	Location   wtc.LocationKind `json:"location"`
+	Collection string           `json:"collection,omitempty"`
+	// SharedOwners: see wtc.ProjectInspection.
+	SharedOwners string             `json:"shared_owners,omitempty"`
+	Projects     []wtc.LocalProject `json:"projects"`
+}
+
+func locationError(kind wtc.LocationKind, err error) string {
+	return fmt.Sprintf("This directory's project location is %s: %v", kind, err)
+}
+
+const localScopeNote = "Only the project enclosing this directory is known locally; {{command}} keeps no machine-wide project list."
+
+func localProjectListSummary(list localProjectList, err error) string {
+	if err != nil {
+		return locationError(list.Location, err)
+	}
+	var b strings.Builder
+	switch {
+	case len(list.Projects) > 0:
+		p := list.Projects[0]
+		fmt.Fprintf(&b, "%s (%s project) at %s — %s\n", p.Name, p.Mode, p.Root, locationPhrase(list.Location, list.Collection))
+		b.WriteString(branding.Text("Its repositories: {{command}} project show.\n"))
+	case list.Location == wtc.LocationAdHoc:
+		fmt.Fprintf(&b, "No project: %s is a standalone ad-hoc collection with its own registry.\n", list.Collection)
+		b.WriteString(branding.Text("Its repositories: {{command}} project show.\n"))
+	default:
+		b.WriteString(uninitializedText(list.SharedOwners))
+	}
+	b.WriteString(branding.Text(localScopeNote))
+	return b.String()
+}
+
+func projectShowSummary(inspection wtc.ProjectInspection, err error) string {
+	if err != nil {
+		return locationError(inspection.Location, err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Location: %s\n", locationPhrase(inspection.Location, inspection.Collection))
+	if inspection.Location == wtc.LocationUninitialized {
+		b.WriteString(uninitializedText(inspection.SharedOwners))
+		b.WriteString(branding.Text(localScopeNote))
+		return b.String()
+	}
+	if p := inspection.Project; p != nil {
+		fmt.Fprintf(&b, "Project:  %s (%s) at %s\n", p.Name, p.Mode, p.Root)
+		if p.Harness != "" {
+			fmt.Fprintf(&b, "Harness:  %s\n", p.Harness)
+		}
+		if p.Registry != "" {
+			fmt.Fprintf(&b, "Registry: %s\n", p.Registry)
+		}
+	} else {
+		b.WriteString("Project:  none (ad hoc)\n")
+	}
+	if inspection.RegistryError != "" {
+		fmt.Fprintf(&b, "Repositories unavailable: %s", inspection.RegistryError)
+		return b.String()
+	}
+	if len(inspection.Repos) == 0 {
+		b.WriteString("Repositories: none listed yet")
+		return b.String()
+	}
+	b.WriteString("Repositories:")
+	for _, r := range inspection.Repos {
+		role := ""
+		if r.Role != "" {
+			role = " — " + r.Role
+		}
+		fmt.Fprintf(&b, "\n  %s  %s%s", r.Name, r.Remote, role)
+	}
+	return b.String()
+}
+
+func locationPhrase(kind wtc.LocationKind, collection string) string {
+	switch kind {
+	case wtc.LocationProject:
+		return "project root"
+	case wtc.LocationCollection:
+		return "member collection " + collection
+	case wtc.LocationAdHoc:
+		return "ad-hoc collection " + collection
+	case wtc.LocationUninitialized:
+		return "uninitialized"
+	}
+	return string(kind)
+}
+
+func uninitializedText(sharedOwners string) string {
+	text := branding.Text(`This directory is not in a {{command}} project or collection. Run this from a
+project root or one of its collections, or make an ad-hoc collection here with
+{{command}} init. Initializing a project or adopting a checkout is not a
+command yet.
+`)
+	if sharedOwners != "" {
+		text += fmt.Sprintf(branding.Text(`%s holds shared owners in .bare/ but records no project harness. If it is a
+project root, {{command}} env root --harness <owner> records it from there.
+`), sharedOwners)
+	}
+	return text
 }
 
 func configureProjectTunnel(opt wtc.ProjectTunnelOptions) (wtc.ProjectTunnelResult, error) {
