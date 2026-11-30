@@ -57,7 +57,9 @@ func (h *rexHost) rex(args ...string) ([]byte, error) {
 	command.Stderr = &stderr
 	out, err := command.Output()
 	if err != nil {
-		return out, fmt.Errorf("rex %s: %w: %s", rexShownArgs(args), err, strings.TrimSpace(stderr.String()+string(out)))
+		// Only rex's own message: what it printed to stdout before failing
+		// can be pane contents (capture), which may hold secrets.
+		return out, fmt.Errorf("rex %s: %w: %s", rexShownArgs(args), err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }

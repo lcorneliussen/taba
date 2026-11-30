@@ -1154,3 +1154,20 @@ func TestRexRetireWorkerFinishesAnUnreportedAgentOnAQuietScreen(t *testing.T) {
 		t.Fatalf("the worker did not read the agent's screen:\n%s", rexTestCalls(t))
 	}
 }
+
+func TestRexFailuresKeepPaneOutputOutOfTheError(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'API_TOKEN=secret on screen'\necho 'capture failed' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "rex"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err := (&rexHost{}).VisibleText("block:1")
+	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "capture failed") {
+		t.Fatalf("error = %v; want rex's message without the pane output", err)
+	}
+	err = (&rexHost{}).Run("block:1", "export API_TOKEN=secret")
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("error = %v; want the sent text left out", err)
+	}
+}
