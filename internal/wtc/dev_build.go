@@ -455,7 +455,7 @@ func devBuildVersion(source string) (string, error) {
 
 func devCompilerCommand(source, dir, version string, output io.Writer) (*exec.Cmd, string) {
 	tmp := filepath.Join(dir, ".wtc.tmp")
-	build := exec.Command("go", "build", "-ldflags", "-X main.version="+version, "-o", tmp, cliPackage(source))
+	build := devGoCommand(context.Background(), "build", "-ldflags", "-X main.version="+version, "-o", tmp, cliPackage(source))
 	build.Dir = source
 	build.Stdout, build.Stderr = output, output
 	return build, tmp

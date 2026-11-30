@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -686,7 +687,25 @@ func runDevCompiler(ctx context.Context, command *exec.Cmd) error {
 
 func devCommandOutput(command *exec.Cmd) ([]byte, error) {
 	command.WaitDelay = time.Second
-	return command.Output()
+	out, err := command.Output()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && len(bytes.TrimSpace(exitErr.Stderr)) > 0 {
+		return out, fmt.Errorf("%w: %s", err, bytes.TrimSpace(exitErr.Stderr))
+	}
+	return out, err
+}
+
+// devGoCommand runs the go tool for a dev build. A GOROOT inherited from a
+// shell that activated a Go installation since removed (a toolchain upgrade)
+// would make every go command fail; without it, go finds its own root.
+func devGoCommand(ctx context.Context, args ...string) *exec.Cmd {
+	command := exec.CommandContext(ctx, "go", args...)
+	if root := os.Getenv("GOROOT"); root != "" {
+		if info, err := os.Stat(root); err != nil || !info.IsDir() {
+			command.Env = append(os.Environ(), "GOROOT=")
+		}
+	}
+	return command
 }
 
 func probeDevFollow(ctx context.Context, binary string) error {
@@ -720,7 +739,7 @@ func devFingerprint(ctx context.Context, source string) (string, error) {
 		return "", err
 	}
 	compiler, _ := devCompilerCommand(source, "", version, io.Discard)
-	list := exec.CommandContext(ctx, "go", "list", "-deps", "-json", compiler.Args[len(compiler.Args)-1])
+	list := devGoCommand(ctx, "list", "-deps", "-json", compiler.Args[len(compiler.Args)-1])
 	list.Dir = source
 	raw, err := devCommandOutput(list)
 	if err != nil {
@@ -798,7 +817,7 @@ func devFingerprint(ctx context.Context, source string) (string, error) {
 		return "", err
 	}
 	fmt.Fprintln(hash, head)
-	env := exec.CommandContext(ctx, "go", "env", "-json")
+	env := devGoCommand(ctx, "env", "-json")
 	env.Dir = source
 	settings, err := devCommandOutput(env)
 	if err != nil {
