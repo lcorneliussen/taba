@@ -5,4 +5,6 @@
   nothing usable, the Collection card says so (`wtc status timed out after
   60 s`) instead of `Unexpected end of JSON input`. Overlapping refreshes of
   the same collection now share one status run instead of each starting their
-  own ([#602](https://github.com/lcorneliussen/taba/issues/602)).
+  own; a refresh after the card enlisted a pull request, caught up or changed a
+  service still reads status afresh
+  ([#602](https://github.com/lcorneliussen/taba/issues/602)).

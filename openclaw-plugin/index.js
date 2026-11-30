@@ -54,19 +54,19 @@ export function commandJson(label, r, timeoutMs) {
   const code = r?.code ?? null;
   const stdout = String(r?.stdout ?? "").trim();
   const said = String(r?.stderr ?? "").trim() || stdout;
+  // A complete document is the answer however the command ended: one that
+  // printed it and was then stopped while exiting still said everything.
+  let invalid = null;
+  if (stdout) {
+    try { return JSON.parse(stdout); } catch (err) { invalid = err; }
+  }
   if (r?.termination === "no-output-timeout" || r?.noOutputTimedOut) throw new Error(`${label} timed out waiting for output`);
   if (r?.termination === "timeout" || (!r?.termination && code === 124)) {
     throw new Error(`${label} timed out${timeoutMs ? ` after ${Number((timeoutMs / 1000).toFixed(1))} s` : ""}`);
   }
   if (r?.termination === "signal") throw new Error(`${label} was stopped${r.signal ? ` by ${r.signal}` : ""}`);
-  if (stdout) {
-    try {
-      return JSON.parse(stdout);
-    } catch (err) {
-      if (code === 0) throw new Error(`${label} returned invalid JSON: ${err.message}`);
-    }
-  }
   if (code !== 0) throw new Error(`${label} failed (exit ${code ?? "unknown"})${said ? `: ${said.slice(0, 300)}` : " without output"}`);
+  if (invalid) throw new Error(`${label} returned invalid JSON: ${invalid.message}`);
   throw new Error(`${label} returned no output`);
 }
 
@@ -746,26 +746,40 @@ export default {
     // starts a new one. The collection's name and its --sub worktrees are all
     // in the command line, so different collections never share a run. Each
     // caller parses the output itself, so none sees another's changes.
+    //
+    // A run started before this plugin last changed what status reads (a
+    // pull request enlisted, a catch-up, a service started or stopped) is not
+    // joined: statusChanged() moves the generation on, and only a run of the
+    // current generation is shared. `fresh` never joins, for a recheck right
+    // before acting.
     const STATUS_TIMEOUT_MS = 60000;
     const statusRuns = new Map();
-    const wtcStatus = (argv) => {
+    let statusGeneration = 0;
+    const statusChanged = () => { statusGeneration++; };
+    const wtcStatus = (argv, { fresh = false } = {}) => {
       const key = JSON.stringify(argv);
-      let pending = statusRuns.get(key);
-      if (!pending) {
-        pending = run(argv, { timeoutMs: STATUS_TIMEOUT_MS, env: { OPENCLAW_SHELL: "exec" } })
-          .finally(() => { if (statusRuns.get(key) === pending) statusRuns.delete(key); });
-        statusRuns.set(key, pending);
+      let shared = statusRuns.get(key);
+      if (fresh || !shared || shared.generation !== statusGeneration) {
+        const own = {
+          generation: statusGeneration,
+          pending: run(argv, { timeoutMs: STATUS_TIMEOUT_MS, env: { OPENCLAW_SHELL: "exec" } })
+            .finally(() => { if (statusRuns.get(key) === own) statusRuns.delete(key); }),
+        };
+        statusRuns.set(key, own);
+        shared = own;
       }
-      return pending.then(
+      return shared.pending.then(
         (r) => commandJson("wtc status", r, STATUS_TIMEOUT_MS),
         (err) => { throw new Error(`wtc status failed: ${err?.message || "is wtc on the gateway's PATH?"}`); },
       );
     };
 
     // The collection a session is in, with what wtc status says about it.
-    const loadCollection = async (agentId, sessionKey) => {
+    const loadCollection = async (agentId, sessionKey, { fresh = false } = {}) => {
       const { parentKey, parent, children } = await collectionOf(agentId, sessionKey);
-      await publications.flush(children);
+      // A refresh that enlisted a pull request, or waited for another's
+      // enlisting, reads status written after it.
+      if (await publications.flush(children)) statusChanged();
       const result = {
         schema: "wtc.collection/v1",
         collection: { sessionKey: parentKey, label: parent?.label ?? parent?.displayName ?? null },
@@ -802,7 +816,7 @@ export default {
         // with its own checkouts.
         const argv = ["wtc", "status", name, "--json", ...(name === task ? subDirs.flatMap((d) => ["--sub", d]) : [])];
         try {
-          const col = (await wtcStatus(argv))?.[name] ?? {};
+          const col = (await wtcStatus(argv, { fresh }))?.[name] ?? {};
           checkouts.push(...(col.repos ?? []));
           if (name === task) for (const r of col.subSessions ?? []) compared.set(r.path, r);
           if (name !== task) continue;
@@ -991,7 +1005,8 @@ export default {
       }
       const cwd = collectionFolder(stateDir, name);
       if (!cwd) return { ok: false, error: `collection ${name} has no folder yet: wtc status ${name} makes it` };
-      const r = await run(argv, { cwd, timeoutMs: op === "logs" ? 30000 : 180000, env: { OPENCLAW_SHELL: "exec" } });
+      const r = await run(argv, { cwd, timeoutMs: op === "logs" ? 30000 : 180000, env: { OPENCLAW_SHELL: "exec" } })
+        .finally(() => { if (op !== "logs") statusChanged(); });
       if (op === "logs" && r.code !== 0 && /(?:^|\n)(?:wtc: )?(?:runtime is not configured|(?:lstat|stat) [^\n]+: no such file or directory)\s*$/.test((r.stderr || r.stdout).trim())) return { ok: true, result: { logs: "", truncated: false } };
       if (op === "logs" && r.code === 0) {
         const text = String(r.stdout ?? "");
@@ -1056,7 +1071,8 @@ export default {
         const from = action.payload?.from;
         if (from !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(String(from)) || /\.\.|\/\/|\/$|\.lock$/.test(String(from)))) return { ok: false, error: "from names a branch" };
         const config = api.runtime?.config?.current?.() ?? api.config;
-        const r = await run(["wtc", "catch-up", ...(from ? ["--from", String(from)] : []), "--json"], { cwd, timeoutMs: 120000, env: { OPENCLAW_SHELL: "exec", ...agentGitIdentity(config, action.agentId) } });
+        const r = await run(["wtc", "catch-up", ...(from ? ["--from", String(from)] : []), "--json"], { cwd, timeoutMs: 120000, env: { OPENCLAW_SHELL: "exec", ...agentGitIdentity(config, action.agentId) } })
+          .finally(statusChanged);
         let json = null;
         try { json = JSON.parse(r.stdout); } catch { /* reported as text below */ }
         return { ok: true, result: { code: r.code, json, message: (json ? "" : r.stdout) + r.stderr } };
@@ -1078,7 +1094,7 @@ export default {
         if (acting.has(lock)) return { ok: false, error: "this repository's next step is already running" };
         acting.add(lock);
         try {
-          const collection = await loadCollection(action.agentId, action.sessionKey);
+          const collection = await loadCollection(action.agentId, action.sessionKey, { fresh: true });
           const repo = collection.repos.find((r) => r.sessionKey === ownerSessionKey);
           const choice = repo?.choices?.actions?.find((a) => a.available && a.key === key);
           const step = choice ?? (!repo?.choices && repo?.next?.key === key ? repo.next : null);

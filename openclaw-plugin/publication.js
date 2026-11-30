@@ -67,6 +67,8 @@ export function registerPublicationBridge(api, {run,getSessionEntry,stateDir,dis
       retried.set(file,now);
       try{await enlist(file,receipt);}catch{/* Keep the receipt for a later verified refresh. */}
     })]);
+    // Whether tracking may have changed: what status reads next must be read after it.
+    return inflight.length>0||eligible.length>0;
   };
   if(typeof api.registerGatewayMethod!=="function")return {flush};
   for(const route of ["github.publish","github.confirm","bitbucket.confirm"]){

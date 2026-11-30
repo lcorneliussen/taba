@@ -11,17 +11,17 @@ const child = (parent, name, worktree) => ({
 
 // A plugin whose host answers `wtc status` with `status(argv)`; every other
 // command succeeds with no output.
-const register = (entries, status) => {
+const register = (entries, status, other = async () => ({ code: 0, stdout: "", stderr: "" })) => {
   const actions = new Map();
   const statusCalls = [];
   plugin.register({
     pluginConfig: { pullRequestPollMinutes: 0, pullRequestEvents: "off" },
     runtime: {
       state: { resolveStateDir: () => "/nonexistent" },
-      agent: { session: { listSessionEntriesAsync: async () => entries, getSessionEntryAsync: async () => undefined } },
+      agent: { session: { listSessionEntriesAsync: async () => entries, getSessionEntryAsync: async ({ sessionKey }) => entries.find((e) => e.sessionKey === sessionKey)?.entry } },
       system: {
         runCommandWithTimeout: async (argv, options) => {
-          if (argv[1] !== "status") return { code: 0, stdout: "", stderr: "" };
+          if (argv[1] !== "status") return other(argv, options);
           statusCalls.push({ argv, options });
           return status(argv, options);
         },
@@ -33,11 +33,13 @@ const register = (entries, status) => {
     logger: {},
   });
   const collection = async (sessionKey) => (await actions.get("collection").handler({ sessionKey, agentId: "main", payload: {} })).result;
-  return { collection, statusCalls };
+  const act = (id, sessionKey, payload = {}) => actions.get(id).handler({ sessionKey, agentId: "main", payload });
+  return { collection, act, statusCalls };
 };
 
 const one = [{ sessionKey: "agent:main:c", entry: {} }, child("agent:main:c", "9-x", "w1")];
-const statusOf = (name, path) => JSON.stringify({ [name]: { repos: [{ repo: "site", path, branch: `openclaw/${name}` }] } });
+const statusOf = (name, path, extra = {}) => JSON.stringify({ [name]: { repos: [{ repo: "site", path, branch: `openclaw/${name}`, ...extra }] } });
+const turns = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
 const statusWarnings = (result) => result.warnings.filter((w) => /wtc status/.test(w));
 
 test("a status run the host stopped at its time limit reads as a timeout, not as a JSON error", async () => {
@@ -83,11 +85,11 @@ test("a status command that cannot start says so", async () => {
 test("refreshes of one collection that overlap share one status run", async () => {
   let release;
   const held = new Promise((r) => { release = r; });
-  const { collection, statusCalls } = register(one, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1"), stderr: "" }; });
+  const { collection, statusCalls } = register(one, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1", { pullRequest: { number: 7, state: "open" } }), stderr: "" }; });
   const first = collection("agent:main:c");
   const second = collection(one[1].sessionKey);
   while (statusCalls.length === 0) await new Promise(setImmediate);
-  for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+  await turns(5);
   assert.equal(statusCalls.length, 1, "the second refresh waits for the run in flight");
   release();
   const results = await Promise.all([first, second]);
@@ -95,8 +97,10 @@ test("refreshes of one collection that overlap share one status run", async () =
     assert.deepEqual(statusWarnings(r), []);
     assert.equal(r.repos[0].branch, "openclaw/9-x");
   }
-  // Each refresh gets its own copy of what the run said.
-  assert.notEqual(results[0].repos[0], results[1].repos[0]);
+  // Each refresh gets its own copy of what the run said, down to the
+  // objects passed through as they are.
+  assert.deepEqual(results[0].repos[0].pullRequest, results[1].repos[0].pullRequest);
+  assert.notEqual(results[0].repos[0].pullRequest, results[1].repos[0].pullRequest);
   // Once settled, the next refresh runs status again.
   await collection("agent:main:c");
   assert.equal(statusCalls.length, 2);
@@ -158,4 +162,122 @@ test("a status run that timed out, failed or threw never blocks the next refresh
   assert.equal(statusCalls.length, 4);
   assert.deepEqual(statusWarnings(ok), []);
   assert.equal(ok.repos[0].path, "/worktrees/w1");
+});
+
+test("a complete status document is read however the run ended", async () => {
+  for (const answer of [
+    { code: 1, stdout: statusOf("9-x", "/worktrees/w1"), stderr: "wtc: one forge could not be read" },
+    { code: 124, stdout: statusOf("9-x", "/worktrees/w1"), stderr: "", termination: "timeout", signal: "SIGKILL" },
+    { code: null, stdout: statusOf("9-x", "/worktrees/w1"), stderr: "", termination: "signal", signal: "SIGTERM" },
+  ]) {
+    const { collection } = register(one, async () => answer);
+    const r = await collection("agent:main:c");
+    assert.deepEqual(statusWarnings(r), [], JSON.stringify(answer));
+    assert.equal(r.repos[0].branch, "openclaw/9-x");
+  }
+});
+
+test("a refresh after a catch-up does not join a status run that started before it", async () => {
+  let state = "before";
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const { collection, act, statusCalls } = register(one, async (argv) => {
+    const seen = state;
+    await held;
+    return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1", { state: seen }), stderr: "" };
+  }, async (argv) => {
+    if (argv[1] === "catch-up") state = "after";
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  const early = collection("agent:main:c");
+  await turns();
+  assert.equal(statusCalls.length, 1);
+  assert.equal((await act("catch-up", one[1].sessionKey)).ok, true);
+  const late = collection("agent:main:c");
+  await turns();
+  assert.equal(statusCalls.length, 2, "the refresh after the catch-up starts its own run");
+  // A third refresh, with nothing changed since, joins the newer run.
+  const later = collection("agent:main:c");
+  await turns();
+  assert.equal(statusCalls.length, 2);
+  release();
+  const [a, b, c] = await Promise.all([early, late, later]);
+  assert.equal(a.repos[0].state, "before");
+  assert.equal(b.repos[0].state, "after");
+  assert.equal(c.repos[0].state, "after");
+});
+
+test("the next action rechecks with a status run of its own", async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const { collection, act, statusCalls } = register(one, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1"), stderr: "" }; });
+  const refresh = collection("agent:main:c");
+  await turns();
+  const next = act("next", "agent:main:c", { ownerSessionKey: one[1].sessionKey, key: "none" });
+  await turns();
+  assert.equal(statusCalls.length, 2, "the recheck does not join the refresh in flight");
+  release();
+  await refresh;
+  assert.equal((await next).ok, false);
+});
+
+test("a refresh that enlists a pull request does not join a status run that started before it", async () => {
+  const { mkdirSync, mkdtempSync, rmSync, symlinkSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { registerPublicationBridge } = await import("../publication.js");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "taba-status-enlist-"));
+  let release;
+  try {
+    const worktree = path.join(dir, "worktrees/widget/task"), folder = path.join(dir, "wtc/ad-hoc/task");
+    mkdirSync(path.join(worktree, ".git"), { recursive: true });
+    mkdirSync(folder, { recursive: true });
+    symlinkSync(worktree, path.join(folder, "widget"));
+    const owner = "agent:main:repo:widget", parent = "agent:main:collection:task";
+    const entry = { parentSessionKey: parent, projectId: "widget", label: "task widget", workspaceDir: worktree, worktree: { branch: "openclaw/task" } };
+    const published = { requestId: "request", status: "published", url: "https://github.com/example/widget/pull/7", repository: "example/widget", branch: "topic", headCommit: "1".repeat(40) };
+    let enlisted = false;
+    const held = new Promise((r) => { release = r; });
+    const statusRuns = [];
+    const actions = new Map();
+    plugin.register({
+      pluginConfig: { pullRequestPollMinutes: 0, pullRequestEvents: "off" },
+      runtime: {
+        state: { resolveStateDir: () => dir },
+        agent: { session: { listSessionEntriesAsync: async () => [{ sessionKey: parent, entry: {} }, { sessionKey: owner, entry }], getSessionEntryAsync: async () => entry } },
+        system: {
+          runCommandWithTimeout: async (argv) => {
+            if (argv[1] === "openclaw" && argv[2] === "enlist-publication") { enlisted = true; return { code: 0, stdout: "" }; }
+            if (argv[1] !== "status") return { code: 0, stdout: "" };
+            const pullRequest = enlisted ? { url: published.url, number: 7, state: "open" } : undefined;
+            statusRuns.push(argv);
+            await held;
+            return { code: 0, stdout: JSON.stringify({ task: { folder, repos: [{ repo: "widget", path: worktree, branch: "openclaw/task", ...(pullRequest ? { pullRequest } : {}) }] } }) };
+          },
+        },
+      },
+      session: { controls: { registerSessionAction: (a) => actions.set(a.id, a), registerControlUiDescriptor() {} } },
+      registerGatewayMethod() {}, registerHttpRoute() {}, on() {}, logger: {},
+    });
+    const read = () => actions.get("collection").handler({ agentId: "main", sessionKey: parent, payload: {} });
+    // A refresh is reading status when the publication lands.
+    const before = read();
+    await turns();
+    assert.equal(statusRuns.length, 1);
+    const handlers = new Map();
+    registerPublicationBridge({ registerGatewayMethod: (name, handler) => handlers.set(name, handler) }, { stateDir: dir, getSessionEntry: async () => entry, run: async () => ({ code: 1 }), dispatch: async () => ({ ok: true, payload: published }) });
+    await handlers.get("wtc.github.confirm")({ params: { sessionKey: owner, requestId: "request", requestDigest: "digest" }, respond() {} });
+    // The next refresh enlists it, then reads status of its own.
+    const after = read();
+    await turns();
+    assert.equal(enlisted, true);
+    assert.equal(statusRuns.length, 2, "the refresh that enlisted does not join the earlier run");
+    release();
+    const [a, b] = await Promise.all([before, after]);
+    assert.equal(a.result.repos[0].pullRequest, undefined);
+    assert.equal(b.result.repos[0].pullRequest?.url, published.url);
+  } finally {
+    release?.();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
