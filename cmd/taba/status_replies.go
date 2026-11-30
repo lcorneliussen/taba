@@ -15,10 +15,13 @@ import (
 // starts, and the live view queries alternate scroll (mode 1007). A program
 // that quits before those answers arrive stops reading the terminal, and the
 // answers (`CSI ? 2026 ; 2 $ y` ...) are left in its input for the shell to
-// read as typed text. So when a status program quits with a query still
-// unanswered, it first asks for the primary device attributes (DA1), which
-// terminals answer in order after the answers before it, and keeps reading
-// until that answer or statusReplyDrainTimeout.
+// read as typed text. So when a status program quits (tea.Quit) with a query
+// still unanswered, it first asks for the primary device attributes (DA1),
+// which terminals answer in order after the answers before it, and keeps
+// reading until that answer or statusReplyDrainTimeout. An exit through the
+// program's context (q or ctrl+c while loading, signals) ends the event loop
+// without this filter; by then a person has had time to press a key, and the
+// answers have normally arrived.
 
 // statusReplyDrainTimeout bounds the wait for a terminal that does not answer.
 var statusReplyDrainTimeout = 300 * time.Millisecond

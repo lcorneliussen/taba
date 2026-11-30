@@ -2600,8 +2600,8 @@ func runStatusProgram(model tea.Model, ctx context.Context, cancel context.Cance
 	// returns it to that state on every return, including Bubble Tea's
 	// recovered panics, SIGINT/SIGTERM and cancellation.
 	defer statusAltScrollRestore()
-	// Replies to terminal queries are read before an early quit; see
-	// status_replies.go.
+	// Replies to terminal queries are read before a tea.Quit; exits through
+	// ctx skip that. See status_replies.go.
 	final, err := newStatusProgram(model, append([]tea.ProgramOption{tea.WithContext(ctx), tea.WithFPS(statusFrameRate)}, statusProgramOptions...)...).Run()
 	interrupted := ctx.Err() != nil
 	if start, ok := final.(statusStartupModel); ok && start.err != nil {
