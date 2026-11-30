@@ -167,7 +167,7 @@ elif a[0] == "capture":
 elif a[:3] == ["api", "call", "session.focus_window"]:
     request = json.loads(a[3]); session(request["session_id"])["active"] = request["window_id"]; save()
 elif a[:2] == ["api", "call"]:
-    pass
+    if os.environ.get("WTC_TEST_REX_BROKEN_EVENT") and "block.event" in a: print("internal error", file=sys.stderr); sys.exit(1)
 elif a[0] == "do":
     if os.environ.get("WTC_TEST_REX_NO_REMOTE"): print("remote control is off", file=sys.stderr); sys.exit(1)
 else:
@@ -296,7 +296,8 @@ func rexTestOpen(t *testing.T, tools ...string) (*wtc.Context, string, string) {
 func TestRexOpenCreatesRepairsAndSwitchesWorkspace(t *testing.T) {
 	c, _, bin, _, collection := openTestFixture(t)
 	calls := rexTestSetup(t, bin)
-	unrelated, _, err := newTerminalHost("rex", "test").CreateWorkspace("other", t.TempDir(), nil)
+	unrelatedDir := t.TempDir()
+	unrelated, _, err := newTerminalHost("rex", "test").CreateWorkspace("other", unrelatedDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,14 +324,19 @@ func TestRexOpenCreatesRepairsAndSwitchesWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checked := 0
 	for id, block := range state.Blocks {
-		if block.CWD != collection {
+		if block.CWD == unrelatedDir {
 			continue
 		}
+		checked++
 		want := append(append([]string{"/usr/bin/env"}, env...), rexLoginShell(), "-l")
 		if !slices.Equal(block.Cmd, want) || block.CWD != collection {
 			t.Fatalf("pane %s does not start in the collection with its environment:\n got %q in %s\nwant %q", id, block.Cmd, block.CWD, want)
 		}
+	}
+	if checked != 4 {
+		t.Fatalf("checked %d collection panes, want 4: %+v", checked, state.Blocks)
 	}
 	if !slices.Contains(env, "WTC_COLLECTION='sample'") || !slices.Contains(env, "WTC_AGENT_NAME=test--sample") {
 		t.Fatalf("collection environment is incomplete: %q", env)

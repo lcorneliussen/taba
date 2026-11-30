@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+
+	"taba.sh/taba/internal/next"
+	"taba.sh/taba/internal/prompts"
+	"taba.sh/taba/internal/wtc"
 )
 
 // rexTestAgents opens a Rex session per collection under "test" whose only
@@ -218,5 +223,58 @@ func TestStatusNextAsksTheCollectionsAgentInItsMultiplexer(t *testing.T) {
 	t.Setenv("WTC_TEST_REX_BROKEN", "1")
 	if got, err := busy(c); err == nil {
 		t.Fatalf("a failed agent lookup let the next action run: %q", got)
+	}
+}
+
+func TestStatusNextPastesThePromptIntoTheRexAgent(t *testing.T) {
+	c, _, bin, _, _ := openTestFixture(t)
+	rexTestSetup(t, bin)
+	t.Setenv("HARNESS_HERDR_SESSION", "test")
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("WTC_MULTIPLEXER", "rex")
+	ids := rexTestAgents(t, map[string]rexTestBlock{"sample": {Label: "agent", Fg: "claude", Status: "idle"}})
+	pane := ids["sample"]
+	repo := wtc.StatusRepo{Collection: "sample", Dir: "api", Next: &next.Step{Step: "address-review", By: next.ByAgent, Key: "k"}}
+	prompt, err := prompts.Render(c.Prompts(), "launch.first-agent-review", map[string]string{"start": "Fix the build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := statusNextPrompt(c, repo, prompt, statusNextDefaultRunner()).(statusNextDoneMsg)
+	if sent.err != nil || !strings.HasPrefix(sent.text, "Sent to sample / claude ("+pane+")") {
+		t.Fatalf("prompt was not sent: %+v", sent)
+	}
+	var paste, enter int
+	for i, line := range strings.Split(strings.TrimSpace(rexTestCalls(t)), "\n") {
+		var args []string
+		if err := json.Unmarshal([]byte(line), &args); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case len(args) == 6 && args[0] == "api" && args[4] == "block.event":
+			var request struct {
+				BlockID string `json:"block_id"`
+				Event   struct {
+					Type    string            `json:"type"`
+					Payload map[string]string `json:"payload"`
+				} `json:"event"`
+			}
+			if err := json.Unmarshal([]byte(args[5]), &request); err != nil {
+				t.Fatal(err)
+			}
+			if args[2] != "-s" || args[3] == "" || request.BlockID != pane || request.Event.Type != "paste" || request.Event.Payload["text"] != prompt.String() {
+				t.Fatalf("wrong paste call: %q", args)
+			}
+			paste = i + 1
+		case slices.Equal(args, []string{"send-key", "-b", pane, "enter"}):
+			enter = i + 1
+		}
+	}
+	if paste == 0 || enter <= paste {
+		t.Fatalf("prompt was not pasted and then entered:\n%s", rexTestCalls(t))
+	}
+	t.Setenv("WTC_TEST_REX_BROKEN_EVENT", "1")
+	failed := statusNextPrompt(c, repo, prompt, statusNextDefaultRunner()).(statusNextDoneMsg)
+	if failed.err == nil || !strings.HasPrefix(failed.text, "Could not send to sample / claude") {
+		t.Fatalf("a failed paste was reported as sent: %+v", failed)
 	}
 }
