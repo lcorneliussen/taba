@@ -172,14 +172,15 @@ the merge time of a merged PR, the provider's closure time of a closed one
 its current declined state in the PR's activity log, from the same bounded
 read that dates a Bitbucket merge; `updated_on` never stands in. Unlike a
 merge, a decline can be reopened, so it is dated only when
-`twg` reads with a known credential (a `TWG_BBC_TOKEN` environment token or a
-host read credential; see [status-auth-cache.md](status-auth-cache.md)). That
+`twg` reads with a known credential (a `TWG_BBC_TOKEN` environment token, an
+identified `twg` profile login or a host read credential; see
+[status-auth-cache.md](status-auth-cache.md)). That
 read is cached under the PR's `updated_on` and serves later runs until a
 reopen or re-decline changes `updated_on` (assumed from Bitbucket's
 last-update field; not verified against a live provider) or the credential
 changes. An incomplete or malformed reply is not cached: the next status run
 retries it once, within the same request budget and cooldowns. Status
-refuses a `twg` profile login, which has no local identity (see
+refuses a `twg` profile login it cannot identify (see
 [forges.md](forges.md)), and `bb` does not report whether its activity list
 was cut short, so under `bb` a decline stays unknown and costs no activity
 read. The time is also unknown when the log shows a later reopen,

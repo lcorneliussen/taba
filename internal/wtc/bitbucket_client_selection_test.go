@@ -100,9 +100,16 @@ func TestBitbucketClientReport(t *testing.T) {
 			if tc.env != "" {
 				t.Setenv("TABA_BITBUCKET_TRANSPORT", tc.env)
 			}
+			for _, name := range []string{"TWG_BBC_TOKEN", "TWG_CONFIG_DIR", "TWG_PROFILE", "TWG_SITE", "TWG_OUTBOUND_AUTH", "TWG_AUTH_DISABLED", "TABA_BITBUCKET_READ_CREDENTIAL", "WTC_BITBUCKET_READ_CREDENTIAL"} {
+				t.Setenv(name, "")
+			}
 			calls := ""
 			if tc.install {
 				calls = fakeTWG(t, tc.version, nil)
+				// An identifiable twg profile login, so status will read (#610).
+				profiles := filepath.Join(t.TempDir(), "profiles.json")
+				fixtureFile(t, profiles, twgProfilesReply(twgWorkProfile.id, twgWorkProfile), 0o600)
+				t.Setenv("FAKE_TWG_PROFILES", profiles)
 			} else {
 				t.Setenv("PATH", t.TempDir())
 				twgVersionChecks.Range(func(key, _ any) bool { twgVersionChecks.Delete(key); return true })
@@ -118,9 +125,11 @@ func TestBitbucketClientReport(t *testing.T) {
 				t.Fatalf("report echoes a value or path: %q", detail)
 			}
 			if tc.install {
+				// The version check, then (only when status reads through
+				// twg) the credential-free profile list.
 				lines := readCalls(t, calls)
-				if len(lines) != 1 || !strings.Contains(lines[0], "|--version|") {
-					t.Fatalf("doctor ran more than the version check: %q", lines)
+				if len(lines) == 0 || len(lines) > 2 || !strings.Contains(lines[0], "|--version|") || (len(lines) == 2 && !strings.Contains(lines[1], "|auth|profile|list|")) {
+					t.Fatalf("doctor ran more than the version and profile checks: %q", lines)
 				}
 			}
 		})
