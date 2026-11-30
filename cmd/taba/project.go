@@ -26,6 +26,9 @@ repositories. A directory is one of:
   ad-hoc collection   a standalone collection with its own registry
   uninitialized       none of these
 
+Malformed or contradictory project metadata is reported as conflict or
+incomplete, and list and show fail there rather than guess.
+
 list and show only read: they fetch nothing, create no descriptor and adopt
 no checkout. Locally they know the project enclosing the current directory;
 there is no machine-wide list of projects. Under OpenClaw, list shows the

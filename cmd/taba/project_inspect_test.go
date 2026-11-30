@@ -283,7 +283,7 @@ func TestProjectHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"project root", "member collection", "ad-hoc collection", "uninitialized", "no machine-wide list", "  list ", "  show ", "  configure ", "not\ncommands yet"} {
+	for _, want := range []string{"project root", "member collection", "ad-hoc collection", "uninitialized", "no machine-wide list", "  list ", "  show ", "  configure ", "not\ncommands yet", "conflict or\nincomplete"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("project help lacks %q:\n%s", want, help)
 		}
