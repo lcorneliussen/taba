@@ -1,5 +1,5 @@
-// Command edge-release names, gates and verifies opt-in edge builds of the
-// CLI from the repository root (docs/edge-builds.md):
+// Command edge-release names, gates and verifies edge builds of the CLI from
+// the repository root (docs/edge-builds.md):
 //
 //	go run ./tools/edge-release version  -sha <commit> -time <unix seconds>
 //	go run ./tools/edge-release evidence -sha <commit> -repo <owner/name> -runs <runs.json>

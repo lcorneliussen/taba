@@ -82,7 +82,8 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
       # A rerun of CI completes again for the same commit. Its edge build is
       # already published, so the automatic run stops here instead of failing
-      # at the tag check. A manual run still reaches that check and fails.
+      # at the tag check. A manual run still reaches that check and fails
+      # there while publication is on.
       - name: Skip a commit that already has an edge build
         id: published
         if: github.event_name == 'workflow_run'
