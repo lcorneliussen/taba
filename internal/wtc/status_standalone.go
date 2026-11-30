@@ -102,10 +102,11 @@ func StatusStandaloneContext(ctx context.Context, start string, withForge bool) 
 }
 
 // statusStandaloneTracking keeps one invariant: a tracking branch's ahead and
-// behind counts are both taken against its own upstream. The collection row counts behind against the development
-// tip unless Git's batched status already compared with the upstream; a single
-// checkout has no development tip to report. If the upstream cannot be read
-// the row keeps its counts, and the report names each count's ref.
+// behind counts are both taken against its own upstream, not the development
+// tip from statusStandaloneTip. The collection row counts behind against that
+// tip unless Git's batched status already compared with the upstream. If the
+// upstream cannot be read the row keeps its counts, and the report names each
+// count's ref.
 func statusStandaloneTracking(ctx context.Context, root string, row *StatusRepo) {
 	full, err := statusGitContext(ctx, root, "rev-parse", "--symbolic-full-name", "@{u}")
 	if err != nil {
