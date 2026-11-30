@@ -13,7 +13,8 @@ use one inventory. The default `secrets list` remains a filename/link-state view
 and does not inspect contents.
 
 By default, only Git-tracked root `.env.example`, `.env.local.example` and
-`*.properties.example` files are considered. A `# taba:requirements v1` header opts the file into the schema.
+`*.properties.example` files are considered. A `# taba:requirements v1` header
+opts the file into the schema.
 Unannotated legacy examples remain hints, not mandatory-key declarations.
 Explicit `--example repo:path` selects nonstandard owned paths instead of the
 default selection; repeat it to select several independent groups. Selected

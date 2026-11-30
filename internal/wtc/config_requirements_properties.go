@@ -171,7 +171,7 @@ func parsePropertiesRequirements(actual string, r io.Reader) (RequirementSchema,
 	// worktree copy is used only when the control root has none.
 	result.Sources.Files = []RequirementSource{
 		{Path: actual, Scope: "project", Format: "properties"},
-		{Path: actual, Scope: "collection", Format: "properties"},
+		{Path: actual, Scope: "collection", Format: "properties", fallback: true},
 	}
 	header := false
 	var pending map[string]bool

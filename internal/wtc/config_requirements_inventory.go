@@ -126,7 +126,7 @@ func ConfigRequirementsInventory(schema RequirementSchema, inputs []RequirementI
 				scope = input.EffectiveScope
 			}
 			effective[key] = requirementValue{value, source.Path, scope, "present", input.Provenance}
-			// A native file is shared with its tool, so it is not an owned key
+			// A properties file is shared with its tool, so it is not an owned key
 			// namespace: only the keys its example lists are reported.
 			if _, ok := declared[key]; !ok && source.Format != "properties" {
 				unknown[key] = RequirementItem{Target: "key", Kind: "unknown", Provenance: input.Provenance, Name: key, Source: source.Path, Scope: scope, Applicability: "unknown", State: "undocumented"}
@@ -205,7 +205,8 @@ func ConfigRequirementsInventory(schema RequirementSchema, inputs []RequirementI
 			item.State = "unverified"
 		} else {
 			item.State = "missing"
-			// A native example has exactly one actual file: say which one lacks the key.
+			// Both sources of a properties example name the same actual file:
+			// say which one lacks the key.
 			if len(schema.Sources.Files) > 0 && schema.Sources.Files[0].Format == "properties" {
 				item.Source = schema.Sources.Files[0].Path
 			}

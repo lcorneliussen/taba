@@ -47,7 +47,7 @@ func TestConfigRequirementsPropertiesExample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("properties example rejected: %v", err)
 	}
-	if len(schema.Sources.Files) != 2 || schema.Sources.Files[0] != (RequirementSource{"local.properties", "project", "properties"}) || schema.Sources.Files[1] != (RequirementSource{"local.properties", "collection", "properties"}) {
+	if len(schema.Sources.Files) != 2 || schema.Sources.Files[0] != (RequirementSource{Path: "local.properties", Scope: "project", Format: "properties"}) || schema.Sources.Files[1] != (RequirementSource{Path: "local.properties", Scope: "collection", Format: "properties", fallback: true}) {
 		t.Fatalf("actual file not derived from the example name: %+v", schema.Sources)
 	}
 	want := map[string][3]string{
@@ -99,6 +99,9 @@ func TestConfigRequirementsPropertiesInput(t *testing.T) {
 		"registry.token : synthetic-token-canary",
 		"sdk.dir /opt/sdk",
 		"escaped\\.key=a\\tb\\u0041",
+		"controls=\\n\\r\\f",
+		"even=b\\\\",
+		"after.even=kept",
 		"continued=first\\",
 		"    second",
 		"empty=",
@@ -115,6 +118,9 @@ func TestConfigRequirementsPropertiesInput(t *testing.T) {
 		"registry.token":    "synthetic-token-canary",
 		"sdk.dir":           "/opt/sdk",
 		"escaped.key":       "a\tbA",
+		"controls":          "\n\r\f",
+		"even":              "b\\",
+		"after.even":        "kept",
 		"continued":         "firstsecond",
 		"empty":             "",
 		"bare":              "",
@@ -128,6 +134,25 @@ func TestConfigRequirementsPropertiesInput(t *testing.T) {
 	}
 	if _, err := ParsePropertiesInput(strings.NewReader("bad=\\u12\n")); err == nil {
 		t.Error("malformed unicode escape accepted")
+	}
+	long := "key=" + strings.Repeat("x", requirementMaxLine) + "\n"
+	if _, err := ParsePropertiesInput(strings.NewReader(long)); err == nil || err.(*RequirementError).Code != "input-line-too-large" {
+		t.Errorf("long input line: %v", err)
+	}
+	if _, err := ParseConfigRequirements("local.properties.example", strings.NewReader("# taba:requirements v1\n"+long)); err == nil || err.(*RequirementError).Code != "example-line-too-large" {
+		t.Errorf("long example line: %v", err)
+	}
+	big := strings.Repeat("# filler\n", requirementMaxBytes/9+1)
+	if _, err := ParsePropertiesInput(strings.NewReader(big)); err == nil || err.(*RequirementError).Code != "input-too-large" {
+		t.Errorf("large input: %v", err)
+	}
+	if _, err := ParseConfigRequirements("local.properties.example", strings.NewReader(big)); err == nil || err.(*RequirementError).Code != "example-too-large" {
+		t.Errorf("large example: %v", err)
+	}
+	// Ordinary comments may sit between an annotation and its key.
+	schema, err := ParseConfigRequirements("local.properties.example", strings.NewReader("# taba:requirements v1\n# taba: optional\n# why it is optional\n! more\ncache.token=<token>\n"))
+	if err != nil || len(schema.Requirements) != 1 || schema.Requirements[0].Required != "optional" {
+		t.Errorf("annotation across comments: %+v %v", schema, err)
 	}
 }
 
@@ -162,11 +187,11 @@ func TestConfigRequirementsPropertiesInventoryPerKey(t *testing.T) {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
-	// A whole native file is not an owned key namespace: keys the example does
+	// A whole properties file is not an owned key namespace: keys the example does
 	// not list are not reported as undocumented.
 	for _, item := range items {
 		if item.Name == "unlisted.key" {
-			t.Fatal("unlisted native key reported")
+			t.Fatal("unlisted properties key reported")
 		}
 	}
 	encoded, _ := json.Marshal(items)
@@ -300,6 +325,23 @@ func TestConfigRequirementsPropertiesControlRootThenWorktree(t *testing.T) {
 	if err != nil || inv.ReadinessOK || requirementItem(t, inv.Items, "registry.token").State != "missing" {
 		t.Fatalf("missing control-root key hidden: %+v %v", inv, err)
 	}
+	// An unverifiable control-root entry is not skipped in favour of a
+	// complete worktree copy: the keys stay unverified.
+	if err := os.Remove(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(project, 0755); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, worktree, "registry.username=synthetic-worktree-canary\nregistry.token=synthetic-worktree-canary\nsdk.dir=/opt/sdk\ngradle.daemon=enabled\n", 0600)
+	inv, err = c.ListConfigRequirements(RequirementsOptions{})
+	if err != nil || inv.ReadinessOK || requirementItem(t, inv.Items, "registry.token").State != "unverified" {
+		t.Fatalf("unverified control root bypassed: %+v %v", inv, err)
+	}
+	if err := os.Remove(project); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, project, "registry.username=synthetic-user-canary\nsdk.dir=/opt/sdk\ngradle.daemon=enabled\n", 0600)
 	// A secrets-link symlink from the worktree into the control root is the same file.
 	if err := os.Remove(worktree); err != nil {
 		t.Fatal(err)

@@ -344,7 +344,9 @@ func TestConfigRequirementsNativePropertiesCLI(t *testing.T) {
 	// Fresh setup: one doctor row per key, each missing from the actual file.
 	out := run(false, "doctor")
 	for _, name := range []string{"registry.username", "registry.token", "cache.token"} {
-		if line := row(out, name); !strings.Contains(line, "missing/applicable") || !strings.Contains(line, "local.properties.example") {
+		// Properties keys carry no guidance: the only ";" is in "(declared project; )",
+		// with no empty "; ; ;" guidance separators.
+		if line := row(out, name); !strings.Contains(line, "missing/applicable") || !strings.Contains(line, "local.properties.example") || strings.Count(line, ";") != 1 {
 			t.Fatalf("fresh row for %s: %s", name, line)
 		}
 	}

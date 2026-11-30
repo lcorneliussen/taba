@@ -95,7 +95,8 @@ func printRequirementsRows(result wtc.RequirementsInventory) {
 			if item.Condition != nil {
 				requirement += " when " + item.Condition.Key + "=" + item.Condition.Equals
 			}
-			// Native examples carry no guidance fields; do not print empty separators.
+			// Properties examples carry no purpose, affects, hint or doc; do not
+			// print empty separators.
 			guidance := []string{}
 			for _, s := range []string{item.Purpose, item.Affects, item.Hint, item.Doc} {
 				if s != "" {

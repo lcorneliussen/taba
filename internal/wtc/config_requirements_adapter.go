@@ -130,7 +130,7 @@ func inspectConfigRequirements(c *Context, repos []requirementRepository, opt Re
 					paths = append(paths, p)
 				}
 			}
-			// Native examples sit next to their actual file; only tracked root
+			// Properties examples sit next to their actual file; only tracked root
 			// files are discovered, as for dotenv.
 			if out, err := gitOutput("-C", repo.dir, "ls-files", "--", ":(glob)*.properties.example"); err == nil && out != "" {
 				for _, p := range strings.Split(out, "\n") {
@@ -256,9 +256,9 @@ func inspectConfigRequirements(c *Context, repos []requirementRepository, opt Re
 		for i, source := range s.schema.Sources.Files {
 			base, allowed := requirementsSourceRoot(s.repo, source.Scope, projectRoot)
 			input := RequirementInput{Source: source, State: "missing"}
-			// A native file is one file in two possible places: the worktree is
-			// consulted only when the control root has none.
-			if source.Format == "properties" && i > 0 && inputs[i-1].State != "missing" {
+			// A fallback location is read only when the previous one is missing.
+			// An unverified control-root file therefore also hides a worktree copy.
+			if source.fallback && (i == 0 || inputs[i-1].State != "missing") {
 				inputs = append(inputs, input)
 				continue
 			}

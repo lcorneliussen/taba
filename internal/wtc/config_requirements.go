@@ -31,6 +31,9 @@ type RequirementSource struct {
 	Path   string `json:"path"`
 	Scope  string `json:"scope"`
 	Format string `json:"format"`
+	// fallback marks an alternative location of the previous source's file:
+	// it is read only when the previous source is missing.
+	fallback bool
 }
 type RequirementSources struct {
 	Files       []RequirementSource `json:"files"`
@@ -70,7 +73,7 @@ var requirementName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 var requirementRelativePath = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
 var requirementField = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// requirementPropertiesKey bounds native Java property names to the dotted
+// requirementPropertiesKey bounds Java property names to the dotted
 // names build tools use. Other keys cannot be declared.
 var requirementPropertiesKey = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
 
