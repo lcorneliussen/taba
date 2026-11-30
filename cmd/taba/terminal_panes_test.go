@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 
 	"taba.sh/taba/internal/next"
 	"taba.sh/taba/internal/prompts"
@@ -276,5 +280,93 @@ func TestStatusNextPastesThePromptIntoTheRexAgent(t *testing.T) {
 	failed := statusNextPrompt(c, repo, prompt, statusNextDefaultRunner()).(statusNextDoneMsg)
 	if failed.err == nil || !strings.HasPrefix(failed.text, "Could not send to sample / claude") {
 		t.Fatalf("a failed paste was reported as sent: %+v", failed)
+	}
+}
+
+// rexTestBusyCollection adds a collection "busy" beside the open-test
+// fixture whose Rex agent is working, so that a sweep has one to leave alone.
+func rexTestBusyCollection(t *testing.T) (initiator string) {
+	t.Helper()
+	_, root, bin, _, collection := openTestFixture(t)
+	rexTestSetup(t, bin)
+	busy := filepath.Join(root, "busy")
+	if out, err := exec.Command("cp", "-R", collection, busy).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(busy, ".env.collection"), []byte("WTC_COLLECTION='busy'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"}} {
+		if out, err := exec.Command("git", append([]string{"-C", filepath.Join(busy, "harness")}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	t.Setenv("HARNESS_HERDR_SESSION", "test")
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("WTC_MULTIPLEXER", "rex")
+	t.Setenv("WTC_HARNESS_REPO", "example")
+	rexTestAgents(t, map[string]rexTestBlock{"busy": {Label: "agent", Fg: "claude", Status: "working"}})
+	return collection
+}
+
+func TestCatchUpAndRolloutLeaveAWorkingRexAgentAlone(t *testing.T) {
+	for name, args := range map[string][]string{
+		"catch-up": {"catch-up", "busy", "--repos", "harness", "--idle-only", "--dry-run"},
+		"rollout":  {"upgrade", "--rollout", "--dry-run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(rexTestBusyCollection(t))
+			asJSON := true
+			root := &cobra.Command{Use: "wtc", SilenceUsage: true, SilenceErrors: true}
+			addCatchUpCommand(root, &asJSON)
+			addUpgradeCommand(root, &asJSON)
+			root.SetArgs(args)
+			out, err := os.CreateTemp(t.TempDir(), "report")
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout := os.Stdout
+			os.Stdout = out
+			runErr := root.Execute()
+			os.Stdout = stdout
+			data, err := os.ReadFile(out.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var report wtc.CatchUpReport
+			if err := json.Unmarshal(data, &report); err != nil {
+				t.Fatalf("%v (%v): %s", err, runErr, data)
+			}
+			for _, row := range report.Outcomes {
+				if row.Kind == "repo" && row.Collection == "busy" {
+					if row.Outcome != "needs-owner" || !strings.HasPrefix(row.Reason, "agent working") {
+						t.Fatalf("the working Rex agent's collection was not left alone: %+v", row)
+					}
+					return
+				}
+			}
+			t.Fatalf("the sweep did not consider the busy collection (%v): %s", runErr, data)
+		})
+	}
+}
+
+func TestBrowseAsksRexWhetherItsPaneIsAnAgent(t *testing.T) {
+	c, _, bin, _, _ := openTestFixture(t)
+	rexTestSetup(t, bin)
+	t.Setenv("HARNESS_HERDR_SESSION", "test")
+	t.Setenv("WTC_MULTIPLEXER", "rex")
+	ids := rexTestAgents(t, map[string]rexTestBlock{
+		"agent": {Label: "agent", Fg: "claude"},
+		"shell": {Label: "shell", Fg: "-zsh"},
+	})
+	for collection, want := range map[string]bool{"agent": true, "shell": false} {
+		t.Setenv("REX_BLOCK", ids[collection])
+		if got, err := browseCallerIsAgent(c); err != nil || got != want {
+			t.Fatalf("%s pane: got %v, %v; want %v", collection, got, err, want)
+		}
+	}
+	t.Setenv("WTC_TEST_REX_BROKEN", "1")
+	if got, err := browseCallerIsAgent(c); err == nil {
+		t.Fatalf("a failed process lookup was not an error: %v", got)
 	}
 }
