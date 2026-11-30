@@ -40,7 +40,7 @@ type twgProfileIdentity struct {
 }
 
 // values is the identity as digest input. Account and names compare
-// case-insensitively, as twg 1.4.8 appears to compare them.
+// case-insensitively (modelled on TWG 1.4.8).
 func (p twgProfileIdentity) values() []string {
 	return []string{p.configDir, p.home, p.storage, p.environment, p.id, strings.ToLower(p.name), strings.ToLower(p.user), p.userID,
 		strings.ToLower(p.site), strings.ToLower(p.domain), strings.ToLower(p.cloudID), p.authMethod, p.bbcUser, p.siteSelector}
@@ -151,9 +151,11 @@ func twgConfigDir(home string) string {
 	return filepath.Join(home, ".config", "twg")
 }
 
-// twgProfileStamp names everything a cached answer depends on: the
+// twgProfileStamp names what a cached answer is known to depend on: the
 // environment twg selects with, the twg executable, and the files twg keeps
-// its profiles in. Values stay in this process's memory as a map key.
+// its profiles in (modelled on TWG 1.4.8). A change it does not see is picked
+// up when twgProfileCacheTTL expires. Values stay in this process's memory as
+// a map key.
 func twgProfileStamp(configDir, home string) (string, bool) {
 	path, err := exec.LookPath("twg")
 	if err != nil {
@@ -327,13 +329,13 @@ func selectTWGProfile(catalog twgProfileCatalog, profile, site string) (twgProfi
 	return selected, selected.Environment, nil
 }
 
-// twgSitePrefix is a bare Atlassian site prefix, as twg accepts it.
+// twgSitePrefix is a bare Atlassian site prefix (modelled on TWG 1.4.8).
 var twgSitePrefix = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
 
 // twgCloudID is a bare cloud id.
 var twgCloudID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// selectTWGProfileBySite mirrors twg's local site routing: the saved
+// selectTWGProfileBySite models twg's local site routing (TWG 1.4.8): the saved
 // profiles whose site, domain or saved sites match, in one environment, none
 // mapped to an organization; then that environment's default among them, the
 // only one, or the only OAuth one. Whatever twg would resolve over the

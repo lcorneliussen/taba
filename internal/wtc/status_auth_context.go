@@ -426,8 +426,9 @@ func statusAuthMemoryLock(ctx context.Context, path string) (func(), bool, error
 //   - personal TWG: PR detail and activity come from TWG's own login. When
 //     TWG takes its token from the environment, that token is fingerprinted.
 //     A status operation reading through a twg profile login keys them by
-//     the identity TWG reports for that profile (#610): its configuration
-//     directory, profile, account and site. A profile that could not be
+//     the identity TWG reports for that profile (#610), including its
+//     configuration directory, profile, account and site (see
+//     twgProfileIdentity.values). A profile that could not be
 //     identified keeps them operation-private (and status refuses its
 //     reads). REST lists, checks and builds keep the forge context of their
 //     own credential.
