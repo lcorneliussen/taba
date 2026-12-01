@@ -2992,6 +2992,7 @@ for (const [name,outcome,expect,state] of [
   ["connection authentication",()=>{throw Object.assign(new Error("unauthorized"),{gatewayCode:"INVALID_REQUEST",details:{code:"AUTH_UNAUTHORIZED"}});},"connection authentication failed","failed"],
   ["lost reply",()=>{throw new Error("gateway request timed out");},"restore unconfirmed","unknown"],
   ["ambiguous native result",()=>({status:"failed",kind:"unknown",message:"Restore outcome unknown; inspect the checkout and refresh before retrying",mutation:"unknown"}),"restore unconfirmed","unknown"],
+  ["occupied destination",()=>({status:"refused",kind:"occupied",message:"The restore destination /work/api is not empty and holds no checkout; nothing changed and the saved snapshot is preserved. Move it aside, then restore again",mutation:"none"}),"not restored — The restore destination /work/api is not empty","failed"],
 ]) test(`checkout restore reports ${name} distinctly`, async () => {
   const key=`agent:main:restore-class-${name.replace(/\W+/g,"-")}`;
   const {host,view}=await mount("panel",collection([repo("api",{error:"checkout unavailable",recovery:{state:"restorable",key:"k"}})]),undefined,key);

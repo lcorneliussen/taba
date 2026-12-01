@@ -57,9 +57,98 @@ func (h *rexHost) rex(args ...string) ([]byte, error) {
 	command.Stderr = &stderr
 	out, err := command.Output()
 	if err != nil {
-		return out, fmt.Errorf("rex %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()+string(out)))
+		// Only rex's own message: what it printed to stdout before failing
+		// can be pane contents (capture), which may hold secrets.
+		return out, fmt.Errorf("rex %s: %w: %s", rexShownArgs(args), err, rexScrubbed(strings.TrimSpace(stderr.String()), args))
 	}
 	return out, nil
+}
+
+// rexShownArgs is how a failed rex call appears in an error. Everything
+// after "--" (the pane command with its environment, or text sent to a pane)
+// and JSON payloads (pasted prompts) can hold secrets, so they are elided.
+func rexShownArgs(args []string) string {
+	shown := make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg == "--" {
+			shown = append(shown, "-- …")
+			break
+		}
+		if strings.HasPrefix(arg, "{") {
+			arg = "{…}"
+		}
+		shown = append(shown, arg)
+	}
+	return strings.Join(shown, " ")
+}
+
+// rexScrubbed removes from rex's message the secrets the shown arguments
+// hide, in case rex quotes a parameter it rejected: environment values and
+// text sent to a pane after "--", and the strings in JSON payloads other than
+// ids. Each is removed as written, line by line, and in its quoted and JSON
+// encodings. Program paths and ids stay, so the message still says what failed.
+func rexScrubbed(message string, args []string) string {
+	var hidden []string
+	for i, arg := range args {
+		if arg == "--" {
+			for _, word := range args[i+1:] {
+				if key, value, ok := strings.Cut(word, "="); ok && key != "" && !strings.ContainsAny(key, " /\x15") {
+					hidden = append(hidden, value)
+				} else if len(args) > 0 && args[0] == "send" {
+					hidden = append(hidden, word)
+				}
+			}
+			break
+		}
+		if strings.HasPrefix(arg, "{") {
+			var payload any
+			if json.Unmarshal([]byte(arg), &payload) == nil {
+				hidden = append(hidden, rexJSONStrings("", payload)...)
+			} else {
+				hidden = append(hidden, arg)
+			}
+		}
+	}
+	var forms []string
+	for _, value := range hidden {
+		pieces := append([]string{value}, strings.FieldsFunc(value, func(r rune) bool { return r == '\n' || r == '\r' || r == '\x15' })...)
+		for _, piece := range pieces {
+			encoded, _ := json.Marshal(piece)
+			quoted := strconv.Quote(piece)
+			forms = append(forms, piece, string(encoded[1:len(encoded)-1]), quoted[1:len(quoted)-1])
+		}
+	}
+	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	for _, form := range forms {
+		if len(strings.TrimSpace(form)) >= 3 {
+			message = strings.ReplaceAll(message, form, "…")
+		}
+	}
+	return message
+}
+
+// rexJSONStrings lists a payload's strings except ids, which taba makes up.
+func rexJSONStrings(key string, value any) []string {
+	switch v := value.(type) {
+	case string:
+		if key == "id" || strings.HasSuffix(key, "_id") || key == "type" {
+			return nil
+		}
+		return []string{v}
+	case map[string]any:
+		var all []string
+		for k, item := range v {
+			all = append(all, rexJSONStrings(k, item)...)
+		}
+		return all
+	case []any:
+		var all []string
+		for _, item := range v {
+			all = append(all, rexJSONStrings(key, item)...)
+		}
+		return all
+	}
+	return nil
 }
 
 // withoutCallerBlock drops REX_BLOCK, which would make rex resolve names in
@@ -86,7 +175,7 @@ func (h *rexHost) rexJSON(result any, args ...string) error {
 		return err
 	}
 	if err := json.Unmarshal(out, result); err != nil {
-		return fmt.Errorf("rex %s returned invalid JSON: %w", strings.Join(args, " "), err)
+		return fmt.Errorf("rex %s returned invalid JSON: %w", rexShownArgs(args), err)
 	}
 	return nil
 }

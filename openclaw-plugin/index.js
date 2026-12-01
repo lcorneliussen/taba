@@ -45,6 +45,31 @@ export function versionWarning(pluginVersion, wtcVersionOutput) {
   return `This card is the taba ${pluginVersion} plugin, but the gateway runs wtc ${m[1]}: run "wtc openclaw install" on the gateway host.`;
 }
 
+// What a JSON command printed, or an error that says why there is nothing to
+// read. A command the host stopped at its time limit (exit 124) or killed
+// left its output cut short or empty: JSON.parse would only report
+// "Unexpected end of JSON input". `label` names the command, `timeoutMs` the
+// limit it ran under.
+export function commandJson(label, r, timeoutMs) {
+  const code = r?.code ?? null;
+  const stdout = String(r?.stdout ?? "").trim();
+  const said = String(r?.stderr ?? "").trim() || stdout;
+  // A complete document is the answer however the command ended: one that
+  // printed it and was then stopped while exiting still said everything.
+  let invalid = null;
+  if (stdout) {
+    try { return JSON.parse(stdout); } catch (err) { invalid = err; }
+  }
+  if (r?.termination === "no-output-timeout" || r?.noOutputTimedOut) throw new Error(`${label} timed out waiting for output`);
+  if (r?.termination === "timeout" || (!r?.termination && code === 124)) {
+    throw new Error(`${label} timed out${timeoutMs ? ` after ${Number((timeoutMs / 1000).toFixed(1))} s` : ""}`);
+  }
+  if (r?.termination === "signal") throw new Error(`${label} was stopped${r.signal ? ` by ${r.signal}` : ""}`);
+  if (code !== 0) throw new Error(`${label} failed (exit ${code ?? "unknown"})${said ? `: ${said.slice(0, 300)}` : " without output"}`);
+  if (invalid) throw new Error(`${label} returned invalid JSON: ${invalid.message}`);
+  throw new Error(`${label} returned no output`);
+}
+
 // Native records are authoritative; directory absence alone does not establish recovery.
 function worktreeRecovery(entry, sessionKey, records) {
   const matches = records.filter(r => r.id === entry.worktree?.id);
@@ -472,7 +497,12 @@ export default {
     if (api.registrationMode === "cli-metadata" || api.registrationMode === "setup-only") return;
     const run = async (argv, options = {}) => {
       const r = await api.runtime.system.runCommandWithTimeout(argv, { timeoutMs: 60000, killProcessTree: true, ...options });
-      return { code: r.code ?? r.exitCode ?? null, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? "") };
+      return {
+        code: r.code ?? r.exitCode ?? null, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""),
+        // How the host ended it, when it says: "exit", "timeout",
+        // "no-output-timeout" or "signal".
+        termination: r.termination ?? null, signal: r.signal ?? null, noOutputTimedOut: r.noOutputTimedOut === true,
+      };
     };
 
     // Older supported hosts expose only the legacy readers. Select by
@@ -560,10 +590,16 @@ export default {
         return { ok: false, error: "Reload the Collection view: checkout restore now runs as an authenticated gateway request" };
       },
     });
-    const checkoutRestore = registerCheckoutRestore(api, { collectionOf, collectionIdentity, getSessionEntry, worktreeOf, worktreeRecovery, run, onSettled: () => { recoveryCache = null; } });
+    // What this plugin changes that wtc status reads (a checkout restored, a
+    // pull request enlisted, a catch-up, a service started or stopped) moves
+    // the status generation on: a status run of an older generation is not
+    // shared (wtcStatus).
+    let statusGeneration = 0;
+    const statusChanged = () => { statusGeneration++; };
+    const checkoutRestore = registerCheckoutRestore(api, { collectionOf, collectionIdentity, getSessionEntry, worktreeOf, worktreeRecovery, run, onSettled: () => { recoveryCache = null; statusChanged(); } });
 
     const stateDir = api.runtime.state.resolveStateDir(process.env);
-    const publications = registerPublicationBridge(api,{run,getSessionEntry,stateDir});
+    const publications = registerPublicationBridge(api,{run,getSessionEntry,stateDir,onChange:statusChanged});
 
     // Repositories from the accounts the person connected that the gateway
     // has no search for itself. GitHub's is the gateway's projects.searchRemote.
@@ -708,9 +744,44 @@ export default {
       return value;
     };
 
+    // wtc status, shared by refreshes that overlap: every conversation showing
+    // a collection, and the pull request watch, refresh it, and on a small
+    // gateway overlapping runs would each take as long as all of them
+    // together. A refresh that finds the same command running waits for it;
+    // one that comes after it settles, whatever the outcome, starts a new
+    // one. The collection's name and its --sub worktrees are all
+    // in the command line, so different collections never share a run. Each
+    // caller parses the output itself, so none sees another's changes.
+    //
+    // A run started before this plugin last changed what status reads is not
+    // joined: only a run of the current generation is shared. `fresh` never
+    // joins, for a recheck right before acting. A run that is not joined keeps
+    // running beside the newer one.
+    const STATUS_TIMEOUT_MS = 60000;
+    const statusRuns = new Map();
+    const wtcStatus = (argv, { fresh = false } = {}) => {
+      const key = JSON.stringify(argv);
+      let shared = statusRuns.get(key);
+      if (fresh || !shared || shared.generation !== statusGeneration) {
+        const own = {
+          generation: statusGeneration,
+          pending: run(argv, { timeoutMs: STATUS_TIMEOUT_MS, env: { OPENCLAW_SHELL: "exec" } })
+            .finally(() => { if (statusRuns.get(key) === own) statusRuns.delete(key); }),
+        };
+        statusRuns.set(key, own);
+        shared = own;
+      }
+      return shared.pending.then(
+        (r) => commandJson("wtc status", r, STATUS_TIMEOUT_MS),
+        (err) => { throw new Error(`wtc status failed: ${err?.message || "is wtc on the gateway's PATH?"}`); },
+      );
+    };
+
     // The collection a session is in, with what wtc status says about it.
-    const loadCollection = async (agentId, sessionKey) => {
+    const loadCollection = async (agentId, sessionKey, { fresh = false } = {}) => {
       const { parentKey, parent, children } = await collectionOf(agentId, sessionKey);
+      // Enlisting a pull request here, or waiting for another's, moves the
+      // status generation on: the status read below comes after it.
       await publications.flush(children);
       const result = {
         schema: "wtc.collection/v1",
@@ -747,10 +818,8 @@ export default {
         // The collection's status also compares the sub-sessions' worktrees
         // with its own checkouts.
         const argv = ["wtc", "status", name, "--json", ...(name === task ? subDirs.flatMap((d) => ["--sub", d]) : [])];
-        let status;
         try {
-          status = await run(argv, { env: { OPENCLAW_SHELL: "exec" } });
-          const col = JSON.parse(status.stdout)[name] ?? {};
+          const col = (await wtcStatus(argv, { fresh }))?.[name] ?? {};
           checkouts.push(...(col.repos ?? []));
           if (name === task) for (const r of col.subSessions ?? []) compared.set(r.path, r);
           if (name !== task) continue;
@@ -761,7 +830,7 @@ export default {
           else if (col.folder && path.basename(path.dirname(col.folder)) === "ad-hoc") result.collection.project = "ad-hoc";
           if (col.error) result.warnings.push(`collection folder: ${col.error}`);
         } catch (err) {
-          result.warnings.push(`wtc status failed (exit ${status?.code ?? "unknown"}): ${(status?.stderr || status?.stdout || err?.message || "is wtc on the gateway's PATH?").trim().slice(0, 300)}`);
+          result.warnings.push(String(err?.message ?? err).slice(0, 400));
         }
       }
       const byPath = new Map(checkouts.map((c) => [c.path, c]));
@@ -939,7 +1008,8 @@ export default {
       }
       const cwd = collectionFolder(stateDir, name);
       if (!cwd) return { ok: false, error: `collection ${name} has no folder yet: wtc status ${name} makes it` };
-      const r = await run(argv, { cwd, timeoutMs: op === "logs" ? 30000 : 180000, env: { OPENCLAW_SHELL: "exec" } });
+      const r = await run(argv, { cwd, timeoutMs: op === "logs" ? 30000 : 180000, env: { OPENCLAW_SHELL: "exec" } })
+        .finally(() => { if (op !== "logs") statusChanged(); });
       if (op === "logs" && r.code !== 0 && /(?:^|\n)(?:wtc: )?(?:runtime is not configured|(?:lstat|stat) [^\n]+: no such file or directory)\s*$/.test((r.stderr || r.stdout).trim())) return { ok: true, result: { logs: "", truncated: false } };
       if (op === "logs" && r.code === 0) {
         const text = String(r.stdout ?? "");
@@ -1004,7 +1074,8 @@ export default {
         const from = action.payload?.from;
         if (from !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(String(from)) || /\.\.|\/\/|\/$|\.lock$/.test(String(from)))) return { ok: false, error: "from names a branch" };
         const config = api.runtime?.config?.current?.() ?? api.config;
-        const r = await run(["wtc", "catch-up", ...(from ? ["--from", String(from)] : []), "--json"], { cwd, timeoutMs: 120000, env: { OPENCLAW_SHELL: "exec", ...agentGitIdentity(config, action.agentId) } });
+        const r = await run(["wtc", "catch-up", ...(from ? ["--from", String(from)] : []), "--json"], { cwd, timeoutMs: 120000, env: { OPENCLAW_SHELL: "exec", ...agentGitIdentity(config, action.agentId) } })
+          .finally(statusChanged);
         let json = null;
         try { json = JSON.parse(r.stdout); } catch { /* reported as text below */ }
         return { ok: true, result: { code: r.code, json, message: (json ? "" : r.stdout) + r.stderr } };
@@ -1026,7 +1097,7 @@ export default {
         if (acting.has(lock)) return { ok: false, error: "this repository's next step is already running" };
         acting.add(lock);
         try {
-          const collection = await loadCollection(action.agentId, action.sessionKey);
+          const collection = await loadCollection(action.agentId, action.sessionKey, { fresh: true });
           const repo = collection.repos.find((r) => r.sessionKey === ownerSessionKey);
           const choice = repo?.choices?.actions?.find((a) => a.available && a.key === key);
           const step = choice ?? (!repo?.choices && repo?.next?.key === key ? repo.next : null);

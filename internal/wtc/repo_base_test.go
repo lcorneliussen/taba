@@ -406,22 +406,34 @@ func TestRepositoryBaseCreationUsesReceivingRegistryIdentity(t *testing.T) {
 	}
 }
 
-func TestRepositoryBaseBrowseFallbackDoesNotPermitUnknownOverrides(t *testing.T) {
+func TestRepositoryBaseUnmanagedWorktreeTakesOnlyItsOwnIntent(t *testing.T) {
 	c := newWorkspaceFixture(t)
 	path := filepath.Join(c.Collection, "ext.widget")
 	fixtureGit(t, "init", "-q", "-b", "main", path)
-	if _, err := c.RepositoryBase("ext.widget"); err == nil {
-		t.Fatal("ordinary show accepted unknown identity")
-	}
-	base, err := c.RepositoryBase("ext.widget", true)
-	if err != nil || base.EffectiveRef != "origin/HEAD" || base.Source != "fallback" {
-		t.Fatalf("legacy unmanaged browse fallback: %+v %v", base, err)
-	}
-	if _, err := c.SetRepositoryBase("ext.widget", "beta", "unregistered"); err == nil {
-		t.Fatal("unmanaged mode permitted an override")
+	for _, browse := range []bool{false, true} {
+		base, err := c.RepositoryBase("ext.widget", browse)
+		if err != nil || base.EffectiveRef != "origin/HEAD" || base.Source != "fallback" {
+			t.Fatalf("unmanaged fallback (browse=%v): %+v %v", browse, base, err)
+		}
 	}
 	if _, err := c.RepositoryBase("missing", true); err == nil {
 		t.Fatal("unmanaged mode accepted missing worktree")
+	}
+	// An unregistered key without the unmanaged mark is a retained orphan,
+	// not intent for the folder that happens to share its name.
+	file := filepath.Join(c.Collection, ".wtc", "repo-bases.toml")
+	fixtureFile(t, file, "schema_version=1\n[repos.\"ext.widget\"]\nbase='beta'\nreason='Retained'\n", 0600)
+	if base, err := c.RepositoryBase("ext.widget", true); err != nil || base.Source != "fallback" {
+		t.Fatalf("browse applied an orphan: %+v %v", base, err)
+	}
+	if _, err := c.RepositoryBase("ext.widget"); err == nil || !strings.Contains(err.Error(), "clear ext.widget") {
+		t.Fatalf("ordinary show hid an orphan: %v", err)
+	}
+	if base, err := c.SetRepositoryBase("ext.widget", "beta", "Explicit unmanaged intent"); err != nil || base.Source != "collection" {
+		t.Fatalf("explicit intent for an unmanaged worktree: %+v %v", base, err)
+	}
+	if body, _ := os.ReadFile(file); !strings.Contains(string(body), "unmanaged = true") {
+		t.Fatalf("unmanaged intent not marked: %s", body)
 	}
 	fixtureFile(t, filepath.Join(c.Collection, ".wtc", "repo-bases.toml"), "schema_version=1\n[repos.unknown]\nbase='beta'\nreason=''\n", 0600)
 	if _, err := c.RepositoryBase("ext.widget", true); err == nil {

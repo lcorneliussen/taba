@@ -87,6 +87,9 @@ type RuntimeItem struct {
 	// Lifecycle describes a missing intended tunnel or a changed declaration
 	// that requires a fresh choice.
 	Lifecycle string `json:"lifecycle,omitempty"`
+	// Diagnosis is the structured cause of a problem, with the narrowest
+	// recommended next step; nil when there is none to report.
+	Diagnosis *RuntimeDiagnosis `json:"diagnosis,omitempty"`
 }
 
 type runtimeTask struct {
@@ -359,7 +362,7 @@ func (c *Context) RuntimeStatusObserved() ([]RuntimeItem, time.Time) {
 	observedAt := time.Now()
 	// Ready non-tunnel application addresses can be checked for answering.
 	runtimeAnswering(items, runtimeAnswerCheck)
-	return c.WithStatusContext(ctx).runtimeWithDeclarations(items), observedAt
+	return RuntimeDiagnose(c.WithStatusContext(ctx).runtimeWithDeclarations(items)), observedAt
 }
 
 // runtimeStatusOnly is the runner's view, without looking at addresses: what
@@ -446,6 +449,7 @@ func runtimeTaskDiagnostics(items []RuntimeItem) []RuntimeItem {
 		if items[i].runnerStarting {
 			items[i].State = "checking"
 			items[i].Reason = "runner reports starting; task state is unavailable"
+			items[i].Diagnosis = runtimeDiagnosis(items[i])
 		}
 	}
 	return items

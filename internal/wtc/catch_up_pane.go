@@ -51,8 +51,11 @@ type catchUpProcessInfo struct {
 
 // CatchUpPanes are the collections' panes as catch-up sees them.
 type CatchUpPanes interface {
-	// AgentBusy is the state of an agent catch-up must leave alone, such as
-	// "working" or "blocked"; "" when the collection has none.
+	// AgentBusy returns the state of an agent that catch-up must leave
+	// alone: "working", "blocked", or "unknown" when the agent reports no
+	// state. It returns "" when the collection has no agent, and an error
+	// when the state cannot be read; the caller then treats the collection
+	// as unknown and leaves it alone too.
 	AgentBusy(collection string) (string, error)
 	StatusPane(ctx context.Context, collection string) (pane string, agent bool, err error)
 	Foreground(ctx context.Context, pane string) ([]string, error)

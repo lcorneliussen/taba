@@ -123,8 +123,8 @@ esac
 // updated_on, and orders against a GitHub closure. This also pins the
 // refresh budget under twg with a known credential: a merged PR's activity is
 // read once and then recorded, and a declined PR's once per updated_on, even
-// after the response cache expires. A TWG profile, which has no local
-// identity, leaves the decline unknown and reads no activity.
+// after the response cache expires. A TWG profile status cannot identify
+// (this fake twg lists none) leaves the decline unknown and reads no activity.
 func TestStatusArchive511CollectorDatesBitbucketDecline(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
@@ -222,8 +222,9 @@ esac
 		return order
 	}
 
-	// TWG profile: no identity, so status refuses it (#584) and reads nothing
-	// through twg; the Bitbucket rows say they are unavailable.
+	// A TWG profile status cannot identify: status refuses it (#584, #610)
+	// and reads nothing through twg; the Bitbucket rows say they are
+	// unavailable.
 	refused, err := c.StatusForegroundSnapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)

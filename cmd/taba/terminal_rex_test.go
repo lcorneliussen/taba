@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -167,7 +168,7 @@ elif a[0] == "capture":
 elif a[:3] == ["api", "call", "session.focus_window"]:
     request = json.loads(a[3]); session(request["session_id"])["active"] = request["window_id"]; save()
 elif a[:2] == ["api", "call"]:
-    pass
+    if os.environ.get("WTC_TEST_REX_BROKEN_EVENT") and "block.event" in a: print("internal error", file=sys.stderr); sys.exit(1)
 elif a[0] == "do":
     if os.environ.get("WTC_TEST_REX_NO_REMOTE"): print("remote control is off", file=sys.stderr); sys.exit(1)
 else:
@@ -296,7 +297,8 @@ func rexTestOpen(t *testing.T, tools ...string) (*wtc.Context, string, string) {
 func TestRexOpenCreatesRepairsAndSwitchesWorkspace(t *testing.T) {
 	c, _, bin, _, collection := openTestFixture(t)
 	calls := rexTestSetup(t, bin)
-	unrelated, _, err := newTerminalHost("rex", "test").CreateWorkspace("other", t.TempDir(), nil)
+	unrelatedDir := t.TempDir()
+	unrelated, _, err := newTerminalHost("rex", "test").CreateWorkspace("other", unrelatedDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,14 +325,19 @@ func TestRexOpenCreatesRepairsAndSwitchesWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checked := 0
 	for id, block := range state.Blocks {
-		if block.CWD != collection {
+		if block.CWD == unrelatedDir {
 			continue
 		}
+		checked++
 		want := append(append([]string{"/usr/bin/env"}, env...), rexLoginShell(), "-l")
 		if !slices.Equal(block.Cmd, want) || block.CWD != collection {
 			t.Fatalf("pane %s does not start in the collection with its environment:\n got %q in %s\nwant %q", id, block.Cmd, block.CWD, want)
 		}
+	}
+	if checked != 4 {
+		t.Fatalf("checked %d collection panes, want 4: %+v", checked, state.Blocks)
 	}
 	if !slices.Contains(env, "WTC_COLLECTION='sample'") || !slices.Contains(env, "WTC_AGENT_NAME=test--sample") {
 		t.Fatalf("collection environment is incomplete: %q", env)
@@ -1074,5 +1081,125 @@ func TestRexNewOpensOnlyBesideTheProjectsCollections(t *testing.T) {
 	}
 	if !slices.ContainsFunc(rexTestRead(t).Sessions, func(s rexTestSession) bool { return s.Label == "test/sample" }) {
 		t.Fatal("new did not open beside the project's collections")
+	}
+}
+
+func TestRexErrorsLeaveOutCommandsEnvironmentAndPastes(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"tab", "new", "-s", "s", "--shell=none", "--", "/usr/bin/env", "API_TOKEN=secret", "/bin/zsh", "-l"}, "tab new -s s --shell=none -- …"},
+		{[]string{"send", "-b", "p1", "--", "\x15export TOKEN=secret\r"}, "send -b p1 -- …"},
+		{[]string{"api", "call", "-s", "s", "block.event", `{"text":"secret"}`}, "api call -s s block.event {…}"},
+		{[]string{"block", "call", "-b", "p1", "state"}, "block call -b p1 state"},
+	} {
+		if got := rexShownArgs(tc.args); got != tc.want || strings.Contains(got, "secret") {
+			t.Errorf("rexShownArgs(%q) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}
+
+type rexTestBrokenScreens struct{}
+
+func (rexTestBrokenScreens) VisibleText(string) (string, error) {
+	return "", errors.New("capture failed")
+}
+
+func TestRetireSourceWatchNeverCountsAnUnreadableScreenAsQuiet(t *testing.T) {
+	start := time.Now()
+	watch := &retireSourceWatch{screens: rexTestBrokenScreens{}}
+	unknown := openPaneInfo{ID: "p", Agent: "codex", AgentStatus: "unknown"}
+	for i := range 4 {
+		if watch.finished(unknown, start.Add(time.Duration(i)*retireQuietScreen)) {
+			t.Fatalf("an unreadable screen counted as quiet after %d checks", i+1)
+		}
+	}
+}
+
+func TestRexRetireWorkerFinishesAnUnreportedAgentOnAQuietScreen(t *testing.T) {
+	target, _ := retireWorkerFixture(t)
+	rexTestSetup(t, filepath.Join(filepath.Dir(target), "bin"))
+	host := newTerminalHost("rex", "fixture")
+	if newRetireSourceWatch(host).screens == nil {
+		t.Fatal("the Rex host does not read screens for the retire watch")
+	}
+	source, sourcePane, err := host.CreateWorkspace("finished", target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cleanupPane, err := host.CreateWorkspace(cleanupWorkspaceLabel, filepath.Dir(target), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.RenamePane(sourcePane, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	rexTestEditBlock(t, "agent", func(b *rexTestBlock) { b.Fg = "agy" })
+	quiet := retireQuietScreen
+	retireQuietScreen = 0
+	t.Cleanup(func() { retireQuietScreen = quiet })
+	t.Setenv("HERDR_ENV", "")
+	t.Setenv("REX_BLOCK", cleanupPane)
+	t.Setenv("WTC_RETIRE_MULTIPLEXER", "rex")
+	t.Setenv("WTC_RETIRE_SOURCE_WORKSPACE", source)
+	t.Setenv("WTC_RETIRE_SOURCE_PANE", sourcePane)
+	if err := runRetireWorker("finished", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("target remains: %v", err)
+	}
+	if !strings.Contains(rexTestCalls(t), `"capture"`) {
+		t.Fatalf("the worker did not read the agent's screen:\n%s", rexTestCalls(t))
+	}
+}
+
+func TestRexFailuresKeepPaneOutputOutOfTheError(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'API_TOKEN=secret on screen'\necho \"rejected: $*\" >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "rex"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err := (&rexHost{}).VisibleText("block:1")
+	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "rejected: --autostart=false block call -b block:1") {
+		t.Fatalf("error = %v; want rex's message without the pane output", err)
+	}
+	err = (&rexHost{}).Run("block:1", "export API_TOKEN=secret")
+	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "rejected: --autostart=false send -b block:1 --") {
+		t.Fatalf("error = %v; want rex's message without the sent text", err)
+	}
+}
+
+func TestRexMessagesLoseTheValuesTheArgumentsHide(t *testing.T) {
+	paste := []string{"api", "call", "-s", "session:1", "block.event", `{"block_id":"block:1","event":{"type":"paste","payload":{"text":"first secret line\nsecond \"secret\"\tline"}}}`}
+	start := []string{"tab", "new", "--shell=none", "--", "/usr/bin/env", "API_TOKEN=s3cret-value", "NOTE=two words", "/bin/zsh", "-l"}
+	send := []string{"send", "-b", "block:1", "--", "\x15export TOKEN=s3cret\tx\r"}
+	for _, tc := range []struct {
+		message string
+		args    []string
+	}{
+		{`invalid params: {"text":"first secret line\nsecond \"secret\"\tline"}`, paste},
+		{"rejected text \"first secret line\\nsecond \\\"secret\\\"\\tline\"", paste},
+		{"line: second \"secret\"\tline", paste},
+		{`cannot run: API_TOKEN=s3cret-value`, start},
+		{`value s3cret-value rejected`, start},
+		{`refused "export TOKEN=s3cret\tx"`, send},
+		{`refused "\x15export TOKEN=s3cret\tx\r"`, send},
+	} {
+		if got := rexScrubbed(tc.message, tc.args); strings.Contains(got, "secret") || strings.Contains(got, "s3cret") {
+			t.Errorf("rexScrubbed(%q) = %q", tc.message, got)
+		}
+	}
+	for message, args := range map[string][]string{
+		`block target "block:1" not found`:                            send,
+		`decoding args: block ID must start with "block:": "block:1"`: paste,
+		`/bin/zsh: no such file or directory`:                         start,
+		`/usr/bin/env: two words: not found`:                          {"tab", "new", "--", "/usr/bin/env", "/bin/zsh"},
+	} {
+		if got := rexScrubbed(message, args); got != message {
+			t.Errorf("a visible part was scrubbed: %q -> %q", message, got)
+		}
 	}
 }

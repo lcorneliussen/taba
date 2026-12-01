@@ -15,7 +15,8 @@ import (
 )
 
 // terminalHost is the multiplexer that holds collection workspaces. The
-// layout, repair and trim rules above it are the same for every host.
+// layout, repair and trim rules that use it (open_layout.go, open_panes.go)
+// are the same for every host.
 type terminalHost interface {
 	Kind() string
 	Session() string
@@ -44,6 +45,8 @@ type terminalHost interface {
 	// Foreground is the argv of the pane's foreground process group leader.
 	Foreground(pane string) ([]string, error)
 	ProcessIDs(pane string) (map[int]bool, error)
+	// Layouts includes at least the workspace's tabs; herdr returns every
+	// tab in the session, so callers find panes by id.
 	Layouts(workspace string) ([]openTabLayout, error)
 	SessionWidth() int
 
@@ -130,7 +133,9 @@ func openHostFor(opt openOptions) terminalHost {
 
 type herdrHost struct {
 	session string
-	// call replaces the herdr command in tests.
+	// call overrides the herdr command; status-next passes its runner
+	// (openHerdr by default, fakes in tests). SessionPanes, used only for the
+	// pty report, always asks the real herdr.
 	call func(string, ...string) (openHerdrResponse, error)
 }
 
@@ -227,6 +232,8 @@ func (h *herdrHost) CreateTab(workspace, cwd, label string, env []string) (strin
 	if err != nil {
 		return "", err
 	}
+	// herdr reports the new tab's pane as root_pane; the retire handoff read
+	// it this way before, and the other fields are only fallbacks.
 	if pane := herdrRootPane(result); pane != "" {
 		return pane, nil
 	}

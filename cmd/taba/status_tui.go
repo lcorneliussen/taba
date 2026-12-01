@@ -132,6 +132,17 @@ type statusTUIModel struct {
 	hover             string
 	press             statusTUIPress
 	mouseCapture      bool // --mouse: in-app wheel, click targets and hover text
+
+	// Service details: problems, evidence and next steps. The selected
+	// problem's identity and evidence follow it across refreshes.
+	showDetails            bool
+	selectedDetail         int
+	selectedDetailIdentity string
+	selectedDetailEvidence string
+	detailRunning          bool
+	detailNotice           string
+	detailPending          map[string]bool
+	detailCancel           context.CancelFunc
 }
 
 // statusTUIPress is a left-button press waiting for its release. Targets act
@@ -157,6 +168,7 @@ type statusTUIContent struct {
 	lines       []string
 	rows        []statusTUIRow
 	nextRows    []statusTUIRow
+	detailRows  []statusTUIRow
 	noticeStart int
 }
 
@@ -616,6 +628,8 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.snapshot.Runtime, m.runtimeObservedAt = msg.items, msg.at
 		m.snapshot.RuntimeObservedAt = msg.at
 		m.runtimeSeen = true
+		m.prunePending()
+		m.followDetail()
 		m.restoreScroll(anchor)
 		if m.devRestart != nil {
 			next, command := m.finishDevUpdate()
@@ -867,6 +881,10 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if row, target := m.pointerTarget(msg.X, msg.Y); row != press.row || target != press.target {
 			break
 		}
+		if collection, group, ok := strings.Cut(strings.TrimPrefix(press.target, statusTUIDetailsTarget), "\x00"); ok && strings.HasPrefix(press.target, statusTUIDetailsTarget) {
+			m.openDetails(collection, group)
+			return m, nil
+		}
 		if press.target == statusTUIRefreshTarget {
 			m.showLog = !m.showLog
 			m.scroll = 0
@@ -918,6 +936,9 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			command := m.startPeriodicRefresh()
 			return m, command
 		}
+	case statusDetailsDoneMsg:
+		m = m.detailsDone(msg)
+		return m, nil
 	case tea.KeyPressMsg:
 		if m.watcherPending && (msg.String() == "enter" || msg.String() == "n" || msg.String() == "r") {
 			return m, nil
@@ -1049,6 +1070,11 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.showDetails && !m.showLog {
+			if next, command, handled := m.detailsKey(msg.String()); handled {
+				return next, command
+			}
+		}
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m.quit()
@@ -1059,8 +1085,12 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scroll = 0
 		case "n":
 			if !m.procs && !m.watcherPending {
-				m.showNext, m.showLog, m.selectedNext, m.scroll = true, false, 0, 0
+				m.showNext, m.showLog, m.showDetails, m.selectedNext, m.scroll = true, false, false, 0, 0
 				m.revealNext()
+			}
+		case "d":
+			if !m.procs && len(m.snapshot.Runtime) > 0 {
+				m.openDetails("", "")
 			}
 		case "a":
 			anchor := m.scrollAnchor()
@@ -1117,14 +1147,21 @@ func (m statusTUIModel) quit() (tea.Model, tea.Cmd) {
 	if m.nextCancel != nil {
 		m.nextCancel()
 	}
+	if m.detailCancel != nil {
+		m.detailCancel()
+	}
 	return m, tea.Quit
 }
 
 const statusTUIRefreshTarget = "\x00refresh-log"
 
+// statusTUIDetailsTarget opens the details view; the collection and service
+// group of the clicked row follow it, separated by NUL.
+const statusTUIDetailsTarget = "\x00details\x00"
+
 // pointerTarget is what a completed click at a cell would act on: the
-// refresh-log marker, an ordinary TUI link, or nothing, with the logical row
-// that owns it.
+// refresh-log marker, the details target of a service row or the details
+// line, an ordinary TUI link, or nothing, with the logical row that owns it.
 func (m statusTUIModel) pointerTarget(x, y int) (string, string) {
 	header := m.headerLine()
 	refreshIndex := strings.Index(header, "refreshing")
@@ -1141,6 +1178,22 @@ func (m statusTUIModel) pointerTarget(x, y int) (string, string) {
 		if target := m.buildClickTarget(x, y); target != "" {
 			row, _ := m.visibleRow(x, y)
 			return row.key, target
+		}
+	}
+	if !m.procs && !m.showNext && !m.showLog && !m.showDetails {
+		// A service's repo, name or state, or the details line, opens the
+		// details: the keyboard's d, for the pointer.
+		row, ok := m.visibleRow(x, y)
+		width := m.width
+		if width <= 0 {
+			width = 80
+		}
+		if ok && row.service != nil && x < statusTUIRuntimeLayout(m.snapshot, width).localStart() {
+			first := row.service.members[0]
+			return row.key, statusTUIDetailsTarget + first.Collection + "\x00" + first.Group
+		}
+		if ok && row.key == "details-hint" {
+			return row.key, statusTUIDetailsTarget + "\x00"
 		}
 	}
 	return "", ""
@@ -1177,6 +1230,8 @@ func statusTUIBehind(row wtc.StatusRepo) string {
 	count := ""
 	if row.Behind > 0 {
 		count = fmt.Sprint(row.Behind)
+	} else if row.BehindUnknown {
+		count = "?"
 	}
 	if row.Conflict || statusTUIPRConflict(row.PR) {
 		return "✗" + count
@@ -1683,6 +1738,8 @@ func statusTUIRepoRow(snapshot wtc.StatusSnapshot, l statusRepoLayout, row wtc.S
 		ahead, behind := "·", statusTUIBehindCell(row)
 		if row.Ahead > 0 {
 			ahead = fmt.Sprint(row.Ahead)
+		} else if row.AheadUnknown {
+			ahead = "?"
 		}
 		aheadCell, behindCell := statusTUIFit(ahead, l.ahead), statusTUIFit(behind, l.behind)
 		if styled {
@@ -1693,7 +1750,7 @@ func statusTUIRepoRow(snapshot wtc.StatusSnapshot, l statusRepoLayout, row wtc.S
 			}
 			if row.Conflict || statusTUIPRConflict(row.PR) {
 				behindCell = statusTUIStyle(behindCell, statusToneFailure)
-			} else if row.Behind > 0 {
+			} else if row.Behind > 0 || row.BehindUnknown {
 				behindCell = statusTUIStyle(behindCell, statusToneWarning)
 			} else {
 				behindCell = statusTUIStyle(behindCell, statusToneDim)
@@ -2237,7 +2294,7 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		lines[1] = statusTUIStyle(statusTUIProgressLine(m.progressStep, elapsed, width), statusToneWarning)
 	}
 	if m.showHelp {
-		keys := "n next actions   r refresh   l log   a archived PRs   v select/copy   ? help   q quit"
+		keys := "n next actions   d service details   r refresh   l log   a archived PRs   v select/copy   ? help   q quit"
 		if m.procs {
 			keys = "r refresh   l log   v select/copy   ? help   q quit"
 		}
@@ -2256,6 +2313,15 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 			"M mergeability: ✓ clean/mergeable; ✗ conflict; ↓ behind base; ⊘ blocked; · absent/unknown/other.",
 			"R reviews: ✓ approved; ✗ changes requested; ● waiting; ✎ commented (not approval); ∅ no reviewers; · absent/unknown.",
 			"PR freshness in STATE: s:age stale, d:age deferred, u:age unavailable, r:age refreshing, never = no observation; age ? = unknown. r refresh explicitly rechecks active enlisted PR metadata; repeated keys coalesce. Details below and l log. Shared limits apply; stale/deferred facts keep their observation time. ◇ draft; ↗ opens a link. Merged PRs off their branch use · signals; retained branches keep recorded observations. See STATE for follow-up; still on a merged branch: ⚠ catch-up fully landed or no landing record, ⚠ extra follow-up work, merged? landing unknown; ⚠ before a freshness mark: still on a merged branch whose merge is not currently confirmed (details below).",
+		}
+		if len(m.snapshot.Runtime) > 0 {
+			help = append(help, "SERVICES: one short state per service; [public] says who can reach a tunnel, not that it is healthy. d (or a click on a service with --mouse) opens service details: each problem once with what it affects, full evidence, targets, observation time, logs and the recommended step.")
+		}
+		for _, row := range m.snapshot.Repos {
+			if row.AheadUnknown || row.BehindUnknown {
+				help = append(help, "? in ↑/↓: unknown, because the comparison ref does not resolve. Set one with "+branding.Text("{{command}} repo base set <repo> <ref> --reason '…'")+".")
+				break
+			}
 		}
 		if overrides := statusTUIBaseOverrideDetails(m.snapshot); len(overrides) > 0 {
 			help = append(help, statusTUIBaseMarker+" after a ↓ count: counted against a collection base override. Full values: "+branding.Text("{{command}} repo base show <repo>")+".")
@@ -2281,6 +2347,29 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 			lines = append(lines, strings.Split(ansi.Wrap(statusTUISafe(entry), width, ""), "\n")...)
 		}
 		return statusTUIContent{lines: lines, rows: rows, nextRows: nextRows, noticeStart: noticeStart}
+	}
+	if m.showDetails {
+		lines = append(lines, statusTUIFit("↑/↓ choose · Enter ask agent (investigate steps only) · x allow retry · r refresh · Esc back", width))
+		observed := m.runtimeObservedAt
+		if observed.IsZero() {
+			observed = m.snapshot.RuntimeObservedAt
+		}
+		base := len(lines)
+		selected := min(m.selectedDetail, max(0, len(statusRuntimeProblems(m.snapshot.Runtime))-1))
+		detailLines, positions, notice := statusRuntimeDetailLines(m.snapshot.Runtime, width, true, selected, observed, m.paintTime(), m.detailPending, m.detailNotice)
+		var detailRows []statusTUIRow
+		for _, row := range positions {
+			row.start, row.end = row.start+base, row.end+base
+			detailRows = append(detailRows, row)
+		}
+		rows = append(rows, detailRows...)
+		if notice.key != "" {
+			notice.start, notice.end = notice.start+base, notice.end+base
+			noticeStart = notice.start
+			rows = append(rows, notice)
+		}
+		lines = append(lines, detailLines...)
+		return statusTUIContent{lines: lines, rows: rows, detailRows: detailRows, noticeStart: noticeStart}
 	}
 	if m.showNext {
 		lines = append(lines, "↑/↓ choose · Enter run or ask agent · Space select · → alternative · s suggested · c cancel · x allow retry · Esc back")
@@ -2319,6 +2408,10 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 			key := "service:" + group.members[0].Collection + "\x00" + group.members[0].Group
 			rows = append(rows, statusTUIRow{key: key, start: base + line, end: base + line + 1, service: &group})
 		})...)
+		if hint := statusRuntimeDetailsHint(m.snapshot.Runtime, width); hint != "" {
+			rows = append(rows, statusTUIRow{key: "details-hint", start: len(lines), end: len(lines) + 1})
+			lines = append(lines, hint)
+		}
 		if !m.reposOnly {
 			base = len(lines)
 			lines = append(lines, statusTUIPRLines(m.snapshot, width, m.showArchived, true, func(line int, row wtc.StatusPRRow) {
@@ -2367,11 +2460,16 @@ func (m statusTUIModel) View() tea.View {
 	content := m.contentLayout()
 	v := m.viewport(content)
 	footer := "n next actions · r refresh · l log · a archived · ↗ link · v select · ? help · q quit"
+	if len(m.snapshot.Runtime) > 0 {
+		footer = "n next · d details · r refresh · l log · a archived · ↗ link · v select · ? help · q quit"
+	}
 	if m.procs {
 		footer = "r refresh · l log · v select · ? help · q quit"
 	}
 	if m.showNext && !m.showLog {
 		footer = "↑/↓ choose · PgUp/PgDn scroll · Home/End · Enter run · v select · Esc back"
+	} else if m.showDetails && !m.showLog {
+		footer = "↑/↓ choose · PgUp/PgDn scroll · Enter ask agent · r refresh · v select · Esc back"
 	} else if v.limit > 0 {
 		footer = "↑/↓ wheel · PgUp/PgDn · Home/End · n next · r refresh · v select · ? help · q quit"
 		if m.procs || m.showLog {

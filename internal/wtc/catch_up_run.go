@@ -41,7 +41,11 @@ func (c *Context) catchUpDefaultRef(t catchUpTarget) (gitref.Ref, error) {
 		return gitref.Ref{}, err
 	}
 	if _, err := target.Repository(t.repo); err != nil {
-		return catchUpLocalRef(t, gitref.RemoteBranch("origin", "main")), nil
+		base, err := target.RepositoryBase(filepath.Base(t.path), true)
+		if err != nil {
+			return catchUpLocalRef(t, gitref.RemoteBranch("origin", "main")), nil
+		}
+		return catchUpLocalRef(t, unmanagedDevelopmentRef(base)), nil
 	}
 	base, err := target.RepositoryBase(t.repo)
 	if err != nil {
@@ -806,13 +810,8 @@ func (c *Context) catchUpHooks(report *CatchUpReport, t catchUpTarget, opt Catch
 	}
 	if !opt.NoSkills {
 		run("skills", func(target *Context) error {
-			if err := target.RunHook("skills.render.pre", nil); err != nil {
-				return err
-			}
-			if _, err := target.RenderSkills(SkillRenderOptions{}); err != nil {
-				return err
-			}
-			return target.RunHook("skills.render.post", nil)
+			_, err := target.RenderSkillsWithHooks(SkillRenderOptions{})
+			return err
 		})
 	}
 	if !opt.NoMCP {

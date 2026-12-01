@@ -258,10 +258,13 @@ taba svc tunnel widget/web --name preview --action unregister
 taba svc tunnel widget/web --name preview --action reconcile
 ```
 
-Configure and disable write this collection's override. A native operator may
-explicitly add `--project` to configure/disable receiving project defaults from
-an actual member collection. A remote harness snapshot does not make the local
-receiving project root immutable; the snapshot itself is never written. Actual
+Configure and disable write this collection's override. A native operator
+writes receiving project defaults from an actual member collection with
+`taba project configure tunnel <service> <name> --definition /absolute/entry.toml`
+(or `--disable`), which refuses a service the collection does not declare. The
+deprecated `svc tunnel --project` flag writes the same entry without that check. A
+remote harness snapshot does not make the local receiving project root
+immutable; the snapshot itself is never written. Actual
 snapshot-only contexts remain read-only. Collection UI authority never grants
 project writes or arbitrary definition-file selection. UI provider setup entries
 show these receiving-local instructions; they do not install or start a client.
@@ -378,7 +381,13 @@ The detailed terminal status table labels internet-reachable tunnels with
 `[public]`. A healthy public tunnel uses the same health color as a healthy
 protected tunnel; failures and login problems retain their error color.
 Running tunnels marked `[public?]` (exposure unknown, treated as public)
-remain warning-colored until their access policy is known.
+remain warning-colored until their access policy is known. A named tunnel's
+exposure comes from the `access` its tunnel policy declares; while a running
+session still serves a wider recorded access, status shows that one.
+Rows carry short states only. `d` in the live status view opens the service
+details: each problem once with the services it affects, full evidence,
+exact targets, observation time, logs and the recommended next step.
+`taba status --json` carries the same structured `diagnosis` per item.
 Plain service output also names each endpoint's exposure, including when
 terminal colors are disabled.
 

@@ -251,7 +251,7 @@ func run() error {
 		}
 		if gw := openclaw.GatewayFromEnv(os.Getenv); gw != nil {
 			env := realOpenClawEnv()
-			return printDoctor(sandboxChecks(gw, os.Getenv, env.run), "OpenClaw sandbox diagnostics", asJSON)
+			return printDoctor(sandboxChecks(gw, os.Getenv, env), "OpenClaw sandbox diagnostics", asJSON)
 		}
 		if doctorOpenClaw || currentHost() == openclaw.HostOpenClaw {
 			return printDoctor(append(openClawChecks(realOpenClawEnv()), gatewayBitbucketReadChecks()...), "OpenClaw gateway diagnostics", asJSON)
@@ -382,6 +382,7 @@ func run() error {
 	addOpenCommand(root, &asJSON)
 	addBrowseCommand(root, &asJSON)
 	addRuntimeCommands(root, &asJSON)
+	addProjectCommand(root, &asJSON)
 	addHarnessCommands(root, &asJSON)
 	addReleaseNotesCommand(root, &asJSON)
 	addUpgradeCommand(root, &asJSON)

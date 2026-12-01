@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -649,13 +650,13 @@ func removeManagedAgentFiles(target string) error {
 		_ = os.Remove(dir)
 	}
 	for _, source := range []string{harness, AdHocConfigDir, ".taba/config"} {
-		for path, want := range map[string]string{
-			".grok/hooks/wtc-agent-env.json": "../../" + source + "/hooks/agent-env.json",
-			".claude/settings.json":          "../" + source + "/hooks/agent-env.json",
-			".cursor/hooks.json":             "../" + source + "/hooks/agent-env.json",
+		for path, wants := range map[string][]string{
+			".grok/hooks/wtc-agent-env.json": {"../../" + source + "/hooks/agent-env.json"},
+			".claude/settings.json":          {"../" + source + "/hooks/agent-env.json"},
+			".cursor/hooks.json":             {"../" + source + "/hooks/agent-env.json", "../" + source + "/hooks/cursor-hooks.json"},
 		} {
 			full := filepath.Join(target, path)
-			if link, err := os.Readlink(full); err == nil && link == want {
+			if link, err := os.Readlink(full); err == nil && slices.Contains(wants, link) {
 				if err := os.Remove(full); err != nil {
 					return err
 				}

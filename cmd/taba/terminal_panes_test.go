@@ -2,10 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+
+	"taba.sh/taba/internal/next"
+	"taba.sh/taba/internal/prompts"
+	"taba.sh/taba/internal/wtc"
 )
 
 // rexTestAgents opens a Rex session per collection under "test" whose only
@@ -218,5 +227,146 @@ func TestStatusNextAsksTheCollectionsAgentInItsMultiplexer(t *testing.T) {
 	t.Setenv("WTC_TEST_REX_BROKEN", "1")
 	if got, err := busy(c); err == nil {
 		t.Fatalf("a failed agent lookup let the next action run: %q", got)
+	}
+}
+
+func TestStatusNextPastesThePromptIntoTheRexAgent(t *testing.T) {
+	c, _, bin, _, _ := openTestFixture(t)
+	rexTestSetup(t, bin)
+	t.Setenv("HARNESS_HERDR_SESSION", "test")
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("WTC_MULTIPLEXER", "rex")
+	ids := rexTestAgents(t, map[string]rexTestBlock{"sample": {Label: "agent", Fg: "claude", Status: "idle"}})
+	pane := ids["sample"]
+	repo := wtc.StatusRepo{Collection: "sample", Dir: "api", Next: &next.Step{Step: "address-review", By: next.ByAgent, Key: "k"}}
+	prompt, err := prompts.Render(c.Prompts(), "launch.first-agent-review", map[string]string{"start": "Fix the build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := statusNextPrompt(c, repo, prompt, statusNextDefaultRunner()).(statusNextDoneMsg)
+	if sent.err != nil || !strings.HasPrefix(sent.text, "Sent to sample / claude ("+pane+")") {
+		t.Fatalf("prompt was not sent: %+v", sent)
+	}
+	var paste, enter int
+	for i, line := range strings.Split(strings.TrimSpace(rexTestCalls(t)), "\n") {
+		var args []string
+		if err := json.Unmarshal([]byte(line), &args); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case len(args) == 6 && args[0] == "api" && args[4] == "block.event":
+			var request struct {
+				BlockID string `json:"block_id"`
+				Event   struct {
+					Type    string            `json:"type"`
+					Payload map[string]string `json:"payload"`
+				} `json:"event"`
+			}
+			if err := json.Unmarshal([]byte(args[5]), &request); err != nil {
+				t.Fatal(err)
+			}
+			if args[2] != "-s" || args[3] == "" || request.BlockID != pane || request.Event.Type != "paste" || request.Event.Payload["text"] != prompt.String() {
+				t.Fatalf("wrong paste call: %q", args)
+			}
+			paste = i + 1
+		case slices.Equal(args, []string{"send-key", "-b", pane, "enter"}):
+			enter = i + 1
+		}
+	}
+	if paste == 0 || enter <= paste {
+		t.Fatalf("prompt was not pasted and then entered:\n%s", rexTestCalls(t))
+	}
+	t.Setenv("WTC_TEST_REX_BROKEN_EVENT", "1")
+	failed := statusNextPrompt(c, repo, prompt, statusNextDefaultRunner()).(statusNextDoneMsg)
+	if failed.err == nil || !strings.HasPrefix(failed.text, "Could not send to sample / claude") {
+		t.Fatalf("a failed paste was reported as sent: %+v", failed)
+	}
+}
+
+// rexTestBusyCollection adds a collection "busy" beside the open-test
+// fixture whose Rex agent is working, so that a sweep has one to leave alone.
+func rexTestBusyCollection(t *testing.T) (initiator string) {
+	t.Helper()
+	_, root, bin, _, collection := openTestFixture(t)
+	rexTestSetup(t, bin)
+	busy := filepath.Join(root, "busy")
+	if out, err := exec.Command("cp", "-R", collection, busy).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(busy, ".env.collection"), []byte("WTC_COLLECTION='busy'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"}} {
+		if out, err := exec.Command("git", append([]string{"-C", filepath.Join(busy, "harness")}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	t.Setenv("HARNESS_HERDR_SESSION", "test")
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("WTC_MULTIPLEXER", "rex")
+	t.Setenv("WTC_HARNESS_REPO", "example")
+	rexTestAgents(t, map[string]rexTestBlock{"busy": {Label: "agent", Fg: "claude", Status: "working"}})
+	return collection
+}
+
+func TestCatchUpAndRolloutLeaveAWorkingRexAgentAlone(t *testing.T) {
+	for name, args := range map[string][]string{
+		"catch-up": {"catch-up", "busy", "--repos", "harness", "--idle-only", "--dry-run"},
+		"rollout":  {"upgrade", "--rollout", "--dry-run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(rexTestBusyCollection(t))
+			asJSON := true
+			root := &cobra.Command{Use: "wtc", SilenceUsage: true, SilenceErrors: true}
+			addCatchUpCommand(root, &asJSON)
+			addUpgradeCommand(root, &asJSON)
+			root.SetArgs(args)
+			out, err := os.CreateTemp(t.TempDir(), "report")
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout := os.Stdout
+			os.Stdout = out
+			runErr := root.Execute()
+			os.Stdout = stdout
+			data, err := os.ReadFile(out.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var report wtc.CatchUpReport
+			if err := json.Unmarshal(data, &report); err != nil {
+				t.Fatalf("%v (%v): %s", err, runErr, data)
+			}
+			for _, row := range report.Outcomes {
+				if row.Kind == "repo" && row.Collection == "busy" {
+					if row.Outcome != "needs-owner" || !strings.HasPrefix(row.Reason, "agent working") {
+						t.Fatalf("the working Rex agent's collection was not left alone: %+v", row)
+					}
+					return
+				}
+			}
+			t.Fatalf("the sweep did not consider the busy collection (%v): %s", runErr, data)
+		})
+	}
+}
+
+func TestBrowseAsksRexWhetherItsPaneIsAnAgent(t *testing.T) {
+	c, _, bin, _, _ := openTestFixture(t)
+	rexTestSetup(t, bin)
+	t.Setenv("HARNESS_HERDR_SESSION", "test")
+	t.Setenv("WTC_MULTIPLEXER", "rex")
+	ids := rexTestAgents(t, map[string]rexTestBlock{
+		"agent": {Label: "agent", Fg: "claude"},
+		"shell": {Label: "shell", Fg: "-zsh"},
+	})
+	for collection, want := range map[string]bool{"agent": true, "shell": false} {
+		t.Setenv("REX_BLOCK", ids[collection])
+		if got, err := browseCallerIsAgent(c); err != nil || got != want {
+			t.Fatalf("%s pane: got %v, %v; want %v", collection, got, err, want)
+		}
+	}
+	t.Setenv("WTC_TEST_REX_BROKEN", "1")
+	if got, err := browseCallerIsAgent(c); err == nil {
+		t.Fatalf("a failed process lookup was not an error: %v", got)
 	}
 }

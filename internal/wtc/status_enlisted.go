@@ -89,9 +89,11 @@ func statusBBDeclineEventTime(raw []byte) string {
 // A decline, unlike a merge, can be reopened (a recorded decline holds only
 // until the open list shows the PR again), so it is dated only where one read
 // can serve every later run:
-//   - a known credential context (a TWG environment token or a host read
-//     credential), whose cache is fingerprinted and dies with the credential;
-//     a TWG profile or bb is not one (docs/status-auth-cache.md), and
+//   - a known credential context (a TWG environment token, a TWG profile
+//     login status identified, or a host read credential), whose cache is
+//     keyed by that credential's identity and dies with it; bb or a TWG
+//     profile status cannot identify is not one (docs/status-auth-cache.md),
+//     and
 //   - a known updated_on (ClosedOn), which keys the log: a reopen or
 //     re-decline changes it, so a log cached for an earlier decline is never
 //     reused, while an unchanged decline reuses its log at any age.
@@ -1073,7 +1075,7 @@ func statusPRBase(snapshot *StatusSnapshot, index int, base string) {
 	if r.Behind > 0 {
 		snapshot.StaleCount--
 	}
-	r.Behind, r.baseRef = behind, ref
+	r.Behind, r.BehindUnknown, r.baseRef = behind, false, ref
 	r.ComparisonRef = ref.Short()
 	if behind > 0 {
 		snapshot.StaleCount++
