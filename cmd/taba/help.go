@@ -72,19 +72,31 @@ type helpStyle struct {
 	bold  bool
 }
 
-// helpStyleFor uses the terminal's width when help goes to one. Captured
-// output is deterministic: COLUMNS when set, else 80 columns, and never
-// styled. Headings are bold only on a terminal without NO_COLOR or TERM=dumb.
 func helpStyleFor(w io.Writer) helpStyle {
+	terminal, termWidth := false, 0
+	if f, ok := w.(*os.File); ok && term.IsTerminal(f.Fd()) {
+		terminal = true
+		if n, _, err := term.GetSize(f.Fd()); err == nil {
+			termWidth = n
+		}
+	}
+	return helpStyleFrom(terminal, termWidth, os.Getenv)
+}
+
+// helpStyleFrom uses the terminal's width when help goes to one and its size
+// is known. Captured output is deterministic: COLUMNS when set, else 80
+// columns, and never styled. Headings are bold only on a terminal without
+// NO_COLOR or TERM=dumb.
+func helpStyleFrom(terminal bool, termWidth int, getenv func(string) string) helpStyle {
 	style := helpStyle{width: helpDefaultCols}
-	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("COLUMNS"))); err == nil && n > 0 {
+	if n, err := strconv.Atoi(strings.TrimSpace(getenv("COLUMNS"))); err == nil && n > 0 {
 		style.width = n
 	}
-	if f, ok := w.(*os.File); ok && term.IsTerminal(f.Fd()) {
-		if n, _, err := term.GetSize(f.Fd()); err == nil && n > 0 {
-			style.width = n
+	if terminal {
+		if termWidth > 0 {
+			style.width = termWidth
 		}
-		style.bold = os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+		style.bold = getenv("NO_COLOR") == "" && getenv("TERM") != "dumb"
 	}
 	style.width = max(style.width, helpMinWidth)
 	return style
@@ -97,7 +109,8 @@ type helpSection struct {
 	rows  []helpRow
 }
 
-// renderHelp is a command's help page, or with full false its usage only.
+// renderHelp is a command's help page. With full false it leaves out the
+// description, for usage after an error; everything else is the same.
 func renderHelp(cmd *cobra.Command, style helpStyle, full bool) string {
 	// As cobra does before it calls help; both are no-ops once done.
 	cmd.InitDefaultHelpFlag()
@@ -226,12 +239,15 @@ func commandSections(cmd *cobra.Command) []helpSection {
 	return append(sections, helpSection{"Shortcuts and aliases", shortcuts})
 }
 
-// flagRows mirrors pflag's own usage text: shorthand, value name, usage and
-// a non-zero default. Hidden and deprecated flags stay out, as with pflag.
+// flagRows mirrors pflag's own usage text (FlagUsages in pflag v1.0.9):
+// shorthand, value name, optional value, usage, a non-zero default and a
+// deprecation note. Hidden flags, which include deprecated ones marked with
+// MarkDeprecated, stay out. TestHelpFlagRowsMatchPflagAcrossTree holds the
+// two together.
 func flagRows(flags *pflag.FlagSet) []helpRow {
 	var rows []helpRow
 	flags.VisitAll(func(f *pflag.Flag) {
-		if f.Hidden || f.Deprecated != "" {
+		if f.Hidden {
 			return
 		}
 		name := "    --" + f.Name
@@ -244,6 +260,8 @@ func flagRows(flags *pflag.FlagSet) []helpRow {
 		}
 		if f.NoOptDefVal != "" {
 			switch f.Value.Type() {
+			case "string":
+				name += `[="` + f.NoOptDefVal + `"]`
 			case "bool", "boolfunc":
 				if f.NoOptDefVal != "true" {
 					name += "[=" + f.NoOptDefVal + "]"
@@ -252,8 +270,6 @@ func flagRows(flags *pflag.FlagSet) []helpRow {
 				if f.NoOptDefVal != "+1" {
 					name += "[=" + f.NoOptDefVal + "]"
 				}
-			case "string":
-				name += fmt.Sprintf("[=%q]", f.NoOptDefVal)
 			default:
 				name += "[=" + f.NoOptDefVal + "]"
 			}
@@ -264,6 +280,9 @@ func flagRows(flags *pflag.FlagSet) []helpRow {
 			} else {
 				usage += fmt.Sprintf(" (default %s)", f.DefValue)
 			}
+		}
+		if f.Deprecated != "" {
+			usage += fmt.Sprintf(" (DEPRECATED: %s)", f.Deprecated)
 		}
 		rows = append(rows, helpRow{name, usage})
 	})
@@ -280,9 +299,25 @@ func shortcutFor(cmd *cobra.Command, target string) *cobra.Command {
 	return cmd
 }
 
+// zeroFlagDefault is pflag's defaultIsZeroValue, which is unexported.
 func zeroFlagDefault(f *pflag.Flag) bool {
+	if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+		return f.DefValue == "false" || f.DefValue == ""
+	}
+	switch f.Value.Type() {
+	case "duration":
+		return f.DefValue == "0" || f.DefValue == "0s"
+	case "int", "int8", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "count", "float32", "float64":
+		return f.DefValue == "0"
+	case "string":
+		return f.DefValue == ""
+	case "ip", "ipMask", "ipNet":
+		return f.DefValue == "<nil>"
+	case "intSlice", "stringSlice", "stringArray":
+		return f.DefValue == "[]"
+	}
 	switch f.DefValue {
-	case "", "false", "0", "0s", "[]", "<nil>", "map[]":
+	case "false", "<nil>", "", "0":
 		return true
 	}
 	return false
@@ -339,11 +374,11 @@ func (l rowLayout) render(r helpRow) string {
 	return b.String()
 }
 
-// wrapText fits a description to the width. Unindented lines are prose: a
-// paragraph is reflowed, a list item ("- ", "* ") continues under its text,
-// and a line ending in ":" keeps its break. Indented lines are examples and
-// stay verbatim when they fit; one that does not puts an aligned comment (after
-// two or more spaces) on the next line, deeper indented, instead of overflowing.
+// wrapText fits a description to the width. Prose is reflowed: unindented
+// lines and list items ("- ", "* ", at any indentation) form paragraphs, a
+// list item continues under its text, and a line ending in ":" keeps its
+// break. Other indented lines are examples, handled a block at a time by
+// wrapExamples.
 func wrapText(text string, width int) string {
 	var b strings.Builder
 	var prose, examples []string
@@ -430,11 +465,7 @@ func wrapExamples(lines []string, width int) string {
 // within width; every line ends in a newline.
 func wrapHanging(text string, first, rest, width int) string {
 	var b strings.Builder
-	lines := wrapWords(text, width-first)
-	if len(lines) > 1 {
-		lines = append(lines[:1], wrapWords(strings.Join(lines[1:], " "), width-rest)...)
-	}
-	for i, line := range lines {
+	for i, line := range wrapLines(text, width-first, width-rest) {
 		indent := rest
 		if i == 0 {
 			indent = first
@@ -448,7 +479,14 @@ func wrapHanging(text string, first, rest, width int) string {
 // measured in terminal cells. A word longer than a line is split rather than
 // left to overflow; nothing is dropped.
 func wrapWords(text string, width int) []string {
-	width = max(width, 1)
+	return wrapLines(text, width, width)
+}
+
+// wrapLines is wrapWords with a first line of first columns and the others
+// of rest columns.
+func wrapLines(text string, first, rest int) []string {
+	first, rest = max(first, 1), max(rest, 1)
+	width := first
 	var lines []string
 	var line strings.Builder
 	used := 0
@@ -456,8 +494,9 @@ func wrapWords(text string, width int) []string {
 		lines = append(lines, line.String())
 		line.Reset()
 		used = 0
+		width = rest
 	}
-	for _, word := range wrapTokens(text, width) {
+	for _, word := range wrapTokens(text, rest) {
 		w := runewidth.StringWidth(word)
 		if used > 0 && used+1+w > width {
 			flush()

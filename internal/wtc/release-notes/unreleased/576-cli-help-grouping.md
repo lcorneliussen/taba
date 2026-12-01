@@ -7,5 +7,7 @@
   command each runs, apart from parser aliases such as `services` for `svc`.
   Descriptions wrap to the terminal's width, and stack under their names on
   narrow terminals; captured help uses `COLUMNS` or 80 columns, unstyled.
-  Commands, flags, completions and `commands --json` are unchanged
+  Commands, flags and completions are unchanged; `commands --json` lists the
+  same names in the same shape, with shorter descriptions for `doctor`,
+  `publish` and `checkouts`
   ([#576](https://github.com/lcorneliussen/taba/issues/576)).

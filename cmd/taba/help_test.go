@@ -12,6 +12,7 @@ import (
 
 	"github.com/mattn/go-runewidth"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var helpWidths = []int{40, 60, 80, 120}
@@ -303,8 +304,8 @@ func TestHelpFitsWidthWithoutDroppingText(t *testing.T) {
 		for _, width := range helpWidths {
 			help := renderHelp(cmd, helpStyle{width: width}, true)
 			assertHelpBounds(t, path, width, help)
-			// Nothing an author wrote is lost: every description is present,
-			// in order, once spacing is ignored.
+			// Nothing an author wrote is lost: every description is present
+			// once spacing is ignored.
 			flat := stripSpace(help)
 			texts := []string{cmd.Long, cmd.Example}
 			for _, c := range cmd.Commands() {
@@ -524,4 +525,125 @@ func TestHelpStyleIsDeterministicWhenCaptured(t *testing.T) {
 	if got := helpOutput(t, root); got != plain {
 		t.Errorf("captured --help differs from the 80-column rendering")
 	}
+}
+
+func TestHelpStyleDecision(t *testing.T) {
+	env := func(vars map[string]string) func(string) string {
+		return func(k string) string { return vars[k] }
+	}
+	for _, tc := range []struct {
+		name      string
+		terminal  bool
+		termWidth int
+		vars      map[string]string
+		want      helpStyle
+	}{
+		{"terminal", true, 100, nil, helpStyle{width: 100, bold: true}},
+		{"terminal wins over COLUMNS", true, 100, map[string]string{"COLUMNS": "60"}, helpStyle{width: 100, bold: true}},
+		{"terminal of unknown size", true, 0, map[string]string{"COLUMNS": "70"}, helpStyle{width: 70, bold: true}},
+		{"terminal of unknown size without COLUMNS", true, 0, nil, helpStyle{width: 80, bold: true}},
+		{"NO_COLOR", true, 100, map[string]string{"NO_COLOR": "1"}, helpStyle{width: 100}},
+		{"TERM=dumb", true, 100, map[string]string{"TERM": "dumb"}, helpStyle{width: 100}},
+		{"tiny terminal", true, 12, nil, helpStyle{width: helpMinWidth, bold: true}},
+		{"captured", false, 0, nil, helpStyle{width: 80}},
+		{"captured with COLUMNS", false, 0, map[string]string{"COLUMNS": " 60 "}, helpStyle{width: 60}},
+		{"captured ignores a bogus COLUMNS", false, 0, map[string]string{"COLUMNS": "-3"}, helpStyle{width: 80}},
+	} {
+		if got := helpStyleFrom(tc.terminal, tc.termWidth, env(tc.vars)); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestHelpFlagRows pins the rows the installed help prints for flags,
+// including the hidden and deprecated ones it leaves out, as pflag does.
+func TestHelpFlagRows(t *testing.T) {
+	root := &cobra.Command{Use: "demo", SilenceUsage: true}
+	cmd := &cobra.Command{Use: "run", Run: func(*cobra.Command, []string) {}}
+	cmd.Flags().BoolP("force", "f", false, "Overwrite")
+	cmd.Flags().String("name", "", "A `label` to use")
+	cmd.Flags().String("mode", "auto", "Mode")
+	cmd.Flags().Int("tries", 3, "Attempts")
+	cmd.Flags().Duration("wait", 0, "Wait")
+	cmd.Flags().StringSlice("tag", nil, "Tags")
+	cmd.Flags().String("color", "", "Color")
+	cmd.Flags().Lookup("color").NoOptDefVal = "always"
+	cmd.Flags().Bool("secret", false, "Hidden")
+	_ = cmd.Flags().MarkHidden("secret")
+	cmd.Flags().Bool("old", false, "Deprecated")
+	_ = cmd.Flags().MarkDeprecated("old", "use --force")
+	root.AddCommand(cmd)
+	installHelp(root)
+	help := helpOutput(t, root, "run")
+	want := `Flags:
+      --color string[="always"]
+                       Color
+  -f, --force          Overwrite
+  -h, --help           help for run
+      --mode string    Mode (default "auto")
+      --name label     A label to use
+      --tag strings    Tags
+      --tries int      Attempts (default 3)
+      --wait duration  Wait
+`
+	if !strings.Contains(help, want) {
+		t.Errorf("flag rows:\n%s\nwant:\n%s", help, want)
+	}
+	// The same flag specs and usage as pflag's own listing.
+	var pflagRows []string
+	for _, line := range strings.Split(strings.TrimRight(cmd.LocalFlags().FlagUsagesWrapped(0), "\n"), "\n") {
+		pflagRows = append(pflagRows, strings.Join(strings.Fields(line), " "))
+	}
+	var rows []string
+	for _, r := range flagRows(cmd.LocalFlags()) {
+		rows = append(rows, strings.Join(strings.Fields(r.name+" "+r.desc), " "))
+	}
+	if !slices.Equal(rows, pflagRows) {
+		t.Errorf("flag rows differ from pflag:\n got %q\nwant %q", rows, pflagRows)
+	}
+	for _, unwanted := range []string{"--secret", "--old"} {
+		if strings.Contains(help, unwanted) {
+			t.Errorf("help shows %s:\n%s", unwanted, help)
+		}
+	}
+}
+
+func TestWrapHangingKeepsSplitWordsWhole(t *testing.T) {
+	word := strings.Repeat("x", 25)
+	got := wrapHanging("a "+word, 2, 4, 12)
+	want := "  a\n    xxxxxxxx\n    xxxxxxxx\n    xxxxxxxx\n    x\n"
+	if got != want {
+		t.Errorf("wrapHanging:\n%q\nwant\n%q", got, want)
+	}
+	if stripSpace(got) != "a"+word {
+		t.Errorf("a split word gained a space: %q", got)
+	}
+}
+
+// TestHelpFlagRowsMatchPflagAcrossTree compares every command's flag rows with
+// pflag's own listing, so no flag, value name or default is lost or invented.
+func TestHelpFlagRowsMatchPflagAcrossTree(t *testing.T) {
+	root := helpTree(t)
+	var walk func(*cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		cmd.InitDefaultHelpFlag()
+		for _, flags := range []*pflag.FlagSet{cmd.LocalFlags(), cmd.InheritedFlags()} {
+			var want, got []string
+			for _, line := range strings.Split(strings.TrimRight(flags.FlagUsagesWrapped(0), "\n"), "\n") {
+				if line != "" {
+					want = append(want, strings.Join(strings.Fields(line), " "))
+				}
+			}
+			for _, r := range flagRows(flags) {
+				got = append(got, strings.Join(strings.Fields(r.name+" "+r.desc), " "))
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s flag rows differ from pflag:\n got %q\nwant %q", cmd.CommandPath(), got, want)
+			}
+		}
+		for _, c := range cmd.Commands() {
+			walk(c)
+		}
+	}
+	walk(root)
 }

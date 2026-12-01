@@ -12,7 +12,8 @@ separate commands that run another one unchanged (`up`, `down`, `restart` and
 `logs` run `svc up`, `svc down`, `svc restart` and `svc logs`; `projects` runs
 `project list`) apart from parser aliases, which are other names for one
 command (`services` and `runtime` for `svc`). Grouping is presentation only:
-every command, flag, completion and `commands --json` entry is unchanged.
+every command, flag and completion is unchanged, and `commands --json` lists
+the same names in the same shape.
 
 Help wraps to the terminal's width with descriptions aligned under each other;
 when a description column would be too narrow, each name gets its own line with
