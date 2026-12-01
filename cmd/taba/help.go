@@ -41,8 +41,9 @@ var rootHelpGroups = []helpGroup{
 	{"Maintenance and development", []string{"doctor", "upgrade", "release-notes", "conventions", "dev", "commands"}},
 }
 
-// rootShortcutOrder lists the root shortcuts in the order of the commands
-// they stand for.
+// rootShortcutOrder is the order of the root's "Shortcuts and aliases"
+// section: the svc shortcuts in workflow order, then projects. Parser aliases
+// follow them.
 var rootShortcutOrder = []string{"up", "down", "restart", "logs", "projects"}
 
 const (
@@ -375,7 +376,7 @@ func (l rowLayout) render(r helpRow) string {
 }
 
 // wrapText fits a description to the width. Prose is reflowed: unindented
-// lines and list items ("- ", "* ", at any indentation) form paragraphs, a
+// lines and list items ("- ", "* ", "• ", at any indentation) form paragraphs, a
 // list item continues under its text, and a line ending in ":" keeps its
 // break. Other indented lines are examples, handled a block at a time by
 // wrapExamples.
