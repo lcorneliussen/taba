@@ -2,6 +2,7 @@ package wtc
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -281,11 +282,72 @@ func TestStatusStandaloneDeadlineWritesNothing(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	started := time.Now()
-	_, _, _ = c.StatusLiveSnapshotWithFetchAge(false, false, 0)
+	if _, _, err := c.StatusLiveSnapshotWithFetchAge(false, false, 0); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("collection error: %v", err)
+	}
 	if elapsed := time.Since(started); elapsed > 4*time.Second {
 		t.Fatalf("the deadline did not end the forge read: %s", elapsed)
 	}
 	if after := statusStandaloneFiles(t, dir); !reflect.DeepEqual(before, after) {
 		t.Fatalf("status changed the checkout:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// Ordinary repositories without a resolvable development tip still get their
+// status, with the counts that need the tip shown as unknown.
+func TestStatusStandaloneTipThatDoesNotResolve(t *testing.T) {
+	t.Setenv("PATH", fixtureSystemPath(t))
+	t.Setenv("TMPDIR", t.TempDir())
+	commit := func(dir string) {
+		fixtureGit(t, "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "base")
+	}
+	for _, scenario := range []struct {
+		name, branch, remote, ref string
+		unknown                   bool
+	}{
+		{name: "no remote on master", branch: "master", ref: "master"},
+		{name: "no remote on trunk", branch: "trunk", ref: "main", unknown: true},
+		{name: "origin never fetched", branch: "main", remote: "https://example.invalid/app.git", ref: "origin/main", unknown: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "app")
+			fixtureGit(t, "init", "-q", "-b", scenario.branch, dir)
+			commit(dir)
+			if scenario.remote != "" {
+				fixtureGit(t, "-C", dir, "remote", "add", "origin", scenario.remote)
+			}
+			for _, local := range []bool{true, false} {
+				c := statusStandaloneOpen(t, dir)
+				var snapshot StatusSnapshot
+				var err error
+				if local {
+					snapshot, err = c.StatusLocalSnapshot(false)
+				} else {
+					snapshot, _, err = c.StatusLiveSnapshotWithFetchAge(false, false, 0)
+				}
+				if err != nil {
+					t.Fatalf("local=%v: %v", local, err)
+				}
+				r := snapshot.Repos[0]
+				if r.ComparisonRef != scenario.ref || r.BehindUnknown != scenario.unknown || r.AheadUnknown != scenario.unknown || r.Branch != scenario.branch {
+					t.Fatalf("local=%v: %+v", local, r)
+				}
+			}
+		})
+	}
+}
+
+// A checkout behind its tip shows ↓ without the collection's catch-up line.
+func TestStatusStandaloneBehindHasNoCatchUpLine(t *testing.T) {
+	dir := statusStandaloneFixture(t, "https://example.invalid/app.git", statusStandalonePRs)
+	tree := fixtureGit(t, "-C", dir, "rev-parse", "origin/main^{tree}")
+	next := fixtureGit(t, "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", tree, "-p", "origin/main", "-m", "advance")
+	fixtureGit(t, "-C", dir, "update-ref", "refs/remotes/origin/main", next)
+	snapshot, err := statusStandaloneOpen(t, dir).StatusLocalSnapshot(false)
+	if err != nil || snapshot.Repos[0].Behind != 1 || snapshot.StaleCount != 1 {
+		t.Fatalf("behind: %v %+v", err, snapshot.Repos)
+	}
+	if markdown := snapshot.Markdown(); !strings.Contains(markdown, "↓1") || strings.Contains(markdown, "catch-up") {
+		t.Fatalf("Markdown:\n%s", markdown)
 	}
 }

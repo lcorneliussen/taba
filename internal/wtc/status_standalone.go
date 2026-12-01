@@ -109,8 +109,11 @@ func (c *Context) reopenStatusContext(ctx context.Context) (*Context, error) {
 	return fresh, nil
 }
 
-// standaloneInventory is the one target of a standalone context: the checkout,
-// compared with origin's default branch.
+// standaloneInventory is the one target of a standalone context: the checkout.
+// As for any row, ↓ counts against the development tip from
+// statusStandaloneTip, and ↑ against the branch's upstream when it tracks one,
+// else that tip. The target is unmanaged: no registry entry promises its tip
+// exists, so a tip that does not resolve leaves the counts unknown.
 func (c *Context) standaloneInventory(report CatchUpReport) (CatchUpReport, []catchUpTarget, error) {
 	ctx := c.resourceContext()
 	root := c.Collection
@@ -123,26 +126,27 @@ func (c *Context) standaloneInventory(report CatchUpReport) (CatchUpReport, []ca
 	}
 	remotes, remoteErr := gitOutputContext(ctx, "--git-dir="+owner, "remote")
 	t := catchUpTarget{collection: filepath.Base(root), path: root, repo: c.Registry.Repos[0].Name, owner: owner,
-		managed: true, noRemote: remoteErr == nil && remotes == ""}
-	t.ref = catchUpLocalRef(t, statusStandaloneTip(ctx, root))
+		noRemote: remoteErr == nil && remotes == ""}
+	t.ref = statusStandaloneTip(ctx, t)
 	return report, []catchUpTarget{t}, nil
 }
 
 // statusStandaloneTip is the development tip a standalone checkout is
-// compared with: origin's default branch, else origin/main or origin/master.
-// A ref that does not resolve leaves the counts unknown rather than failing.
-func statusStandaloneTip(ctx context.Context, root string) gitref.Ref {
-	if head, err := statusGitContext(ctx, root, "symbolic-ref", "--quiet", gitref.RemoteBranch("origin", "HEAD").String()); err == nil {
+// compared with: origin's default branch, else origin/main or origin/master;
+// without any remote, the local main or master. A tip that does not resolve
+// leaves the counts unknown rather than failing.
+func statusStandaloneTip(ctx context.Context, t catchUpTarget) gitref.Ref {
+	if head, err := statusGitContext(ctx, t.path, "symbolic-ref", "--quiet", gitref.RemoteBranch("origin", "HEAD").String()); err == nil {
 		if ref, err := gitref.Parse(head); err == nil && strings.HasPrefix(ref.String(), gitref.RemotePrefix("origin")) {
 			return ref
 		}
 	}
 	for _, branch := range []string{"main", "master"} {
-		if ref := gitref.RemoteBranch("origin", branch); !statusRefMissing(ctx, root, ref) {
+		if ref := catchUpLocalRef(t, gitref.RemoteBranch("origin", branch)); !statusRefMissing(ctx, t.path, ref) {
 			return ref
 		}
 	}
-	return gitref.RemoteBranch("origin", "main")
+	return catchUpLocalRef(t, gitref.RemoteBranch("origin", "main"))
 }
 
 // statusStandaloneRows drops what only a collection can act on: next steps

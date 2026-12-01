@@ -28,8 +28,11 @@ retirement observations have their own sections when available.
 In an ordinary Git checkout that belongs to no collection, `taba status` shows
 that one repository as a collection of one, headed “standalone repository”:
 the same live view, table, Markdown and JSON (`"standalone": true`), with the
-repository row, its branch's PR, and the build columns. The checkout is
-compared with origin's default branch, else `origin/main` or `origin/master`.
+repository row, its branch's PR, and the build columns. Its development tip
+is origin's default branch, else `origin/main` or `origin/master` (without a
+remote, the local `main` or `master`): `↓` counts against that tip, and `↑`
+against the branch's upstream when it tracks one, else the tip. A tip that
+does not resolve shows the counts as unknown.
 A PR registry (`.wtc-prs`) or service declarations the checkout already has
 show up as they would in a collection.
 

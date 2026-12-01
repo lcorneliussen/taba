@@ -255,6 +255,13 @@ func TestStatusOutsideCollection(t *testing.T) {
 	}
 	term.mu.Unlock()
 	stdout := filepath.Join(root, "stdout")
+	// A standalone checkout has no control root: a wtc.env in the working
+	// directory is not its settings file, so --repos stays off.
+	t.Setenv("WTC_STATUS_REPOS", "")
+	settings := filepath.Join(checkout, "wtc.env")
+	if err := os.WriteFile(settings, []byte("WTC_STATUS_REPOS=1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	// The checkout has no origin, so no form reads a forge.
 	for _, args := range [][]string{{"status", "--no-watch"}, {"status", "--local"}, {"status", "--local", "--ansi"}, {"status", "--tui", "--local", "--ansi"}, {"status", "--tui", "--no-watch", "--local", "--md"}, {"--json", "status"}} {
 		file, err := os.Create(stdout)
@@ -286,7 +293,12 @@ func TestStatusOutsideCollection(t *testing.T) {
 			}
 		} else if !strings.Contains(string(data), "app · "+wtc.StatusStandaloneLabel) && !strings.Contains(string(data), wtc.StatusStandaloneNote) || strings.Contains(string(data), "init") {
 			t.Fatalf("report lacks the standalone note or suggests init:\n%s", data)
+		} else if strings.Contains(string(data), "# app") && !strings.Contains(string(data), "## PRs") {
+			t.Fatalf("a wtc.env in the checkout was read as settings:\n%s", data)
 		}
+	}
+	if err := os.Remove(settings); err != nil {
+		t.Fatal(err)
 	}
 
 	// Bare status opens the same live view as in a collection. A fresh
