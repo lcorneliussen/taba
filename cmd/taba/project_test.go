@@ -73,7 +73,9 @@ func TestProjectConfigureTunnelCommandShape(t *testing.T) {
 	}
 }
 
-// `projects` stays the OpenClaw gateway listing; `project` is a separate group.
+// `projects` stays its own command, the listing shortcut, beside the `project`
+// group: the gateway listing under OpenClaw or with WTC_GATEWAY_GIT set,
+// `project list` elsewhere.
 func TestProjectAndProjectsStayDistinct(t *testing.T) {
 	var asJSON bool
 	root := &cobra.Command{Use: "taba"}
