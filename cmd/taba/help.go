@@ -410,15 +410,16 @@ func wrapText(text string, width int) string {
 				flush()
 			}
 			examples = append(examples, line)
+			continue
 		default:
 			if marker != "" || len(prose) == 0 {
 				flush()
 				indent, hanging = lead, lead+runewidth.StringWidth(marker)
 			}
 			prose = append(prose, trimmed)
-			if strings.HasSuffix(trimmed, ":") {
-				flush()
-			}
+		}
+		if strings.HasSuffix(trimmed, ":") {
+			flush()
 		}
 	}
 	flush()

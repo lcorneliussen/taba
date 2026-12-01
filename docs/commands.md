@@ -13,7 +13,9 @@ separate commands that run another one unchanged (`up`, `down`, `restart` and
 `project list`) apart from parser aliases, which are other names for one
 command (`services` and `runtime` for `svc`). Grouping is presentation only:
 every command, flag and completion is unchanged, and `commands --json` lists
-the same names in the same shape.
+the same names in the same shape. Cobra's own `help` command is not listed,
+since the closing line points at `wtc <command> --help`; `wtc help <command>`
+still works.
 
 Help wraps to the terminal's width with descriptions aligned under each other;
 when a description column would be too narrow, each name gets its own line with

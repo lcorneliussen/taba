@@ -484,6 +484,14 @@ func TestWrapWords(t *testing.T) {
 	}
 }
 
+func TestWrapTextKeepsBreakAfterColon(t *testing.T) {
+	text := "- an item whose continuation\n  ends in a colon:\n  the next line\nPlain line:\nnext"
+	want := "- an item whose continuation ends in a colon:\n  the next line\nPlain line:\nnext\n"
+	if got := wrapText(text, 80); got != want {
+		t.Errorf("wrapText:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestWrapTextKeepsStructure(t *testing.T) {
 	text := "First paragraph is\nhard wrapped here.\nUsage notes:\n- an item that is long\n  and continues\n- another\n\n  cmd one       comment one\n  cmd two       comment two"
 	want := "First paragraph is hard wrapped here.\nUsage notes:\n- an item that is long and continues\n- another\n\n  cmd one       comment one\n  cmd two       comment two\n"
