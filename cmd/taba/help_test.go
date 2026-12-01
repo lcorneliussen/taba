@@ -17,9 +17,9 @@ import (
 
 var helpWidths = []int{40, 60, 80, 120}
 
-// rootCommandNames is the root command surface before help was grouped
-// (#576). Grouping is presentation: this list changes only when a command is
-// added or removed on purpose.
+// rootCommandNames is the root command surface that help, completion and
+// commands --json expose. Help layout never changes it; it changes only when
+// a command is added or removed on purpose.
 var rootCommandNames = []string{
 	"add-repo", "agent-env", "browse", "catch-up", "checkouts", "commands", "config", "conventions",
 	"customize", "dev", "docs", "doctor", "down", "eject", "env", "harness", "host", "init", "logs",
@@ -555,8 +555,8 @@ func TestHelpStyleDecision(t *testing.T) {
 	}
 }
 
-// TestHelpFlagRows pins the rows the installed help prints for flags,
-// including the hidden and deprecated ones it leaves out, as pflag does.
+// TestHelpFlagRows pins the rows the installed help prints for flags and
+// checks that hidden and deprecated flags are left out, as pflag does.
 func TestHelpFlagRows(t *testing.T) {
 	root := &cobra.Command{Use: "demo", SilenceUsage: true}
 	cmd := &cobra.Command{Use: "run", Run: func(*cobra.Command, []string) {}}
