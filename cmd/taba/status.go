@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,40 +93,35 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		// Outside every collection the live view has nothing to show, so it
-		// never starts: no alternate screen and no terminal queries whose
-		// replies could outlive the process. Without a collection argument,
-		// --all, --cached or --procs, an interactive --tui/--watch request
-		// combined with another output mode is refused first, as inside a
-		// collection; then a plain Git checkout gets its single-repository
-		// status. Everything else falls through to discovery, which returns its
-		// error.
+		// Outside every collection, a Git checkout's own status is the same
+		// status of a standalone one-repository context; see
+		// wtc.OpenStandaloneContext. A collection argument, --all, --cached and
+		// --procs still need a collection. Anything else outside a collection
+		// is an error from discovery, returned without starting the live
+		// view: no alternate screen and no terminal queries whose replies
+		// could outlive the process.
+		var c *wtc.Context
 		if wtc.StatusOutsideCollection(cwd) {
 			if len(args) == 0 && !all && !cached && !procs {
-				if interactive && (local || forge || md || ansi || *asJSON) {
-					return fmt.Errorf("--tui/--watch cannot be combined with preview, cached, Markdown, or JSON output")
-				}
-				format := statusStandaloneMarkdown
-				switch {
-				case *asJSON:
-					format = statusStandaloneJSON
-				case ansi || (!md && term.IsTerminal(os.Stdout.Fd())):
-					format = statusStandaloneText
-				}
-				if handled, err := runStatusStandalone(os.Stdout, cwd, !local, format); handled {
+				c, _, err = wtc.OpenStandaloneContext(context.Background(), cwd)
+				if err != nil {
 					return err
 				}
 			}
-			interactive = false
+			if c == nil {
+				interactive = false
+			}
 		}
-		var c *wtc.Context
-		if interactive {
+		switch {
+		case c != nil:
+			// A standalone context is open already; it needs no loading view.
+		case interactive:
 			var handled bool
 			c, handled, err = runStatusStartup(cwd, args, statusStartupOptions{all: all, procs: procs, reposOnly: reposOnly, noFetch: noFetch, noClick: noClick, click: click, mouse: mouse, reposChanged: cmd.Flags().Changed("repos"), noClickChanged: cmd.Flags().Changed("no-click"), watchSeconds: watchSeconds, fetchAgeSeconds: fetchAgeSeconds, incompatible: local || forge || cached || md || ansi || *asJSON})
 			if handled || err != nil {
 				return err
 			}
-		} else {
+		default:
 			c, err = wtc.Discover(cwd)
 		}
 		if err != nil {
@@ -310,6 +306,11 @@ func statusDigits(value string) bool {
 func statusSetting(c *wtc.Context, name string) string {
 	if value, ok := envcompat.LookupEnv(name); ok && value != "" {
 		return value
+	}
+	if c.ConfigRoot == "" {
+		// A standalone checkout has no control root; a relative path would
+		// read the working directory.
+		return ""
 	}
 	path, err := wtc.MachineEnvFile(c.ConfigRoot)
 	if err != nil {

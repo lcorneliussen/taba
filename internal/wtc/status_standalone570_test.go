@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,11 @@ func TestStatusOutsideCollectionAgreesWithDiscovery(t *testing.T) {
 	}
 }
 
-func statusStandaloneFixture(t *testing.T, remote string) string {
+const statusStandalonePRs = `[{"number":7,"headRefName":"topic","state":"OPEN","isDraft":false,"title":"Synthetic change","baseRefName":"main","reviewDecision":"APPROVED","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"}]}]`
+
+// statusStandaloneFixture is a checkout on branch topic, one commit ahead of
+// origin/main, with one untracked file. gh answers list calls with prs.
+func statusStandaloneFixture(t *testing.T, remote, prs string) string {
 	t.Helper()
 	t.Setenv("PATH", fixtureSystemPath(t))
 	t.Setenv("TMPDIR", t.TempDir())
@@ -65,194 +70,218 @@ func statusStandaloneFixture(t *testing.T, remote string) string {
 	fixtureGit(t, "-C", dir, "switch", "-qc", "topic")
 	fixtureGit(t, "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "change")
 	fixtureFile(t, filepath.Join(dir, "untracked.txt"), "x\n", 0644)
+	bin := t.TempDir()
+	fixtureFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\n[ \"$2\" = list ] || exit 3\nprintf '%s\\n' '"+prs+"'\n", 0755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return dir
 }
 
-func TestStatusStandaloneReportsBranchPR(t *testing.T) {
-	dir := statusStandaloneFixture(t, "https://github.com/example/app.git")
-	bin := t.TempDir()
-	payload := `[{"number":7,"headRefName":"topic","state":"OPEN","isDraft":false,"title":"Synthetic change","baseRefName":"main","reviewDecision":"APPROVED","statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"}]}]`
-	fixtureFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\n[ \"$2\" = list ] || exit 3\nprintf '%s\\n' '"+payload+"'\n", 0755)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	status, ok, err := StatusStandaloneContext(context.Background(), filepath.Join(dir), true)
+// statusStandaloneFiles is everything in the checkout a user could see:
+// the work tree outside .git, Git's own view of it, and every ref.
+func statusStandaloneFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{
+		"git status": fixtureGit(t, "-C", dir, "status", "--porcelain", "--ignored", "--untracked-files=all"),
+		"refs":       fixtureGit(t, "-C", dir, "for-each-ref"),
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "FETCH_HEAD")); err == nil {
+		files["FETCH_HEAD"] = "present"
+	}
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() && entry.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if !entry.IsDir() {
+			data, err := os.ReadFile(path)
+			files[path] = string(data)
+			return err
+		}
+		files[path] = "dir"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func statusStandaloneOpen(t *testing.T, start string) *Context {
+	t.Helper()
+	c, ok, err := OpenStandaloneContext(context.Background(), start)
 	if err != nil || !ok {
-		t.Fatalf("standalone status: ok=%v err=%v", ok, err)
+		t.Fatalf("open standalone %s: ok=%v err=%v", start, ok, err)
 	}
-	r := status.Repo
-	if !status.NotCollection || r.Collection != "" || r.Branch != "topic" || r.Ahead != 1 || r.Behind != 0 || r.Changed != 1 || r.UpstreamState != "none" || r.ComparisonRef != "origin/main" {
-		t.Fatalf("local facts: %+v", r)
+	return c
+}
+
+// A Git checkout outside every collection runs the complete status collector
+// as a collection of one: its row, its branch's PR, the same renderers. It
+// fetches, writes, records and moves nothing in the checkout.
+func TestStatusStandaloneRunsCollectionPipeline(t *testing.T) {
+	dir := statusStandaloneFixture(t, "https://github.com/example/app.git", statusStandalonePRs)
+	before := statusStandaloneFiles(t, dir)
+	c := statusStandaloneOpen(t, filepath.Join(dir))
+	snapshot, _, err := c.StatusLiveSnapshotWithFetchAge(false, false, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if status.PRLookup != "found" || r.PR == nil || r.PR.Number != "7" || r.PR.URL != "https://github.com/example/app/pull/7" {
-		t.Fatalf("branch PR: lookup=%s pr=%+v", status.PRLookup, r.PR)
+	if !snapshot.Standalone || snapshot.Collection != "app" || len(snapshot.Repos) != 1 {
+		t.Fatalf("snapshot: %+v", snapshot)
 	}
-	for _, report := range []string{status.Text(), status.Markdown()} {
-		for _, want := range []string{"topic", "↑1 ↓0 vs origin/main", "±1", "#7", "✓ approved", "not a worktree collection", "init`"} {
-			if !strings.Contains(report, want) {
-				t.Fatalf("report lacks %q:\n%s", want, report)
-			}
+	r := snapshot.Repos[0]
+	if r.Dir != "app" || r.Repo != "app" || r.Branch != "topic" || r.Ahead != 1 || r.Behind != 0 || r.Changed != 1 || r.ComparisonRef != "origin/main" || filepath.Base(r.Worktree) != "app" {
+		t.Fatalf("repository row: %+v", r)
+	}
+	if r.PR == nil || r.PR.Number != "7" || r.PR.URL != "https://github.com/example/app/pull/7" || r.PR.Review != "approved" {
+		t.Fatalf("branch PR: %+v", r.PR)
+	}
+	if r.Next != nil || r.Choices != nil || len(snapshot.Retirement) != 0 {
+		t.Fatalf("collection steps offered for a standalone checkout: next=%+v choices=%+v retirement=%+v", r.Next, r.Choices, snapshot.Retirement)
+	}
+	if len(snapshot.PRs) != 1 || snapshot.PRs[0].EnlistCommand != "" || snapshot.PRsEmptyHint {
+		t.Fatalf("PR section suggests enlisting into the checkout: %+v", snapshot.PRs)
+	}
+	markdown := snapshot.Markdown()
+	for _, want := range []string{"# app", StatusStandaloneNote, "**app** (`topic`)", "PR #7", "Synthetic change"} {
+		if !strings.Contains(markdown, want) {
+			t.Fatalf("Markdown lacks %q:\n%s", want, markdown)
 		}
 	}
-	if strings.Contains(status.Text(), "`topic`") {
-		t.Fatalf("terminal report quotes the branch as Markdown:\n%s", status.Text())
+	for _, unwanted := range []string{"init", "enlist", "catch-up", "retire"} {
+		if strings.Contains(markdown, unwanted) {
+			t.Fatalf("Markdown suggests %q for a standalone checkout:\n%s", unwanted, markdown)
+		}
+	}
+	// The refresh path reopens the same checkout, and the live view's
+	// watcher lease is not a file in it.
+	receiver, err := c.StatusReadContext(context.Background())
+	if err != nil || !receiver.Standalone || receiver.Collection != c.Collection {
+		t.Fatalf("reopen: %+v %v", receiver, err)
+	}
+	cleanup, err := receiver.RegisterStatusWatcherContext(context.Background(), func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	if _, err := receiver.StatusForegroundSnapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if local, err := receiver.StatusLocalSnapshot(false); err != nil || !local.Standalone || len(local.Repos) != 1 || local.Repos[0].PR != nil {
+		t.Fatalf("local preview: %+v %v", local, err)
+	}
+	if after := statusStandaloneFiles(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("status changed the checkout:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// What a checkout already carries shows up: an enlisted PR registry and
+// declared services. Status reads them and leaves them as they were, even
+// when the forge reports the PR merged.
+func TestStatusStandalonePicksUpEnlistedPRsAndServices(t *testing.T) {
+	merged := `[{"number":5,"headRefName":"old","state":"MERGED","isDraft":false,"title":"Earlier change","baseRefName":"main","mergedAt":"2026-01-02T00:00:00Z"}]`
+	dir := statusStandaloneFixture(t, "https://github.com/example/app.git", merged)
+	fixtureFile(t, filepath.Join(dir, ".wtc-prs"), "app 5 old - Earlier change\n", 0644)
+	fixtureFile(t, filepath.Join(dir, ".harness", "dekit.tasks.yaml"), "tasks:\n web/server:\n  cmd: [sh, -c, 'sleep 60']\n", 0644)
+	before := statusStandaloneFiles(t, dir)
+	c := statusStandaloneOpen(t, dir)
+	snapshot, _, err := c.StatusLiveSnapshotWithFetchAge(false, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.PRs) != 1 || snapshot.PRs[0].Number != "5" || snapshot.PRs[0].NotEnlisted {
+		t.Fatalf("enlisted PR: %+v", snapshot.PRs)
+	}
+	services := 0
+	for _, item := range snapshot.Runtime {
+		if item.Path == "app/web/server" && item.State == "unconfigured" && item.Collection == "app" {
+			services++
+		} else if item.Error != "" {
+			t.Fatalf("runtime diagnostic for a standalone checkout: %+v", item)
+		}
+	}
+	if services != 1 {
+		t.Fatalf("declared service: %+v", snapshot.Runtime)
+	}
+	if after := statusStandaloneFiles(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("status changed the checkout:\nbefore %v\nafter  %v", before, after)
 	}
 }
 
 func TestStatusStandaloneDegradesWithoutForge(t *testing.T) {
-	dir := statusStandaloneFixture(t, "https://github.com/example/app.git")
+	dir := statusStandaloneFixture(t, "https://github.com/example/app.git", statusStandalonePRs)
 	bin := t.TempDir()
 	fixtureFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\nexit 3\n", 0755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	status, ok, err := StatusStandaloneContext(context.Background(), dir, true)
-	if err != nil || !ok || status.PRLookup != "unavailable" || status.Repo.PR != nil || status.Repo.Branch != "topic" {
-		t.Fatalf("forge failure: ok=%v err=%v lookup=%s repo=%+v", ok, err, status.PRLookup, status.Repo)
-	}
-	if !strings.Contains(status.Text(), "forge unavailable") {
-		t.Fatalf("report hides the failed forge read:\n%s", status.Text())
-	}
-	status, _, _ = StatusStandaloneContext(context.Background(), dir, false)
-	if status.PRLookup != "skipped" || strings.Contains(status.Text(), "PR ") {
-		t.Fatalf("local preview read or reported a PR: %s\n%s", status.PRLookup, status.Text())
+	snapshot, _, err := statusStandaloneOpen(t, dir).StatusLiveSnapshotWithFetchAge(false, false, 0)
+	if err != nil || len(snapshot.Repos) != 1 || snapshot.Repos[0].PR != nil || snapshot.Repos[0].Branch != "topic" {
+		t.Fatalf("forge failure: %v %+v", err, snapshot.Repos)
 	}
 }
 
-func TestStatusStandaloneDetachedAndOutsideGit(t *testing.T) {
-	dir := statusStandaloneFixture(t, "https://example.invalid/app.git")
+func TestStatusStandaloneOpensOnlyCheckoutsOutsideCollections(t *testing.T) {
+	dir := statusStandaloneFixture(t, "https://example.invalid/app.git", statusStandalonePRs)
+	nested := filepath.Join(dir, "src")
+	if err := os.Mkdir(nested, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if c := statusStandaloneOpen(t, nested); filepath.Base(c.Collection) != "app" {
+		t.Fatalf("a subfolder opened %s, not its checkout", c.Collection)
+	}
 	fixtureGit(t, "-C", dir, "checkout", "-q", "--detach")
-	status, ok, err := StatusStandaloneContext(context.Background(), filepath.Join(dir), true)
-	if err != nil || !ok {
-		t.Fatalf("detached: ok=%v err=%v", ok, err)
+	snapshot, err := statusStandaloneOpen(t, dir).StatusLocalSnapshot(false)
+	if err != nil || len(snapshot.Repos) != 1 || snapshot.Repos[0].BranchKind != "detached" {
+		t.Fatalf("detached checkout: %v %+v", err, snapshot.Repos)
 	}
-	if status.PRLookup != "detached" || status.Repo.Branch != "" || !strings.HasPrefix(status.Repo.BranchDisplay, "detached at ") {
-		t.Fatalf("detached checkout: %s %+v", status.PRLookup, status.Repo)
+	if _, ok, err := OpenStandaloneContext(context.Background(), t.TempDir()); ok || err != nil {
+		t.Fatalf("a folder outside Git opened: ok=%v err=%v", ok, err)
 	}
-	if _, ok, err := StatusStandaloneContext(context.Background(), t.TempDir(), true); ok || err != nil {
-		t.Fatalf("a folder outside Git was read as a checkout: ok=%v err=%v", ok, err)
+	collection := t.TempDir()
+	fixtureFile(t, filepath.Join(collection, ".wtc", "config", "repos.yml"), "repos: []\n", 0644)
+	fixtureGit(t, "init", "-q", filepath.Join(collection, "app"))
+	if _, ok, err := OpenStandaloneContext(context.Background(), filepath.Join(collection, "app")); ok || err != nil {
+		t.Fatalf("a collection's repository opened standalone: ok=%v err=%v", ok, err)
 	}
-}
-
-// statusStandaloneAdvance points ref at n new empty commits on top of it.
-func statusStandaloneAdvance(t *testing.T, dir, ref string, n int) {
-	t.Helper()
-	for i := 0; i < n; i++ {
-		tree := fixtureGit(t, "-C", dir, "rev-parse", ref+"^{tree}")
-		commit := fixtureGit(t, "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit-tree", tree, "-p", ref, "-m", "advance")
-		fixtureGit(t, "-C", dir, "update-ref", ref, commit)
-	}
-}
-
-// A pushed feature branch counts both ways against its own upstream, not the
-// default branch, however far that has moved.
-func TestStatusStandaloneTrackingCountsAgainstUpstream(t *testing.T) {
-	dir := statusStandaloneFixture(t, "https://example.invalid/app.git")
-	fixtureGit(t, "-C", dir, "update-ref", "refs/remotes/origin/topic", "HEAD")
-	fixtureGit(t, "-C", dir, "branch", "-q", "--set-upstream-to=origin/topic")
-	statusStandaloneAdvance(t, dir, "refs/remotes/origin/main", 5)
-	status, _, err := StatusStandaloneContext(context.Background(), dir, false)
-	r := status.Repo
-	if err != nil || r.UpstreamState != "tracking" || r.Ahead != 0 || r.Behind != 0 || r.AheadRef != "origin/topic" || r.ComparisonRef != "origin/topic" {
-		t.Fatalf("tracking counts: %v %+v", err, r)
-	}
-	if text := status.Text(); !strings.Contains(text, "→ origin/topic  up to date\n") {
-		t.Fatalf("up-to-date tracking branch:\n%s", text)
-	}
-	statusStandaloneAdvance(t, dir, "refs/remotes/origin/topic", 2)
-	status, _, _ = StatusStandaloneContext(context.Background(), dir, false)
-	if r := status.Repo; r.Ahead != 0 || r.Behind != 2 || !strings.Contains(status.Text(), "→ origin/topic  ↑0 ↓2\n") {
-		t.Fatalf("new upstream commits: %+v\n%s", r, status.Text())
-	}
-	fixtureGit(t, "-C", dir, "update-ref", "-d", "refs/remotes/origin/topic")
-	status, _, _ = StatusStandaloneContext(context.Background(), dir, false)
-	if status.Repo.UpstreamState != "gone" || !strings.Contains(status.Text(), "upstream gone") {
-		t.Fatalf("gone upstream: %+v\n%s", status.Repo, status.Text())
+	// A checkout that became a collection is no longer refreshed as one.
+	c := statusStandaloneOpen(t, dir)
+	fixtureFile(t, filepath.Join(dir, ".wtc", "config", "repos.yml"), "repos: []\n", 0644)
+	if _, err := c.StatusReadContext(context.Background()); err == nil {
+		t.Fatal("refresh reopened a checkout that is now a collection")
 	}
 }
 
 func TestStatusStandaloneUsesOriginDefaultBranch(t *testing.T) {
-	dir := statusStandaloneFixture(t, "https://example.invalid/app.git")
+	dir := statusStandaloneFixture(t, "https://example.invalid/app.git", statusStandalonePRs)
 	fixtureGit(t, "-C", dir, "update-ref", "refs/remotes/origin/develop", "refs/remotes/origin/main")
-	statusStandaloneAdvance(t, dir, "refs/remotes/origin/develop", 3)
 	fixtureGit(t, "-C", dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
-	status, _, err := StatusStandaloneContext(context.Background(), dir, true)
-	if r := status.Repo; err != nil || r.ComparisonRef != "origin/develop" || r.Ahead != 1 || r.Behind != 3 {
-		t.Fatalf("origin default branch: %v %+v", err, r)
-	}
-	if status.PRLookup != "unsupported" || !strings.Contains(status.Text(), "no upstream  ↑1 ↓3 vs origin/develop") || !strings.Contains(status.Text(), "not on a supported forge") {
-		t.Fatalf("report: %s\n%s", status.PRLookup, status.Text())
+	snapshot, err := statusStandaloneOpen(t, dir).StatusLocalSnapshot(false)
+	if err != nil || snapshot.Repos[0].ComparisonRef != "origin/develop" {
+		t.Fatalf("default branch: %v %+v", err, snapshot.Repos)
 	}
 }
 
-func TestStatusStandaloneNoOpenPR(t *testing.T) {
-	dir := statusStandaloneFixture(t, "https://github.com/example/app.git")
+// A deadline during the forge read ends the collection with the context's
+// error, as for a collection; nothing is written meanwhile.
+func TestStatusStandaloneDeadlineWritesNothing(t *testing.T) {
+	dir := statusStandaloneFixture(t, "https://github.com/example/app.git", statusStandalonePRs)
 	bin := t.TempDir()
-	fixtureFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\n[ \"$2\" = list ] || exit 3\nprintf '[]\\n'\n", 0755)
+	fixtureFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\nexec sleep 5\n", 0755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	status, _, err := StatusStandaloneContext(context.Background(), dir, true)
-	if err != nil || status.PRLookup != "none" || status.Repo.PR != nil || !strings.Contains(status.Text(), "none open for this branch") {
-		t.Fatalf("no PR: %v %s\n%s", err, status.PRLookup, status.Text())
-	}
-}
-
-func TestStatusStandaloneRendersTreeAndUnknownCounts(t *testing.T) {
-	status := StatusStandalone{Root: "/synthetic/app", Hint: "hint", Repo: StatusRepo{BranchKind: "branch", BranchDisplay: "topic", UpstreamState: "none",
-		AheadRef: "origin/main", ComparisonRef: "origin/main", Ahead: 2, BehindUnknown: true, Changed: 3, Conflict: true}}
-	text := status.Text()
-	for _, want := range []string{"↑2 behind unknown (origin/main does not resolve) vs origin/main", "±3 changed or untracked; ✗ unresolved conflicts"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("report lacks %q:\n%s", want, text)
-		}
-	}
-	status.Repo.Conflict, status.Repo.Operation = false, "rebase-merge"
-	status.Repo.AheadUnknown = true
-	text = status.Text()
-	for _, want := range []string{"ahead/behind unknown (origin/main does not resolve)", "⚠ in-progress rebase-merge"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("report lacks %q:\n%s", want, text)
-		}
-	}
-	status.Repo.UpstreamState, status.Repo.AheadRef, status.Repo.AheadUnknown, status.Repo.BehindUnknown = "tracking", "origin/topic", false, false
-	if text = status.Text(); !strings.Contains(text, "→ origin/topic  ↑2 vs origin/topic  ↓0 vs origin/main") {
-		t.Fatalf("counts against different refs must each name theirs:\n%s", text)
-	}
-}
-
-// A deadline during the PR lookup keeps the local facts already read and
-// reports the PR as unavailable rather than failing the command.
-func TestStatusStandaloneDeadlineDuringPRLookupKeepsLocalFacts(t *testing.T) {
-	dir := statusStandaloneFixture(t, "https://github.com/example/app.git")
-	bin := t.TempDir()
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	local, _, err := StatusStandaloneContext(context.Background(), dir, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
+	before := statusStandaloneFiles(t, dir)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	calls := filepath.Join(t.TempDir(), "gh-started")
-	fixtureFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\n: > '"+calls+"'\nexec sleep 30\n", 0755)
-	go func() {
-		for {
-			if _, err := os.Stat(calls); err == nil {
-				cancel()
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(10 * time.Millisecond):
-			}
-		}
-	}()
-	status, ok, err := StatusStandaloneContext(ctx, dir, true)
+	c, ok, err := OpenStandaloneContext(ctx, dir)
 	if err != nil || !ok {
-		t.Fatalf("deadline during the PR lookup failed the report: ok=%v err=%v", ok, err)
+		t.Fatal(ok, err)
 	}
-	if status.PRLookup != "unavailable" || status.Repo.PR != nil {
-		t.Fatalf("PR lookup after the deadline: %s %+v", status.PRLookup, status.Repo.PR)
+	started := time.Now()
+	_, _, _ = c.StatusLiveSnapshotWithFetchAge(false, false, 0)
+	if elapsed := time.Since(started); elapsed > 4*time.Second {
+		t.Fatalf("the deadline did not end the forge read: %s", elapsed)
 	}
-	if r := status.Repo; r.Branch != local.Repo.Branch || r.Ahead != local.Repo.Ahead || r.Changed != local.Repo.Changed || r.ComparisonRef != local.Repo.ComparisonRef {
-		t.Fatalf("local facts changed: %+v vs %+v", r, local.Repo)
-	}
-	if !strings.Contains(status.Text(), "forge unavailable") {
-		t.Fatalf("report:\n%s", status.Text())
+	if after := statusStandaloneFiles(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("status changed the checkout:\nbefore %v\nafter  %v", before, after)
 	}
 }

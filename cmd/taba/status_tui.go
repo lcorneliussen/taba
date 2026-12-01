@@ -2231,6 +2231,9 @@ func (m statusTUIModel) headerLine() string {
 	if name == "" {
 		name = "(all)"
 	}
+	if m.snapshot.Standalone && !m.procs {
+		name += " · " + wtc.StatusStandaloneNote
+	}
 	age := "loading"
 	if m.snapshotLoaded {
 		age = "age unknown"
@@ -2551,6 +2554,7 @@ func newStatusTUIModel(c *wtc.Context, all, procs, reposOnly, noFetch, noClick, 
 	model.progressStep = "Registering status watcher"
 	if !all && !procs {
 		model.snapshot.Collection = filepath.Base(c.Collection)
+		model.snapshot.Standalone = c.Standalone
 		if cached, err := c.ReadScopedStatusSnapshot(); err == nil {
 			// Saved runtime may come from another process for this collection.
 			// Display its original snapshot age until a newer observation replaces it.
