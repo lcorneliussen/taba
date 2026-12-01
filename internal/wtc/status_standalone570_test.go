@@ -83,6 +83,7 @@ func statusStandaloneFiles(t *testing.T, dir string) map[string]string {
 	files := map[string]string{
 		"git status": fixtureGit(t, "-C", dir, "status", "--porcelain", "--ignored", "--untracked-files=all"),
 		"refs":       fixtureGit(t, "-C", dir, "for-each-ref"),
+		"HEAD":       fixtureGit(t, "-C", dir, "symbolic-ref", "HEAD"),
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".git", "FETCH_HEAD")); err == nil {
 		files["FETCH_HEAD"] = "present"
@@ -178,12 +179,12 @@ func TestStatusStandaloneRunsCollectionPipeline(t *testing.T) {
 }
 
 // What a checkout already carries shows up: an enlisted PR registry and
-// declared services. Status reads them and leaves them as they were, even
-// when the forge reports the PR merged.
+// declared services. Status reads them and leaves them as they were: a PR
+// merged from the checked-out branch is neither recorded nor returned from.
 func TestStatusStandalonePicksUpEnlistedPRsAndServices(t *testing.T) {
-	merged := `[{"number":5,"headRefName":"old","state":"MERGED","isDraft":false,"title":"Earlier change","baseRefName":"main","mergedAt":"2026-01-02T00:00:00Z"}]`
+	merged := `[{"number":5,"headRefName":"topic","state":"MERGED","isDraft":false,"title":"Earlier change","baseRefName":"main","mergedAt":"2026-01-02T00:00:00Z"}]`
 	dir := statusStandaloneFixture(t, "https://github.com/example/app.git", merged)
-	fixtureFile(t, filepath.Join(dir, ".wtc-prs"), "app 5 old - Earlier change\n", 0644)
+	fixtureFile(t, filepath.Join(dir, ".wtc-prs"), "app 5 topic - Earlier change\n", 0644)
 	fixtureFile(t, filepath.Join(dir, ".harness", "dekit.tasks.yaml"), "tasks:\n web/server:\n  cmd: [sh, -c, 'sleep 60']\n", 0644)
 	before := statusStandaloneFiles(t, dir)
 	c := statusStandaloneOpen(t, dir)
@@ -191,8 +192,11 @@ func TestStatusStandalonePicksUpEnlistedPRsAndServices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.PRs) != 1 || snapshot.PRs[0].Number != "5" || snapshot.PRs[0].NotEnlisted {
-		t.Fatalf("enlisted PR: %+v", snapshot.PRs)
+	if len(snapshot.PRs) != 1 || snapshot.PRs[0].Number != "5" || snapshot.PRs[0].NotEnlisted || !snapshot.PRs[0].OnBranch {
+		t.Fatalf("enlisted PR merged from the checked-out branch: %+v", snapshot.PRs)
+	}
+	if r := snapshot.Repos[0]; r.Branch != "topic" || r.Next != nil {
+		t.Fatalf("merged branch row: %+v", r)
 	}
 	services := 0
 	for _, item := range snapshot.Runtime {

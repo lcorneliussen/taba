@@ -206,12 +206,14 @@ func TestStatusProgramQuitsWithoutQueryOnceAnswered(t *testing.T) {
 	}
 }
 
-// Outside every collection status never starts the live view, so no terminal
-// query is sent. A Git checkout gets its single-repository status and exits 0.
-func TestStatusOutsideCollectionStartsNoLiveView(t *testing.T) {
+// Outside every collection, forms that need a collection fail without
+// starting the live view, so no terminal query is sent. A Git checkout gets the
+// ordinary status of a standalone repository and exits 0.
+func TestStatusOutsideCollection(t *testing.T) {
 	status570Environment(t)
 	term := newStatus570Terminal(t, 0, true)
 	statusProgramOptions = []tea.ProgramOption{tea.WithInput(term), tea.WithOutput(term), tea.WithWindowSize(80, 24)}
+	statusTerminalOutput = term
 	interactive, args := statusInteractiveTerminal, os.Args
 	statusInteractiveTerminal = func() bool { return true }
 	t.Cleanup(func() { statusInteractiveTerminal, os.Args = interactive, args })
@@ -247,9 +249,14 @@ func TestStatusOutsideCollectionStartsNoLiveView(t *testing.T) {
 			t.Fatalf("%v in a Git checkout: %v", args, err)
 		}
 	}
+	term.mu.Lock()
+	if term.output.Len() != 0 {
+		t.Fatalf("the live view started for a failing form: %q", term.output.String())
+	}
+	term.mu.Unlock()
 	stdout := filepath.Join(root, "stdout")
-	// The checkout has no origin, so even the bare form reads no forge.
-	for _, args := range [][]string{{"status"}, {"status", "--local"}, {"status", "--tui", "--local", "--ansi"}, {"status", "--tui", "--no-watch", "--local", "--md"}, {"--json", "status", "--local"}} {
+	// The checkout has no origin, so no form reads a forge.
+	for _, args := range [][]string{{"status", "--no-watch"}, {"status", "--local"}, {"status", "--local", "--ansi"}, {"status", "--tui", "--local", "--ansi"}, {"status", "--tui", "--no-watch", "--local", "--md"}, {"--json", "status"}} {
 		file, err := os.Create(stdout)
 		if err != nil {
 			t.Fatal(err)
@@ -273,17 +280,50 @@ func TestStatusOutsideCollectionStartsNoLiveView(t *testing.T) {
 			t.Fatalf("%v in a Git checkout: %v", args, err)
 		}
 		if args[0] == "--json" {
-			var status wtc.StatusStandalone
-			if err := json.Unmarshal(data, &status); err != nil || !status.NotCollection || status.Repo.Branch != "main" {
+			var status wtc.StatusSnapshot
+			if err := json.Unmarshal(data, &status); err != nil || !status.Standalone || status.Collection != "app" || len(status.Repos) != 1 || status.Repos[0].Branch != "main" {
 				t.Fatalf("JSON report: %v %s", err, data)
 			}
-		} else if !strings.Contains(string(data), "not a worktree collection") || !strings.Contains(string(data), "init`") {
-			t.Fatalf("report lacks the collection hint:\n%s", data)
+		} else if !strings.Contains(string(data), "app · "+wtc.StatusStandaloneLabel) && !strings.Contains(string(data), wtc.StatusStandaloneNote) || strings.Contains(string(data), "init") {
+			t.Fatalf("report lacks the standalone note or suggests init:\n%s", data)
 		}
 	}
+
+	// Bare status opens the same live view as in a collection. A fresh
+	// terminal: an earlier program's input reader may still be waiting on the
+	// old one.
+	term = newStatus570Terminal(t, 0, true)
+	statusProgramOptions = []tea.ProgramOption{tea.WithInput(term), tea.WithOutput(term), tea.WithWindowSize(80, 24)}
+	statusTerminalOutput = term
+	os.Args = []string{"wtc", "status"}
+	done := make(chan error, 1)
+	go func() { done <- run() }()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		term.mu.Lock()
+		shown := strings.Contains(term.output.String(), "app · "+wtc.StatusStandaloneLabel)
+		term.mu.Unlock()
+		if shown {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the live view did not show the standalone checkout: %q", term.output.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	term.mu.Lock()
-	defer term.mu.Unlock()
-	if term.output.Len() != 0 {
-		t.Fatalf("the live view started outside a collection: %q", term.output.String())
+	term.input = append(term.input, 'q')
+	term.ready.Broadcast()
+	term.mu.Unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("live view: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the live view did not quit on q")
+	}
+	if entries, err := os.ReadDir(checkout); err != nil || len(entries) != 1 || entries[0].Name() != ".git" {
+		t.Fatalf("status wrote into the checkout: %v %v", entries, err)
 	}
 }

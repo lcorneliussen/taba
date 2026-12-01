@@ -26,8 +26,12 @@ import (
 // It has no harness and no receiving scope, so anything that needs one
 // refuses as it would for an unreadable collection.
 
-// StatusStandaloneNote is how every status view labels a standalone checkout.
-const StatusStandaloneNote = "standalone repository, not a worktree collection"
+// StatusStandaloneLabel follows a standalone checkout's name in status
+// headers; Markdown adds StatusStandaloneNote.
+const (
+	StatusStandaloneLabel = "standalone repository"
+	StatusStandaloneNote  = StatusStandaloneLabel + ", not a worktree collection"
+)
 
 // StatusOutsideCollection reports whether discovery from start would end
 // uninitialized: no project, collection, retired or legacy collection marker

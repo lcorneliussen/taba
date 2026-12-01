@@ -25,22 +25,23 @@ retirement observations have their own sections when available.
 
 ## Outside a collection
 
-In an ordinary Git checkout that belongs to no collection, `taba status` prints
-that one repository instead of failing, and exits 0: branch and upstream,
-`↑`/`↓` (against the upstream, otherwise origin's default branch), working-tree
-changes including untracked files, and the open PR for the branch with its
-checks and review state. Local facts come from the checkout's refs without a
-fetch, and no status snapshot is written; the PR lookup refreshes the same
-shared forge cache as collection status. A last line notes that the folder is
-not a collection and suggests `taba init`. The PR is read only when origin is
-on GitHub or Bitbucket; `--local` skips it. `--md`, `--ansi` and `--json`
-select the format, and the live view does not start: there is nothing to
-watch. A failed forge read shows the PR as unknown and keeps the
-local facts.
+In an ordinary Git checkout that belongs to no collection, `taba status` shows
+that one repository as a collection of one, headed “standalone repository”:
+the same live view, table, Markdown and JSON (`"standalone": true`), with the
+repository row, its branch's PR, and the build columns. The checkout is
+compared with origin's default branch, else `origin/main` or `origin/master`.
+A PR registry (`.wtc-prs`) or service declarations the checkout already has
+show up as they would in a collection.
+
+The checkout is only read. Status fetches nothing into it, uses its refs as
+they are, and writes no snapshot, watcher lease or PR registry there; it does
+not record merges or move a merged branch. Collection steps are left out: no
+next actions, catch-up hint, retirement, enlist command, build hook or tunnel
+policy. The forge cache it shares with collection status still refreshes.
 
 Outside any Git repository status keeps its error. So do
 `taba status <collection>`, `--all`, `--cached` and `--procs` outside a
-collection, since each needs one.
+collection, since each needs one; none of them starts the live view.
 
 ## Git columns and counts
 

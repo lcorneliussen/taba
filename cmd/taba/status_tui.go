@@ -2232,7 +2232,7 @@ func (m statusTUIModel) headerLine() string {
 		name = "(all)"
 	}
 	if m.snapshot.Standalone && !m.procs {
-		name += " · " + wtc.StatusStandaloneNote
+		name += " · " + wtc.StatusStandaloneLabel
 	}
 	age := "loading"
 	if m.snapshotLoaded {
