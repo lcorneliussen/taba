@@ -261,6 +261,9 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 			return report, nil, err
 		}
 	}
+	if c.Standalone {
+		return c.standaloneInventory(report)
+	}
 	if opt.All {
 		dirs, err := c.WorkspaceSweepCollections()
 		if err != nil {

@@ -735,6 +735,8 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 	if err := ctx.Err(); err != nil {
 		return StatusSnapshot{}, err
 	}
+	// A standalone checkout keeps its PR registry and branch as they are.
+	recordMerges = recordMerges && !c.Standalone
 	// Final choices need the PR/build observations and any branch return below.
 	// Collect local rows without issuing an unused preliminary head read.
 	snapshot, err := c.statusLocalSnapshot(false, false)

@@ -155,7 +155,7 @@ listed by the registry that governs the directory.`),
 	}
 	cmd.Short = branding.Text(cmd.Short)
 	cmd.RunE = func(cmd *cobra.Command, args []string) error { return runProjectList(*asJSON) }
-	root.AddCommand(cmd)
+	root.AddCommand(shortcutFor(cmd, "project list"))
 }
 
 // runGatewayProjects is the gateway listing, used under OpenClaw or when

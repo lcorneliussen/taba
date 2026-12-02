@@ -17,6 +17,9 @@ func (c *Context) appendRetirement(snapshot *StatusSnapshot, name string) {
 }
 
 func (c *Context) statusRetirement(snapshot *StatusSnapshot, all bool) {
+	if c.Standalone {
+		return
+	}
 	names := map[string]bool{}
 	if !all {
 		names[filepath.Base(c.Collection)] = true

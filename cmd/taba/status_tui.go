@@ -2231,6 +2231,9 @@ func (m statusTUIModel) headerLine() string {
 	if name == "" {
 		name = "(all)"
 	}
+	if m.snapshot.Standalone && !m.procs {
+		name += " · " + wtc.StatusStandaloneLabel
+	}
 	age := "loading"
 	if m.snapshotLoaded {
 		age = "age unknown"
@@ -2551,6 +2554,7 @@ func newStatusTUIModel(c *wtc.Context, all, procs, reposOnly, noFetch, noClick, 
 	model.progressStep = "Registering status watcher"
 	if !all && !procs {
 		model.snapshot.Collection = filepath.Base(c.Collection)
+		model.snapshot.Standalone = c.Standalone
 		if cached, err := c.ReadScopedStatusSnapshot(); err == nil {
 			// Saved runtime may come from another process for this collection.
 			// Display its original snapshot age until a newer observation replaces it.
@@ -2600,7 +2604,9 @@ func runStatusProgram(model tea.Model, ctx context.Context, cancel context.Cance
 	// returns it to that state on every return, including Bubble Tea's
 	// recovered panics, SIGINT/SIGTERM and cancellation.
 	defer statusAltScrollRestore()
-	final, err := tea.NewProgram(model, append([]tea.ProgramOption{tea.WithContext(ctx), tea.WithFPS(statusFrameRate)}, statusProgramOptions...)...).Run()
+	// Replies to terminal queries are read before a tea.Quit; exits through
+	// ctx skip that. See status_replies.go.
+	final, err := newStatusProgram(model, append([]tea.ProgramOption{tea.WithContext(ctx), tea.WithFPS(statusFrameRate)}, statusProgramOptions...)...).Run()
 	interrupted := ctx.Err() != nil
 	if start, ok := final.(statusStartupModel); ok && start.err != nil {
 		return final, start.err

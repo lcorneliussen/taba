@@ -30,6 +30,11 @@ func (c *Context) RegisterStatusWatcher(stop func()) (func(), error) {
 }
 
 func (c *Context) RegisterStatusWatcherContext(ctx context.Context, stop func()) (func(), error) {
+	if c.Standalone {
+		// No retire can remove a standalone checkout, and a lease would be
+		// an untracked file in it.
+		return func() {}, ctx.Err()
+	}
 	if RetiredFolder(c.Collection) {
 		return nil, retiredFolderError(c.Collection)
 	}

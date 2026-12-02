@@ -200,7 +200,11 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 	if collection == "" {
 		collection = "(all)"
 	}
-	fmt.Fprintf(&b, "# %s\n\nGenerated: %s\nCLI: %s %s\n\n## Repos\n\n", collection, s.GeneratedAt, branding.Product, StatusVersionLabel(s.CLIVersion))
+	fmt.Fprintf(&b, "# %s\n\nGenerated: %s\nCLI: %s %s\n\n", collection, s.GeneratedAt, branding.Product, StatusVersionLabel(s.CLIVersion))
+	if s.Standalone {
+		b.WriteString("_" + StatusStandaloneNote + "._\n\n")
+	}
+	b.WriteString("## Repos\n\n")
 	if len(s.Repos) == 0 {
 		b.WriteString("- (none)\n")
 	}
@@ -292,7 +296,7 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 		}
 		b.WriteString("- " + strings.Join(parts, "; ") + "\n")
 	}
-	if s.StaleCount != 0 {
+	if s.StaleCount != 0 && !s.Standalone {
 		fmt.Fprintf(&b, "\n_%d worktree(s) behind remote — catch-up needed._\n", s.StaleCount)
 	}
 	if len(s.Runtime) != 0 {
@@ -341,7 +345,7 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 		}
 		for _, row := range active {
 			bits := []string{fmt.Sprintf("**%s**", row.Repo), "#" + row.Number}
-			if row.NotEnlisted {
+			if row.NotEnlisted && !s.Standalone {
 				bits = append(bits, "_not enlisted_", runtimeTextSafe(row.EnlistCommand))
 			}
 			if label := statusFreshnessLabel(row.Freshness, row.ObservedAt); label != "" {
