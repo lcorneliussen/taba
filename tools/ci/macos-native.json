@@ -59,14 +59,15 @@
     },
     {
       "package": "./cmd/taba",
-      "risk": "Native descriptor 2 redirection around the live status view on a real pseudo-terminal: fork/child/descendant stderr kept out of frames, restoration on exit and panic, late writers, and fatal crash output.",
+      "risk": "Native descriptor 2 redirection around the live status view on a real pseudo-terminal: fork/child/descendant stderr kept out of frames, restoration on exit and panic, late writers, fatal crash output, and the report before a dev handover exec.",
       "tests": [
         "TestStatus543LiveViewKeepsRawStderrOutOfTheTerminal",
         "TestStatus543PanicReplaysKeptStderrOnTheRestoredTerminal",
         "TestStatus543RedirectedStderrIsLeftAlone",
         "TestStatus543OneShotLoadingReplaysKeptStderr",
         "TestStatus543LateWriterReachesRestoredStderr",
-        "TestStatus543CrashOutputReachesTheTerminal"
+        "TestStatus543CrashOutputReachesTheTerminal",
+        "TestStatus543DevHandoverReportsBeforeExec"
       ]
     }
   ]

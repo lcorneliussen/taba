@@ -27,7 +27,8 @@ import (
 // exec.Cmd's Stderr covers none of these. So while a live view runs with
 // stderr on a terminal, descriptor 2 itself is a pipe. What arrives there is
 // kept and shown in the refresh log (l). Nothing is filtered by content; past
-// the bounds below, lines and line tails are counted but not kept. Go's fatal
+// the bounds below, older lines are counted but not kept, and the tail of an
+// over-long line is dropped. Go's fatal
 // crash output still goes to the terminal. Descriptor 2 is restored as soon as
 // the program returns. Then, and before a dev handover replaces the process,
 // the kept lines are reported on the restored stderr: replayed when the run
@@ -63,6 +64,7 @@ type statusStderrCapture struct {
 	partial    []byte
 	dropping   bool // the rest of an over-long line
 	total      int
+	shown      int // total of the last snapshot handed to the view
 	notify     chan struct{}
 	reader     *os.File
 	forward    io.Writer // where lines go once the view has stopped capturing
@@ -189,24 +191,33 @@ func (c *statusStderrCapture) snapshot() statusStderrMsg {
 }
 
 // deliver sends the kept lines to the running program whenever more arrive,
-// until the returned stop is called.
+// until the returned stop is called. Stop waits for a send in progress, which
+// ends once the program has returned.
 func (c *statusStderrCapture) deliver(program *tea.Program) (stop func()) {
 	if c == nil {
 		return func() {}
 	}
-	done := make(chan struct{})
+	done, exited := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(exited)
 		for {
 			select {
 			case <-done:
 				return
 			case <-c.notify:
-				program.Send(c.snapshot())
+				kept := c.snapshot()
+				program.Send(kept)
+				c.mu.Lock()
+				c.shown = max(c.shown, kept.total)
+				c.mu.Unlock()
 			}
 		}
 	}()
 	var once sync.Once
-	return func() { once.Do(func() { close(done) }) }
+	return func() {
+		once.Do(func() { close(done) })
+		<-exited
+	}
 }
 
 // stop restores descriptor 2 and reads what is already in the pipe.
@@ -225,7 +236,8 @@ func (c *statusStderrCapture) stop() {
 
 // finish stops the capture and reports, once, what it kept on the restored
 // stderr: every kept line when replay is set (the run failed, or no live view
-// showed them), otherwise their count.
+// showed them); otherwise their count, followed by any line that arrived
+// after the view last received them.
 func (c *statusStderrCapture) finish(replay bool, w io.Writer) {
 	if c == nil {
 		return
@@ -236,11 +248,21 @@ func (c *statusStderrCapture) finish(replay bool, w io.Writer) {
 		if kept.total == 0 {
 			return
 		}
+		c.mu.Lock()
+		unshown := kept.total - c.shown
+		c.mu.Unlock()
 		if !replay {
-			fmt.Fprintf(w, branding.Text("{{command}} status: %d stderr line(s) were kept out of the live view and shown in its refresh log (l)\n"), kept.total)
-			return
+			if shown := kept.total - unshown; shown > 0 {
+				fmt.Fprintf(w, branding.Text("{{command}} status: %d stderr line(s) were kept out of the live view and shown in its refresh log (l)\n"), shown)
+			}
+			if unshown == 0 {
+				return
+			}
+			kept.lines = kept.lines[max(0, len(kept.lines)-unshown):]
+			fmt.Fprint(w, branding.Text("{{command}} status: stderr written as the live view closed:\n"))
+		} else {
+			fmt.Fprintf(w, branding.Text("{{command}} status: stderr written while the status view was open%s:\n"), statusStderrKeptNote(kept))
 		}
-		fmt.Fprintf(w, branding.Text("{{command}} status: stderr written while the status view was open%s:\n"), statusStderrKeptNote(kept))
 		for _, line := range kept.lines {
 			fmt.Fprintln(w, line)
 		}

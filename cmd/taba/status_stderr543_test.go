@@ -83,9 +83,23 @@ func TestStatus543FinishReportsKeptLines(t *testing.T) {
 		return c
 	}
 	var clean bytes.Buffer
-	stopped("synthetic one", "synthetic two").finish(false, &clean)
-	if !strings.Contains(clean.String(), "2 stderr line(s) were kept out of the live view") || strings.Contains(clean.String(), "synthetic one") {
+	shown := stopped("synthetic one", "synthetic two")
+	shown.shown = 2
+	shown.finish(false, &clean)
+	shown.finish(true, &clean) // reported once
+	if clean.String() != "wtc status: 2 stderr line(s) were kept out of the live view and shown in its refresh log (l)\n" &&
+		clean.String() != "taba status: 2 stderr line(s) were kept out of the live view and shown in its refresh log (l)\n" {
 		t.Fatalf("clean exit: %q", clean.String())
+	}
+	// A line that arrived after the view last received the kept lines was
+	// never shown: it is printed, not claimed for the log.
+	var late bytes.Buffer
+	partly := stopped("synthetic one", "synthetic two")
+	partly.shown = 1
+	partly.finish(false, &late)
+	if !strings.Contains(late.String(), "1 stderr line(s) were kept out of the live view") ||
+		!strings.Contains(late.String(), "stderr written as the live view closed:\nsynthetic two\n") || strings.Contains(late.String(), "synthetic one") {
+		t.Fatalf("unshown line: %q", late.String())
 	}
 	var failed bytes.Buffer
 	stopped("synthetic one", "synthetic two").finish(true, &failed)

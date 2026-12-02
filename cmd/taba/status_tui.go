@@ -2644,9 +2644,7 @@ func runStatusProgram(model tea.Model, ctx context.Context, cancel context.Cance
 			return final, updated.lifecycleErr
 		}
 		if err == nil && updated.devAutoExit && updated.devRestart != nil && updated.devIdle() {
-			// The exec skips deferred calls: report kept lines first.
-			capture.finish(false, os.Stderr)
-			return final, statusDevHandover(updated)
+			return final, statusStderrHandover(capture, updated)
 		}
 	}
 	if interrupted {
@@ -2664,6 +2662,13 @@ func statusDevHandover(m statusTUIModel) error {
 }
 
 var statusRestartDev = restartStatusDev
+
+// statusStderrHandover reports kept stderr before a dev handover: the exec
+// skips deferred calls.
+func statusStderrHandover(capture *statusStderrCapture, m statusTUIModel) error {
+	capture.finish(false, os.Stderr)
+	return statusDevHandover(m)
+}
 
 // Focus reporting is a bounded positive hint, not an attached-client contract.
 // Unknown/no-event views keep a safety refresh; focus hints do not gate explicit Refresh.

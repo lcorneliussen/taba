@@ -538,3 +538,50 @@ func TestStatus543CrashOutputReachesTheTerminal(t *testing.T) {
 		t.Fatalf("crash output lost: %q", data)
 	}
 }
+
+// A dev handover execs, skipping deferred calls: descriptor 2 is restored and
+// the kept lines are reported before the replacement runs.
+func TestStatus543DevHandoverReportsBeforeExec(t *testing.T) {
+	status543Environment(t)
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	status543StderrOnto(t, file)
+	isolated := statusStderrIsolated
+	statusStderrIsolated = func() bool { return true }
+	t.Cleanup(func() { statusStderrIsolated = isolated })
+	statusTerminalOutput = io.Discard
+
+	capture := startStatusStderr()
+	if capture == nil {
+		t.Fatal("no capture")
+	}
+	if _, err := unix.Write(2, []byte("status543-before-handover\n")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for capture.snapshot().total == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	restart := statusRestartDev
+	t.Cleanup(func() { statusRestartDev = restart })
+	called := false
+	statusRestartDev = func(collection, binary, generation string, _ statusTUIPresentation) error {
+		called = true
+		if _, err := unix.Write(2, []byte("status543-replacement\n")); err != nil {
+			t.Error(err)
+		}
+		data, _ := os.ReadFile(file.Name())
+		if !strings.Contains(string(data), "stderr written as the live view closed:\nstatus543-before-handover\n") ||
+			!strings.HasSuffix(string(data), "status543-replacement\n") {
+			t.Errorf("before exec, stderr held %q", data)
+		}
+		return nil
+	}
+	m := statusTUIModel{devRestart: &statusDevRestart{collection: "synthetic", binary: "/synthetic/taba", generation: "g1"}}
+	if err := statusStderrHandover(capture, m); err != nil || !called {
+		t.Fatalf("handover did not reach the restart (called=%v err=%v)", called, err)
+	}
+}
