@@ -66,9 +66,18 @@ func statusHeadUnborn(ctx context.Context, worktree string) bool {
 	if err != nil || !branch.IsLocalBranch() {
 		return false
 	}
-	// for-each-ref succeeds with no output for a branch that does not exist.
+	// for-each-ref also lists refs below the name (refs/heads/x/y for
+	// refs/heads/x), so only an exact line means the branch exists.
 	found, err := statusGitContext(ctx, worktree, "for-each-ref", "--format=%(refname)", branch.String())
-	return err == nil && found == ""
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(found, "\n") {
+		if line == branch.String() {
+			return false
+		}
+	}
+	return true
 }
 
 // statusRefRemote is the remote a remote-tracking ref belongs to. A local

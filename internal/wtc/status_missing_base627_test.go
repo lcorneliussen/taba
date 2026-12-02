@@ -350,6 +350,11 @@ func TestStatus627BrokenHEADIsNotUnborn(t *testing.T) {
 	if got := statusCountUnknownReason(context.Background(), target, target.ref); got != "HEAD has no commits yet" {
 		t.Fatalf("unborn HEAD reason: %q", got)
 	}
+	// A branch below the unborn name does not make it born.
+	fixtureGit(t, "-C", widget, "branch", "fresh/child", "origin/main")
+	if got := statusCountUnknownReason(context.Background(), target, target.ref); got != "HEAD has no commits yet" {
+		t.Fatalf("unborn HEAD with a namespaced child branch: %q", got)
+	}
 	head := fixtureGit(t, "-C", widget, "rev-parse", "--path-format=absolute", "--git-path", "HEAD")
 	fixtureFile(t, head, strings.Repeat("1", 40)+"\n", 0644)
 	if got := statusCountUnknownReason(context.Background(), target, target.ref); got != "" {
