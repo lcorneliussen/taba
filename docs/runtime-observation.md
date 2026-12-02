@@ -15,20 +15,26 @@ runner that lost its record keeps its lock, socket and tasks but reports
 `starting` for as long as it runs, so status bounds that state with a
 one-minute grace. Past the grace, its tasks show `unknown` with the
 `runner-discovery-unavailable` diagnosis: `since` is when Taba first saw the
-runner starting and `last_observed` when it last saw it running (empty if it
-never did). Task state is unknown, not stopped. A reachable address is not
+runner starting and `last_observed` when it last recorded the runner running
+(empty if it never did). Task state is unknown, not stopped. A reachable address is not
 evidence of which runner owns a task or whether it is ready, so no address is
 checked while task state is unknown. A live upgrade cannot reach a runner
 without its record, and restarting the runner stops its tasks; status proposes
 inspection only. When the runner reports `running` again, task state is read
 from it as usual.
 
-To date those states across separate commands, every runner read records what
-it saw in `taba-runner-observation.json` beside the runtime manifest: when an
+So that separate commands can tell how long the runner has been starting,
+every runner read records what it saw in `taba-runner-observation.json` beside the runtime manifest: when an
 unbroken run of `starting` reports began, and the last `running` report with
 the runner's pid and start time. Any other runner state ends a starting run, so
-a runner started again gets a fresh grace. The file is rewritten only when
-this changes, or at most once a minute for an unchanged running runner. It is
+a runner Taba starts again gets a fresh grace. A `starting` report carries no
+pid or start time, so a runner restarted outside Taba, with no Taba read in
+between, continues the recorded run: its tasks can show `unknown` early with
+the older `since` until the next `running` report ends the run. The file is
+rewritten only when this changes, or at most once a minute for an unchanged
+running runner, so `last_observed` can lag the latest running report by up to
+a minute. If the file cannot be written, the grace cannot run and tasks stay
+`checking`. It is
 Taba's own observation, never a dekit record, and grants no task ownership. A
 workspace sweep reads other collections' observations but never writes them.
 

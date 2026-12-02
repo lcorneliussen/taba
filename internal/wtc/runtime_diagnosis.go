@@ -73,8 +73,9 @@ type RuntimeDiagnosis struct {
 	// problem, the task path, the provider, or the declaring directory.
 	Target string `json:"target,omitempty"`
 	// Since and LastObserved date a runner discovery problem (RFC 3339):
-	// when Taba first saw the runner starting, and when it last saw it
-	// running. LastObserved is empty when Taba never saw it running.
+	// when Taba first saw the runner starting, and when it last recorded
+	// the runner running (recorded at most once a minute while unchanged).
+	// LastObserved is empty when Taba never recorded it running.
 	Since        string `json:"since,omitempty"`
 	LastObserved string `json:"last_observed,omitempty"`
 }

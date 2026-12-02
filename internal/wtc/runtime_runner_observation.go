@@ -33,10 +33,16 @@ var (
 type runtimeRunnerObservation struct {
 	Schema int `json:"schema"`
 	// StartingSince is when Taba first saw the current, unbroken run of
-	// starting reports. Any other runner state ends the run.
+	// starting reports. Any other runner state ends the run. A starting
+	// report carries no pid or start time, so a runner restarted outside
+	// Taba with no Taba read in between continues the stored run: status
+	// then reports discovery unavailable early, with the older time, until
+	// the next running report ends the run.
 	StartingSince int64 `json:"starting_since,omitempty"`
-	// LastRunningAt is when Taba last saw the runner running, with the
-	// runner's own pid and start time from that report.
+	// LastRunningAt is the time of a recorded running report, with the
+	// runner's own pid and start time from it. An unchanged runner is
+	// recorded at most once per runtimeObservationRefresh, so this can lag
+	// the latest running report by up to that interval.
 	LastRunningAt   int64 `json:"last_running_at,omitempty"`
 	RunnerPID       int   `json:"runner_pid,omitempty"`
 	RunnerStartedAt int64 `json:"runner_started_at,omitempty"`
@@ -80,8 +86,10 @@ func runtimeReadRunnerObservation(root string) runtimeRunnerObservation {
 
 // runtimeObserveRunner folds one runner report into the observation and
 // returns it. It writes the file only when it changes, and never when the
-// manifest is a read-only view such as another collection in a sweep. A
-// failed write leaves status as it was: the observation is advisory.
+// manifest is a read-only view such as another collection in a sweep. The
+// observation is advisory, but the grace is measured from the saved file: if
+// writes keep failing, every read starts a new starting run and its tasks
+// stay checking, as they did before the grace existed.
 func runtimeObserveRunner(m *runtimeManifest, report runtimeRunnerReport) runtimeRunnerObservation {
 	if m == nil || m.Root == "" {
 		return runtimeRunnerObservation{}
