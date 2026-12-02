@@ -889,9 +889,10 @@ export default {
           reads.set(name, read);
           if (read.error) result.warnings.push(read.error.slice(0, 400));
           const col = read.doc?.[name] ?? {};
-          // After a failed run, known checkouts stay as they were read, all
-          // of them as old as statusRead.at; their pull requests' state, which
-          // only the forges can tell, is marked unknown.
+          // After a failed run, the checkouts it last read stay as they were
+          // then (read.at; statusRead.at is the oldest of a read's parts), and
+          // every one of them is marked pullRequestUnknown, with or without a
+          // pull request: only the forges can tell, and they were not asked.
           checkouts.push(...(col.repos ?? []).map((r) => (read.state === "failed" ? { ...r, pullRequestUnknown: read.error } : r)));
           if (name === task) for (const r of col.subSessions ?? []) compared.set(r.path, r);
           if (name !== task) continue;
