@@ -62,6 +62,12 @@ func discoverySnapshot(t *testing.T, root string) map[string]string {
 			out[path] = entry.Type().String()
 			return nil
 		}
+		// A runner read records Taba's own runner observation; that one
+		// generated file is the only write status may make. Its tests
+		// assert on it directly.
+		if entry.Name() == runtimeRunnerObservationFile {
+			return nil
+		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			target, err := os.Readlink(path)
 			out[path] = "symlink:" + target

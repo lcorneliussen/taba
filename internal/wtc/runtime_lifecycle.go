@@ -132,20 +132,36 @@ func runtimeRunnerState(m *runtimeManifest) (string, error) {
 }
 
 func runtimeRunnerStateContext(ctx context.Context, m *runtimeManifest) (string, error) {
+	state, _, err := runtimeRunnerObservedContext(ctx, m)
+	return state, err
+}
+
+// runtimeRunnerObservedContext reads the runner's state and records it, so a
+// runner that keeps reporting starting can be told apart from one that has
+// just started. Every runner read records, including the reads that precede
+// Taba starting a runner, so a new start never inherits an old starting run.
+func runtimeRunnerObservedContext(ctx context.Context, m *runtimeManifest) (string, runtimeRunnerObservation, error) {
 	data, err := runtimeCommandContext(ctx, m, false, "runner", "status")
 	if err != nil {
-		return "", err
+		return "", runtimeRunnerObservation{}, err
 	}
 	var state struct {
 		Status string `json:"status"`
 	}
 	if err := json.Unmarshal(data, &state); err != nil {
-		return "", err
+		return "", runtimeRunnerObservation{}, err
 	}
 	if state.Status == "" {
-		return "", fmt.Errorf("dekit returned no runner state")
+		return "", runtimeRunnerObservation{}, fmt.Errorf("dekit returned no runner state")
 	}
-	return state.Status, nil
+	// The runner's pid and start time are history for a later report; a
+	// reply whose facts do not decode still has its state.
+	var report runtimeRunnerReport
+	if json.Unmarshal(data, &report) != nil {
+		report = runtimeRunnerReport{}
+	}
+	report.Status = state.Status
+	return state.Status, runtimeObserveRunner(m, report), nil
 }
 
 func (c *Context) runtimeHooks(m *runtimeManifest, tasks []runtimeTask, hook string) error {

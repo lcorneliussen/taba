@@ -31,6 +31,9 @@ type RuntimeItem struct {
 	DefinitionID       string   `json:"definition_id,omitempty"`
 	// runnerStarting distinguishes runner readiness from an observed task state.
 	runnerStarting bool
+	// runnerDiscovery is what Taba observed of a starting runner over time:
+	// whether its startup grace ran out, since when, and when it last ran.
+	runnerDiscovery runtimeDiscovery
 	// nativeDeclaration marks a planned task from the dekit.yaml tree.
 	nativeDeclaration bool
 
@@ -134,6 +137,10 @@ type runtimeManifest struct {
 	Declared      []runtimeDeclaredResource      `json:"declared,omitempty"`
 	// envResolved records that url_env and port_env were read for this plan.
 	envResolved bool
+	// observeOnly marks a read-only view of the manifest, such as another
+	// collection in a workspace sweep: runner observations are read, never
+	// recorded.
+	observeOnly bool
 }
 
 type RuntimeResult struct {
@@ -443,14 +450,22 @@ func (c *Context) runtimeResourceItems(m *runtimeManifest, checking bool) []Runt
 }
 
 // runtimeTaskDiagnostics changes publication only; control decisions retain the
-// existing raw runner observation until task discovery succeeds.
+// existing raw runner observation until task discovery succeeds. Within the
+// startup grace a starting runner shows its tasks as checking; past it, the
+// runner's discovery record is reported unavailable and task state unknown.
 func runtimeTaskDiagnostics(items []RuntimeItem) []RuntimeItem {
 	for i := range items {
-		if items[i].runnerStarting {
+		if !items[i].runnerStarting {
+			continue
+		}
+		if items[i].runnerDiscovery.Lost {
+			items[i].State = "unknown"
+			items[i].Reason = runtimeDiscoveryReason(items[i].runnerDiscovery)
+		} else {
 			items[i].State = "checking"
 			items[i].Reason = "runner reports starting; task state is unavailable"
-			items[i].Diagnosis = runtimeDiagnosis(items[i])
 		}
+		items[i].Diagnosis = runtimeDiagnosis(items[i])
 	}
 	return items
 }
@@ -469,7 +484,7 @@ func (c *Context) runtimeStatusContext(ctx context.Context, m *runtimeManifest) 
 	items := make([]RuntimeItem, len(m.Tasks))
 	items = append(items, c.runtimeResourceItems(m, false)...)
 	defer func() { runtimeTunnelLifecycle(items) }()
-	state, err := runtimeRunnerStateContext(ctx, m)
+	state, observation, err := runtimeRunnerObservedContext(ctx, m)
 	for i, task := range m.Tasks {
 		items[i] = task.RuntimeItem
 		if items[i].Kind == "endpoint" && !items[i].ManagedTunnel && items[i].DefinitionID == "" {
@@ -477,6 +492,9 @@ func (c *Context) runtimeStatusContext(ctx context.Context, m *runtimeManifest) 
 		}
 		items[i].State = state
 		items[i].runnerStarting = err == nil && state == "starting"
+		if items[i].runnerStarting {
+			items[i].runnerDiscovery = runtimeDiscoveryOf(observation)
+		}
 		if err != nil {
 			items[i].State = "unknown"
 			items[i].Error = err.Error()

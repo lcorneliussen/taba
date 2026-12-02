@@ -63,6 +63,8 @@ func statusRuntimeCause(cause string) string {
 	switch cause {
 	case wtc.DiagnosisRunnerStarting:
 		return "runner starting; task state not observable yet"
+	case wtc.DiagnosisRunnerDiscovery:
+		return "runner discovery record unavailable; task state unknown"
 	case wtc.DiagnosisRunnerUnavailable:
 		return "runner state unavailable; task state unknown"
 	case wtc.DiagnosisTaskMissing:

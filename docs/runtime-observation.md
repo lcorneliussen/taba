@@ -5,10 +5,32 @@ five-second budget per collection. If either call exhausts that budget, tasks
 whose state could not be observed show `unknown` with an error. A task-list call
 does not receive a fresh five seconds after runner status returns.
 
-When the runner reports `starting`, status continues to show `checking` with
+When the runner reports `starting`, status shows `checking` with
 `runner reports starting; task state is unavailable`. This does not establish
 that any task is starting or healthy. A task that the runner actually observes
 as starting retains that task state.
+
+A runner publishes its discovery record within seconds of starting. A live
+runner that lost its record keeps its lock, socket and tasks but reports
+`starting` for as long as it runs, so status bounds that state with a
+one-minute grace. Past the grace, its tasks show `unknown` with the
+`runner-discovery-unavailable` diagnosis: `since` is when Taba first saw the
+runner starting and `last_observed` when it last saw it running (empty if it
+never did). Task state is unknown, not stopped. A reachable address is not
+evidence of which runner owns a task or whether it is ready, so no address is
+checked while task state is unknown. A live upgrade cannot reach a runner
+without its record, and restarting the runner stops its tasks; status proposes
+inspection only. When the runner reports `running` again, task state is read
+from it as usual.
+
+To date those states across separate commands, every runner read records what
+it saw in `taba-runner-observation.json` beside the runtime manifest: when an
+unbroken run of `starting` reports began, and the last `running` report with
+the runner's pid and start time. Any other runner state ends a starting run, so
+a runner started again gets a fresh grace. The file is rewritten only when
+this changes, or at most once a minute for an unchanged running runner. It is
+Taba's own observation, never a dekit record, and grants no task ownership. A
+workspace sweep reads other collections' observations but never writes them.
 
 Workspace status uses the requesting collection's trusted runtime executable
 and gives each target collection its own native observation budget. Saved
@@ -21,4 +43,5 @@ limits and action deadlines. Post-action result snapshots also call
 `RuntimeStatus`, so their task observations use the same five-second read budget.
 An action can finish successfully while its returned snapshot reports an
 unconfirmed task state as `unknown`. Status reads do not repair discovery, reload
-task definitions, upgrade the runner, or change service state.
+task definitions, upgrade the runner, or change service state; the runner
+observation file is the only thing they write.
