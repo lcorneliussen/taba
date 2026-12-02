@@ -41,8 +41,9 @@ type StatusSnapshot struct {
 	Runtime      []RuntimeItem          `json:"runtime,omitempty"`
 	Retirement   []RetirementAssessment `json:"retirement,omitempty"`
 	// Unreadable lists collections a workspace sweep could not read, and in a
-	// local sweep repositories without a resolvable Git owner, each with a
-	// sanitized reason. A non-empty list is a partial result.
+	// local sweep repositories without a resolvable Git owner or worktrees that
+	// could not be read, each with a sanitized reason. A non-empty list is a
+	// partial result.
 	Unreadable []StatusUnreadable `json:"unreadable,omitempty"`
 }
 

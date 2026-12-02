@@ -55,7 +55,8 @@ func statusCountUnknownReason(ctx context.Context, t catchUpTarget, ref gitref.R
 }
 
 // statusHeadUnborn reports a HEAD that names a local branch which does not
-// exist yet, as after init or switch --orphan.
+// exist yet, as after init or switch --orphan. A failed probe of that branch
+// is not evidence that it is absent.
 func statusHeadUnborn(ctx context.Context, worktree string) bool {
 	name, err := statusGitContext(ctx, worktree, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil {
@@ -65,8 +66,9 @@ func statusHeadUnborn(ctx context.Context, worktree string) bool {
 	if err != nil || !branch.IsLocalBranch() {
 		return false
 	}
-	_, err = statusGitContext(ctx, worktree, "show-ref", "--verify", "--quiet", branch.String())
-	return err != nil && ctx.Err() == nil
+	// for-each-ref succeeds with no output for a branch that does not exist.
+	found, err := statusGitContext(ctx, worktree, "for-each-ref", "--format=%(refname)", branch.String())
+	return err == nil && found == ""
 }
 
 // statusRefRemote is the remote a remote-tracking ref belongs to. A local
