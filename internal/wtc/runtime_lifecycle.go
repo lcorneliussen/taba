@@ -138,10 +138,12 @@ func runtimeRunnerStateContext(ctx context.Context, m *runtimeManifest) (string,
 
 // runtimeRunnerObservedContext reads the runner's state and records it, so a
 // runner that keeps reporting starting can be told apart from one that has
-// just started. Every runner read of the collection's own manifest records,
-// including the reads that precede Taba starting a runner, so a start by Taba
-// never inherits an old starting run. A workspace sweep's read-only view
-// (observeOnly) reads the observation without recording one.
+// just started. Every runner read of the collection's own manifest records;
+// a workspace sweep's read-only view (observeOnly) reads the observation
+// without recording one. Not every start is preceded by a read (a targeted
+// up with unchanged configuration is not), so a fresh runner can briefly
+// continue an old starting run; the readiness wait after up or restart reads
+// the runner until it is running, which ends that run.
 func runtimeRunnerObservedContext(ctx context.Context, m *runtimeManifest) (string, runtimeRunnerObservation, error) {
 	data, err := runtimeCommandContext(ctx, m, false, "runner", "status")
 	if err != nil {

@@ -24,19 +24,22 @@ inspection only. When the runner reports `running` again, task state is read
 from it as usual.
 
 So that separate commands can tell how long the runner has been starting,
-every runner read records what it saw in `taba-runner-observation.json` beside the runtime manifest: when an
-unbroken run of `starting` reports began, and the last `running` report with
-the runner's pid and start time. Any other runner state ends a starting run, so
-a runner Taba starts again gets a fresh grace. A `starting` report carries no
-pid or start time, so a runner restarted outside Taba, with no Taba read in
-between, continues the recorded run: its tasks can show `unknown` early with
-the older `since` until the next `running` report ends the run. The file is
-rewritten only when this changes, or at most once a minute for an unchanged
-running runner, so `last_observed` can lag the latest running report by up to
-a minute. If the file cannot be written, the grace cannot run and tasks stay
-`checking`. It is
+every runner read of the collection's own runtime records what it saw in
+`taba-runner-observation.json` beside the runtime manifest: when an unbroken
+run of `starting` reports began, and the last `running` report with the
+runner's pid and start time. Any other runner state ends a starting run. A
+`starting` report carries no pid or start time, so a runner started again with
+no runner read in between (outside Taba, or by a targeted `up` whose
+configuration is unchanged) continues the recorded run: its tasks can show
+`unknown` early with the older `since` until a `running` report ends the run.
+After `up` or `restart`, Taba reads the runner until its tasks are ready, which
+ends such a run within that wait. The file is rewritten only when the
+observation changes, or at most once a minute for an unchanged running runner,
+so `last_observed` can lag the latest running report by up to a minute. If the
+file cannot be written, the grace cannot run and tasks stay `checking`. It is
 Taba's own observation, never a dekit record, and grants no task ownership. A
-workspace sweep reads other collections' observations but never writes them.
+workspace sweep, including its view of the requesting collection, reads
+observations but never writes them.
 
 Workspace status uses the requesting collection's trusted runtime executable
 and gives each target collection its own native observation budget. Saved
