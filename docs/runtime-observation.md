@@ -5,7 +5,8 @@ five-second budget per collection. If either call exhausts that budget, tasks
 whose state could not be observed show `unknown` with an error. A task-list call
 does not receive a fresh five seconds after runner status returns.
 
-When the runner reports `starting`, status shows `checking` with
+Within the startup grace described below, a runner that reports `starting`
+shows its tasks as `checking` with
 `runner reports starting; task state is unavailable`. This does not establish
 that any task is starting or healthy. A task that the runner actually observes
 as starting retains that task state.
@@ -32,8 +33,8 @@ runner's pid and start time. Any other runner state ends a starting run. A
 no runner read in between (outside Taba, or by a targeted `up` whose
 configuration is unchanged) continues the recorded run: its tasks can show
 `unknown` early with the older `since` until a `running` report ends the run.
-After `up` or `restart`, Taba reads the runner until its tasks are ready, which
-ends such a run within that wait. The file is rewritten only when the
+After `up` or `restart` with a readiness wait (not `--wait 0`), Taba reads the
+runner until its tasks are ready, which ends such a run within that wait. The file is rewritten only when the
 observation changes, or at most once a minute for an unchanged running runner,
 so `last_observed` can lag the latest running report by up to a minute. If the
 file cannot be written, the grace cannot run and tasks stay `checking`. It is

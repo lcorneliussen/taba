@@ -142,8 +142,9 @@ func runtimeRunnerStateContext(ctx context.Context, m *runtimeManifest) (string,
 // a workspace sweep's read-only view (observeOnly) reads the observation
 // without recording one. Not every start is preceded by a read (a targeted
 // up with unchanged configuration is not), so a fresh runner can briefly
-// continue an old starting run; the readiness wait after up or restart reads
-// the runner until it is running, which ends that run.
+// continue an old starting run; the readiness wait after up or restart (when
+// the wait is not zero) reads the runner until it is running, which ends that
+// run.
 func runtimeRunnerObservedContext(ctx context.Context, m *runtimeManifest) (string, runtimeRunnerObservation, error) {
 	data, err := runtimeCommandContext(ctx, m, false, "runner", "status")
 	if err != nil {
