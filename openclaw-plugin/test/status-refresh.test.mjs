@@ -615,3 +615,34 @@ test("a read that shows known checkouts beside ones without any is as old as the
   const second = await collection("agent:main:s");
   assert.equal(second.statusRead.at, first.statusRead.at);
 });
+
+test("a read says a run is still going even when another of its runs failed, and how old what it shows is", async (t) => {
+  const entries = [{ sessionKey: "agent:main:s", entry: {} }, child("agent:main:s", "9-x", "w3"), child("agent:main:s", "9-x--worker", "w4")];
+  const run = controlled();
+  let fails = false;
+  const { collection } = register(entries, async (argv) => {
+    if (argv[2] === "9-x") return fails ? { code: 2, stdout: "", stderr: "boom" } : { code: 0, stdout: statusOf("9-x", "/worktrees/w3"), stderr: "" };
+    return run.status();
+  });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const first = collection("agent:main:s");
+  await turns();
+  run.answer({ code: 0, stdout: statusOf("9-x--worker", "/worktrees/w4"), stderr: "" });
+  const known = await first;
+  assert.deepEqual([known.statusRead.state, known.statusRead.refreshing, known.statusRead.ageMs], ["complete", false, 0]);
+  t.mock.timers.tick(7000);
+  fails = true;
+  // The collection's own run fails; the worker's, which follows it, is slow.
+  const slow = collection("agent:main:s");
+  await turns();
+  t.mock.timers.tick(STATUS_WAIT_MS);
+  const early = await slow;
+  assert.equal(early.statusRead.state, "failed");
+  assert.equal(early.statusRead.refreshing, true, "a view follows up on the run still going");
+  assert.equal(early.statusRead.ageMs, 7000 + STATUS_WAIT_MS);
+  run.answer({ code: 0, stdout: statusOf("9-x--worker", "/worktrees/w4"), stderr: "" });
+  await turns();
+  const later = await collection("agent:main:s", { follow: true });
+  assert.equal(later.statusRead.state, "failed");
+  assert.equal(later.statusRead.refreshing, false);
+});

@@ -4101,7 +4101,8 @@ test("a refused Bitbucket pull request read is shown on the row, not as no pull 
 test("panel: a failed status read keeps the known checkout and marks its pull request state unknown", async () => {
   const pr = { number: 7, state: "open", title: "Add paging", url: "https://github.com/octo/api/pull/7", checks: "failure", passed: 1, failed: 1, running: 0, mergeable: "conflicting", review: "review_required" };
   const data = { ...collection([repo("api", { ahead: 2, unpublished: 2, pullRequest: pr, pullRequestUnknown: "wtc status timed out after 60 s" })]),
-    statusRead: { state: "failed", at: Date.now() - 120000 }, warnings: ["wtc status timed out after 60 s"] };
+    // The gateway's clock is an hour off this one: the age counts.
+    statusRead: { state: "failed", at: Date.now() + 3600000, ageMs: 120000, refreshing: false }, warnings: ["wtc status timed out after 60 s"] };
   const { host, view } = await mount("panel", data);
   try {
     const [repos] = tables(host);
@@ -4147,4 +4148,23 @@ test("composer: an unknown pull request does not set the card's PR tone and says
     assert.equal(slot.title, "api #7: Add paging, state unknown");
     assert.equal(slot.textContent, "1", "no ✗ from checks that were not read");
   } finally { view.dispose(); }
+});
+
+test("panel: a read with a failed run and one still going is followed up", async () => {
+  const params = [];
+  const partial = collection([repo("api", { error: "status pending" })]);
+  partial.statusRead = { state: "failed", at: null, ageMs: null, refreshing: true };
+  const filled = collection([repo("api", { ahead: 1, unpublished: 1 })]);
+  filled.statusRead = { state: "failed", at: Date.now(), ageMs: 0, refreshing: false };
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: params.length === 1 ? partial : filled }; };
+  try {
+    const { view } = await mount("panel", partial);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await settle();
+      assert.deepEqual(params, [undefined, { follow: true }]);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      assert.equal(params.length, 2, "a read with nothing still going is not followed up");
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
 });

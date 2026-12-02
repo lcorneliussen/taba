@@ -843,7 +843,7 @@ export default {
         repos: [],
         warnings: [],
         // complete, refreshing or failed, and when what it shows was read.
-        statusRead: { state: "complete", at: null },
+        statusRead: { state: "complete", at: null, ageMs: null, refreshing: false },
       };
       // Every provider gets gateway lookup evidence; only available clients
       // appear in the badge list.
@@ -907,11 +907,15 @@ export default {
       }
       const states = [...reads.values()];
       // When what is shown was read: its oldest part. Rows with nothing
-      // known (pending, or without status) have no time of their own.
+      // known (pending, or without status) have no time of their own. The
+      // age is for a viewer, whose clock need not agree with the gateway's.
+      // `refreshing` says a run is still going also when another failed.
       const ats = states.map((r) => r.at).filter(Number.isFinite);
+      const at = ats.length ? Math.min(...ats) : null;
+      const refreshing = states.some((r) => r.state === "refreshing");
       result.statusRead = {
-        state: states.some((r) => r.state === "failed") ? "failed" : states.some((r) => r.state === "refreshing") ? "refreshing" : "complete",
-        at: ats.length ? Math.min(...ats) : null,
+        state: states.some((r) => r.state === "failed") ? "failed" : refreshing ? "refreshing" : "complete",
+        at, ageMs: at == null ? null : Math.max(0, Date.now() - at), refreshing,
       };
       const byPath = new Map(checkouts.map((c) => [c.path, c]));
       const rows = (await Promise.all(children

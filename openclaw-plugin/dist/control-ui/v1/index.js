@@ -298,9 +298,10 @@ function watchCollection(host, sessionKey, agentId, onChange) {
         if (generation !== (entry.generation ?? 0)) return;
         if (!data?.collection || !Array.isArray(data.repos) || data.cancelled) { entry.error = "Collection status refresh did not return a result."; return; }
         // What was known while status is read again, or after a read failed,
-        // is as old as that read; with nothing known, as old as this answer.
-        entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.at = Number.isFinite(data.statusRead?.at) ? data.statusRead.at : Date.now();
-        again = data.statusRead?.state === "refreshing";
+        // is as old as that read (an age, as the gateway's clock is not this
+        // one); with nothing known, as old as this answer.
+        entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.at = Date.now() - (Number.isFinite(data.statusRead?.ageMs) ? data.statusRead.ageMs : 0);
+        again = data.statusRead?.refreshing === true || data.statusRead?.state === "refreshing";
         reconcileRecoveryActivity(data.collection?.sessionKey ?? sessionKey, data.repos ?? []);
       }, (err) => { if (generation === (entry.generation ?? 0)) entry.error = String(err?.message ?? err); })
       .then(() => {
