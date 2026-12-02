@@ -757,28 +757,77 @@ export default {
     // joined: only a run of the current generation is shared. `fresh` never
     // joins, for a recheck right before acting. A run that is not joined keeps
     // running beside the newer one.
+    //
+    // A run settles into an outcome: the document it printed, as text that
+    // each caller parses, or why there is none. It never rejects.
     const STATUS_TIMEOUT_MS = 60000;
     const statusRuns = new Map();
+    // Per command line, the outcome of its latest run and the latest document
+    // read, so that a view need not wait for the forges, nor lose what it knew
+    // when a run fails (#602). A run that started earlier than the one
+    // recorded never replaces it.
+    const statusSettled = new Map();
+    const statusKnown = new Map();
+    let statusRunSeq = 0;
+    const remember = (map, key, value) => {
+      if ((map.get(key)?.seq ?? -1) > value.seq) return;
+      map.delete(key);
+      map.set(key, value);
+      // One entry per collection and its sub-sessions; a bound for the rest.
+      if (map.size > 200) map.delete(map.keys().next().value);
+    };
     const wtcStatus = (argv, { fresh = false } = {}) => {
       const key = JSON.stringify(argv);
       let shared = statusRuns.get(key);
       if (fresh || !shared || shared.generation !== statusGeneration) {
-        const own = {
-          generation: statusGeneration,
-          pending: run(argv, { timeoutMs: STATUS_TIMEOUT_MS, env: { OPENCLAW_SHELL: "exec" } })
-            .finally(() => { if (statusRuns.get(key) === own) statusRuns.delete(key); }),
-        };
+        const own = { generation: statusGeneration, seq: ++statusRunSeq };
+        own.pending = run(argv, { timeoutMs: STATUS_TIMEOUT_MS, env: { OPENCLAW_SHELL: "exec" } })
+          .then(
+            (r) => { try { return { text: JSON.stringify(commandJson("wtc status", r, STATUS_TIMEOUT_MS)) }; } catch (err) { return { error: err.message }; } },
+            (err) => ({ error: `wtc status failed: ${err?.message || "is wtc on the gateway's PATH?"}` }),
+          )
+          .then((outcome) => {
+            Object.assign(outcome, { at: Date.now(), generation: own.generation, seq: own.seq });
+            remember(statusSettled, key, outcome);
+            if (outcome.text) remember(statusKnown, key, outcome);
+            return outcome;
+          })
+          .finally(() => { if (statusRuns.get(key) === own) statusRuns.delete(key); });
         statusRuns.set(key, own);
         shared = own;
       }
-      return shared.pending.then(
-        (r) => commandJson("wtc status", r, STATUS_TIMEOUT_MS),
-        (err) => { throw new Error(`wtc status failed: ${err?.message || "is wtc on the gateway's PATH?"}`); },
-      );
+      return shared.pending;
     };
+    // The run a read waits for. A follow-up read, from a view that was shown
+    // what was known while a run went on, joins that run, or takes the outcome
+    // of the latest current one: it starts a run only when neither is there.
+    const STATUS_FOLLOW_MS = 60000;
+    const statusRunFor = (argv, { fresh = false, follow = false } = {}) => {
+      const key = JSON.stringify(argv);
+      const last = statusSettled.get(key);
+      const running = statusRuns.get(key)?.generation === statusGeneration;
+      if (follow && !fresh && !running && last?.generation === statusGeneration && Date.now() - last.at < STATUS_FOLLOW_MS) return Promise.resolve(last);
+      return wtcStatus(argv, { fresh });
+    };
+    // What a read shows of one command line: the run's document when it
+    // settled in time (complete); else the latest document known, while the
+    // run goes on (refreshing) or after it failed (failed).
+    const statusRead = (argv, outcome) => {
+      if (outcome?.text) return { state: "complete", doc: JSON.parse(outcome.text), at: outcome.at, error: null };
+      const known = statusKnown.get(JSON.stringify(argv));
+      return { state: outcome ? "failed" : "refreshing", doc: known ? JSON.parse(known.text) : null, at: known?.at ?? null, error: outcome?.error ?? null };
+    };
+    // How long the collection view waits for status before it is shown what
+    // is known; it then asks again with `follow`.
+    const STATUS_WAIT_MS = 5000;
 
     // The collection a session is in, with what wtc status says about it.
-    const loadCollection = async (agentId, sessionKey, { fresh = false } = {}) => {
+    //
+    // `waitMs` bounds the wait for status: past it, the read is answered with
+    // what is known while the runs go on (a view that asks again with
+    // `follow` joins them). Without it, as for the pull request watch and a
+    // recheck before acting, the read waits for the runs to settle.
+    const loadCollection = async (agentId, sessionKey, { fresh = false, follow = false, waitMs = 0 } = {}) => {
       const { parentKey, parent, children } = await collectionOf(agentId, sessionKey);
       // Enlisting a pull request here, or waiting for another's, moves the
       // status generation on: the status read below comes after it.
@@ -789,6 +838,8 @@ export default {
         requestedSessionKey: sessionKey,
         repos: [],
         warnings: [],
+        // complete, refreshing or failed, and when what it shows was read.
+        statusRead: { state: "complete", at: null },
       };
       // Every provider gets gateway lookup evidence; only available clients
       // appear in the badge list.
@@ -814,13 +865,29 @@ export default {
       const compared = new Map();
       let checkouts = [];
       result.services = [];
-      for (const name of names) {
+      // The runs go one after another, as before, also past the wait: a run
+      // the read stopped waiting for still settles for the next one.
+      let previous = Promise.resolve();
+      const runs = names.map((name) => {
         // The collection's status also compares the sub-sessions' worktrees
         // with its own checkouts.
         const argv = ["wtc", "status", name, "--json", ...(name === task ? subDirs.flatMap((d) => ["--sub", d]) : [])];
-        try {
-          const col = (await wtcStatus(argv, { fresh }))?.[name] ?? {};
-          checkouts.push(...(col.repos ?? []));
+        const pending = previous.then(() => statusRunFor(argv, { fresh, follow }));
+        previous = pending;
+        return { name, argv, pending };
+      });
+      let timer;
+      const timeUp = waitMs > 0 ? new Promise((resolve) => { timer = setTimeout(() => resolve(null), waitMs); }) : null;
+      const reads = new Map();
+      try {
+        for (const { name, argv, pending } of runs) {
+          const read = statusRead(argv, timeUp ? await Promise.race([pending, timeUp]) : await pending);
+          reads.set(name, read);
+          if (read.error) result.warnings.push(read.error.slice(0, 400));
+          const col = read.doc?.[name] ?? {};
+          // Known checkouts stay as they were; only their pull requests'
+          // state, which the failed run did not read, is unknown.
+          checkouts.push(...(col.repos ?? []).map((r) => (read.state === "failed" ? { ...r, pullRequestUnknown: read.error } : r)));
           if (name === task) for (const r of col.subSessions ?? []) compared.set(r.path, r);
           if (name !== task) continue;
           result.services.push(...(col.services ?? []));
@@ -829,10 +896,16 @@ export default {
           if (col.harness?.name) result.collection.project = col.harness.name;
           else if (col.folder && path.basename(path.dirname(col.folder)) === "ad-hoc") result.collection.project = "ad-hoc";
           if (col.error) result.warnings.push(`collection folder: ${col.error}`);
-        } catch (err) {
-          result.warnings.push(String(err?.message ?? err).slice(0, 400));
         }
+      } finally {
+        clearTimeout(timer);
       }
+      const states = [...reads.values()];
+      const ats = states.map((r) => r.at);
+      result.statusRead = {
+        state: states.some((r) => r.state === "failed") ? "failed" : states.some((r) => r.state === "refreshing") ? "refreshing" : "complete",
+        at: ats.length && ats.every(Number.isFinite) ? Math.min(...ats) : null,
+      };
       const byPath = new Map(checkouts.map((c) => [c.path, c]));
       const rows = (await Promise.all(children
         .map(async ({ sessionKey, entry }) => ({
@@ -845,7 +918,8 @@ export default {
           ...(byPath.get(worktreeOf(entry)) ?? {
             ...await repositoryIdentity(entry),
             path: worktreeOf(entry), branch: entry.worktree?.branch ?? null,
-            error: existsSync(path.join(worktreeOf(entry), ".git")) ? "status unavailable" : "checkout unavailable",
+            error: !existsSync(path.join(worktreeOf(entry), ".git")) ? "checkout unavailable"
+              : reads.get(collectionName(entry))?.state === "refreshing" ? "status pending" : "status unavailable",
           }),
         }))))
         .sort((a, b) => String(a.project ?? a.repo).localeCompare(String(b.project ?? b.repo)));
@@ -879,7 +953,8 @@ export default {
           taskBranch: r.error ? null : result.repos.find((t) => !t.error && t.repo && t.repo === r.repo)?.branch ?? null });
       }
       result.subSessions = [...subs.values()].sort((a, b) => a.name.localeCompare(b.name));
-      tell(agentId, parentKey, watch.observe(agentId, parentKey, result.repos));
+      // Only a complete read is news: what was known is not looked at again.
+      if (result.statusRead.state === "complete") tell(agentId, parentKey, watch.observe(agentId, parentKey, result.repos));
       return result;
     };
 
@@ -926,7 +1001,7 @@ export default {
       requiredScopes: ["operator.read"],
       async handler(action) {
         if (!action.sessionKey || !action.agentId) return { ok: false, error: "sessionKey and agentId are required" };
-        return { ok: true, result: await loadCollection(action.agentId, action.sessionKey) };
+        return { ok: true, result: await loadCollection(action.agentId, action.sessionKey, { waitMs: STATUS_WAIT_MS, follow: action.payload?.follow === true }) };
       },
     });
 

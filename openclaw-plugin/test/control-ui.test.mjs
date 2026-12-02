@@ -4094,3 +4094,45 @@ test("a refused Bitbucket pull request read is shown on the row, not as no pull 
     assert.ok(nodes.some((n) => n.textContent === "PR read failed" && n.title === "Bitbucket could not be reached"), "a transient failure is shown as such");
   } finally { view.dispose(); }
 });
+
+// Proposal 3 of #602: what was known stays on screen while status is read
+// again or after a read failed; pull request state that was not read is
+// marked unknown, not taken for none.
+test("panel: a failed status read keeps the known checkout and marks its pull request state unknown", async () => {
+  const pr = { number: 7, state: "open", title: "Add paging", url: "https://github.com/octo/api/pull/7", checks: "failure", passed: 1, failed: 1, running: 0, mergeable: "conflicting", review: "review_required" };
+  const data = { ...collection([repo("api", { ahead: 2, unpublished: 2, pullRequest: pr, pullRequestUnknown: "wtc status timed out after 60 s" })]),
+    statusRead: { state: "failed", at: Date.now() - 120000 }, warnings: ["wtc status timed out after 60 s"] };
+  const { host, view } = await mount("panel", data);
+  try {
+    const [repos] = tables(host);
+    assert.deepEqual(repos[1].slice(0, 4), ["api", "openclaw/test", "↑ 2", "#7?"], "the last known PR, without its stale checks, merge state or review");
+    const cell = [...host.all()].find((n) => n.title?.startsWith("PR state unknown"));
+    assert.match(cell.title, /wtc status timed out after 60 s\. Last known: #7 open, Add paging/);
+    assert.ok(texts(host).includes("Updated 2m ago"), "the age of what is shown");
+    assert.ok(texts(host).includes("wtc status timed out after 60 s"));
+  } finally { view.dispose(); }
+});
+
+test("panel: a checkout whose status is still being read shows Loading, then its status from the follow-up read", async () => {
+  const params = [];
+  const pending = collection([repo("api", { error: "status pending" })]);
+  pending.statusRead = { state: "refreshing", at: null };
+  const filled = collection([repo("api", { ahead: 1, unpublished: 1, pullRequest: { number: 7, state: "open", url: "https://github.com/octo/api/pull/7" } })]);
+  filled.statusRead = { state: "complete", at: Date.now() };
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: params.length === 1 ? pending : filled }; };
+  try {
+    const { host, view } = await mount("panel", pending);
+    try {
+      assert.deepEqual(tables(host)[0][1].slice(0, 2), ["api", "Loading…"]);
+      assert.ok(texts(host).some((t) => t.startsWith("Refreshing… updated")));
+      assert.deepEqual(params, [undefined]);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await settle();
+      assert.deepEqual(params, [undefined, { follow: true }], "one follow-up read, which joins the runs in flight");
+      assert.deepEqual(tables(host)[0][1].slice(0, 4), ["api", "openclaw/test", "↑ 1", "#7"]);
+      assert.ok(!texts(host).some((t) => t.startsWith("Refreshing…")));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      assert.equal(params.length, 2, "a complete read is not followed up");
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});
