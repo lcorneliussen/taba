@@ -4223,3 +4223,22 @@ test("a second view shares a load that just finished, however old what it shows 
     } finally { card.view.dispose(); panel.view.dispose(); }
   } finally { controlledCollection = undefined; }
 });
+
+test("a read that finds nothing still going cancels a follow-up that was due", async () => {
+  const params = [];
+  const pending = { ...collection([repo("api", { error: "status pending" })]), statusRead: { state: "refreshing", at: null, ageMs: null, refreshing: true } };
+  const done = { ...collection([repo("api", { ahead: 1, unpublished: 1 })]), statusRead: { state: "complete", at: 0, ageMs: 0, refreshing: false } };
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: params.length === 1 ? pending : done }; };
+  try {
+    const { host, view } = await mount("panel", pending);
+    try {
+      // A follow-up is due; a manual refresh reads everything first.
+      const started = Date.now();
+      await [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+      assert.ok(Date.now() - started < 500, "the refresh does not wait for the cancelled follow-up");
+      assert.match(readable(host), /Collection status refreshed/);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      assert.deepEqual(params, [undefined, undefined], "no follow-up after a complete read");
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});

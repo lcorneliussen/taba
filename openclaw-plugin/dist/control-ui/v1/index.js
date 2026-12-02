@@ -310,10 +310,13 @@ function watchCollection(host, sessionKey, agentId, onChange) {
       .then(() => {
         entry.inflight = null;
         // entry.following settles with the follow-up's load, for a refresh
-        // that is done only when nothing is still being read.
+        // that is done only when nothing is still being read. Whatever this
+        // load found replaces a follow-up that was due: one more if a run is
+        // still going, none if not.
+        clearTimeout(entry.follow);
+        entry.followDone?.(entry);
+        entry.follow = entry.following = entry.followDone = null;
         if (again && entry.listeners.size) {
-          clearTimeout(entry.follow);
-          entry.followDone?.(entry);
           entry.following = new Promise((resolve) => {
             entry.followDone = resolve;
             entry.follow = setTimeout(() => {
