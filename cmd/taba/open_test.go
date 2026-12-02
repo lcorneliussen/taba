@@ -29,6 +29,17 @@ func TestOpenCreatesWideWorkspaceWithoutStartingDisabledProcesses(t *testing.T) 
 		t.Fatal(err)
 	}
 	calls := string(data)
+	env, err := openWorkspaceEnvironment(c, "test", "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := "workspace create --cwd " + collection + " --label sample --no-focus"
+	for _, setting := range env {
+		create += " --env " + setting
+	}
+	if !strings.Contains(calls, create+"\n") {
+		t.Fatalf("workspace create does not pass the collection's directory, label and environment in order:\nwant %s\n got:\n%s", create, calls)
+	}
 	if strings.Count(calls, "pane split ") != 3 || !strings.Contains(calls, "workspace create --cwd "+collection) || !strings.Contains(calls, "--env WTC_COLLECTION='sample'") {
 		t.Fatalf("incorrect workspace setup:\n%s", calls)
 	}
