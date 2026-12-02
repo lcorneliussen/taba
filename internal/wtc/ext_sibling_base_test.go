@@ -245,7 +245,7 @@ func TestExtSiblingOneSidedUnknownCount(t *testing.T) {
 	if row.Next != nil || row.Choices != nil {
 		t.Fatalf("next step read from an unknown count: %+v", row.Next)
 	}
-	if text := snapshot.Markdown(); !strings.Contains(text, "behind unknown (origin/main does not resolve)") {
+	if text := snapshot.Markdown(); !strings.Contains(text, "behind unknown (origin/main does not resolve: set a base with") || !strings.Contains(text, "repo base set ext.widget <ref>") {
 		t.Fatalf("markdown hides the unknown behind count:\n%s", text)
 	}
 	// A resolvable PR base replaces the comparison and its unknown mark.

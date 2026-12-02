@@ -244,13 +244,22 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 		if row.Behind > 0 {
 			parts = append(parts, fmt.Sprintf("↓%d", row.Behind))
 		}
+		unknown, ref := "", row.ComparisonRef
 		switch {
 		case row.AheadUnknown && row.BehindUnknown:
-			parts = append(parts, fmt.Sprintf("ahead/behind unknown (%s does not resolve)", row.ComparisonRef))
+			unknown = "ahead/behind unknown"
 		case row.AheadUnknown:
-			parts = append(parts, fmt.Sprintf("ahead unknown (%s does not resolve)", row.AheadRef))
+			unknown, ref = "ahead unknown", row.AheadRef
 		case row.BehindUnknown:
-			parts = append(parts, fmt.Sprintf("behind unknown (%s does not resolve)", row.ComparisonRef))
+			unknown = "behind unknown"
+		}
+		if unknown != "" {
+			// The diagnostic names the cause; rows from before it name the ref.
+			reason := ref + " does not resolve"
+			if row.Diagnostic != "" {
+				reason = runtimeTextSafe(row.Diagnostic)
+			}
+			parts = append(parts, unknown+" ("+reason+")")
 		}
 		if row.Conflict {
 			parts = append(parts, "✗ unresolved conflicts")

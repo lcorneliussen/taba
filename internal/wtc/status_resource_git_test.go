@@ -53,13 +53,28 @@ func statusResourceLocalReference(ctx context.Context, t catchUpTarget) (StatusR
 		}
 	}
 	row.AheadRef = aheadRef
+	// A missing comparison ref or unborn HEAD leaves a count unknown (#627).
 	row.Ahead, err = statusCountContext(ctx, t.path, upstream+"..HEAD")
 	if err != nil {
-		return StatusRepo{}, fmt.Errorf("%s ahead count: %w", t.path, err)
+		ref, parseErr := gitref.Parse(upstream)
+		if parseErr != nil {
+			return StatusRepo{}, parseErr
+		}
+		if row.Diagnostic = statusCountUnknownReason(ctx, t, ref); row.Diagnostic == "" {
+			return StatusRepo{}, fmt.Errorf("%s ahead count: %w", t.path, err)
+		}
+		row.AheadUnknown = true
 	}
 	row.Behind, err = statusCountContext(ctx, t.path, "HEAD.."+t.ref.String())
 	if err != nil {
-		return StatusRepo{}, fmt.Errorf("%s development-tip count: %w", t.path, err)
+		reason := statusCountUnknownReason(ctx, t, t.ref)
+		if reason == "" {
+			return StatusRepo{}, fmt.Errorf("%s development-tip count: %w", t.path, err)
+		}
+		if row.Diagnostic == "" {
+			row.Diagnostic = reason
+		}
+		row.BehindUnknown = true
 	}
 	porcelain, err := statusGitContext(ctx, t.path, "status", "--porcelain")
 	if err != nil {
