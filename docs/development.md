@@ -40,6 +40,25 @@ Rows compete for the same screen space, so new features must follow these rules:
   text, narrow, normal and wide widths, and styled and plain output, and check
   how many items fit the actual viewport.
 
+## No new legacy naming
+
+CI's lint job runs `tools/lint/legacy-names/check.py`, a ratchet on the
+product's old name in tracked files and their paths (#375). `baseline.tsv`
+records what each file had when the check started. A file may not go above
+its number, and a file that is not listed may have none.
+
+- New code and docs use taba names.
+- A line that has to keep an old name for compatibility carries the marker
+  the check prints, with a reason, and is not counted.
+- When a change removes mentions, the check fails until
+  `tools/lint/legacy-names/check.py --update` lowers the baseline. `--update`
+  never raises it; raising a number is a hand edit the reviewer sees.
+- `allow.txt` lists the few paths that keep the old name for good, each with
+  a reason.
+
+The baseline is debt and should reach zero. What is left by then is
+allow-listed or marked line by line.
+
 ## Running a development build in a collection
 
 When a collection has the wtc-cli repository checked out beside the harness,
