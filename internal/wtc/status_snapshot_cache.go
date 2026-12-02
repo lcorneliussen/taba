@@ -146,6 +146,10 @@ func (c *Context) WriteStatusSnapshotContext(ctx context.Context, snapshot Statu
 }
 
 func (c *Context) writeStatusSnapshotContext(ctx context.Context, snapshot StatusSnapshot, readShort func(StatusRepo) (string, error)) error {
+	if c.Standalone {
+		// Snapshot files would be untracked files in the user's checkout.
+		return ctx.Err()
+	}
 	if err := c.statusPublicationError(ctx, snapshot); err != nil {
 		return err
 	}

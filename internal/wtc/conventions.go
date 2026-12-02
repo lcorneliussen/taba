@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"taba.sh/taba/internal/envcompat"
 )
@@ -225,7 +227,7 @@ var (
 
 // ConventionCommands are the subcommands and flags `taba doctor` looks for
 // after `wtc`.
-var ConventionCommands = []string{"add-repo", "agent-env", "browse", "catch-up", "checkouts", "commands", "config", "conventions", "customize", "dev", "docs", "doctor", "down", "eject", "env", "harness", "host", "init", "logs", "mcp", "new", "open", "openclaw", "pr", "projects", "prompts", "publish", "registry", "release-notes", "repo", "restart", "retire", "review", "secrets", "skills", "status", "svc", "up", "upgrade", "version", "--version", "--help", "help"}
+var ConventionCommands = []string{"add-repo", "agent-env", "browse", "catch-up", "checkouts", "commands", "config", "conventions", "customize", "dev", "docs", "doctor", "down", "eject", "env", "harness", "host", "init", "logs", "mcp", "new", "open", "openclaw", "pr", "project", "projects", "prompts", "publish", "registry", "release-notes", "repo", "restart", "retire", "review", "secrets", "skills", "status", "svc", "up", "upgrade", "version", "--version", "--help", "help"}
 
 // The reference scan reads the harness's top-level *.md, *.sh, taba.toml,
 // wtc.toml and mise.toml, and every file under referenceRoots. It skips
@@ -305,7 +307,9 @@ func referenceFindings(id string, files []string, rel func(string) string) ([]Co
 }
 
 // oldSkillName matches an old `wtc-<name>` for a skill this release ships as
-// `taba-<name>`; repository names such as wtc-cli are not skills.
+// `taba-<name>`; repository names such as wtc-cli are not skills. It is
+// deliberately unanchored and also matches inside longer names, because RE2
+// has no lookaround: count through countOldSkillNames, which rejects those.
 var oldSkillName = func() *regexp.Regexp {
 	var names []string
 	paths, _ := DefaultPaths()
@@ -318,9 +322,48 @@ var oldSkillName = func() *regexp.Regexp {
 	if len(names) == 0 {
 		return nil
 	}
-	sort.Strings(names)
-	return regexp.MustCompile(`\bwtc-(?:` + strings.Join(names, "|") + `)\b`)
+	// Longest first: alternation is leftmost-first, and a shorter name that
+	// prefixes a longer one would match and then be rejected by its neighbour.
+	sort.Slice(names, func(i, j int) bool {
+		if len(names[i]) != len(names[j]) {
+			return len(names[i]) > len(names[j])
+		}
+		return names[i] < names[j]
+	})
+	return regexp.MustCompile(`wtc-(?:` + strings.Join(names, "|") + `)`)
 }()
+
+// countOldSkillNames counts the old skill names in line that stand as a whole
+// name. A match inside a longer name, such as the `wtc-status-<uid>` cache
+// directory, `my-wtc-status`, `wtc-status_x` or `.wtc-status.json`, is not
+// one (#547). RE2 has no lookaround, so the neighbours are checked here
+// rather than matched, and a separator between two names stays available to
+// both.
+func countOldSkillNames(line string) int {
+	if oldSkillName == nil {
+		return 0
+	}
+	n := 0
+	for _, m := range oldSkillName.FindAllStringIndex(line, -1) {
+		before, _ := utf8.DecodeLastRuneInString(line[:m[0]])
+		after, _ := utf8.DecodeRuneInString(line[m[1]:])
+		// A dot before makes a file name (`.wtc-status.json`); a dot after
+		// may end a sentence, so only the leading one is part of the name.
+		if m[0] > 0 && (partOfName(before) || before == '.') {
+			continue
+		}
+		if m[1] < len(line) && partOfName(after) {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+// partOfName reports whether r continues an identifier or file name.
+func partOfName(r rune) bool {
+	return r == '-' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
 
 // references counts old names in one file and remembers where they are.
 type references struct {
@@ -356,15 +399,24 @@ func (r references) detail() string {
 	return strings.Join(parts, ", ") + "; " + label + strings.Join(lines, ", ")
 }
 
-// countMentions counts the word wtc, leaving out `x-wtc`: it has no taba
-// name yet, so it is not counted anywhere (task-metadata reports it in
-// `.harness/dekit.tasks.yaml`).
+// countMentions counts the word wtc, leaving out names a harness cannot
+// change yet because taba itself still writes or reads them:
+//   - `x-wtc` has no taba name yet; task-metadata reports it in
+//     `.harness/dekit.tasks.yaml`.
+//   - taba's status cache directory `wtc-status-<uid>` (#547).
+//   - dot-prefixed collection state such as `.wtc/` and `.wtc-status.json`,
+//     which taba moves itself (#375).
 func countMentions(line string) int {
 	n := 0
 	for _, m := range wtcMention.FindAllStringIndex(line, -1) {
-		if !strings.HasSuffix(strings.ToLower(line[:m[0]]), "x-") {
-			n++
+		before := strings.ToLower(line[:m[0]])
+		if strings.HasSuffix(before, "x-") || strings.HasSuffix(before, ".") {
+			continue
 		}
+		if strings.HasPrefix(strings.ToLower(line[m[1]:]), "-status-") {
+			continue
+		}
+		n++
 	}
 	return n
 }
@@ -389,10 +441,7 @@ func countAllReferences(path string) (references, error) {
 		}
 		vars := len(wtcVariable.FindAllString(line, -1))
 		cmds := len(wtcCommand.FindAllString(line, -1))
-		skills := 0
-		if oldSkillName != nil {
-			skills = len(oldSkillName.FindAllString(line, -1))
-		}
+		skills := countOldSkillNames(line)
 		// Every command and old skill name also contains the word.
 		mentions := countMentions(line) - cmds - skills
 		if mentions < 0 {

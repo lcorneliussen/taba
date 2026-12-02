@@ -14,6 +14,9 @@ func statusTable(snapshot wtc.StatusSnapshot, reposOnly bool, width int) string 
 	if name == "" {
 		name = "(all)"
 	}
+	if snapshot.Standalone {
+		name += " · " + wtc.StatusStandaloneLabel
+	}
 	header := fmt.Sprintf("%s status · %s · %s", branding.Product, name, snapshot.GeneratedAt)
 	if remaining := width - runewidth.StringWidth(header); remaining > 0 {
 		header += statusTUIFit(" · "+wtc.StatusVersionLabel(snapshot.CLIVersion), remaining)
@@ -22,6 +25,7 @@ func statusTable(snapshot wtc.StatusSnapshot, reposOnly bool, width int) string 
 	lines = append(lines, statusTUIRepoLines(snapshot, width, false)...)
 	lines = append(lines, statusTUIBaseOverrideNote(snapshot, width)...)
 	lines = append(lines, statusTUIRuntimeLines(snapshot, width, false)...)
+	lines = append(lines, statusRuntimeProblemNote(snapshot.Runtime, width)...)
 	if !reposOnly {
 		lines = append(lines, statusTUIPRLines(snapshot, width, false, false)...)
 	}

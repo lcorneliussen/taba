@@ -295,8 +295,8 @@ func TestStatusArchive511TWGDatesDeclineFromActivity(t *testing.T) {
 	}
 }
 
-// The decline's activity read budget. A TWG profile has no local identity
-// (docs/status-auth-cache.md), so nothing it reads may serve a later run: its
+// The decline's activity read budget. A TWG profile status cannot identify
+// (this fake twg lists none; docs/status-auth-cache.md) is refused, so its
 // declines stay unknown and cost no activity read. A known credential keys
 // the log by updated_on and reuses it past cache expiry until a reopen or
 // re-decline changes updated_on. Without updated_on, or with an incomplete

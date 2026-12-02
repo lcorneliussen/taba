@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,13 +19,19 @@ import (
 	"taba.sh/taba/internal/wtc"
 )
 
+// statusInteractiveTerminal reports whether stdin and stdout are terminals,
+// which makes a bare status open the live view. Tests replace it.
+var statusInteractiveTerminal = func() bool {
+	return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+}
+
 // Explicit previews do not write snapshots that a status pane could mistake
 // for a completed one-shot collection.
 func addStatusCommand(root *cobra.Command, asJSON *bool) {
 	var local, forge, all, md, ansi, reposOnly, cached, noFetch, tui, procs, noClick, click, mouse, noWatch, silent bool
 	var watchSeconds, fetchAgeSeconds int
 	cmd := &cobra.Command{Use: "status [collection]", Short: "Inspect worktree collection status",
-		Long: branding.Text("Show repository and PR status for this collection, a named collection, or --all. Bare {{command}} status opens the live view when stdin and stdout are terminals; --no-watch prints one pass. Explicit JSON, Markdown, ANSI, preview, and cached modes remain one-shot. Interactive one-shot runs log collector progress on stderr; --silent suppresses it. --cached reads snapshots without Git or forge calls. In the live view, press l for the refresh log (with --mouse, clicking refreshing also opens it); press v to select beyond the visible rows. Captured output prints one pass. Watch defaults can be set in WTC_CONFIG_ROOT/wtc.env with WTC_STATUS_WATCH, WTC_STATUS_WATCH_BG, and WTC_STATUS_NO_CLICK."),
+		Long: branding.Text("Show repository and PR status for this collection, a named collection, or --all. Bare {{command}} status opens the live view when stdin and stdout are terminals; --no-watch prints one pass. Explicit JSON, Markdown, ANSI, preview, and cached modes remain one-shot. Interactive one-shot runs log collector progress on stderr; --silent suppresses it. --cached reads snapshots without Git or forge calls. In the live view, press l for the refresh log (with --mouse, clicking refreshing also opens it); press v to select beyond the visible rows. Captured output prints one pass. In a Git checkout outside every collection, status shows that one repository the same way, without fetching or writing anything in the checkout and without collection steps. Watch defaults can be set in WTC_CONFIG_ROOT/wtc.env with WTC_STATUS_WATCH, WTC_STATUS_WATCH_BG, and WTC_STATUS_NO_CLICK."),
 		Args: cobra.MaximumNArgs(1)}
 	cmd.Flags().BoolVar(&local, "local", false, "Preview local Git facts (no forge facts or cache writes)")
 	cmd.Flags().BoolVar(&forge, "forge", false, "Preview local Git and PR facts (no snapshot writes)")
@@ -35,7 +42,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 	cmd.Flags().BoolVar(&cached, "cached", false, "Read the last completed snapshot without Git or forge calls")
 	cmd.Flags().BoolVar(&noFetch, "no-fetch", false, "Use current local refs without fetching")
 	cmd.Flags().BoolVar(&tui, "tui", false, "Run the interactive status view")
-	cmd.Flags().BoolVar(&procs, "procs", false, "Show processes under the herdr session")
+	cmd.Flags().BoolVar(&procs, "procs", false, "Show processes in the collections' panes")
 	cmd.Flags().BoolVar(&noClick, "no-click", false, "Disable PR and build URL mouse targets in the TUI")
 	cmd.Flags().BoolVar(&click, "click", false, "Enable PR and build URL mouse targets in the TUI")
 	cmd.Flags().BoolVar(&mouse, "mouse", false, "Capture the mouse in the TUI for in-app wheel, click targets and hover text; by default drag selection stays with the terminal")
@@ -50,7 +57,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		if currentHost() == openclaw.HostOpenClaw {
 			return gatewayStatus(args, subs, *asJSON)
 		}
-		terminal := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+		terminal := statusInteractiveTerminal()
 		implicitTUI := terminal && !cmd.Flags().Changed("tui") && !cmd.Flags().Changed("watch") &&
 			!noWatch && !local && !forge && !cached && !md && !ansi && !*asJSON && !silent
 		interactive := !noWatch && (tui || watchSeconds > 0 || implicitTUI) && terminal
@@ -86,14 +93,33 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
+		// Outside every collection, a Git checkout's own status is the same
+		// status of a standalone one-repository context; see
+		// wtc.OpenStandaloneContext. A collection argument, --all, --cached and
+		// --procs still need a collection. Anything else outside a collection
+		// is an error from discovery, returned without starting the live
+		// view: no alternate screen and no terminal queries whose replies
+		// could outlive the process.
 		var c *wtc.Context
-		if interactive {
+		if wtc.StatusOutsideCollection(cwd) {
+			if len(args) == 0 && !all && !cached && !procs {
+				c, _, err = wtc.OpenStandaloneContext(context.Background(), cwd)
+				if err != nil {
+					return err
+				}
+			}
+			if c == nil {
+				interactive = false
+			}
+		}
+		switch {
+		case interactive:
 			var handled bool
-			c, handled, err = runStatusStartup(cwd, args, statusStartupOptions{all: all, procs: procs, reposOnly: reposOnly, noFetch: noFetch, noClick: noClick, click: click, mouse: mouse, reposChanged: cmd.Flags().Changed("repos"), noClickChanged: cmd.Flags().Changed("no-click"), watchSeconds: watchSeconds, fetchAgeSeconds: fetchAgeSeconds, incompatible: local || forge || cached || md || ansi || *asJSON})
+			c, handled, err = runStatusStartup(cwd, args, statusStartupOptions{standalone: c, all: all, procs: procs, reposOnly: reposOnly, noFetch: noFetch, noClick: noClick, click: click, mouse: mouse, reposChanged: cmd.Flags().Changed("repos"), noClickChanged: cmd.Flags().Changed("no-click"), watchSeconds: watchSeconds, fetchAgeSeconds: fetchAgeSeconds, incompatible: local || forge || cached || md || ansi || *asJSON})
 			if handled || err != nil {
 				return err
 			}
-		} else {
+		case c == nil:
 			c, err = wtc.Discover(cwd)
 		}
 		if err != nil {
@@ -149,7 +175,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 			}
 		}
 		if procs {
-			processes, err := c.StatusProcesses()
+			processes, err := statusProcesses(c)
 			if err != nil {
 				return err
 			}
@@ -278,6 +304,11 @@ func statusDigits(value string) bool {
 func statusSetting(c *wtc.Context, name string) string {
 	if value, ok := envcompat.LookupEnv(name); ok && value != "" {
 		return value
+	}
+	if c.ConfigRoot == "" {
+		// A standalone checkout has no control root; a relative path would
+		// read the working directory.
+		return ""
 	}
 	path, err := wtc.MachineEnvFile(c.ConfigRoot)
 	if err != nil {

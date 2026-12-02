@@ -77,7 +77,7 @@ mid-rebase is still a skip; that is someone else's in-progress operation.
 Which PRs belong to a collection is **local**, not a forge label:
 
 ```bash
-taba pr enlist <repo> <n> --branch <working-branch>
+taba pr enlist <repo> <n>      # head branch, URL and title come from the forge
 taba pr list
 taba pr unlist <repo> <n>
 ```

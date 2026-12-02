@@ -132,9 +132,11 @@ func machineBitbucketSetting(root, variable string) (value, source string, err e
 
 // BitbucketClientReport describes the Bitbucket client selection for doctor.
 // It reads only local configuration and, when TWG is selected, asks the
-// selected executable for its version once; it never contacts a forge, reads
-// credentials or probes an account. ok is false when a migrated read would be
-// refused; the check is advisory.
+// selected executable for its version once and, when status would read
+// through a twg profile login, runs `twg auth profile list` once, as status
+// does (#610). It never contacts a forge, reads credentials or names the
+// profile. ok is false when a migrated or status read would be refused; the
+// check is advisory.
 func BitbucketClientReport(root string) (ok bool, detail string) {
 	selection, err := selectedBitbucketClient(root)
 	from := " from " + selection.Source
@@ -167,10 +169,24 @@ func BitbucketClientReport(root string) (ok bool, detail string) {
 			return false, "advisory: twg" + from + ", but its version could not be read"
 		}
 	}
-	return true, "twg" + from + "; version supported"
+	detail = "twg" + from + "; version supported"
+	read := selectedBitbucketRead(root)
+	if read.err != nil || read.Client != bitbucketClientTWG || read.Credential != bitbucketCredentialPersonal {
+		return true, detail
+	}
+	if os.Getenv("TWG_BBC_TOKEN") != "" {
+		return true, detail + "; status reads Bitbucket with TWG_BBC_TOKEN from the environment"
+	}
+	// The same identification status makes before it reads through a twg
+	// profile login (#610), so doctor flags a login status would refuse.
+	if _, err := resolveTWGProfileIdentity(context.Background(), bitbucketDoctorTimeout); err != nil {
+		return false, "advisory: twg" + from + "; version supported, but status will refuse its Bitbucket reads: " + bitbucketCauseTWGProfile + " (" + twgProfileReason(err) + "); " + twgProfileRemedy
+	}
+	return true, detail + "; status reads Bitbucket through the twg profile login, keyed by the identity twg reports"
 }
 
-// bitbucketDoctorTimeout bounds doctor's one version subprocess.
+// bitbucketDoctorTimeout bounds each twg subprocess doctor runs: the version
+// check and, when status would read through a profile login, the profile list.
 var bitbucketDoctorTimeout = 10 * time.Second
 
 // bitbucketPR is the normalized result of one pull-request read. State is one

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,9 @@ type RetireOptions struct {
 	// InPlace retires an ad-hoc collection from inside itself without Herdr:
 	// it may have no other collection to hand the work to.
 	InPlace bool
+	// CloseWorkspace closes the collection's workspace, as CloseHerdrWorkspace
+	// does; nil means CloseHerdrWorkspace.
+	CloseWorkspace func(name, expectedID string) (closed bool, warning string)
 }
 
 type RetireResult struct {
@@ -82,7 +86,7 @@ func (c *Context) RetireCollection(opt RetireOptions) (result RetireResult, resu
 	// Close the source workspace before hooks or worktree removal. Once closed,
 	// no new pane or agent turn can start against a collection being deleted.
 	if opt.Self && !opt.InPlace {
-		closed, warning := c.closeRetiredWorkspaceID(opt.Name, opt.WorkspaceID)
+		closed, warning := c.closeWorkspace(opt)
 		if !closed {
 			if warning == "" {
 				warning = "source workspace was not found or Herdr is unavailable"
@@ -170,7 +174,7 @@ func (c *Context) RetireCollection(opt RetireOptions) (result RetireResult, resu
 			}
 		}
 		if !result.WorkspaceClosed && !opt.InPlace {
-			closed, warning := c.closeRetiredWorkspaceID(opt.Name, opt.WorkspaceID)
+			closed, warning := c.closeWorkspace(opt)
 			result.WorkspaceClosed = closed
 			if warning != "" {
 				result.Warnings = append(result.Warnings, warning)
@@ -363,6 +367,18 @@ func inspectRetireWorktrees(target string) ([]retireWorktree, []string, error) {
 		return worktrees[i].name < worktrees[j].name
 	})
 	return worktrees, problems, nil
+}
+
+func (c *Context) closeWorkspace(opt RetireOptions) (bool, string) {
+	if opt.CloseWorkspace != nil {
+		return opt.CloseWorkspace(opt.Name, opt.WorkspaceID)
+	}
+	return c.closeRetiredWorkspaceID(opt.Name, opt.WorkspaceID)
+}
+
+// CloseHerdrWorkspace closes the herdr workspace labelled name and, if set, expectedID.
+func (c *Context) CloseHerdrWorkspace(name, expectedID string) (closed bool, warning string) {
+	return c.closeRetiredWorkspaceID(name, expectedID)
 }
 
 func (c *Context) closeRetiredWorkspace(name string) (bool, string) {
@@ -634,13 +650,13 @@ func removeManagedAgentFiles(target string) error {
 		_ = os.Remove(dir)
 	}
 	for _, source := range []string{harness, AdHocConfigDir, ".taba/config"} {
-		for path, want := range map[string]string{
-			".grok/hooks/wtc-agent-env.json": "../../" + source + "/hooks/agent-env.json",
-			".claude/settings.json":          "../" + source + "/hooks/agent-env.json",
-			".cursor/hooks.json":             "../" + source + "/hooks/agent-env.json",
+		for path, wants := range map[string][]string{
+			".grok/hooks/wtc-agent-env.json": {"../../" + source + "/hooks/agent-env.json"},
+			".claude/settings.json":          {"../" + source + "/hooks/agent-env.json"},
+			".cursor/hooks.json":             {"../" + source + "/hooks/agent-env.json", "../" + source + "/hooks/cursor-hooks.json"},
 		} {
 			full := filepath.Join(target, path)
-			if link, err := os.Readlink(full); err == nil && link == want {
+			if link, err := os.Readlink(full); err == nil && slices.Contains(wants, link) {
 				if err := os.Remove(full); err != nil {
 					return err
 				}

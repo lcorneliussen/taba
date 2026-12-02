@@ -34,6 +34,25 @@ func emit(v envelope, asJSON bool) error {
 	}
 	return nil
 }
+
+// doctorToolChecks finds git, mise and the multiplexer the collection uses.
+func doctorToolChecks(c *wtc.Context) (terminalHost, []map[string]any) {
+	var checks []map[string]any
+	kind, err := openMultiplexer(c)
+	if err != nil {
+		checks = append(checks, map[string]any{"name": "multiplexer", "ok": false, "detail": err.Error()})
+	}
+	multiplexer := newTerminalHost(kind, "")
+	for _, name := range []string{"git", "mise", multiplexer.Kind()} {
+		path, err := exec.LookPath(name)
+		if name == "rex" {
+			path, err = rexCommand()
+		}
+		checks = append(checks, map[string]any{"name": name, "ok": err == nil, "detail": path})
+	}
+	return multiplexer, checks
+}
+
 func main() {
 	if version == "dev" {
 		if v := moduleVersion(debug.ReadBuildInfo); v != "" {
@@ -60,7 +79,19 @@ func commandRoot(asJSON *bool) *cobra.Command {
 
 func run() error {
 	var asJSON bool
-	root := commandRoot(&asJSON)
+	root := newRootCommand(&asJSON)
+	args, err := normalizeStatusWatchArgs(os.Args[1:])
+	if err != nil {
+		return err
+	}
+	root.SetArgs(args)
+	return root.Execute()
+}
+
+// newRootCommand builds the whole command tree without parsing or executing
+// anything, so help, completion and command metadata can be inspected.
+func newRootCommand(jsonFlag *bool) *cobra.Command {
+	root := commandRoot(jsonFlag)
 	wtc.CLIVersion = version
 	cwd := func() (*wtc.Context, error) {
 		dir, err := os.Getwd()
@@ -87,7 +118,7 @@ func run() error {
 			if envAll || envRunHooks {
 				return fmt.Errorf("--repair-generated-roots is single-collection and cannot run hooks")
 			}
-			return repairGeneratedRoots(collection, dryRun, asJSON)
+			return repairGeneratedRoots(collection, dryRun, *jsonFlag)
 		}
 		if envRunHooks && (!envAll || envSkipHooks) {
 			return fmt.Errorf("--run-hooks requires --all and cannot be combined with --skip-hooks")
@@ -113,13 +144,13 @@ func run() error {
 			if err != nil {
 				return err
 			}
-			if dryRun && !asJSON {
+			if dryRun && !*jsonFlag {
 				printEnvPreview(result)
 				return nil
 			}
-			return emit(envelope{OK: true, Data: result, Summary: envSummary(result)}, asJSON)
+			return emit(envelope{OK: true, Data: result, Summary: envSummary(result)}, *jsonFlag)
 		}
-		collections, err := wtc.WorkspaceCollections(c.Workspace)
+		collections, err := c.WorkspaceSweepCollections()
 		if err != nil {
 			return err
 		}
@@ -151,7 +182,7 @@ func run() error {
 				failures++
 			}
 			results = append(results, item)
-			if !asJSON {
+			if !*jsonFlag {
 				fmt.Printf("=== %s\n", filepath.Base(dir))
 				if item.Error != "" {
 					fmt.Fprintln(os.Stderr, "error:", item.Error)
@@ -163,7 +194,7 @@ func run() error {
 			}
 		}
 		summary := fmt.Sprintf("swept %d collection(s), %d failed", len(results), failures)
-		if asJSON {
+		if *jsonFlag {
 			if err := emit(envelope{OK: failures == 0, Data: map[string]any{"results": results, "dry_run": dryRun, "failed": failures, "hooks_run": invokeHooks && !dryRun}, Summary: summary}, true); err != nil {
 				return err
 			}
@@ -188,8 +219,8 @@ func run() error {
 	}
 	setup.RunE = runEnvSetup
 	envCmd.AddCommand(setup)
-	addEnvListCommand(envCmd, &asJSON, cwd)
-	addEnvRootCommand(envCmd, &asJSON)
+	addEnvListCommand(envCmd, jsonFlag, cwd)
+	addEnvRootCommand(envCmd, jsonFlag)
 	root.AddCommand(envCmd)
 	commands := &cobra.Command{Use: "commands", Short: "List commands and machine-readable metadata", Args: cobra.NoArgs}
 	commands.RunE = func(cmd *cobra.Command, args []string) error {
@@ -200,7 +231,7 @@ func run() error {
 			}
 			items = append(items, map[string]string{"name": c.Name(), "description": c.Short})
 		}
-		if asJSON {
+		if *jsonFlag {
 			return emit(envelope{OK: true, Data: items, Summary: fmt.Sprintf("%d commands", len(items))}, true)
 		}
 		for _, item := range items {
@@ -209,7 +240,14 @@ func run() error {
 		return nil
 	}
 	root.AddCommand(commands)
-	doctor := &cobra.Command{Use: "doctor", Short: "Check this collection's configuration and dependencies, or under OpenClaw the gateway's", Args: cobra.NoArgs}
+	doctor := &cobra.Command{Use: "doctor", Short: "Check this collection's configuration and dependencies", Args: cobra.NoArgs,
+		Long: `Check this collection's configuration and dependencies: the registry, git, mise
+and herdr, the harness's compatibility range, conventions still in use,
+configuration requirements, Bitbucket access and named tunnels.
+
+Under OpenClaw, or with --openclaw, doctor checks the OpenClaw gateway on this
+host instead, and inside an OpenClaw sandbox the sandbox. --all checks every
+collection in the workspace for conventions still in use.`}
 	var doctorOpenClaw, doctorAll bool
 	var doctorRequirementFlags requirementsFlags
 	addRequirementsFlags(doctor, &doctorRequirementFlags)
@@ -228,25 +266,23 @@ func run() error {
 				return fmt.Errorf("--all and --openclaw cannot be combined")
 			}
 			c, err := cwd()
-			return runDoctorAll(c, err, asJSON)
+			return runDoctorAll(c, err, *jsonFlag)
 		}
 		if gw := openclaw.GatewayFromEnv(os.Getenv); gw != nil {
 			env := realOpenClawEnv()
-			return printDoctor(sandboxChecks(gw, os.Getenv, env.run), "OpenClaw sandbox diagnostics", asJSON)
+			return printDoctor(sandboxChecks(gw, os.Getenv, env), "OpenClaw sandbox diagnostics", *jsonFlag)
 		}
 		if doctorOpenClaw || currentHost() == openclaw.HostOpenClaw {
-			return printDoctor(append(openClawChecks(realOpenClawEnv()), gatewayBitbucketReadChecks()...), "OpenClaw gateway diagnostics", asJSON)
+			return printDoctor(append(openClawChecks(realOpenClawEnv()), gatewayBitbucketReadChecks()...), "OpenClaw gateway diagnostics", *jsonFlag)
 		}
 		c, err := cwd()
 		if err != nil {
 			return err
 		}
 		checks := []map[string]any{{"name": "registry", "ok": len(c.Registry.Repos) > 0, "detail": fmt.Sprintf("%d repositories", len(c.Registry.Repos))}}
-		for _, name := range []string{"git", "mise", "herdr"} {
-			path, err := exec.LookPath(name)
-			checks = append(checks, map[string]any{"name": name, "ok": err == nil, "detail": path})
-		}
-		if budget, low := openPtyReport(); budget != "" {
+		multiplexer, tools := doctorToolChecks(c)
+		checks = append(checks, tools...)
+		if budget, low := openPtyReport(multiplexer); budget != "" {
 			checks = append(checks, map[string]any{"name": "pty", "ok": !low, "detail": budget})
 		}
 		if c.Config.Compatibility.Requires != "" {
@@ -276,7 +312,7 @@ func run() error {
 				}
 			}
 		}
-		if asJSON {
+		if *jsonFlag {
 			if err := emit(envelope{OK: okay, Data: checks, Summary: "collection diagnostics"}, true); err != nil {
 				return err
 			}
@@ -313,9 +349,9 @@ func run() error {
 		return nil
 	}
 	root.AddCommand(doctor)
-	addConfigCommands(root, &asJSON)
-	root.AddCommand(conventionsCommand(&asJSON))
-	root.AddCommand(promptsCommand(&asJSON, cwd))
+	addConfigCommands(root, jsonFlag)
+	root.AddCommand(conventionsCommand(jsonFlag))
+	root.AddCommand(promptsCommand(jsonFlag, cwd))
 	eject := &cobra.Command{Use: "eject <glob>...", Short: "Copy embedded defaults into the harness for editing", Args: cobra.MinimumNArgs(1)}
 	eject.RunE = func(cmd *cobra.Command, args []string) error {
 		c, err := cwd()
@@ -326,7 +362,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if asJSON {
+		if *jsonFlag {
 			return emit(envelope{OK: true, Data: paths, Summary: fmt.Sprintf("ejected %d files", len(paths))}, true)
 		}
 		fmt.Println(strings.Join(paths, "\n"))
@@ -339,42 +375,39 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if asJSON {
+		if *jsonFlag {
 			return emit(envelope{OK: true, Data: map[string]string{"guide": string(guide)}, Summary: "customization guide"}, true)
 		}
 		_, err = os.Stdout.Write(guide)
 		return err
 	}
 	root.AddCommand(customize)
-	addPRCommands(root, &asJSON)
-	addHostCommands(root, &asJSON)
+	addPRCommands(root, jsonFlag)
+	addHostCommands(root, jsonFlag)
 	addOpenClawCommands(root)
-	addRegistryCommands(root, &asJSON)
-	addRepoBaseCommands(root, &asJSON)
-	addMCPCommands(root, &asJSON)
-	addSecretsCommands(root, &asJSON)
-	addAgentEnvCommand(root, &asJSON)
-	addSkillsCommands(root, &asJSON)
-	addReviewCommands(root, &asJSON)
-	addInitCommand(root, &asJSON)
-	addNewCommand(root, &asJSON)
-	addAddRepoCommand(root, &asJSON)
-	addRetireCommand(root, &asJSON)
-	addCatchUpCommand(root, &asJSON)
-	addStatusCommand(root, &asJSON)
-	addOpenCommand(root, &asJSON)
-	addBrowseCommand(root, &asJSON)
-	addRuntimeCommands(root, &asJSON)
-	addHarnessCommands(root, &asJSON)
-	addReleaseNotesCommand(root, &asJSON)
-	addUpgradeCommand(root, &asJSON)
-	addDevCommands(root, &asJSON)
-	args, err := normalizeStatusWatchArgs(os.Args[1:])
-	if err != nil {
-		return err
-	}
-	root.SetArgs(args)
-	return root.Execute()
+	addRegistryCommands(root, jsonFlag)
+	addRepoBaseCommands(root, jsonFlag)
+	addMCPCommands(root, jsonFlag)
+	addSecretsCommands(root, jsonFlag)
+	addAgentEnvCommand(root, jsonFlag)
+	addSkillsCommands(root, jsonFlag)
+	addReviewCommands(root, jsonFlag)
+	addInitCommand(root, jsonFlag)
+	addNewCommand(root, jsonFlag)
+	addAddRepoCommand(root, jsonFlag)
+	addRetireCommand(root, jsonFlag)
+	addCatchUpCommand(root, jsonFlag)
+	addStatusCommand(root, jsonFlag)
+	addOpenCommand(root, jsonFlag)
+	addBrowseCommand(root, jsonFlag)
+	addRuntimeCommands(root, jsonFlag)
+	addProjectCommand(root, jsonFlag)
+	addHarnessCommands(root, jsonFlag)
+	addReleaseNotesCommand(root, jsonFlag)
+	addUpgradeCommand(root, jsonFlag)
+	addDevCommands(root, jsonFlag)
+	installHelp(root)
+	return root
 }
 
 func compatible(requirement, actual string) bool {

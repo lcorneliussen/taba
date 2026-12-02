@@ -83,8 +83,12 @@ func sandboxCatchUp(gw *openclaw.HTTPGateway, cont, asJSON bool) error {
 // sandboxChecks is wtc doctor in a sandbox: the gateway's git service
 // answers for this session, and none of the credentials it knows that
 // could push is here: forge tokens in the environment, GIT_ASKPASS, a
-// credential helper and a gh login.
-func sandboxChecks(gw *openclaw.HTTPGateway, getenv func(string) string, run func(name string, args ...string) (string, error)) []doctorCheck {
+// credential helper and a gh login. A gh login counts when gh auth token
+// exits 0: that is this check's proxy for one, chosen because gh resolves it
+// locally (GH_TOKEN, the keyring, its config) without a network call, which
+// gh auth status makes. It runs for its exit status alone, so the token is
+// never read.
+func sandboxChecks(gw *openclaw.HTTPGateway, getenv func(string) string, env openClawEnv) []doctorCheck {
 	fetch := doctorCheck{Name: "fetch", Required: true}
 	if s, err := gw.Session(); err != nil {
 		fetch.Detail = err.Error()
@@ -99,10 +103,10 @@ func sandboxChecks(gw *openclaw.HTTPGateway, getenv func(string) string, run fun
 			found = append(found, name)
 		}
 	}
-	if out, err := run("git", "config", "--get-all", "credential.helper"); err == nil && strings.TrimSpace(out) != "" {
+	if out, err := env.run("git", "config", "--get-all", "credential.helper"); err == nil && strings.TrimSpace(out) != "" {
 		found = append(found, "credential.helper")
 	}
-	if _, err := run("gh", "auth", "token"); err == nil {
+	if err := env.probe("gh", "auth", "token"); err == nil {
 		found = append(found, "a gh login")
 	}
 	if len(found) > 0 {

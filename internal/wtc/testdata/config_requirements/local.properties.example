@@ -1,0 +1,11 @@
+# Copy to local.properties and fill in the <...> and empty values.
+# local.properties is not committed; other values are working defaults.
+registry.username=<user>
+registry.token = <token with read:packages>
+! Path to a locally installed SDK.
+sdk.dir:
+# optional: only needed for the remote build cache
+build.cache.token=<cache token>
+build.parallel true
+gradle.daemon=\
+    enabled

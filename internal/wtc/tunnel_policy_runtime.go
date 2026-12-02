@@ -105,6 +105,12 @@ func (c *Context) effectiveTunnels(plan *runtimeManifest) ([]tunnelEffectiveEntr
 	if err != nil {
 		return nil, err
 	}
+	return effectiveTunnelPolicy(project, collection, declaredTunnelServices(plan))
+}
+
+// declaredTunnelServices is the set of <repo>/<service> a plan declares: the
+// services a named tunnel entry can match.
+func declaredTunnelServices(plan *runtimeManifest) map[string]bool {
 	services := map[string]bool{}
 	if plan != nil {
 		for _, task := range plan.Tasks {
@@ -115,7 +121,7 @@ func (c *Context) effectiveTunnels(plan *runtimeManifest) ([]tunnelEffectiveEntr
 			}
 		}
 	}
-	return effectiveTunnelPolicy(project, collection, services)
+	return services
 }
 
 // SetTunnelPolicy is the one CLI/library writer. Gateway actions use only the
@@ -345,6 +351,9 @@ func (c *Context) tunnelDefinitionFor(e tunnelEffectiveEntry, plan *runtimeManif
 		if err != nil || port < 1 || port > 65535 || local.Scheme != "http" || local.Path != "" && local.Path != "/" || local.Hostname() == "::1" {
 			return d, fmt.Errorf("devtunnel host requires an explicit IPv4/localhost HTTP port without a backend path")
 		}
+	}
+	if err = c.resolveDerivedTunnelOptions(&d, local); err != nil {
+		return d, err
 	}
 	d.HooksDigest, err = c.tunnelCallbackDigest(d.Directory, e.Policy.Events)
 	if err != nil {

@@ -24,6 +24,46 @@ type SkillRenderResult struct {
 	DryRun     bool     `json:"dry_run"`
 }
 
+// RenderSkillsWithHooks wraps RenderSkills in the skills.render.pre and
+// skills.render.post hooks, which run in this collection. A dry run calls no
+// hook, because a hook may write.
+func (c *Context) RenderSkillsWithHooks(opt SkillRenderOptions) (SkillRenderResult, error) {
+	if !opt.DryRun {
+		if err := c.RunHook("skills.render.pre", nil); err != nil {
+			return SkillRenderResult{Collection: c.Collection, Actions: []string{}}, err
+		}
+	}
+	r, err := c.RenderSkills(opt)
+	if err != nil || opt.DryRun {
+		return r, err
+	}
+	return r, c.RunHook("skills.render.post", nil)
+}
+
+// agentHookLinks maps each agent client's hook destination to the harness
+// hook file it should link to. Cursor takes hooks/cursor-hooks.json when the
+// harness has one, since its events differ from Claude Code's, and otherwise
+// shares hooks/agent-env.json with the other clients.
+func (c *Context) agentHookLinks(harnessName string) [][2]string {
+	present := func(name string) bool {
+		_, err := os.Stat(filepath.Join(c.Harness, "hooks", name))
+		return err == nil
+	}
+	shared, cursor := present("agent-env.json"), present("cursor-hooks.json")
+	links := [][2]string{}
+	if shared {
+		links = append(links,
+			[2]string{".grok/hooks/wtc-agent-env.json", "../../" + harnessName + "/hooks/agent-env.json"},
+			[2]string{".claude/settings.json", "../" + harnessName + "/hooks/agent-env.json"})
+	}
+	if cursor {
+		links = append(links, [2]string{".cursor/hooks.json", "../" + harnessName + "/hooks/cursor-hooks.json"})
+	} else if shared {
+		links = append(links, [2]string{".cursor/hooks.json", "../" + harnessName + "/hooks/agent-env.json"})
+	}
+	return links
+}
+
 // RenderSkills exposes harness overrides and embedded skills to the agent
 // clients, while preserving hand-authored files at every destination.
 func (c *Context) RenderSkills(opt SkillRenderOptions) (SkillRenderResult, error) {
@@ -290,15 +330,9 @@ func (c *Context) RenderSkills(opt SkillRenderOptions) (SkillRenderResult, error
 			return r, err
 		}
 	}
-	if _, err := os.Stat(filepath.Join(c.Harness, "hooks", "agent-env.json")); err == nil {
-		for _, hook := range [][2]string{
-			{".grok/hooks/wtc-agent-env.json", "../../" + harnessName + "/hooks/agent-env.json"},
-			{".claude/settings.json", "../" + harnessName + "/hooks/agent-env.json"},
-			{".cursor/hooks.json", "../" + harnessName + "/hooks/agent-env.json"},
-		} {
-			if err := renderSkillLink(c.Collection, filepath.Join(c.Collection, hook[0]), hook[1], hook[0], opt.DryRun, &r); err != nil {
-				return r, err
-			}
+	for _, hook := range c.agentHookLinks(harnessName) {
+		if err := renderSkillLink(c.Collection, filepath.Join(c.Collection, hook[0]), hook[1], hook[0], opt.DryRun, &r); err != nil {
+			return r, err
 		}
 	}
 	if err := c.renderEnvrc(opt.DryRun, &r); err != nil {

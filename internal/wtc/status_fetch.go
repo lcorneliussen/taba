@@ -42,6 +42,10 @@ func (c *Context) StatusRefreshRefs(all bool) (StatusFetchReport, error) {
 
 func (c *Context) StatusRefreshRefsWithAge(all bool, maxAge time.Duration) (StatusFetchReport, error) {
 	var report StatusFetchReport
+	if c.Standalone {
+		// A standalone checkout is read as it is: its refs are the user's.
+		return report, nil
+	}
 	inventory, targets, err := c.CatchUpInventory(CatchUpOptions{All: all, DryRun: true})
 	if err != nil {
 		return report, err
@@ -229,7 +233,7 @@ func (c *Context) StatusLiveSnapshotWithFetchAge(all, noFetch bool, maxAge time.
 		snapshot, err := c.statusForgePreviewFinalized(c.resourceContext(), StatusRefreshBackground, true, true, 0, c.statusFinalizePublication)
 		return snapshot, report, err
 	}
-	collections, err := WorkspaceCollections(c.Workspace)
+	collections, err := c.WorkspaceSweepCollections()
 	if err != nil {
 		return StatusSnapshot{}, report, err
 	}

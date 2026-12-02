@@ -76,6 +76,13 @@ func (c *Context) prRepositories(names ...string) prRepositories {
 			repos.add(name, identity)
 		}
 	}
+	if c.Standalone {
+		// The one repository is the checkout itself, never a folder in it.
+		for _, repo := range registered {
+			repo.dirs = []string{filepath.Base(c.Collection)}
+		}
+		return repos
+	}
 	harness, _ := c.catchUpHarnessRepo()
 	if repo := registered[harness]; !c.AdHoc && repo != nil {
 		repos.add("harness", repo)

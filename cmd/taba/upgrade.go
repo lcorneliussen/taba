@@ -18,7 +18,7 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 	var rollout bool
 	cmd := &cobra.Command{
 		Use:   "upgrade",
-		Short: "Move the harness to a newer wtc release, or roll a merged upgrade out",
+		Short: branding.Text("Move the harness to a newer {{command}} release, or roll a merged upgrade out"),
 		Long: "Without --rollout: bump the harness's version pin (.taba-version or .wtc-cli-version) and taba.toml or wtc.toml compatibility range to the latest\n" +
 			"(or --version) release, refresh this collection's mise config, install the release, and print the\n" +
 			"release notes in between. Nothing is committed; review the notes and open the harness PR.\n\n" +
@@ -45,7 +45,11 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 			return err
 		}
 		if rollout {
-			report, runErr := c.CatchUp(wtc.RolloutOptions(opt.DryRun))
+			sweep := wtc.RolloutOptions(opt.DryRun)
+			if sweep.Panes, err = catchUpPanes(c); err != nil {
+				return err
+			}
+			report, runErr := c.CatchUp(sweep)
 			if *asJSON {
 				if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
 					return err

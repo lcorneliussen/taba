@@ -41,7 +41,11 @@ func (c *Context) catchUpDefaultRef(t catchUpTarget) (gitref.Ref, error) {
 		return gitref.Ref{}, err
 	}
 	if _, err := target.Repository(t.repo); err != nil {
-		return catchUpLocalRef(t, gitref.RemoteBranch("origin", "main")), nil
+		base, err := target.RepositoryBase(filepath.Base(t.path), true)
+		if err != nil {
+			return catchUpLocalRef(t, gitref.RemoteBranch("origin", "main")), nil
+		}
+		return catchUpLocalRef(t, unmanagedDevelopmentRef(base)), nil
 	}
 	base, err := target.RepositoryBase(t.repo)
 	if err != nil {
@@ -661,12 +665,15 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 	// The initiating collection's own agent is the one running this sweep.
 	busy := map[string]string{}
 	if opt.IdleOnly {
-		session := catchUpSession(c)
+		var panes CatchUpPanes = herdrCatchUpPanes{session: catchUpSession(c)}
+		if opt.Panes != nil {
+			panes = opt.Panes
+		}
 		for _, t := range targets {
 			if _, seen := busy[t.collection]; seen || t.collection == filepath.Base(c.Collection) {
 				continue
 			}
-			status, err := catchUpAgentBusy(session, t.collection)
+			status, err := panes.AgentBusy(t.collection)
 			if err != nil {
 				status = "unknown: " + err.Error()
 			}
@@ -803,13 +810,8 @@ func (c *Context) catchUpHooks(report *CatchUpReport, t catchUpTarget, opt Catch
 	}
 	if !opt.NoSkills {
 		run("skills", func(target *Context) error {
-			if err := target.RunHook("skills.render.pre", nil); err != nil {
-				return err
-			}
-			if _, err := target.RenderSkills(SkillRenderOptions{}); err != nil {
-				return err
-			}
-			return target.RunHook("skills.render.post", nil)
+			_, err := target.RenderSkillsWithHooks(SkillRenderOptions{})
+			return err
 		})
 	}
 	if !opt.NoMCP {
