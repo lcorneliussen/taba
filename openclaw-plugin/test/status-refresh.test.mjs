@@ -40,11 +40,11 @@ const register = (entries, status, other = async () => ({ code: 0, stdout: "", s
 };
 
 // A status run the test answers when it likes: `answer(r)` settles the oldest
-// run in flight, `waiting` counts the runs not answered yet.
+// run in flight.
 const controlled = () => {
   const pending = [];
   const status = () => new Promise((resolve) => pending.push(resolve));
-  return { status, answer: (r) => pending.shift()(r), get waiting() { return pending.length; } };
+  return { status, answer: (r) => pending.shift()(r) };
 };
 const ok = (extra = {}) => ({ code: 0, stdout: statusOf("9-x", "/worktrees/w1", extra), stderr: "" });
 const STATUS_WAIT_MS = 5000;

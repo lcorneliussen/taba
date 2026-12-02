@@ -4158,11 +4158,13 @@ test("panel: a read with a failed run and one still going is followed up", async
   filled.statusRead = { state: "failed", at: Date.now(), ageMs: 0, refreshing: false };
   controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: params.length === 1 ? partial : filled }; };
   try {
-    const { view } = await mount("panel", partial);
+    const { host, view } = await mount("panel", partial);
     try {
+      assert.ok(texts(host).some((t) => t.startsWith("Refreshing… updated")), "says a run is still going");
       await new Promise((resolve) => setTimeout(resolve, 1100));
       await settle();
       assert.deepEqual(params, [undefined, { follow: true }]);
+      assert.ok(!texts(host).some((t) => t.startsWith("Refreshing…")));
       await new Promise((resolve) => setTimeout(resolve, 1100));
       assert.equal(params.length, 2, "a read with nothing still going is not followed up");
     } finally { view.dispose(); }

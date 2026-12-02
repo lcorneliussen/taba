@@ -274,9 +274,11 @@ async function catchUpRepo(host, agentId, r, say, ask, request) {
 // the message box, so that both show the same thing and the gateway runs wtc status
 // once per refresh rather than once per view.
 const REFRESH_MS = 30000;
-// A read that came back before its status runs did (statusRead "refreshing")
-// is followed by one that joins them, this soon after (#602).
+// A read that came back while one of its status runs was still going
+// (statusRead.refreshing, whatever its state) is followed by one that joins
+// them, this soon after (#602).
 const FOLLOW_MS = 1000;
+const stillReading = (data) => data?.statusRead?.refreshing === true || data?.statusRead?.state === "refreshing";
 const store = new Map();
 function watchCollection(host, sessionKey, agentId, onChange) {
   let entry = store.get(sessionKey);
@@ -301,7 +303,7 @@ function watchCollection(host, sessionKey, agentId, onChange) {
         // is as old as that read (an age, as the gateway's clock is not this
         // one); with nothing known, as old as this answer.
         entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.at = Date.now() - (Number.isFinite(data.statusRead?.ageMs) ? data.statusRead.ageMs : 0);
-        again = data.statusRead?.refreshing === true || data.statusRead?.state === "refreshing";
+        again = stillReading(data);
         reconcileRecoveryActivity(data.collection?.sessionKey ?? sessionKey, data.repos ?? []);
       }, (err) => { if (generation === (entry.generation ?? 0)) entry.error = String(err?.message ?? err); })
       .then(() => {
@@ -3415,7 +3417,7 @@ function mountCollection(container, context) {
     }
     const toolbar = tables.actionToolbar(repos);
     header.replaceChildren(
-      row(brand("14px", data.version), css(el("span", {}, css(timeLabel(entry.at, { prefix: data.statusRead?.state === "refreshing" ? "Refreshing… updated " : "Updated ", updated: true }), "font-size:12px;color:var(--muted,#888)"),
+      row(brand("14px", data.version), css(el("span", {}, css(timeLabel(entry.at, { prefix: stillReading(data) ? "Refreshing… updated " : "Updated ", updated: true }), "font-size:12px;color:var(--muted,#888)"),
         iconButton("↻", "Refresh", () => trackedRefresh(watch, sessionKeyOf(), say, sessionKeyOf, () => !disposed))), "margin-left:auto;display:flex;align-items:center;gap:2px")),
       css(el("div", { textContent: data.collection.label ?? data.collection.sessionKey }), "font-size:16px;font-weight:600;color:var(--text-strong, inherit);overflow-wrap:anywhere"),
       row(data.collection.project ? muted(data.collection.project === "ad-hoc" ? "ad-hoc taba project" : `taba project ${data.collection.project}`) : null,

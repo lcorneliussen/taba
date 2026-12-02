@@ -820,7 +820,7 @@ export default {
       return { state: outcome ? "failed" : "refreshing", doc: known ? JSON.parse(known.text) : null, at: known?.at ?? null, error: outcome?.error ?? null };
     };
     // How long the collection view waits for status before it is shown what
-    // is known; it then asks again with `follow`.
+    // is known; while a run is still going it asks again with `follow`.
     const STATUS_WAIT_MS = 5000;
 
     // The collection a session is in, with what wtc status says about it.
