@@ -2638,7 +2638,8 @@ function collectionTables(v) {
     for (const s of sub.filter((s) => !repos.some((r) => r.repo && r.repo === s.r.repo))) rows.push(subRow(s.w, s.r));
     return rows;
   }
-  return { serviceLayoutKey: (width, data = {}) => serviceLayout(serviceGroups(data.services ?? []), data, width).foldWays, repositoryCompact, repositoryLayoutKey, table, checkAccount, notice, nextActions, actionToolbar, activityLog, publicationConfirmations, serviceLogs, clearServiceLogs, loadServiceLogs,
+  // Width observations can arrive before the first collection response, while data is still null.
+  return { serviceLayoutKey: (width, data) => serviceLayout(serviceGroups(data?.services ?? []), data ?? {}, width).foldWays, repositoryCompact, repositoryLayoutKey, table, checkAccount, notice, nextActions, actionToolbar, activityLog, publicationConfirmations, serviceLogs, clearServiceLogs, loadServiceLogs,
     dispose: () => { clearServiceLogs(); cancelPreparations("Preparation discarded when the view closed; nothing was pushed."); },
     repoTable: (repos, narrow, workers) => {
       syncConversation();

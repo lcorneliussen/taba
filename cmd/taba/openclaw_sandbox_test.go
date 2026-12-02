@@ -22,7 +22,8 @@ func TestSandboxChecks(t *testing.T) {
 	}))
 	defer srv.Close()
 	gw := openclaw.GatewayFromEnv(func(string) string { return srv.URL })
-	nothing := func(name string, args ...string) (string, error) { return "", errors.New("no") }
+	noProbe := func(string, ...string) error { return errors.New("no") }
+	nothing := openClawEnv{run: func(name string, args ...string) (string, error) { return "", errors.New("no") }, probe: noProbe}
 
 	checks := sandboxChecks(gw, func(string) string { return "" }, nothing)
 	if len(checks) != 3 || !checks[0].OK || !strings.Contains(checks[0].Detail, "2 repos: api, web") || !checks[1].OK {
@@ -33,12 +34,12 @@ func TestSandboxChecks(t *testing.T) {
 	}
 
 	env := map[string]string{"GH_TOKEN": "x"}
-	helper := func(name string, args ...string) (string, error) {
+	helper := openClawEnv{run: func(name string, args ...string) (string, error) {
 		if name == "git" {
 			return "store\n", nil
 		}
 		return "", errors.New("no")
-	}
+	}, probe: noProbe}
 	checks = sandboxChecks(gw, func(k string) string { return env[k] }, helper)
 	if checks[1].OK || !strings.Contains(checks[1].Detail, "GH_TOKEN") || !strings.Contains(checks[1].Detail, "credential.helper") {
 		t.Fatalf("a sandbox with credentials: %+v", checks[1])
@@ -70,11 +71,14 @@ func TestSandboxChecksFindAGhLogin(t *testing.T) {
 	}))
 	defer srv.Close()
 	gw := openclaw.GatewayFromEnv(func(string) string { return srv.URL })
-	gh := func(name string, args ...string) (string, error) {
-		if name == "gh" {
-			return "gho_x\n", nil
-		}
-		return "", errors.New("no")
+	gh := openClawEnv{
+		run: func(name string, args ...string) (string, error) { return "", errors.New("no") },
+		probe: func(name string, args ...string) error {
+			if name == "gh" && strings.Join(args, " ") == "auth token" {
+				return nil
+			}
+			return errors.New("no")
+		},
 	}
 	if checks := sandboxChecks(gw, func(string) string { return "" }, gh); checks[1].OK || !strings.Contains(checks[1].Detail, "gh login") {
 		t.Fatalf("a gh login in the sandbox: %+v", checks[1])

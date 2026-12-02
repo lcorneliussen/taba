@@ -33,6 +33,7 @@ func fakeTWG(t *testing.T, version string, fixtures map[string]string) (calls st
 	script := "#!/bin/sh\n" +
 		"printf '%s|' \"TWG_AGENT_DEFAULTS=$TWG_AGENT_DEFAULTS\" \"$@\" >> '" + calls + "'\necho >> '" + calls + "'\n" +
 		"if [ \"$1\" = --version ]; then echo '" + version + "'; exit 0; fi\n" +
+		"if [ \"$1 $2 $3\" = 'auth profile list' ] && [ -n \"$FAKE_TWG_PROFILES\" ]; then cat \"$FAKE_TWG_PROFILES\"; exit 0; fi\n" +
 		"case \"$4\" in\n"
 	for number, fixture := range fixtures {
 		if code, ok := strings.CutPrefix(fixture, "exit:"); ok {
@@ -53,6 +54,7 @@ func fakeTWG(t *testing.T, version string, fixtures map[string]string) (calls st
 	fixtureFile(t, filepath.Join(bin, "twg"), script, 0755)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	twgVersionChecks.Range(func(key, _ any) bool { twgVersionChecks.Delete(key); return true })
+	resetTWGProfileCache(t)
 	return calls
 }
 

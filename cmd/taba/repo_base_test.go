@@ -491,3 +491,45 @@ end
 	}
 	t.Logf("%s", out)
 }
+
+func TestRepositoryBaseCommandsAcceptUnmanagedWorktree(t *testing.T) {
+	collection := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(collection, "harness"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	registry := "repos:\n  - name: widget\n    remote: https://example.invalid/widget.git\n    default_ref: origin/main\n"
+	if err := os.WriteFile(filepath.Join(collection, "harness", ".harness-repos.yml"), []byte(registry), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "init", "-q", "-b", "master", filepath.Join(collection, "ext.gadget")).CombinedOutput(); err != nil {
+		t.Fatalf("synthetic worktree: %s %v", out, err)
+	}
+	call := func(args ...string) map[string]any {
+		t.Helper()
+		args = append(args, "--collection", collection, "--json")
+		out, err := repositoryBaseCLI(t, args...)
+		if err != nil {
+			t.Fatalf("%v: %s %v", args, out, err)
+		}
+		var result struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(out), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.Data
+	}
+	base := call("repo", "base", "set", "ext.gadget", "master", "--reason", "Default branch is master")
+	if base["repository"] != "ext.gadget" || base["effective_ref"] != "origin/master" || base["source"] != "collection" {
+		t.Fatalf("set on an unmanaged worktree: %+v", base)
+	}
+	if base = call("repo", "base", "show", "ext.gadget"); base["effective_ref"] != "origin/master" || base["reason"] != "Default branch is master" {
+		t.Fatalf("show on an unmanaged worktree: %+v", base)
+	}
+	if cleared := call("repo", "base", "clear", "ext.gadget"); cleared["orphaned"] != nil || cleared["source"] != "fallback" || cleared["effective_ref"] != "origin/HEAD" {
+		t.Fatalf("clear on an unmanaged worktree: %+v", cleared)
+	}
+	if _, err := repositoryBaseCLI(t, "repo", "base", "set", "ext.absent", "master", "--reason", "Missing", "--collection", collection); err == nil || !strings.Contains(err.Error(), "not registered") {
+		t.Fatalf("set accepted a missing worktree: %v", err)
+	}
+}

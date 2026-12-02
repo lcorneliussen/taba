@@ -129,7 +129,10 @@ problem was only ever the non-login shells agents spawn.
 
 `taba skills render` installs the hook JSON at `.grok/hooks/`, `.claude/settings.json`,
 and `.cursor/hooks.json` (symlinks; a real file there is left as a local
-override) and regenerates `.envrc` / `.env.toolchain`. Catch-up re-runs it.
+override) and regenerates `.envrc` / `.env.toolchain`. `.cursor/hooks.json`
+links to `hooks/cursor-hooks.json` when the harness has one, else to
+`hooks/agent-env.json`. `taba new`, `taba add-repo` and catch-up render the
+same links.
 Grok skips project hooks until `/hooks-trust`; `.envrc` still prepends PATH,
 while herdr carries `WTC_TOOLCHAIN_PATH` for the hook.
 

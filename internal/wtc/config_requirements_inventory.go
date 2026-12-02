@@ -79,9 +79,11 @@ func ParseRequirementInput(r io.Reader) (map[string]string, error) {
 type requirementValue struct{ value, source, scope, state, provenance string }
 
 // ConfigRequirementsInventory evaluates ordered authorized snapshots. Files
-// follow the canonical source order (last wins, even when empty); only owned
-// process names participate. env must be supplied by an explicit opt-in
-// adapter. A nil map means the process source was not inspected.
+// follow the canonical source order: last wins, even when empty, except that a
+// fallback source is read only when the previous one is missing, so it never
+// overrides a present file. Only owned process names participate. env must be
+// supplied by an explicit opt-in adapter. A nil map means the process source
+// was not inspected.
 // fileStates contains presence-only observations for declared file paths.
 func ConfigRequirementsInventory(schema RequirementSchema, inputs []RequirementInput, env map[string]string, fileStates map[string]string) []RequirementItem {
 	effective := map[string]requirementValue{}
@@ -117,7 +119,7 @@ func ConfigRequirementsInventory(schema RequirementSchema, inputs []RequirementI
 			continue
 		}
 		for key, value := range input.Values {
-			if !requirementName.MatchString(key) {
+			if !requirementKeyName(source.Format, key) {
 				unresolved = true
 				continue
 			}
@@ -126,7 +128,9 @@ func ConfigRequirementsInventory(schema RequirementSchema, inputs []RequirementI
 				scope = input.EffectiveScope
 			}
 			effective[key] = requirementValue{value, source.Path, scope, "present", input.Provenance}
-			if _, ok := declared[key]; !ok {
+			// A properties file is shared with its tool, so it is not an owned key
+			// namespace: only the keys its example lists are reported.
+			if _, ok := declared[key]; !ok && source.Format != "properties" {
 				unknown[key] = RequirementItem{Target: "key", Kind: "unknown", Provenance: input.Provenance, Name: key, Source: source.Path, Scope: scope, Applicability: "unknown", State: "undocumented"}
 			}
 		}
@@ -203,6 +207,11 @@ func ConfigRequirementsInventory(schema RequirementSchema, inputs []RequirementI
 			item.State = "unverified"
 		} else {
 			item.State = "missing"
+			// Both sources of a properties example share one repository-relative
+			// path: name the file that lacks the key, not which copy was read.
+			if len(schema.Sources.Files) > 0 && schema.Sources.Files[0].Format == "properties" {
+				item.Source = schema.Sources.Files[0].Path
+			}
 		}
 		if item.Applicability == "inapplicable" {
 			item.State = "not-required"

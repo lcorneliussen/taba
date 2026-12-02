@@ -156,10 +156,10 @@ A name without its repository works when only one repository has it.`),
 	root.AddCommand(runtime)
 	for _, action := range []string{"up", "down", "restart"} {
 		runtime.AddCommand(runtimeActionCommand(action, asJSON))
-		root.AddCommand(runtimeActionCommand(action, asJSON))
+		root.AddCommand(shortcutFor(runtimeActionCommand(action, asJSON), "svc "+action))
 	}
 	runtime.AddCommand(runtimeLogsCommand(asJSON))
-	root.AddCommand(runtimeLogsCommand(asJSON))
+	root.AddCommand(shortcutFor(runtimeLogsCommand(asJSON), "svc logs"))
 }
 
 var runtimeActionShort = map[string]string{

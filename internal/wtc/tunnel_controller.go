@@ -126,7 +126,8 @@ func (c *Context) Tunnel(opt TunnelOptions) (result RuntimeResult, err error) {
 				if opt.Project && previous.Scope == "collection" {
 					changesEffective = false
 				} else if (previous.Scope == "project") == opt.Project {
-					before, after := previous.Policy, entry
+					// Compare what was written, not what this collection derived.
+					before, after := previous.declaredPolicy(), entry
 					before.Enabled, after.Enabled = nil, nil
 					changesEffective = entry.disabled() || !reflect.DeepEqual(before, after)
 				}
@@ -272,8 +273,8 @@ func (c *Context) runManagedTunnel(ctx context.Context, opt TunnelOptions, actio
 		if err = c.setTunnelStart(entry.Key, true); err != nil {
 			return err
 		}
-		entry.Selected = nil
-		d.Entry = entry
+		// Keep the resolved entry: it carries this collection's derived options.
+		d.Entry.Selected = nil
 	}
 	id, err := tunnelOperationID()
 	if err != nil {

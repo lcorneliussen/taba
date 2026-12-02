@@ -119,7 +119,7 @@ func TestTunnelProviderPolicyRejectsInvalidOptionsAndAccess(t *testing.T) {
 		{"ngrok listener", ngrok, func(e *tunnelPolicyEntry) { e.Options.ListenerPort = 443 }},
 		{"ngrok path", ngrok, func(e *tunnelPolicyEntry) { e.Options.Path = "/" }},
 		{"ngrok access", ngrok, func(e *tunnelPolicyEntry) { e.Access = "account" }},
-		{"serve zero port", serve, func(e *tunnelPolicyEntry) { e.Options.ListenerPort = 0 }},
+		{"serve negative port", serve, func(e *tunnelPolicyEntry) { e.Options.ListenerPort = -1 }},
 		{"serve high port", serve, func(e *tunnelPolicyEntry) { e.Options.ListenerPort = 65536 }},
 		{"serve hostname", serve, func(e *tunnelPolicyEntry) { e.Options.Hostname = "web.example.test" }},
 		{"serve zone", serve, func(e *tunnelPolicyEntry) { e.Options.ZoneID = "zone" }},

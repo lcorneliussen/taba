@@ -18,7 +18,7 @@ func TestStatusResourceTrackingWholeRows(t *testing.T) {
 	git := func(args ...string) string { return fixtureGit(t, append([]string{"-C", c.Harness}, args...)...) }
 	git("switch", "-qc", "topic")
 	git("branch", "--set-upstream-to=origin/main")
-	target := catchUpTarget{path: c.Harness, collection: filepath.Base(c.Collection), repo: "agent-harness", ref: gitref.RemoteBranch("origin", "main")}
+	target := catchUpTarget{path: c.Harness, collection: filepath.Base(c.Collection), repo: "agent-harness", ref: gitref.RemoteBranch("origin", "main"), harness: true, managed: true}
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
 	fixtureFile(t, filepath.Join(bin, "git"), `#!/bin/sh
@@ -128,7 +128,7 @@ func TestStatusResourceTrackingAmbiguousRef(t *testing.T) {
 	git("branch", "--set-upstream-to=origin/main")
 	git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid", "commit", "--allow-empty", "-qm", "Synthetic ahead")
 	git("tag", "origin/main", "HEAD")
-	target := catchUpTarget{path: c.Harness, collection: filepath.Base(c.Collection), repo: "agent-harness", ref: gitref.RemoteBranch("origin", "main")}
+	target := catchUpTarget{path: c.Harness, collection: filepath.Base(c.Collection), repo: "agent-harness", ref: gitref.RemoteBranch("origin", "main"), harness: true, managed: true}
 	// A tag named origin/main does not stand in for the upstream: status
 	// counts against refs/remotes/origin/main however Git treats ambiguity.
 	for _, ambiguity := range []string{"true", "false"} {
@@ -148,7 +148,7 @@ func TestStatusResourceNoUpstreamWholeRows(t *testing.T) {
 	c := newWorkspaceFixture(t)
 	git := func(args ...string) string { return fixtureGit(t, append([]string{"-C", c.Harness}, args...)...) }
 	git("switch", "-qc", "topic")
-	target := catchUpTarget{path: c.Harness, collection: filepath.Base(c.Collection), repo: "agent-harness", ref: gitref.RemoteBranch("origin", "main")}
+	target := catchUpTarget{path: c.Harness, collection: filepath.Base(c.Collection), repo: "agent-harness", ref: gitref.RemoteBranch("origin", "main"), harness: true, managed: true}
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
 	fixtureFile(t, filepath.Join(bin, "git"), `#!/bin/sh

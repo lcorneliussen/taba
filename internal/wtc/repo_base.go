@@ -35,6 +35,10 @@ type RepositoryBase struct {
 type repoBaseEntry struct {
 	Base   string `toml:"base"`
 	Reason string `toml:"reason"`
+	// Unmanaged marks intent set for an unregistered Git worktree folder. Only
+	// such entries apply to an unmanaged folder; any other unregistered key is
+	// a retained orphan.
+	Unmanaged bool `toml:"unmanaged,omitempty"`
 }
 type repoBaseStore struct {
 	SchemaVersion int                      `toml:"schema_version"`
@@ -166,7 +170,7 @@ func readRepoBasesContext(ctx context.Context, dir *os.File, registry Registry) 
 		if err := validateBaseReason(entry.Reason); err != nil {
 			return store, err
 		}
-		store.Repos[name] = repoBaseEntry{Base: ref, Reason: entry.Reason}
+		store.Repos[name] = repoBaseEntry{Base: ref, Reason: entry.Reason, Unmanaged: entry.Unmanaged}
 	}
 	return store, nil
 }
@@ -215,8 +219,9 @@ func newRepositoryBaseSnapshotContext(ctx context.Context, collection string, re
 	return &repositoryBaseSnapshot{ctx: ctx, collection: collection, registry: copyRegistry, store: store}, nil
 }
 
-// ResolveRepositoryBase reads only receivingCollection, never the caller's
-// environment, PR destination, shared owner or registry output files.
+// ResolveRepositoryBase reads receivingCollection, never the caller's
+// environment, PR destination or registry output files. An unmanaged
+// worktree's fallback also reads its origin refs, which live in its Git owner.
 func ResolveRepositoryBase(receivingCollection string, registry Registry, selector string) (RepositoryBase, error) {
 	return resolveRepositoryBase(receivingCollection, registry, selector, false)
 }
@@ -230,36 +235,84 @@ func resolveRepositoryBase(receivingCollection string, registry Registry, select
 }
 
 func (snapshot *repositoryBaseSnapshot) resolve(selector string, unmanaged bool) (RepositoryBase, error) {
-	receivingCollection, registry, store := snapshot.collection, snapshot.registry, snapshot.store
+	registry, store := snapshot.registry, snapshot.store
 	repo, err := canonicalBaseRepository(registry, selector)
-	if !unmanaged && errors.Is(err, errUnregisteredBaseRepository) {
-		if _, exists := store.Repos[selector]; exists {
+	if errors.Is(err, errUnregisteredBaseRepository) {
+		entry, stored := store.Repos[selector]
+		// Browse treats any unregistered folder literally. Other callers do so
+		// only for a folder no registered repository answers, even by alias,
+		// and never over a retained orphan's intent.
+		literal := unmanaged || (unansweredBaseSelector(registry, selector) && (!stored || entry.Unmanaged))
+		if literal && unmanagedBaseWorktree(snapshot.ctx, snapshot.collection, selector) {
+			return unmanagedRepositoryBase(snapshot.ctx, snapshot.collection, selector, store), nil
+		}
+		if unmanaged {
+			return RepositoryBase{}, fmt.Errorf("unmanaged base needs an existing Git worktree")
+		}
+		if stored {
 			return RepositoryBase{}, fmt.Errorf("%w; stored intent is orphaned; run repo base clear %s", err, selector)
 		}
-	}
-	external := unmanaged && errors.Is(err, errUnregisteredBaseRepository)
-	if external {
-		path := filepath.Join(receivingCollection, selector)
-		info, pathErr := os.Lstat(path)
-		if pathErr != nil || !info.IsDir() {
-			return RepositoryBase{}, fmt.Errorf("unmanaged base needs an existing Git worktree")
-		}
-		top, pathErr := gitOutputContext(snapshot.ctx, "-C", path, "rev-parse", "--show-toplevel")
-		if pathErr != nil || !sameCanonicalPath(top, path) {
-			return RepositoryBase{}, fmt.Errorf("unmanaged base needs an existing Git worktree")
-		}
-		repo = Repo{Name: selector}
-	} else if err != nil {
 		return RepositoryBase{}, err
 	}
-	if !external {
-		if _, configured := store.Repos[repo.Name]; !configured {
-			if old, ok := retainedAliasBase(repo, store); ok {
-				return RepositoryBase{}, fmt.Errorf("repository %q has retained base intent under alias %q; explicitly set a base for %s or run repo base clear %s", repo.Name, old, repo.Name, old)
-			}
+	if err != nil {
+		return RepositoryBase{}, err
+	}
+	if _, configured := store.Repos[repo.Name]; !configured {
+		if old, ok := retainedAliasBase(repo, store); ok {
+			return RepositoryBase{}, fmt.Errorf("repository %q has retained base intent under alias %q; explicitly set a base for %s or run repo base clear %s", repo.Name, old, repo.Name, old)
 		}
 	}
-	return repositoryBaseFacts(repo, store, external), nil
+	return repositoryBaseFacts(repo, store, false), nil
+}
+
+// unansweredBaseSelector reports a selector that no registered repository
+// answers, neither by name nor by alias.
+func unansweredBaseSelector(registry Registry, selector string) bool {
+	// The harness folder has a configured role, never an unmanaged one.
+	_, err := baseRepository(registry, selector)
+	return selector != "harness" && errors.Is(err, errUnregisteredBaseRepository)
+}
+
+// unmanagedBaseWorktree reports whether selector names an existing Git
+// worktree directly in the receiving collection.
+func unmanagedBaseWorktree(ctx context.Context, collection, selector string) bool {
+	if selector == "" || selector == "." || strings.ContainsAny(selector, `/\`) {
+		return false
+	}
+	path := filepath.Join(collection, selector)
+	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+		return false
+	}
+	top, err := gitOutputContext(ctx, "-C", path, "rev-parse", "--show-toplevel")
+	return err == nil && sameCanonicalPath(top, path)
+}
+
+// unmanagedRepositoryBase resolves an unmanaged worktree's base: its stored
+// unmanaged intent, else the remote default branch origin/HEAD names, else
+// origin/main. When neither resolves the result stays origin/HEAD.
+func unmanagedRepositoryBase(ctx context.Context, collection, selector string, store repoBaseStore) RepositoryBase {
+	result := repositoryBaseFacts(Repo{Name: selector}, store, true)
+	if result.Source == "fallback" {
+		result.EffectiveRef = unmanagedDefaultRef(ctx, filepath.Join(collection, selector)).Short()
+	}
+	return result
+}
+
+func unmanagedDefaultRef(ctx context.Context, worktree string) gitref.Ref {
+	resolves := func(ref gitref.Ref) bool {
+		_, err := gitOutputContext(ctx, "-C", worktree, "rev-parse", "--verify", "--quiet", ref.String()+"^{commit}")
+		return err == nil
+	}
+	head := gitref.RemoteBranch("origin", "HEAD")
+	if target, err := gitOutputContext(ctx, "-C", worktree, "symbolic-ref", "--quiet", head.String()); err == nil {
+		if ref, err := gitref.Parse(target); err == nil && strings.HasPrefix(ref.String(), gitref.RemotePrefix("origin")) && resolves(ref) {
+			return ref
+		}
+	}
+	if main := gitref.RemoteBranch("origin", "main"); resolves(main) {
+		return main
+	}
+	return head
 }
 
 func retainedAliasBase(repo Repo, store repoBaseStore) (string, bool) {
@@ -273,6 +326,8 @@ func retainedAliasBase(repo Repo, store repoBaseStore) (string, bool) {
 
 // repositoryBaseFacts describes already validated state. Write callers capture
 // it under the lock and return it only after publishing that exact update.
+// external names an unmanaged worktree: only an entry marked unmanaged
+// applies, and its fallback is origin/HEAD until unmanagedDefaultRef refines it.
 func repositoryBaseFacts(repo Repo, store repoBaseStore, external bool) RepositoryBase {
 	result := RepositoryBase{Repository: repo.Name, RegistryRef: repo.DefaultRef, EffectiveRef: repo.DefaultRef, Source: "registry", ProductionRef: repo.ProductionRef, ReleaseRef: repo.ReleaseRef}
 	if result.EffectiveRef == "" {
@@ -282,7 +337,7 @@ func repositoryBaseFacts(repo Repo, store repoBaseStore, external bool) Reposito
 			result.EffectiveRef = gitref.RemoteBranch("origin", "HEAD").Short()
 		}
 	}
-	if entry, ok := store.Repos[repo.Name]; ok && !external {
+	if entry, ok := store.Repos[repo.Name]; ok && (!external || entry.Unmanaged) {
 		result.EffectiveRef, result.Reason, result.Source = entry.Base, entry.Reason, "collection"
 	}
 	return result
@@ -320,9 +375,15 @@ func (c *Context) RepositoryBase(selector string, unmanaged ...bool) (Repository
 }
 
 // SetRepositoryBase changes local intent only; it never moves a checkout or
-// contacts a remote. An empty ref clears the entry.
+// contacts a remote. An empty ref clears the entry. An existing unregistered
+// Git worktree in the collection takes intent under its folder name.
 func (c *Context) SetRepositoryBase(selector, ref, reason string) (RepositoryBase, error) {
 	repo, err := c.selectedBaseRepository(selector)
+	external := false
+	if errors.Is(err, errUnregisteredBaseRepository) && unansweredBaseSelector(c.Registry, selector) &&
+		unmanagedBaseWorktree(c.resourceContext(), c.Collection, selector) {
+		repo, err, external = Repo{Name: selector}, nil, true
+	}
 	if err != nil {
 		return RepositoryBase{}, err
 	}
@@ -343,17 +404,20 @@ func (c *Context) SetRepositoryBase(selector, ref, reason string) (RepositoryBas
 	var result RepositoryBase
 	if err := c.updateRepositoryBases(func(store *repoBaseStore) error {
 		if ref == "" {
-			if old, ok := retainedAliasBase(repo, *store); ok {
+			if old, ok := retainedAliasBase(repo, *store); ok && !external {
 				return fmt.Errorf("cannot clear %s while retained base intent under alias %q remains; run repo base clear %s first", repo.Name, old, old)
 			}
 			delete(store.Repos, repo.Name)
 		} else {
-			store.Repos[repo.Name] = repoBaseEntry{Base: ref, Reason: reason}
+			store.Repos[repo.Name] = repoBaseEntry{Base: ref, Reason: reason, Unmanaged: external}
 		}
-		result = repositoryBaseFacts(repo, *store, false)
+		result = repositoryBaseFacts(repo, *store, external)
 		return nil
 	}); err != nil {
 		return RepositoryBase{}, err
+	}
+	if external && result.Source == "fallback" {
+		result.EffectiveRef = unmanagedDefaultRef(c.resourceContext(), filepath.Join(c.Collection, repo.Name)).Short()
 	}
 	return result, nil
 }
@@ -373,7 +437,15 @@ func (c *Context) ClearRepositoryBase(selector string) (RepositoryBaseClear, err
 		return result, err
 	}
 	_, identityErr := canonicalBaseRepository(c.Registry, selector)
-	_, exact := store.Repos[selector]
+	entry, exact := store.Repos[selector]
+	if errors.Is(identityErr, errUnregisteredBaseRepository) && (!exact || entry.Unmanaged) &&
+		unansweredBaseSelector(c.Registry, selector) && unmanagedBaseWorktree(c.resourceContext(), c.Collection, selector) {
+		resolved, err := c.SetRepositoryBase(selector, "", "")
+		if err != nil {
+			return result, err
+		}
+		return RepositoryBaseClear{Cleared: true, ExactKey: selector, Resolution: &resolved}, nil
+	}
 	if exact && errors.Is(identityErr, errUnregisteredBaseRepository) {
 		// An exact retained key takes priority over a later repository's alias.
 		if err := c.updateRepositoryBases(func(store *repoBaseStore) error {

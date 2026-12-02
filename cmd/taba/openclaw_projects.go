@@ -137,28 +137,36 @@ func projectMetadataRemote(remote string) (string, error) {
 func addProjectsCommand(root *cobra.Command, asJSON *bool) {
 	cmd := &cobra.Command{
 		Use:   "projects",
-		Short: branding.Text("Under OpenClaw: list the gateway's {{command}} projects and their repositories"),
-		Long: branding.Text(`A wtc project is a named set of repositories: a harness the gateway is
-configured with, whose .harness-repos.yml lists them. A collection works in
-one wtc project, with worktrees of the repositories a task needs, or in an
-ad-hoc one, which takes any repository.
+		Short: "List projects: the gateway's under OpenClaw or WTC_GATEWAY_GIT, else {{command}} project list",
+		Long: branding.Text(`A {{command}} project is a named set of repositories that collections work in.
+A collection works in one project, with worktrees of the repositories a task
+needs, or is ad hoc and takes any repository.
 
-projects lists them, so that what the person asks to work on can be matched to
-a project and its repositories before {{command}} add-repo starts a collection.`),
+Under OpenClaw, or in a sandbox whose WTC_GATEWAY_GIT names the gateway's
+service, projects lists the gateway's configured projects and their
+repositories, so that what the person asks to work on can be matched to a
+project before {{command}} add-repo starts a collection.
+
+Elsewhere it is {{command}} project list: the project enclosing the current
+directory, found locally. {{command}} project show prints the repositories
+listed by the registry that governs the directory.`),
 
 		Args: cobra.NoArgs,
 	}
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		if h := currentHost(); h != openclaw.HostOpenClaw {
-			return fmt.Errorf(branding.Text("{{command}} projects lists an OpenClaw gateway's {{command}} projects, and this is a %s session: a harness's .harness-repos.yml lists its repositories"), h)
-		}
-		projects, err := gatewayProjects()
-		if err != nil {
-			return err
-		}
-		return emit(envelope{OK: true, Data: map[string]any{"projects": projects}, Summary: projectsSummary(projects)}, *asJSON)
+	cmd.Short = branding.Text(cmd.Short)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error { return runProjectList(*asJSON) }
+	root.AddCommand(shortcutFor(cmd, "project list"))
+}
+
+// runGatewayProjects is the gateway listing, used under OpenClaw or when
+// WTC_GATEWAY_GIT names the gateway's sandbox service; its JSON is a contract
+// with the plugin and sandbox discovery.
+func runGatewayProjects(asJSON bool) error {
+	projects, err := gatewayProjects()
+	if err != nil {
+		return err
 	}
-	root.AddCommand(cmd)
+	return emit(envelope{OK: true, Data: map[string]any{"projects": projects}, Summary: projectsSummary(projects)}, asJSON)
 }
 
 func projectsSummary(projects []gatewayProject) string {

@@ -91,22 +91,26 @@ needs --shared, since removing it there is a change to the repository.`,
 
 	var topt wtc.TunnelOptions
 	tunnel := &cobra.Command{Use: "tunnel <service> [tailscale|cloudflare|ngrok|devtunnel]", Short: "Manage a named tunnel to a service",
-		Long: `Manage receiving-local desired tunnel policy and retained registrations.
+		Long: branding.Text(`Manage receiving-local desired tunnel policy and retained registrations.
 
-Select a configured entry with --name. --action accepts configure, register,
-start, stop, unregister or reconcile. Configure reads one named entry from an
-explicit TOML --definition file. --project writes receiving project defaults;
-otherwise configure and disable write only this collection's override.
+Select a configured entry with --name. --action accepts configure, disable,
+register, start, stop, unregister or reconcile. Configure reads one named entry
+from an explicit TOML --definition file; configure and disable write only this
+collection's override, which replaces a project default of the same name.
+Project defaults, which every collection inherits, are written with
+{{command}} project configure tunnel <service> <name>.
 
 Stopping retains stable registration and records start-off for this collection.
 Unregister cleans owned resources using retained definitions. Public exposure
-requires --public for the current definition. Status never logs into providers.`,
+requires --public for the current definition. Status never logs into providers.`),
 		Args: cobra.RangeArgs(1, 2)}
 	tunnel.Flags().StringVar(&topt.Name, "name", "", "Named tunnel entry")
 	tunnel.Flags().BoolVar(&topt.Declared, "declared", false, "Act only on an explicit native endpoint declaration")
 	tunnel.Flags().StringVar(&topt.Action, "action", "start", "configure, disable, register, start, stop, unregister or reconcile")
 	tunnel.Flags().StringVar(&topt.DefinitionFile, "definition", "", "TOML file containing one complete named definition")
+	// Superseded by project configure tunnel; kept for scripts written since 0.2.5.
 	tunnel.Flags().BoolVar(&topt.Project, "project", false, "Write receiving project desired defaults explicitly")
+	_ = tunnel.Flags().MarkDeprecated("project", branding.Text("use {{command}} project configure tunnel <service> <name> --definition <file> (or --disable)"))
 	tunnel.Flags().StringVar(&topt.ExpectedDefinition, "expected-definition", "", "Refuse a changed definition")
 	tunnel.Flags().BoolVar(&topt.Public, "public", false, "Allow a tunnel reachable from the internet")
 	tunnel.Flags().BoolVar(&topt.Stop, "stop", false, "Close the tunnel")

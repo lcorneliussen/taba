@@ -39,7 +39,8 @@ func (p *ProjectContext) resourceContext() context.Context {
 
 // StatusReadContext reopens the same receiver at an observation boundary. It
 // carries the progress callback, sweep trust flag and advisory declaration
-// cache. Registry and receiving scope are freshly re-read by OpenCollectionContext.
+// cache. Registry and receiving scope are freshly re-read by OpenCollectionContext,
+// or a standalone checkout by OpenStandaloneContext.
 func (c *Context) StatusReadContext(ctx context.Context) (*Context, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -48,7 +49,7 @@ func (c *Context) StatusReadContext(ctx context.Context) (*Context, error) {
 		ctx = context.WithValue(ctx, statusIdentityMemoKey{}, c.statusIdentityCache)
 	}
 	ctx = statusResourceOperation(ctx)
-	fresh, err := OpenCollectionContext(ctx, c.Collection)
+	fresh, err := c.reopenStatusContext(ctx)
 	if err != nil {
 		return nil, err
 	}

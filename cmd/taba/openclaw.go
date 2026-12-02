@@ -67,7 +67,7 @@ func printPlan(plan openclaw.Plan) error {
 }
 
 func addHostCommands(root *cobra.Command, asJSON *bool) {
-	host := &cobra.Command{Use: "host", Short: "Print what wtc is running under: openclaw, herdr or terminal", Args: cobra.NoArgs}
+	host := &cobra.Command{Use: "host", Short: branding.Text("Print what {{command}} is running under: openclaw, herdr or terminal"), Args: cobra.NoArgs}
 	host.RunE = func(cmd *cobra.Command, args []string) error {
 		h := string(currentHost())
 		return emit(envelope{OK: true, Data: map[string]string{"host": h}, Summary: h}, *asJSON)
@@ -77,7 +77,7 @@ func addHostCommands(root *cobra.Command, asJSON *bool) {
 	var noPullRequests bool
 	checkouts := &cobra.Command{
 		Use:   "checkouts [path ...]",
-		Short: "Print the status of checkouts as JSON: branch, ahead, pending changes, pull request",
+		Short: "Print each checkout's branch, changes and pull request as JSON",
 		Long: `Describes each checkout (default: the current directory) the way a gateway
 plugin shows a collection whose repositories live in separate sessions:
 branch, commits ahead of and behind the base, pending changes, whether the
@@ -98,7 +98,7 @@ branch was published, and its pull request. It reads and changes nothing.`,
 	var dest string
 	publish := &cobra.Command{
 		Use:   "publish",
-		Short: "Under OpenClaw: check this session's worktree and print the intent that publishes it",
+		Short: "Check this session's worktree and print the intent that publishes it",
 		Long: `Under OpenClaw a command in the agent's shell holds no git credential and
 cannot reach the gateway. publish therefore pushes nothing. It checks that the
 session's managed worktree is safe to publish and prints the intent for the

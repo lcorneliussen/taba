@@ -276,3 +276,101 @@ func snapshotRequirementsTree(t *testing.T, root string) map[string][32]byte {
 	}
 	return result
 }
+
+func TestConfigRequirementsPropertiesCLI(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "taba")
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %s %v", out, err)
+	}
+	collection := filepath.Join(root, "workspace", "demo")
+	harness := filepath.Join(collection, "harness")
+	repo := filepath.Join(collection, "app")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(harness, ".harness-repos.yml"), "repos:\n  - name: app\n    remote: https://example.invalid/app.git\n    default_ref: origin/main\n")
+	write(filepath.Join(harness, "wtc.toml"), "")
+	write(filepath.Join(repo, ".gitignore"), "local.properties\n")
+	write(filepath.Join(repo, "local.properties.example"), "# Copy to local.properties and fill in the <...> values.\nregistry.username=<user>\nregistry.token=<token with read:packages>\n# optional: only for the remote build cache\ncache.token=<cache token>\n")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "local.properties.example", ".gitignore"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatal(string(out), err)
+		}
+	}
+	env := []string{}
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "WTC_") || strings.HasPrefix(key, "TABA_") || strings.HasPrefix(key, "OPENCLAW") || key == "HOME" || strings.HasPrefix(key, "XDG_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env, "TABA_BITBUCKET_TRANSPORT=bb", "TABA_DEV_BUILD=off", "WTC_DEV_BUILD=off", "HOME="+filepath.Join(root, "home"), "XDG_CONFIG_HOME="+filepath.Join(root, "config"), "XDG_DATA_HOME="+filepath.Join(root, "data"))
+	run := func(okay bool, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		cmd.Dir = collection
+		cmd.Env = env
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); (err == nil) != okay {
+			t.Fatalf("%v: err=%v stdout=%s stderr=%s", args, err, stdout.Bytes(), stderr.Bytes())
+		}
+		for _, canary := range []string{"synthetic-user-canary", "synthetic-token-canary"} {
+			if strings.Contains(stdout.String()+stderr.String(), canary) {
+				t.Fatalf("value leaked for %v", args)
+			}
+		}
+		return stdout.String()
+	}
+	row := func(out, name string) string {
+		t.Helper()
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, "app/"+name+" ") {
+				return line
+			}
+		}
+		t.Fatalf("no doctor row for %s:\n%s", name, out)
+		return ""
+	}
+	run(true, "config", "lint", "--json")
+	// Fresh setup: one doctor row per key, each missing from the actual file.
+	out := run(false, "doctor")
+	for _, name := range []string{"registry.username", "registry.token", "cache.token"} {
+		// Properties keys carry no guidance: the only ";" is in "(declared project; )",
+		// with no empty "; ; ;" guidance separators.
+		if line := row(out, name); !strings.Contains(line, "missing/applicable") || !strings.Contains(line, "local.properties.example") || strings.Count(line, ";") != 1 {
+			t.Fatalf("fresh row for %s: %s", name, line)
+		}
+	}
+	// The control root provides the file; a key left as its placeholder is
+	// reported as such, not hidden behind the file being present.
+	project := filepath.Join(root, "workspace", ".config", "app", "local.properties")
+	write(project, "registry.username=synthetic-user-canary\nregistry.token=<token with read:packages>\n")
+	out = run(false, "doctor")
+	if line := row(out, "registry.token"); !strings.Contains(line, "placeholder/applicable") {
+		t.Fatalf("placeholder row: %s", line)
+	}
+	if line := row(out, "registry.username"); !strings.Contains(line, "present/applicable") || !strings.Contains(line, "receiving-project-file") {
+		t.Fatalf("present row: %s", line)
+	}
+	write(project, "registry.username=synthetic-user-canary\nregistry.token=synthetic-token-canary\n")
+	out = run(true, "doctor")
+	if line := row(out, "cache.token"); !strings.Contains(line, "optional") || !strings.Contains(line, "missing/applicable") {
+		t.Fatalf("optional row: %s", line)
+	}
+	// The harness can tell doctor to skip an example it should not read.
+	write(project, "registry.username=synthetic-user-canary\n")
+	run(false, "doctor")
+	write(filepath.Join(harness, "wtc.toml"), "[requirements]\nignore = [\"app:local.properties.example\"]\n")
+	if out = run(true, "doctor"); strings.Contains(out, "app/registry.") {
+		t.Fatalf("ignored example still reported:\n%s", out)
+	}
+}

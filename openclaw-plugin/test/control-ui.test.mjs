@@ -1846,6 +1846,32 @@ test("repository folding has its own breakpoint on both surfaces", async () => {
  } finally { delete globalThis.ResizeObserver; }
 });
 
+test("layout observations before the first collection response do not throw on either surface", async () => {
+ const observers = [], pending = [];
+ globalThis.ResizeObserver = class { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() {} };
+ controlledCollection = () => new Promise(resolve => pending.push(resolve));
+ try {
+  for (const kind of ["composer", "panel"]) {
+   const start = observers.length;
+   const { host, view } = await mount(kind, busy);
+   try {
+    assert.ok(observers.length > start, `${kind}: observes its width`);
+    assert.equal(pending.length, 1, `${kind}: the first collection read is still outstanding`);
+    // Collection data is still null here.
+    for (const width of [360, 660]) for (const o of observers.slice(start)) assert.doesNotThrow(() => o.fn([{ contentRect: { width } }]), `${kind}/${width}: observation before data`);
+    pending.splice(0).forEach(resolve => resolve({ ok: true, result: busy }));
+    await settle();
+    // Populated data keeps the usual service layout at each width.
+    for (const width of [560, 360, 660]) {
+     for (const o of observers.slice(start)) o.fn([{ contentRect: { width } }]);
+     const services = tables(host)[1];
+     assert.equal(services[0].includes("Repo"), width >= 520, `${kind}/${width}: service layout after data arrives`);
+    }
+   } finally { pending.splice(0).forEach(resolve => resolve({ ok: true, result: busy })); view.dispose(); }
+  }
+ } finally { controlledCollection = undefined; delete globalThis.ResizeObserver; }
+});
+
 test("running compact batch controls show disabled state while cancellation stays available", async () => {
  for (const kind of ["composer", "panel"]) {
   const api = withChoices("api");
@@ -2966,6 +2992,7 @@ for (const [name,outcome,expect,state] of [
   ["connection authentication",()=>{throw Object.assign(new Error("unauthorized"),{gatewayCode:"INVALID_REQUEST",details:{code:"AUTH_UNAUTHORIZED"}});},"connection authentication failed","failed"],
   ["lost reply",()=>{throw new Error("gateway request timed out");},"restore unconfirmed","unknown"],
   ["ambiguous native result",()=>({status:"failed",kind:"unknown",message:"Restore outcome unknown; inspect the checkout and refresh before retrying",mutation:"unknown"}),"restore unconfirmed","unknown"],
+  ["occupied destination",()=>({status:"refused",kind:"occupied",message:"The restore destination /work/api is not empty and holds no checkout; nothing changed and the saved snapshot is preserved. Move it aside, then restore again",mutation:"none"}),"not restored — The restore destination /work/api is not empty","failed"],
 ]) test(`checkout restore reports ${name} distinctly`, async () => {
   const key=`agent:main:restore-class-${name.replace(/\W+/g,"-")}`;
   const {host,view}=await mount("panel",collection([repo("api",{error:"checkout unavailable",recovery:{state:"restorable",key:"k"}})]),undefined,key);

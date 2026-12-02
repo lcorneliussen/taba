@@ -87,6 +87,12 @@ type Config struct {
 		Declarations []string `toml:"declarations"`
 		HealthPath   string   `toml:"health_path"`
 	} `toml:"runtime"`
+	Requirements struct {
+		// Ignore lists `<repo>:<path>` examples, path.Match patterns allowed,
+		// that default requirements discovery skips. See
+		// docs/configuration-requirements.md.
+		Ignore []string `toml:"ignore"`
+	} `toml:"requirements"`
 	Status struct {
 		// ReturnMerged lets a status refresh return a clean worktree whose
 		// PR it sees merged to the development tip. Unset means on.
@@ -120,6 +126,9 @@ type Context struct {
 	// AdHoc marks a collection without a harness repository. Its Harness is the
 	// collection-local config directory and its registry is tracked nowhere.
 	AdHoc bool `json:"ad_hoc,omitempty"`
+	// Standalone marks status's context for one ordinary Git checkout outside
+	// every collection; see OpenStandaloneContext.
+	Standalone bool `json:"standalone,omitempty"`
 	// StatusProgress receives human-readable collector steps. It is nil for
 	// callers that only need the snapshot.
 	StatusProgress  func(string) `json:"-"`
@@ -173,7 +182,7 @@ func DiscoverContext(ctx context.Context, start string) (*Context, error) {
 	}
 	if location.Collection == "" {
 		if location.Kind == LocationUninitialized {
-			return nil, fmt.Errorf(branding.Text("%w; run `{{command}} init` to make this folder an ad-hoc collection"), errNotInCollection)
+			return nil, fmt.Errorf(branding.Text("%w; `{{command}} init [directory]` makes an empty folder an ad-hoc collection"), errNotInCollection)
 		}
 		return nil, fmt.Errorf("%w; select an explicit collection for this command", errNotInCollection)
 	}
