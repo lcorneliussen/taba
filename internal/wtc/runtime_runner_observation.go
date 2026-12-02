@@ -18,9 +18,10 @@ const runtimeRunnerObservationLimit = 4096
 
 var (
 	// runtimeDiscoveryGrace is how long a runner may report starting before
-	// status calls its discovery record unavailable. A runner publishes its
-	// record within seconds of taking its lock; a live runner that lost the
-	// record keeps reporting starting for as long as it runs.
+	// status calls its discovery record unavailable. A runner normally
+	// publishes its record as it starts (immediately in local dekit 0.10
+	// runs); a live runner that lost the record keeps reporting starting for
+	// as long as it runs.
 	runtimeDiscoveryGrace = time.Minute
 	// runtimeObservationRefresh limits how often an unchanged running
 	// observation rewrites the file.

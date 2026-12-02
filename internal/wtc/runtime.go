@@ -32,7 +32,8 @@ type RuntimeItem struct {
 	// runnerStarting distinguishes runner readiness from an observed task state.
 	runnerStarting bool
 	// runnerDiscovery is what Taba observed of a starting runner over time:
-	// whether its startup grace ran out, since when, and when it last ran.
+	// whether its startup grace ran out, since when, and when Taba last
+	// recorded it running.
 	runnerDiscovery runtimeDiscovery
 	// nativeDeclaration marks a planned task from the dekit.yaml tree.
 	nativeDeclaration bool

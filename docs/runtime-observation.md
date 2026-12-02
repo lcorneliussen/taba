@@ -10,7 +10,7 @@ When the runner reports `starting`, status shows `checking` with
 that any task is starting or healthy. A task that the runner actually observes
 as starting retains that task state.
 
-A runner publishes its discovery record within seconds of starting. A live
+A runner normally publishes its discovery record as it starts. A live
 runner that lost its record keeps its lock, socket and tasks but reports
 `starting` for as long as it runs, so status bounds that state with a
 one-minute grace. Past the grace, its tasks show `unknown` with the
