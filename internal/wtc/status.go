@@ -329,7 +329,8 @@ func statusLocalRepoContext(ctx context.Context, t catchUpTarget) (StatusRepo, e
 		// A comparison ref that does not resolve (a remote not yet pushed or
 		// fetched, a mismatched default_ref, an unmanaged fallback) or an
 		// unborn HEAD leaves a count unknown, with a fixed diagnostic, and
-		// keeps the row. Other count failures still fail it.
+		// keeps the row. Other count failures return a read error, and the
+		// snapshot keeps that worktree as an unreadable row.
 		row.Ahead, err = statusCountContext(ctx, t.path, upstream.String()+"..HEAD")
 		if err != nil {
 			if row.Diagnostic = statusCountUnknownReason(ctx, t, upstream); row.Diagnostic == "" {
