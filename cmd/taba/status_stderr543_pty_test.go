@@ -363,7 +363,10 @@ func TestStatus543PanicReplaysKeptStderrOnTheRestoredTerminal(t *testing.T) {
 	if exit := strings.LastIndex(out, "\x1b[?1049l"); exit >= 0 {
 		replay = out[exit:]
 	}
-	for _, want := range []string{"stderr written while the status view was open", "status543-native before-panic", "status543-descendant before-panic", "Caught panic"} {
+	if strings.Contains(replay, "\x1b[2J") || strings.Contains(replay, "\x1b[Hstatus543") {
+		t.Fatalf("replay on the normal screen carried a kept screen clear:\n%q", replay)
+	}
+	for _, want := range []string{"stderr written while the status view was open", "status543-native before-panic", "status543-descendant before-panic", "status543-escape before-panic", "Caught panic"} {
 		if !strings.Contains(replay, want) {
 			t.Fatalf("replay after the view lacks %q:\n%q", want, replay)
 		}

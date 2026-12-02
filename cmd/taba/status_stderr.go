@@ -28,12 +28,14 @@ import (
 // stderr on a terminal, descriptor 2 itself is a pipe. What arrives there is
 // kept and shown in the refresh log (l). Nothing is filtered by content; past
 // the bounds below, older lines are counted but not kept, and the tail of an
-// over-long line is dropped. Go's fatal
-// crash output still goes to the terminal. Descriptor 2 is restored as soon as
-// the program returns. Then, and before a dev handover replaces the process,
-// the kept lines are reported on the restored stderr: replayed when the run
-// failed or ended before a live view could show them (the loading frame of a
-// configured one-shot status), otherwise counted in one line.
+// over-long line is dropped. Go's fatal crash output still goes to the
+// terminal. Descriptor 2 is restored as soon as the program returns. Then,
+// and before a dev handover replaces the process, the kept lines are reported
+// on the restored stderr: replayed when the run failed or ended before a live
+// view could show them (the loading frame of a configured one-shot status),
+// otherwise counted in one line. A replay leaves the alternate screen behind,
+// so it carries no control sequences: a kept screen clear must not wipe the
+// report or the terminal's scrollback.
 
 const (
 	// statusStderrMaxLines bounds the lines kept; older lines are counted
@@ -277,9 +279,20 @@ func (c *statusStderrCapture) finish(replay bool, w io.Writer) {
 			fmt.Fprintf(w, branding.Text("{{command}} status: stderr written while the status view was open%s:\n"), statusStderrKeptNote(kept))
 		}
 		for _, line := range kept.lines {
-			fmt.Fprintln(w, line)
+			fmt.Fprintln(w, statusStderrReplaySafe(line))
 		}
 	})
+}
+
+// statusStderrReplaySafe is a kept line as printed to the restored terminal:
+// escape sequences removed and other control characters but tab replaced.
+func statusStderrReplaySafe(line string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\t' && (r < ' ' || r == 0x7f || r >= 0x80 && r <= 0x9f) {
+			return ' '
+		}
+		return r
+	}, ansi.Strip(line))
 }
 
 func statusStderrKeptNote(kept statusStderrMsg) string {

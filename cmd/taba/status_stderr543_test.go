@@ -105,6 +105,13 @@ func TestStatus543FinishReportsKeptLines(t *testing.T) {
 	if !strings.Contains(failed.String(), "stderr written while the status view was open:\nsynthetic one\nsynthetic two\n") {
 		t.Fatalf("failed exit should replay the kept lines: %q", failed.String())
 	}
+	// A replay is printed on the normal screen: a kept screen clear or cursor
+	// move must not reach it. Tabs in stack traces stay.
+	var unsafe bytes.Buffer
+	stopped("\x1b[2J\x1b[Hsynthetic clear", "\tsynthetic/frame.go:12 +0x1c", "bell\a here").finish(true, &unsafe)
+	if strings.ContainsAny(unsafe.String(), "\x1b\a") || !strings.Contains(unsafe.String(), "synthetic clear\n\tsynthetic/frame.go:12 +0x1c\nbell  here\n") {
+		t.Fatalf("replay carried control sequences: %q", unsafe.String())
+	}
 	var none bytes.Buffer
 	stopped().finish(true, &none)
 	var nothing *statusStderrCapture
