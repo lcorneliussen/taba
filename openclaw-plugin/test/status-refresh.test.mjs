@@ -39,8 +39,8 @@ const register = (entries, status, other = async () => ({ code: 0, stdout: "", s
   return { collection, act, methods, statusCalls };
 };
 
-// A status run the test answers when it likes: `answer(r)` settles the run in
-// flight, `calls` counts the runs started.
+// A status run the test answers when it likes: `answer(r)` settles the oldest
+// run in flight, `waiting` counts the runs not answered yet.
 const controlled = () => {
   const pending = [];
   const status = () => new Promise((resolve) => pending.push(resolve));
@@ -403,8 +403,8 @@ test("a refresh after a checkout restore settles does not join an earlier status
   }
 });
 
-// Proposal 3 of #602: the panel is drawn from what is known while a slow
-// status run is still asking the forges, and a run that fails keeps it.
+// The panel is drawn from what is known while a slow status run is still
+// asking the forges, and a run that fails keeps it.
 
 test("a refresh that outlasts its wait shows the last known status, and a follow-up read joins the run in flight", async (t) => {
   const run = controlled();
@@ -526,4 +526,59 @@ test("the next action waits for the whole status run, however long it takes", as
   assert.equal(settled, false, "a recheck before acting is never answered from what was known");
   run.answer(ok());
   await next;
+});
+
+test("a recheck before acting that fails refuses the step, even with a good status known", async () => {
+  const step = { key: "k", step: "catch-up", by: "wtc", command: ["wtc", "catch-up"], available: true };
+  const answers = [ok({ behind: 2, next: step }), { code: 124, stdout: "", stderr: "", termination: "timeout" }];
+  const others = [];
+  const { collection, act } = register(one, async () => answers.shift(), async (argv) => { others.push(argv[1]); return { code: 0, stdout: "{}", stderr: "" }; });
+  const known = await collection("agent:main:c");
+  assert.equal(known.repos[0].next.key, "k");
+  const r = await act("next", "agent:main:c", { ownerSessionKey: one[1].sessionKey, key: "k" });
+  assert.equal(r.ok, false);
+  assert.ok(!others.includes("catch-up"), "no catch-up runs on what was known");
+  // The view still keeps what it knew after that failure.
+  answers.push({ code: 124, stdout: "", stderr: "", termination: "timeout" });
+  const view = await collection("agent:main:c");
+  assert.equal(view.statusRead.state, "failed");
+  assert.equal(view.repos[0].next.key, "k");
+});
+
+test("only a complete read is looked at by the pull request watch", async (t) => {
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "taba-status-watch-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const answers = [ok({ pullRequest: { number: 7, state: "open" } }), { code: 124, stdout: "", stderr: "", termination: "timeout" }, ok({ pullRequest: { number: 7, state: "open" } })];
+  const { collection } = register(one, async () => answers.shift(), undefined, dir);
+  const seen = () => JSON.parse(readFileSync(path.join(dir, "plugins", "wtc", "pull-requests.json"), "utf8"))["main agent:main:c"].at;
+  await collection("agent:main:c");
+  assert.equal(seen(), 1_000_000);
+  t.mock.timers.tick(1000);
+  assert.equal((await collection("agent:main:c")).statusRead.state, "failed");
+  assert.equal(seen(), 1_000_000, "a read of what was known is not an observation");
+  t.mock.timers.tick(1000);
+  await collection("agent:main:c");
+  assert.equal(seen(), 1_002_000);
+});
+
+test("a collection whose worker's run fails while its own completes reads as failed, and only the worker's pull requests are unknown", async () => {
+  const entries = [{ sessionKey: "agent:main:s", entry: {} }, child("agent:main:s", "9-x", "w3"), child("agent:main:s", "9-x--worker", "w4")];
+  let workerFails = false;
+  const { collection } = register(entries, async (argv) => {
+    if (argv[2] === "9-x") return { code: 0, stdout: statusOf("9-x", "/worktrees/w3", { pullRequest: { number: 7, state: "open" } }), stderr: "" };
+    return workerFails ? { code: 2, stdout: "", stderr: "boom" } : { code: 0, stdout: statusOf("9-x--worker", "/worktrees/w4", { pullRequest: { number: 8, state: "open" } }), stderr: "" };
+  });
+  await collection("agent:main:s");
+  workerFails = true;
+  const r = await collection("agent:main:s");
+  assert.equal(r.statusRead.state, "failed");
+  assert.deepEqual(statusWarnings(r), ["wtc status failed (exit 2): boom"]);
+  assert.equal(r.repos[0].pullRequest.number, 7);
+  assert.equal(r.repos[0].pullRequestUnknown, undefined);
+  assert.equal(r.subSessions[0].repos[0].pullRequest.number, 8);
+  assert.equal(r.subSessions[0].repos[0].pullRequestUnknown, "wtc status failed (exit 2): boom");
 });

@@ -4095,7 +4095,7 @@ test("a refused Bitbucket pull request read is shown on the row, not as no pull 
   } finally { view.dispose(); }
 });
 
-// Proposal 3 of #602: what was known stays on screen while status is read
+// What was known stays on screen while status is read
 // again or after a read failed; pull request state that was not read is
 // marked unknown, not taken for none.
 test("panel: a failed status read keeps the known checkout and marks its pull request state unknown", async () => {
@@ -4135,4 +4135,16 @@ test("panel: a checkout whose status is still being read shows Loading, then its
       assert.equal(params.length, 2, "a complete read is not followed up");
     } finally { view.dispose(); }
   } finally { controlledCollection = undefined; }
+});
+
+test("composer: an unknown pull request does not set the card's PR tone and says its state is unknown", async () => {
+  const failing = { number: 7, state: "open", title: "Add paging", url: "https://github.com/octo/api/pull/7", checks: "failure", passed: 0, failed: 1, running: 0 };
+  const data = { ...collection([repo("api", { pullRequest: failing, pullRequestUnknown: "wtc status timed out after 60 s" })]), statusRead: { state: "failed", at: Date.now() } };
+  const { host, view } = await mount("composer", data);
+  try {
+    const slot = [...host.all()].find((n) => n.title?.startsWith("api #7:"));
+    assert.ok(slot, "the card lists the open PR");
+    assert.equal(slot.title, "api #7: Add paging, state unknown");
+    assert.equal(slot.textContent, "1", "no ✗ from checks that were not read");
+  } finally { view.dispose(); }
 });

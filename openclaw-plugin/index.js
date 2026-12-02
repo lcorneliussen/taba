@@ -800,7 +800,8 @@ export default {
     };
     // The run a read waits for. A follow-up read, from a view that was shown
     // what was known while a run went on, joins that run, or takes the outcome
-    // of the latest current one: it starts a run only when neither is there.
+    // of the latest run of the current generation that settled within
+    // STATUS_FOLLOW_MS: it starts a run only when neither is there.
     const STATUS_FOLLOW_MS = 60000;
     const statusRunFor = (argv, { fresh = false, follow = false } = {}) => {
       const key = JSON.stringify(argv);
@@ -810,11 +811,12 @@ export default {
       return wtcStatus(argv, { fresh });
     };
     // What a read shows of one command line: the run's document when it
-    // settled in time (complete); else the latest document known, while the
-    // run goes on (refreshing) or after it failed (failed).
-    const statusRead = (argv, outcome) => {
+    // settled in time (complete); else, for a view (`useKnown`), the latest
+    // document known, while the run goes on (refreshing) or after it failed
+    // (failed). A read that acts on status never gets what was known.
+    const statusRead = (argv, outcome, { useKnown = false } = {}) => {
       if (outcome?.text) return { state: "complete", doc: JSON.parse(outcome.text), at: outcome.at, error: null };
-      const known = statusKnown.get(JSON.stringify(argv));
+      const known = useKnown ? statusKnown.get(JSON.stringify(argv)) : null;
       return { state: outcome ? "failed" : "refreshing", doc: known ? JSON.parse(known.text) : null, at: known?.at ?? null, error: outcome?.error ?? null };
     };
     // How long the collection view waits for status before it is shown what
@@ -823,10 +825,12 @@ export default {
 
     // The collection a session is in, with what wtc status says about it.
     //
-    // `waitMs` bounds the wait for status: past it, the read is answered with
-    // what is known while the runs go on (a view that asks again with
-    // `follow` joins them). Without it, as for the pull request watch and a
-    // recheck before acting, the read waits for the runs to settle.
+    // `waitMs` is for a view: it bounds the wait for status, past which the
+    // read is answered with what is known while the runs go on (a view that
+    // asks again with `follow` joins them), and a failed run leaves what was
+    // known in place. Without it, as for the pull request watch and a recheck
+    // before acting, the read waits for the runs to settle and a failed run
+    // leaves its checkouts without status.
     const loadCollection = async (agentId, sessionKey, { fresh = false, follow = false, waitMs = 0 } = {}) => {
       const { parentKey, parent, children } = await collectionOf(agentId, sessionKey);
       // Enlisting a pull request here, or waiting for another's, moves the
@@ -865,8 +869,8 @@ export default {
       const compared = new Map();
       let checkouts = [];
       result.services = [];
-      // The runs go one after another, as before, also past the wait: a run
-      // the read stopped waiting for still settles for the next one.
+      // The runs go one after another, also past the wait: a run the read
+      // stopped waiting for still settles for the next one.
       let previous = Promise.resolve();
       const runs = names.map((name) => {
         // The collection's status also compares the sub-sessions' worktrees
@@ -881,7 +885,7 @@ export default {
       const reads = new Map();
       try {
         for (const { name, argv, pending } of runs) {
-          const read = statusRead(argv, timeUp ? await Promise.race([pending, timeUp]) : await pending);
+          const read = statusRead(argv, timeUp ? await Promise.race([pending, timeUp]) : await pending, { useKnown: waitMs > 0 });
           reads.set(name, read);
           if (read.error) result.warnings.push(read.error.slice(0, 400));
           const col = read.doc?.[name] ?? {};
@@ -1176,7 +1180,8 @@ export default {
           const repo = collection.repos.find((r) => r.sessionKey === ownerSessionKey);
           const choice = repo?.choices?.actions?.find((a) => a.available && a.key === key);
           const step = choice ?? (!repo?.choices && repo?.next?.key === key ? repo.next : null);
-          if (!repo || repo.error || !step) return { ok: false, error: "the next step changed; refresh the collection" };
+          // Only a complete read is a recheck.
+          if (collection.statusRead.state !== "complete" || !repo || repo.error || !step) return { ok: false, error: "the next step changed; refresh the collection" };
           const selectedRepo = { ...repo, next: step };
           const approvedCatchUp = action.payload?.approveCatchUp === true && step.step === "catch-up" && step.approve === "agent";
           if (step.by === "wtc" && (!step.approve || approvedCatchUp) && JSON.stringify(step.command) === JSON.stringify(["wtc", "catch-up"])) {
