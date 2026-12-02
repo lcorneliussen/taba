@@ -107,7 +107,7 @@ does not resolve — registered or unmanaged, for example a remote not yet
 pushed or fetched or a `default_ref` the remote does not have — status keeps
 its row and marks its ahead or behind count unknown (`ahead_unknown`,
 `behind_unknown`) with a `diagnostic` instead of failing; catch-up still
-measures against that base and does not substitute a local branch. Status exposes the
+measures against that base, never a local branch. Status exposes the
 configured base and reason separately from its PR comparison ref. Ahead counts
 retain their upstream basis when a branch tracks an upstream. An open PR's
 actual destination remains authoritative for catch-up and PR comparisons; it

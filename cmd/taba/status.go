@@ -256,7 +256,7 @@ func writeStatusReport(w io.Writer, snapshot wtc.StatusSnapshot, asJSON, table, 
 		return err
 	}
 	if len(snapshot.Unreadable) != 0 {
-		return fmt.Errorf("partial status: %d collection(s) unreadable", len(snapshot.Unreadable))
+		return fmt.Errorf("partial status: %d collection(s) or worktree(s) unreadable", len(snapshot.Unreadable))
 	}
 	return nil
 }

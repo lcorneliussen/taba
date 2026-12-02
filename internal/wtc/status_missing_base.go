@@ -10,8 +10,9 @@ import (
 	"taba.sh/taba/internal/gitref"
 )
 
-// statusRepoReadError is a failed read of one worktree. Its phase is a fixed
-// label that may be shown; the path and wrapped Git error may not.
+// statusRepoReadError is a failed read of one worktree. Error keeps the path
+// and Git error for callers that log it; a status report shows only the fixed
+// phase label, through statusUnreadableRepo.
 type statusRepoReadError struct {
 	path, phase string
 	err         error

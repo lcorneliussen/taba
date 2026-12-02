@@ -312,7 +312,7 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 		b.WriteString("\n## Runtime\n\n```text\n" + RuntimeText(s.Runtime) + "```\n")
 	}
 	if len(s.Unreadable) != 0 {
-		b.WriteString("\n## Unreadable collections\n\n")
+		b.WriteString("\n## Unreadable collections and worktrees\n\n")
 		for _, row := range s.Unreadable {
 			fmt.Fprintf(&b, "- **%s** — %s\n", runtimeTextSafe(row.Collection), runtimeTextSafe(row.Reason))
 		}

@@ -124,21 +124,83 @@ func TestStatus627EmptyOriginKeepsSiblingsAndPRs(t *testing.T) {
 
 // Catch-up keeps measuring against the remote base: an empty origin does
 // not make local main the development tip, and the branch stays where it is.
+// Local main is a commit ahead of topic, so a fallback to it would move HEAD.
 func TestStatus627EmptyOriginCatchUpLeavesBranch(t *testing.T) {
 	c, widget := missingBase627Collection(t)
 	emptyOrigin627(t, c, widget)
+	fixtureGit(t, "-C", widget, "switch", "-q", "main")
+	fixtureFile(t, filepath.Join(widget, "LOCAL.md"), "local\n", 0644)
+	fixtureGit(t, "-C", widget, "add", "-A")
+	fixtureGit(t, "-C", widget, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "local")
+	fixtureGit(t, "-C", widget, "switch", "-q", "topic")
 	before := fixtureGit(t, "-C", widget, "rev-parse", "HEAD")
-	report, _ := c.CatchUp(CatchUpOptions{Repos: []string{"widget"}, NoSkills: true, NoMCP: true, NoEnv: true})
+	report, err := c.CatchUp(CatchUpOptions{Repos: []string{"widget"}, NoSkills: true, NoMCP: true, NoEnv: true})
+	if err == nil || report.ExitStatus == 0 {
+		t.Fatalf("catch-up against an empty origin reported success: %+v", report)
+	}
+	seen := false
 	for _, outcome := range report.Outcomes {
-		if outcome.Kind == "repo" && outcome.Repo == "widget" && outcome.Outcome == "updated" {
-			t.Fatalf("catch-up claimed an update against an empty origin: %+v", outcome)
+		if outcome.Kind != "repo" || outcome.Repo != "widget" {
+			continue
 		}
+		seen = true
+		if outcome.Outcome != "failed" || outcome.TargetRef != "origin/main" || !strings.Contains(outcome.Reason, "origin/main unavailable") {
+			t.Fatalf("catch-up did not keep origin/main as its unavailable target: %+v", outcome)
+		}
+	}
+	if !seen {
+		t.Fatalf("catch-up has no widget outcome: %+v", report.Outcomes)
 	}
 	if got := fixtureGit(t, "-C", widget, "rev-parse", "HEAD"); got != before {
 		t.Fatalf("catch-up moved the branch: %s -> %s", before, got)
 	}
 	if branch := fixtureGit(t, "-C", widget, "symbolic-ref", "--short", "HEAD"); branch != "topic" {
 		t.Fatalf("catch-up left topic: %s", branch)
+	}
+}
+
+// A PR base that resolves replaces the missing default base, and with it the
+// diagnostic that named that base.
+func TestStatus627PRBaseClearsDiagnostic(t *testing.T) {
+	c, _ := missingBase627Collection(t)
+	registry := filepath.Join(c.Harness, ".harness-repos.yml")
+	data, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, registry, strings.Replace(string(data), "default_ref: origin/main\n    port_offset: 1", "default_ref: origin/develop\n    port_offset: 1", 1), 0644)
+	if c, err = OpenCollection(c.Collection); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := c.StatusLocalSnapshot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := -1
+	for i, row := range snapshot.Repos {
+		if row.Dir == "widget" {
+			index = i
+		}
+	}
+	if index < 0 || snapshot.Repos[index].Diagnostic == "" || !snapshot.Repos[index].BehindUnknown {
+		t.Fatalf("fixture row: %+v", snapshot.Repos)
+	}
+	// Ahead stays unknown against the missing base, so its reason stays.
+	statusPRBase(&snapshot, index, "main")
+	if row := snapshot.Repos[index]; row.BehindUnknown || row.Diagnostic == "" {
+		t.Fatalf("one-sided recount: %+v", row)
+	}
+	snapshot.Repos[index].AheadUnknown = false
+	snapshot.Repos[index].BehindUnknown = true
+	statusPRBase(&snapshot, index, "main")
+	if row := snapshot.Repos[index]; row.BehindUnknown || row.Diagnostic != "" || row.ComparisonRef != "origin/main" {
+		t.Fatalf("resolved counts kept a stale diagnostic: %+v", row)
+	}
+	// An unreadable row is not recounted.
+	unreadable := StatusSnapshot{Repos: []StatusRepo{statusUnreadableRepo(catchUpTarget{path: snapshot.Repos[index].Worktree}, nil)}}
+	statusPRBase(&unreadable, 0, "main")
+	if row := unreadable.Repos[0]; !row.BehindUnknown || row.Diagnostic != "worktree could not be read" {
+		t.Fatalf("unreadable row recounted: %+v", row)
 	}
 }
 
