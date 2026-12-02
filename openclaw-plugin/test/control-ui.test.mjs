@@ -4242,3 +4242,24 @@ test("a read that finds nothing still going cancels a follow-up that was due", a
     } finally { view.dispose(); }
   } finally { controlledCollection = undefined; }
 });
+
+test("a read that fails leaves a follow-up that was due in place", async () => {
+  const params = [];
+  const pending = { ...collection([repo("api", { error: "status pending" })]), statusRead: { state: "refreshing", at: null, ageMs: null, refreshing: true } };
+  const done = { ...collection([repo("api", { ahead: 1, unpublished: 1 })]), statusRead: { state: "complete", at: 0, ageMs: 0, refreshing: false } };
+  controlledCollection = (p) => {
+    params.push(p.payload);
+    if (params.length === 2) return { ok: false, error: "Synthetic transient failure" };
+    return { ok: true, result: params.length === 1 ? pending : done };
+  };
+  try {
+    const { host, view } = await mount("panel", pending);
+    try {
+      await [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await settle();
+      assert.deepEqual(params, [undefined, undefined, { follow: true }], "the follow-up still joins the run in flight");
+      assert.deepEqual(tables(host)[0][1].slice(0, 3), ["api", "openclaw/test", "↑ 1"]);
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});

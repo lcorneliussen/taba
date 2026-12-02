@@ -295,7 +295,7 @@ function watchCollection(host, sessionKey, agentId, onChange) {
     // The gateway's portals, to show beside the services they expose.
     const generation = entry.generation ?? 0;
     entry.readHost = host; entry.readAgent = agentId;
-    let again = false;
+    let read = false, again = false;
     entry.inflight = Promise.all([call(host, "collection", sessionKey, agentId, follow ? { follow: true } : undefined), host.request("portal.list", {}).catch(() => null)])
       .then(([data, portals]) => {
         if (generation !== (entry.generation ?? 0)) return;
@@ -304,19 +304,22 @@ function watchCollection(host, sessionKey, agentId, onChange) {
         // is as old as that read (an age, as the gateway's clock is not this
         // one); with nothing known, as old as this answer.
         entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.loadedAt = Date.now(); entry.at = entry.loadedAt - (Number.isFinite(data.statusRead?.ageMs) ? data.statusRead.ageMs : 0);
-        again = stillReading(data);
+        read = true; again = stillReading(data);
         reconcileRecoveryActivity(data.collection?.sessionKey ?? sessionKey, data.repos ?? []);
       }, (err) => { if (generation === (entry.generation ?? 0)) entry.error = String(err?.message ?? err); })
       .then(() => {
         entry.inflight = null;
         // entry.following settles with the follow-up's load, for a refresh
-        // that is done only when nothing is still being read. Whatever this
-        // load found replaces a follow-up that was due: one more if a run is
-        // still going, none if not.
-        clearTimeout(entry.follow);
-        entry.followDone?.(entry);
-        entry.follow = entry.following = entry.followDone = null;
-        if (again && entry.listeners.size) {
+        // that is done only when nothing is still being read. What a load
+        // read replaces a follow-up that was due: one more if a run is still
+        // going, none if not. A load that read nothing leaves it in place,
+        // and a follow-up that fails is not repeated before the next poll.
+        if (read) {
+          clearTimeout(entry.follow);
+          entry.followDone?.(entry);
+          entry.follow = entry.following = entry.followDone = null;
+        }
+        if (read && again && entry.listeners.size) {
           entry.following = new Promise((resolve) => {
             entry.followDone = resolve;
             entry.follow = setTimeout(() => {
