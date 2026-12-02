@@ -749,7 +749,8 @@ export default {
     // gateway overlapping runs would each take as long as all of them
     // together. A refresh that finds the same command running waits for it;
     // one that comes after it settles, whatever the outcome, starts a new
-    // one. The collection's name and its --sub worktrees are all
+    // one (only a view's follow-up read may take a recent settled outcome
+    // instead: see statusRunFor). The collection's name and its --sub worktrees are all
     // in the command line, so different collections never share a run. Each
     // caller parses the output itself, so none sees another's changes.
     //
@@ -765,9 +766,9 @@ export default {
     // Per command line, the outcome of its latest run and the latest document
     // read, so that a view need not wait for the forges, nor lose what it knew
     // when a run fails (#602). A run that started earlier than the one
-    // recorded never replaces it, and only a run of the current generation
-    // is known: one that started before this plugin changed what status
-    // reads read what is no longer there.
+    // recorded never replaces it. Only a run of the current generation
+    // becomes known: a run started before a change to what status reads (a
+    // catch-up, say) read the checkouts as they were before that change.
     const statusSettled = new Map();
     const statusKnown = new Map();
     let statusRunSeq = 0;
