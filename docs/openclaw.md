@@ -407,6 +407,9 @@ harness name):
 `wtc projects` lists them with their repositories and roles, so that the
 agent can match what the person asks to work on before `wtc add-repo` starts
 the collection.
+Its `--json` shape is unchanged, and a sandbox with `WTC_GATEWAY_GIT` set
+gets the same listing. Elsewhere, `wtc projects` is `wtc project list` and
+inspects the local project instead; see [projects](projects.md).
 
 A conversation starts without a collection, wherever OpenClaw's New session
 put it, and often only its first messages say where the work is. So the card

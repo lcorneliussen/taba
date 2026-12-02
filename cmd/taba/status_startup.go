@@ -13,6 +13,8 @@ import (
 )
 
 type statusStartupOptions struct {
+	// standalone is a checkout outside every collection, already opened.
+	standalone                                            *wtc.Context
 	all, procs, reposOnly, noFetch, noClick, click, mouse bool
 	reposChanged, noClickChanged                          bool
 	watchSeconds, fetchAgeSeconds                         int
@@ -36,6 +38,10 @@ type statusStartupModel struct {
 }
 
 func (m statusStartupModel) Init() tea.Cmd {
+	if m.options.standalone != nil {
+		c := m.options.standalone.WithStatusContext(m.ctx)
+		return func() tea.Msg { return statusDiscoveredMsg{c, nil} }
+	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
 		defer cancel()
