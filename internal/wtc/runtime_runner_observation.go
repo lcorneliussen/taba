@@ -149,12 +149,12 @@ func runtimeDiscoveryOf(o runtimeRunnerObservation) runtimeDiscovery {
 func runtimeDiscoveryReason(d runtimeDiscovery) string {
 	reason := fmt.Sprintf("runner discovery record unavailable: the runner has reported starting since %s, longer than the %s startup grace", d.StartingSince.Format(time.RFC3339), runtimeDiscoveryGrace)
 	if !d.LastRunningAt.IsZero() {
-		reason += "; last observed running at " + d.LastRunningAt.Format(time.RFC3339)
+		reason += "; last recorded running at " + d.LastRunningAt.Format(time.RFC3339)
 		if d.RunnerPID > 0 {
 			reason += fmt.Sprintf(" (runner pid %d)", d.RunnerPID)
 		}
 	} else {
-		reason += "; never observed running"
+		reason += "; never recorded running"
 	}
 	return reason + "; task state is unavailable, not stopped, and a reachable port does not show which runner owns a task; status restarted nothing. A runner that lost its record cannot be reached by a live upgrade; restarting it stops its tasks"
 }

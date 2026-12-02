@@ -84,7 +84,7 @@ func TestRuntimeLostDiscoveryBoundedByGrace284(t *testing.T) {
 		if d.Since != first.Format(time.RFC3339) || d.LastObserved != "" {
 			t.Fatalf("discovery dates: %+v", d)
 		}
-		for _, want := range []string{"discovery record unavailable", "since " + first.Format(time.RFC3339), "never observed running", "not stopped", "restarted nothing", "reachable port"} {
+		for _, want := range []string{"discovery record unavailable", "since " + first.Format(time.RFC3339), "never recorded running", "not stopped", "restarted nothing", "reachable port"} {
 			if !strings.Contains(d.Detail, want) {
 				t.Errorf("evidence lacks %q: %s", want, d.Detail)
 			}
@@ -137,7 +137,7 @@ func TestRuntimeLostDiscoveryReportsLastObserved284(t *testing.T) {
 	if d == nil || d.Cause != DiagnosisRunnerDiscovery || d.Since != lostAt.Format(time.RFC3339) || d.LastObserved != running.Format(time.RFC3339) {
 		t.Fatalf("lost discovery dates: %+v", d)
 	}
-	if !strings.Contains(d.Detail, "last observed running at "+running.Format(time.RFC3339)+" (runner pid 4242)") {
+	if !strings.Contains(d.Detail, "last recorded running at "+running.Format(time.RFC3339)+" (runner pid 4242)") {
 		t.Fatalf("evidence lacks last observation: %s", d.Detail)
 	}
 	// JSON consumers that never see the in-process flags keep the dates.
