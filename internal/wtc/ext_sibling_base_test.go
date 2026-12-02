@@ -255,8 +255,9 @@ func TestExtSiblingOneSidedUnknownCount(t *testing.T) {
 	}
 }
 
-// Only a comparison ref that does not resolve leaves a count unknown. A
-// failed count against a resolving ref, or a canceled read, still fails.
+// A comparison ref that does not resolve, or an unborn HEAD, leaves a count
+// unknown. A failed count against a resolving ref, or a canceled read, still
+// fails.
 func TestExtSiblingCountFailureStillFails(t *testing.T) {
 	c := newWorkspaceFixture(t)
 	path, _, _ := extMasterSibling(t, c, "widget", true)
