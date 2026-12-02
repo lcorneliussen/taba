@@ -21,7 +21,7 @@ import (
 const customPluginsKey = "gateway.controlUi.experimental.customPlugins"
 
 func addOpenClawCommands(root *cobra.Command) {
-	oc := &cobra.Command{Use: "openclaw", Short: "Set up an OpenClaw gateway for wtc", Args: cobra.NoArgs}
+	oc := &cobra.Command{Use: "openclaw", Short: branding.Text("Set up an OpenClaw gateway for {{command}}"), Args: cobra.NoArgs}
 	var dir string
 	var noConfig bool
 	install := &cobra.Command{

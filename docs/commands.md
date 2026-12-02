@@ -5,6 +5,24 @@ examples of how Git, PR and build facts combine, see [Reading local terminal sta
 
 Use `wtc <command> --help` for flags, or `wtc commands --json` for the machine-readable surface. `harness init`, `docs`, and `release-notes` require v0.1.39 or newer.
 
+Bare `wtc` and `wtc --help` group commands by workflow: start and finish work,
+inspect and navigate, services, pull requests and review, configuration and
+integrations, maintenance and development. **Shortcuts and aliases** lists the
+separate commands that run another one unchanged (`up`, `down`, `restart` and
+`logs` run `svc up`, `svc down`, `svc restart` and `svc logs`; `projects` runs
+`project list`) apart from parser aliases, which are other names for one
+command (`services` and `runtime` for `svc`). Grouping is presentation only:
+every command, flag and completion is unchanged, and `commands --json` lists
+the same names in the same shape. Cobra's own `help` command is not listed,
+since the closing line points at `wtc <command> --help`; `wtc help <command>`
+still works.
+
+Help wraps to the terminal's width with descriptions aligned under each other;
+when a description column would be too narrow, each name gets its own line with
+the description indented below it. Help that is captured or piped uses
+`COLUMNS` when set and 80 columns otherwise, and is never styled. On a terminal
+headings are bold unless `NO_COLOR` is set or `TERM=dumb`.
+
 Status marks PR merge conflicts against the target branch with `✗ conflict` in
 the repository's PR cell and the PR list. The `↓` cell keeps its count with a
 conflict marker, such as `✗3`; compact views retain the warning when counts do
