@@ -464,6 +464,15 @@ archived PRs; `q` quits. Repository, branch, PR and build cells are terminal
 hyperlinks that open with the terminal's modifier-click. `NO_COLOR` keeps
 links; `TERM=dumb` uses plain text.
 
+While the live view runs with stderr on a terminal, anything written to stderr
+by status or its child processes, including diagnostics the operating system
+prints in a child before it starts its command, is kept out of the view: a
+`stderr: N line(s)` line points to the end of the refresh log (`l`), which
+shows the last 200 lines. Failed commands are still reported as errors in the
+view. Stderr is restored when the view closes; a clean exit then says how many
+lines were kept, and a failed one prints them. A redirected stderr
+(`2>file`) is left alone.
+
 ### Mouse, selection and copying
 
 By default the live view does not capture the mouse. Dragging and

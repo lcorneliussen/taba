@@ -35,6 +35,7 @@ type statusStartupModel struct {
 	activityAt    time.Time
 	receiver      *wtc.Context
 	err           error
+	stderr        statusStderrMsg
 }
 
 func (m statusStartupModel) Init() tea.Cmd {
@@ -62,6 +63,8 @@ func (m statusStartupModel) Init() tea.Cmd {
 }
 func (m statusStartupModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
+	case statusStderrMsg:
+		m.stderr = msg
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
@@ -116,6 +119,7 @@ func (m statusStartupModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		next := newStatusTUIModel(msg.receiver, opt.all, opt.procs, opt.reposOnly, opt.noFetch, opt.noClick, opt.mouse, time.Duration(seconds)*time.Second, time.Duration(background)*time.Second, time.Duration(opt.fetchAgeSeconds)*time.Second, m.ctx, m.cancel)
 		next.width, next.height = m.width, m.height
 		next.showHelp = m.help
+		next.stderr = m.stderr
 		if !m.activityAt.IsZero() {
 			next.observedUntil = m.activityAt.Add(time.Minute)
 			next.focused = time.Now().Before(next.observedUntil)
