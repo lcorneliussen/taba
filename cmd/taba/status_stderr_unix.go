@@ -25,7 +25,10 @@ func statusStderrRedirect() (*os.File, func(), error) {
 		unix.Close(saved)
 		return nil, nil, err
 	}
-	// Fd leaves the shared write end blocking, as stderr is expected to be.
+	// os.Pipe makes both ends non-blocking. Fd switches the write end to
+	// blocking mode, which dup2 shares with descriptor 2: without it a full
+	// pipe would fail writers with EAGAIN instead of making them wait, and
+	// children that inherit descriptor 2 would get a non-blocking stderr.
 	if err := unix.Dup2(int(writer.Fd()), 2); err != nil {
 		writer.Close()
 		reader.Close()

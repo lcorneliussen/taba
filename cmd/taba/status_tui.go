@@ -2623,7 +2623,7 @@ func runStatusProgram(model tea.Model, ctx context.Context, cancel context.Cance
 	// including a dev handover's exec and the returned error, has the
 	// original stderr. See status_stderr.go.
 	capture := startStatusStderr()
-	defer func() { capture.finish(err != nil, os.Stderr) }()
+	defer func() { capture.finish(err != nil || !statusStderrShown(final), os.Stderr) }()
 	// Replies to terminal queries are read before a tea.Quit; exits through
 	// ctx skip that. See status_replies.go.
 	program := newStatusProgram(model, append([]tea.ProgramOption{tea.WithContext(ctx), tea.WithFPS(statusFrameRate)}, statusProgramOptions...)...)
@@ -2644,6 +2644,8 @@ func runStatusProgram(model tea.Model, ctx context.Context, cancel context.Cance
 			return final, updated.lifecycleErr
 		}
 		if err == nil && updated.devAutoExit && updated.devRestart != nil && updated.devIdle() {
+			// The exec skips deferred calls: report kept lines first.
+			capture.finish(false, os.Stderr)
 			return final, statusDevHandover(updated)
 		}
 	}

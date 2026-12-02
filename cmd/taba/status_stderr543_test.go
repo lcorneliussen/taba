@@ -89,7 +89,7 @@ func TestStatus543FinishReportsKeptLines(t *testing.T) {
 	}
 	var failed bytes.Buffer
 	stopped("synthetic one", "synthetic two").finish(true, &failed)
-	if !strings.Contains(failed.String(), "stderr written during the live view:\nsynthetic one\nsynthetic two\n") {
+	if !strings.Contains(failed.String(), "stderr written while the status view was open:\nsynthetic one\nsynthetic two\n") {
 		t.Fatalf("failed exit should replay the kept lines: %q", failed.String())
 	}
 	var none bytes.Buffer

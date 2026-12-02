@@ -26,8 +26,9 @@ import (
 // synthetic native- and child-style stderr while it refreshes and resizes.
 // They do not reproduce the operating system's allocator diagnostic itself;
 // they cover every route by which such a line reaches descriptor 2: the
-// status process's own descriptor (which a forked child shares until exec
-// replaces it), a child that inherits it, and that child's descendant.
+// status process's own descriptor (which a forked child shares until its
+// pre-exec setup moves its own stderr onto descriptor 2), a child that
+// inherits it, and that child's descendant.
 
 type status543Terminal struct {
 	master, slave *os.File
@@ -102,9 +103,19 @@ func (terminal *status543Terminal) waitFor(t *testing.T, text string) string {
 	}
 }
 
-// status543StderrOnto makes file this process's descriptor 2 for the test.
+// status543FD2 is descriptor 2. Under go test -json, the testing package
+// sets os.Stderr to os.Stdout; status and its children use os.Stderr as
+// descriptor 2, as they do outside tests. Package-level, so it is never
+// finalized (which would close descriptor 2).
+var status543FD2 = os.NewFile(2, "stderr")
+
+// status543StderrOnto makes file this process's descriptor 2, and os.Stderr
+// that descriptor, for the test.
 func status543StderrOnto(t *testing.T, file *os.File) {
 	t.Helper()
+	stderr := os.Stderr
+	os.Stderr = status543FD2
+	t.Cleanup(func() { os.Stderr = stderr })
 	saved, err := unix.Dup(2)
 	if err != nil {
 		t.Fatal(err)
@@ -132,8 +143,8 @@ func status543Environment(t *testing.T) {
 // child diagnostic can take.
 func status543Inject(t *testing.T, tag string) {
 	// The status process's own descriptor 2. A diagnostic that a forked
-	// child writes before exec goes here too: until exec, the child's
-	// descriptor 2 is this one.
+	// child writes before its pre-exec setup replaces its descriptors goes
+	// here too.
 	if _, err := unix.Write(2, []byte("status543-native "+tag+"\n")); err != nil {
 		t.Error(err)
 	}
@@ -197,6 +208,9 @@ func (m status543Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m status543Model) View() tea.View { return m.view.View() }
+
+// The script drives the live view, which shows kept lines in its log.
+func (m status543Model) showsKeptStderr() bool { return m.view.showsKeptStderr() }
 
 func status543Snapshot(branch string) wtc.StatusSnapshot {
 	return wtc.StatusSnapshot{Collection: "synthetic", GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
@@ -272,8 +286,8 @@ func TestStatus543LiveViewKeepsRawStderrOutOfTheTerminal(t *testing.T) {
 	if !strings.Contains(view.errorText, "fatal: synthetic remote unavailable") {
 		t.Fatalf("the failing command's own error is not shown: %q", view.errorText)
 	}
-	// The terminal received frames after every injection, and none of the
-	// raw lines.
+	// The terminal received the failed refresh's frame, painted after both
+	// injections, and none of the raw lines.
 	main := terminal.waitFor(t, "synthetic remote unavailable")
 	if strings.Contains(main, "status543-") {
 		t.Fatalf("raw stderr reached the live terminal:\n%q", main)
@@ -349,7 +363,7 @@ func TestStatus543PanicReplaysKeptStderrOnTheRestoredTerminal(t *testing.T) {
 	if exit := strings.LastIndex(out, "\x1b[?1049l"); exit >= 0 {
 		replay = out[exit:]
 	}
-	for _, want := range []string{"stderr written during the live view", "status543-native before-panic", "status543-descendant before-panic", "Caught panic"} {
+	for _, want := range []string{"stderr written while the status view was open", "status543-native before-panic", "status543-descendant before-panic", "Caught panic"} {
 		if !strings.Contains(replay, want) {
 			t.Fatalf("replay after the view lacks %q:\n%q", want, replay)
 		}
@@ -393,5 +407,134 @@ func TestStatus543RedirectedStderrIsLeftAlone(t *testing.T) {
 	}
 	if strings.Contains(string(data), "kept out of the live view") {
 		t.Fatalf("nothing was kept, so nothing should be reported: %q", data)
+	}
+}
+
+// status543Loading stands for the loading frame of a configured one-shot
+// status: it quits without a live view, so nothing showed the kept lines.
+type status543Loading struct{ init tea.Cmd }
+
+func (m status543Loading) Init() tea.Cmd                       { return m.init }
+func (m status543Loading) Update(tea.Msg) (tea.Model, tea.Cmd) { return m, nil }
+func (status543Loading) View() tea.View {
+	view := tea.NewView("synthetic loading")
+	view.AltScreen = true
+	return view
+}
+
+func TestStatus543OneShotLoadingReplaysKeptStderr(t *testing.T) {
+	if statusStderrShown(statusStartupModel{}) || !statusStderrShown(statusTUIModel{}) {
+		t.Fatal("only the live view shows kept lines")
+	}
+	status543Environment(t)
+	terminal := status543OpenTerminal(t)
+	status543StderrOnto(t, terminal.slave)
+	script := func() tea.Msg {
+		status543Inject(t, "loading")
+		return tea.QuitMsg{}
+	}
+	_, done := status543Start(t, terminal, status543Loading{init: script})
+	if run := status543Wait(t, done); run.err != nil {
+		t.Fatal(run.err)
+	}
+	out := terminal.waitFor(t, "status543-escape loading")
+	exit := strings.LastIndex(out, "\x1b[?1049l")
+	if exit < 0 || strings.Contains(out[:exit], "status543-") {
+		t.Fatalf("raw stderr reached the loading frame:\n%q", out)
+	}
+	replay := out[exit:]
+	for _, want := range []string{"stderr written while the status view was open:", "status543-native loading", "status543-child loading", "status543-descendant loading"} {
+		if !strings.Contains(replay, want) {
+			t.Fatalf("one-shot exit lacks %q:\n%q", want, replay)
+		}
+	}
+	if strings.Contains(replay, "refresh log (l)") {
+		t.Fatalf("one-shot exit points to a refresh log it never showed:\n%q", replay)
+	}
+}
+
+// A child still holding the pipe when the view closes is not cut off: its
+// later output reaches the restored stderr and it exits normally.
+func TestStatus543LateWriterReachesRestoredStderr(t *testing.T) {
+	status543Environment(t)
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	status543StderrOnto(t, file)
+	isolated := statusStderrIsolated
+	statusStderrIsolated = func() bool { return true }
+	t.Cleanup(func() { statusStderrIsolated = isolated })
+	statusStderrDrainTimeout = 50 * time.Millisecond
+
+	capture := startStatusStderr()
+	if capture == nil {
+		t.Fatal("no capture")
+	}
+	late := exec.Command("/bin/sh", "-c", `printf 'status543-early\n' >&2; sleep 0.5; printf 'status543-late\n' >&2`)
+	late.Stderr = os.Stderr
+	if err := late.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for capture.snapshot().total == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	started := time.Now()
+	capture.stop()
+	if waited := time.Since(started); waited > time.Second {
+		t.Fatalf("stop waited %v for a child holding the pipe", waited)
+	}
+	if err := late.Wait(); err != nil {
+		t.Fatalf("late writer did not exit normally: %v", err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		data, _ := os.ReadFile(file.Name())
+		if strings.Contains(string(data), "status543-late") {
+			if strings.Contains(string(data), "status543-early") {
+				t.Fatalf("a kept line also reached stderr: %q", data)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("late line never reached the restored stderr: %q", data)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if kept := capture.snapshot(); kept.total != 1 || kept.lines[0] != "status543-early" {
+		t.Fatalf("kept %+v", kept)
+	}
+}
+
+// Go's fatal crash output reaches the original stderr while descriptor 2 is
+// the pipe: a crashing process cannot drain it.
+func TestStatus543CrashOutputReachesTheTerminal(t *testing.T) {
+	if os.Getenv("STATUS543_CRASH") == "1" {
+		statusStderrIsolated = func() bool { return true }
+		if startStatusStderr() == nil {
+			os.Exit(3)
+		}
+		go func() { panic("status543 synthetic crash") }()
+		select {}
+	}
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	crash := exec.Command(os.Args[0], "-test.run=^TestStatus543CrashOutputReachesTheTerminal$")
+	crash.Env = append(os.Environ(), "STATUS543_CRASH=1")
+	crash.Stdout, crash.Stderr = io.Discard, file
+	if err := crash.Run(); err == nil {
+		t.Fatal("the crashing helper exited cleanly")
+	}
+	data, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "panic: status543 synthetic crash") {
+		t.Fatalf("crash output lost: %q", data)
 	}
 }
