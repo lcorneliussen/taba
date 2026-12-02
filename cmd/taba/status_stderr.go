@@ -64,7 +64,7 @@ type statusStderrCapture struct {
 	partial    []byte
 	dropping   bool // the rest of an over-long line
 	total      int
-	shown      int // total of the last snapshot handed to the view
+	shown      int // lines the view received, from its final model
 	notify     chan struct{}
 	reader     *os.File
 	forward    io.Writer // where lines go once the view has stopped capturing
@@ -74,16 +74,33 @@ type statusStderrCapture struct {
 	reportOnce sync.Once
 }
 
-// statusStderrViewer is a model whose refresh log shows the kept lines.
-type statusStderrViewer interface{ showsKeptStderr() bool }
+// statusStderrViewer is a model whose refresh log shows the kept lines; it
+// reports how many it received.
+type statusStderrViewer interface{ keptStderrReceived() int }
 
-func (statusTUIModel) showsKeptStderr() bool { return true }
+func (m statusTUIModel) keptStderrReceived() int { return m.stderr.total }
 
-// statusStderrShown reports whether the final model of a program showed the
-// kept lines; the loading frame does not.
-func statusStderrShown(final tea.Model) bool {
+// statusStderrShown reports how many kept lines the final model of a program
+// received, and whether it is a view that shows them; the loading frame is
+// not. A line sent as the program stopped may not have reached the model.
+func statusStderrShown(final tea.Model) (int, bool) {
 	viewer, ok := final.(statusStderrViewer)
-	return ok && viewer.showsKeptStderr()
+	if !ok {
+		return 0, false
+	}
+	return viewer.keptStderrReceived(), true
+}
+
+// report stops the capture and reports what final showed and what it did not.
+func (c *statusStderrCapture) report(final tea.Model, failed bool, w io.Writer) {
+	if c == nil {
+		return
+	}
+	shown, viewer := statusStderrShown(final)
+	c.mu.Lock()
+	c.shown = shown
+	c.mu.Unlock()
+	c.finish(failed || !viewer, w)
 }
 
 // startStatusStderr redirects descriptor 2 for a live view, or returns nil
@@ -192,7 +209,7 @@ func (c *statusStderrCapture) snapshot() statusStderrMsg {
 
 // deliver sends the kept lines to the running program whenever more arrive,
 // until the returned stop is called. Stop waits for a send in progress, which
-// ends once the program has returned.
+// ends once the program has returned; a send then may be dropped.
 func (c *statusStderrCapture) deliver(program *tea.Program) (stop func()) {
 	if c == nil {
 		return func() {}
@@ -205,11 +222,7 @@ func (c *statusStderrCapture) deliver(program *tea.Program) (stop func()) {
 			case <-done:
 				return
 			case <-c.notify:
-				kept := c.snapshot()
-				program.Send(kept)
-				c.mu.Lock()
-				c.shown = max(c.shown, kept.total)
-				c.mu.Unlock()
+				program.Send(c.snapshot())
 			}
 		}
 	}()
@@ -236,8 +249,8 @@ func (c *statusStderrCapture) stop() {
 
 // finish stops the capture and reports, once, what it kept on the restored
 // stderr: every kept line when replay is set (the run failed, or no live view
-// showed them); otherwise their count, followed by any line that arrived
-// after the view last received them.
+// showed them); otherwise the count of lines the view received (c.shown),
+// followed by any line it did not.
 func (c *statusStderrCapture) finish(replay bool, w io.Writer) {
 	if c == nil {
 		return

@@ -91,12 +91,11 @@ func TestStatus543FinishReportsKeptLines(t *testing.T) {
 		clean.String() != "taba status: 2 stderr line(s) were kept out of the live view and shown in its refresh log (l)\n" {
 		t.Fatalf("clean exit: %q", clean.String())
 	}
-	// A line that arrived after the view last received the kept lines was
-	// never shown: it is printed, not claimed for the log.
+	// A line the final view never received, for example one sent as the
+	// program stopped, is printed rather than claimed for the log.
 	var late bytes.Buffer
 	partly := stopped("synthetic one", "synthetic two")
-	partly.shown = 1
-	partly.finish(false, &late)
+	partly.report(statusTUIModel{stderr: statusStderrMsg{lines: []string{"synthetic one"}, total: 1}}, false, &late)
 	if !strings.Contains(late.String(), "1 stderr line(s) were kept out of the live view") ||
 		!strings.Contains(late.String(), "stderr written as the live view closed:\nsynthetic two\n") || strings.Contains(late.String(), "synthetic one") {
 		t.Fatalf("unshown line: %q", late.String())

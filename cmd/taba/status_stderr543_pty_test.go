@@ -210,7 +210,7 @@ func (m status543Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m status543Model) View() tea.View { return m.view.View() }
 
 // The script drives the live view, which shows kept lines in its log.
-func (m status543Model) showsKeptStderr() bool { return m.view.showsKeptStderr() }
+func (m status543Model) keptStderrReceived() int { return m.view.keptStderrReceived() }
 
 func status543Snapshot(branch string) wtc.StatusSnapshot {
 	return wtc.StatusSnapshot{Collection: "synthetic", GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
@@ -423,7 +423,10 @@ func (status543Loading) View() tea.View {
 }
 
 func TestStatus543OneShotLoadingReplaysKeptStderr(t *testing.T) {
-	if statusStderrShown(statusStartupModel{}) || !statusStderrShown(statusTUIModel{}) {
+	if _, viewer := statusStderrShown(statusStartupModel{}); viewer {
+		t.Fatal("the loading frame does not show kept lines")
+	}
+	if received, viewer := statusStderrShown(statusTUIModel{stderr: statusStderrMsg{total: 3}}); !viewer || received != 3 {
 		t.Fatal("only the live view shows kept lines")
 	}
 	status543Environment(t)
