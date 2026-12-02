@@ -52,7 +52,7 @@ func (c *Context) cachedRuntimeDeclarations() []RuntimeItem {
 	}
 	// Revalidate the receiver and registry when the advisory inventory changes.
 	// A stale context cannot preserve a removed/renamed repository association.
-	fresh, err := OpenCollectionContext(ctx, c.Collection)
+	fresh, err := c.reopenStatusContext(ctx)
 	if err != nil {
 		return []RuntimeItem{c.runtimeDeclarationError("", err)}
 	}

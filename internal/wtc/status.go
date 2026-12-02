@@ -26,12 +26,15 @@ type StatusSnapshot struct {
 	GeneratedAt       string    `json:"generated_at"`
 	// CLIVersion identifies the snapshot producer, not a later cache reader.
 	// Absent in older schema-1 snapshots.
-	CLIVersion           string         `json:"cli_version,omitempty"`
-	ShowCollectionColumn bool           `json:"show_collection_column"`
-	StaleCount           int            `json:"stale_count"`
-	Repos                []StatusRepo   `json:"repos"`
-	PRs                  []StatusPRRow  `json:"prs"`
-	Orphans              []StatusOrphan `json:"orphans"`
+	CLIVersion           string `json:"cli_version,omitempty"`
+	ShowCollectionColumn bool   `json:"show_collection_column"`
+	// Standalone marks the status of one Git checkout outside every
+	// collection: Collection names the checkout's folder.
+	Standalone bool           `json:"standalone,omitempty"`
+	StaleCount int            `json:"stale_count"`
+	Repos      []StatusRepo   `json:"repos"`
+	PRs        []StatusPRRow  `json:"prs"`
+	Orphans    []StatusOrphan `json:"orphans"`
 	// Retired lists folders a retire could not delete, in a workspace sweep.
 	Retired      []StatusRetired        `json:"retired,omitempty"`
 	PRsEmptyHint bool                   `json:"prs_empty_hint,omitempty"`
@@ -369,6 +372,7 @@ func (c *Context) statusLocalSnapshot(all, includeChoices bool) (StatusSnapshot,
 	if !all {
 		snapshot.Collection = filepath.Base(c.Collection)
 	}
+	snapshot.Standalone = c.Standalone
 	report, targets, err := c.CatchUpInventory(CatchUpOptions{All: all, DryRun: true})
 	if err != nil {
 		return snapshot, err
@@ -418,6 +422,10 @@ func statusNextContext(ctx context.Context, snapshot *StatusSnapshot) {
 type statusHeadReader func(context.Context, StatusRepo) (string, string, error)
 
 func statusNextWithHeads(ctx context.Context, snapshot *StatusSnapshot, readHeads statusHeadReader) error {
+	if snapshot.Standalone {
+		statusStandaloneRows(snapshot)
+		return nil
+	}
 	for i := range snapshot.Repos {
 		r := &snapshot.Repos[i]
 		r.Next = nil

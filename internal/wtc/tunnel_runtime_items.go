@@ -103,6 +103,10 @@ func (c *Context) planManagedTunnels(plan *runtimeManifest, native map[string]an
 }
 
 func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
+	if c.Standalone {
+		// Tunnel policy and journal belong to a receiving collection.
+		return observed
+	}
 	// Managed host tasks are implementation details. Their displayed identity,
 	// selection and lifecycle always come from this same policy/journal view.
 	items := []RuntimeItem{}

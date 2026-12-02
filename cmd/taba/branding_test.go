@@ -64,7 +64,7 @@ func TestInvocationBrandingAtCLIEntryPoint(t *testing.T) {
 				args []string
 				want string
 			}{
-				{[]string{"env", "setup", "--dry-run"}, "run `" + invocation.name + " init`"},
+				{[]string{"env", "setup", "--dry-run"}, "`" + invocation.name + " init [directory]` makes an empty folder"},
 				{[]string{"svc", "add", "web", "npm", "run", "dev"}, "such as " + invocation.name + " svc add web -- npm run dev"},
 				{[]string{"docs", "literal wtc {{command}}"}, `unknown embedded document "literal wtc {{command}}"; run ` + invocation.name + " docs"},
 			} {

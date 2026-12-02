@@ -23,6 +23,29 @@ The repository table answers “what is checked out here?” The separate PR tab
 also tracks enlisted work no longer checked out. Services, next actions and
 retirement observations have their own sections when available.
 
+## Outside a collection
+
+In an ordinary Git checkout that belongs to no collection, `taba status` shows
+that one repository as a collection of one, headed “standalone repository”:
+the same live view, table, Markdown and JSON (`"standalone": true`), with the
+repository row, its branch's PR, and the build columns. Its development tip
+is origin's default branch, else `origin/main` or `origin/master` (without a
+remote, the local `main` or `master`): `↓` counts against that tip, and `↑`
+against the branch's upstream when it tracks one, else the tip. A tip that
+does not resolve shows the counts as unknown.
+A PR registry (`.wtc-prs`) or service declarations the checkout already has
+show up as they would in a collection.
+
+The checkout is only read. Status fetches nothing into it, uses its refs as
+they are, and writes no snapshot, watcher lease or PR registry there; it does
+not record merges or move a merged branch. Collection steps are left out: no
+next actions, catch-up hint, retirement, enlist command, build hook or tunnel
+policy. The forge cache it shares with collection status still refreshes.
+
+Outside any Git repository status keeps its error. So do
+`taba status <collection>`, `--all`, `--cached` and `--procs` outside a
+collection, since each needs one; none of them starts the live view.
+
 ## Git columns and counts
 
 | Representation | Meaning |
