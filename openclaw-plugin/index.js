@@ -889,8 +889,9 @@ export default {
           reads.set(name, read);
           if (read.error) result.warnings.push(read.error.slice(0, 400));
           const col = read.doc?.[name] ?? {};
-          // Known checkouts stay as they were; only their pull requests'
-          // state, which the failed run did not read, is unknown.
+          // After a failed run, known checkouts stay as they were read, all
+          // of them as old as statusRead.at; their pull requests' state, which
+          // only the forges can tell, is marked unknown.
           checkouts.push(...(col.repos ?? []).map((r) => (read.state === "failed" ? { ...r, pullRequestUnknown: read.error } : r)));
           if (name === task) for (const r of col.subSessions ?? []) compared.set(r.path, r);
           if (name !== task) continue;
@@ -905,10 +906,12 @@ export default {
         clearTimeout(timer);
       }
       const states = [...reads.values()];
-      const ats = states.map((r) => r.at);
+      // When what is shown was read: its oldest part. Rows with nothing
+      // known (pending, or without status) have no time of their own.
+      const ats = states.map((r) => r.at).filter(Number.isFinite);
       result.statusRead = {
         state: states.some((r) => r.state === "failed") ? "failed" : states.some((r) => r.state === "refreshing") ? "refreshing" : "complete",
-        at: ats.length && ats.every(Number.isFinite) ? Math.min(...ats) : null,
+        at: ats.length ? Math.min(...ats) : null,
       };
       const byPath = new Map(checkouts.map((c) => [c.path, c]));
       const rows = (await Promise.all(children

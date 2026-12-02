@@ -582,3 +582,36 @@ test("a collection whose worker's run fails while its own completes reads as fai
   assert.equal(r.subSessions[0].repos[0].pullRequest.number, 8);
   assert.equal(r.subSessions[0].repos[0].pullRequestUnknown, "wtc status failed (exit 2): boom");
 });
+
+test("a recheck before acting refuses the step when any run it waited for failed", async () => {
+  const step = { key: "k", step: "catch-up", by: "wtc", command: ["wtc", "catch-up"], available: true };
+  const entries = [{ sessionKey: "agent:main:s", entry: {} }, child("agent:main:s", "9-x", "w3"), child("agent:main:s", "9-x--worker", "w4")];
+  let workerFails = false;
+  const others = [];
+  const { collection, act } = register(entries, async (argv) => {
+    if (argv[2] === "9-x") return { code: 0, stdout: statusOf("9-x", "/worktrees/w3", { behind: 2, next: step }), stderr: "" };
+    return workerFails ? { code: 2, stdout: "", stderr: "boom" } : { code: 0, stdout: statusOf("9-x--worker", "/worktrees/w4"), stderr: "" };
+  }, async (argv) => { others.push(argv[1]); return { code: 0, stdout: "{}", stderr: "" }; });
+  assert.equal((await collection("agent:main:s")).statusRead.state, "complete");
+  workerFails = true;
+  // The collection's own checkout reads well, with its step: only the
+  // incomplete read refuses it.
+  const r = await act("next", "agent:main:s", { ownerSessionKey: entries[1].sessionKey, key: "k" });
+  assert.equal(r.ok, false);
+  assert.ok(!others.includes("catch-up"));
+});
+
+test("a read that shows known checkouts beside ones without any is as old as the known ones", async () => {
+  const entries = [{ sessionKey: "agent:main:s", entry: {} }, child("agent:main:s", "9-x", "w3"), child("agent:main:s", "9-x--worker", "w4")];
+  let fail = false;
+  const { collection } = register(entries, async (argv) => {
+    if (argv[2] === "9-x") return fail ? { code: 2, stdout: "", stderr: "boom" } : { code: 0, stdout: statusOf("9-x", "/worktrees/w3"), stderr: "" };
+    return { code: 2, stdout: "", stderr: "worker boom" };
+  });
+  const first = await collection("agent:main:s");
+  assert.equal(first.statusRead.state, "failed", "the worker has never been read");
+  assert.ok(Number.isFinite(first.statusRead.at), "the collection's own read gives the time");
+  fail = true;
+  const second = await collection("agent:main:s");
+  assert.equal(second.statusRead.at, first.statusRead.at);
+});
