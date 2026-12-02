@@ -57,7 +57,7 @@ unknown destination refuses the entire operation before a summary, inline
 finding, reply, or resolution is written. A private-to-public visibility change
 between bundling and posting therefore closes the publication path.
 
-`--force` bypasses stale-head checks only. It never bypasses the audience check;
+`--force` bypasses stale-head checks only, and not for a `--local` bundle, which posts only once its commit is the PR head. It never bypasses the audience check;
 `--private` is not a posting override either. Bitbucket CLI comment and
 resolution calls explicitly select the checked workspace and repository; they
 do not inherit the worktree or CLI default destination. Rebuild with `--public`, rerun the

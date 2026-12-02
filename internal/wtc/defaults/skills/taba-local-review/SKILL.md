@@ -56,6 +56,12 @@ the new head.
    evidence when correcting a stale pending-test claim.
 5. Push fixes and build a new bundle on the new head. Continue until the
    verdict is `pass`, or `pass-with-notes` with remaining notes answered.
+   To review a batch of fixes before pushing it, commit them and build the
+   bundle with `taba review bundle <repo> <pr> --local`, then `taba review run`
+   it without `--post`; it skips catch-up, which would push. Push exactly the reviewed commit when it passes and run
+   `taba review post <bundle-dir>`: the result and its receipt are published
+   for that head without another run. Any other pushed head needs a new
+   bundle. Recheck hosted activity after the push.
 6. Only when the user has asked to mark the draft ready, use
    `taba review ready <pr> --repo <repo>`. It requires a current posted review
    with a local receipt. `pending`, `error`, and stale reviews keep the gate

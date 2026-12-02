@@ -34,7 +34,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 	}
 	var base, head, dir string
 	var round int
-	var public, private, noCatchUp bool
+	var public, private, noCatchUp, local bool
 	var startOpen, startNoOpen bool
 	start := &cobra.Command{Use: "start <repo>#<number> [repo ...]", Short: branding.Text("Create a review-only collection for someone else's PR ({{command}} new --pr … --review)"), Args: cobra.MinimumNArgs(1)}
 	start.Flags().BoolVar(&startOpen, "open", false, "Open the new collection in herdr")
@@ -62,6 +62,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 	bundle.Flags().BoolVar(&private, "private", false, "Include harness overlays and repository context (cannot post to public/unknown targets)")
 	bundle.MarkFlagsMutuallyExclusive("public", "private")
 	bundle.Flags().BoolVar(&noCatchUp, "no-catch-up", false, "Skip PR collection catch-up (PR branch checkout still runs)")
+	bundle.Flags().BoolVar(&local, "local", false, "Review the committed local HEAD before pushing it; post after pushing exactly that commit")
 	bundle.RunE = func(cmd *cobra.Command, args []string) error {
 		c, err := context()
 		if err != nil {
@@ -71,7 +72,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 		if len(args) == 2 {
 			pr = args[1]
 		}
-		result, err := c.BuildReviewBundle(wtc.ReviewBundleOptions{Repo: args[0], PR: pr, Base: base, Head: head, Dir: dir, Round: round, Public: public, Private: private, NoCatchUp: noCatchUp})
+		result, err := c.BuildReviewBundle(wtc.ReviewBundleOptions{Repo: args[0], PR: pr, Base: base, Head: head, Dir: dir, Round: round, Public: public, Private: private, NoCatchUp: noCatchUp, Local: local})
 		if err != nil {
 			return err
 		}
@@ -140,6 +141,9 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 				ids = append(ids, strings.TrimSpace(id))
 			}
 		}
+		if postRun && wtc.LocalReviewBundle(args[0]) {
+			return errors.New(branding.Text("a local bundle posts nothing before its commit is pushed: run without --post, push, then {{command}} review post <bundle-dir>"))
+		}
 		if hostedFirst {
 			if err := c.PrepareHostedReviewBundle(args[0]); err != nil {
 				return err
@@ -187,7 +191,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 	var force, progress, failed bool
 	var postBody, reason string
 	post := &cobra.Command{Use: "post <bundle-dir>", Short: "Post or update a review summary and inline findings", Args: cobra.ExactArgs(1)}
-	post.Flags().BoolVar(&force, "force", false, "Post even when the reviewed head is stale")
+	post.Flags().BoolVar(&force, "force", false, "Post even when the reviewed head is stale (never for a --local bundle)")
 	post.Flags().BoolVar(&progress, "progress", false, "Post an in-progress status")
 	post.Flags().BoolVar(&failed, "failed", false, "Mark the run as failed")
 	post.Flags().StringVar(&postBody, "body", "", "Custom in-progress body file")

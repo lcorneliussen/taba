@@ -361,6 +361,10 @@ func (c *Context) PrepareHostedReviewBundle(bundle string) error {
 	if manifest.PR == "" || manifest.Forge != "github" {
 		return nil
 	}
+	if manifest.Local {
+		fmt.Fprintf(os.Stderr, branding.Text("{{command}}: local bundle of %s: hosted review activity is not checked before the push\n"), manifest.HeadSHA[:7])
+		return nil
+	}
 	activity, err := c.GetReviewActivity(manifest.Repo, manifest.PR)
 	if err != nil {
 		return fmt.Errorf("inspect hosted reviews: %w", err)

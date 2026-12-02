@@ -193,3 +193,37 @@ esac
 		t.Fatalf("branch-only run failed default preflight: %v", err)
 	}
 }
+
+func TestReviewRunPostRefusesALocalBundle(t *testing.T) {
+	collection := filepath.Join(t.TempDir(), "sample")
+	app := filepath.Join(collection, "app")
+	bundle := filepath.Join(collection, "local-bundle")
+	for _, dir := range []string{filepath.Join(collection, "harness"), filepath.Join(app, ".git"), bundle} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(collection, "harness", ".harness-repos.yml"), []byte("repos:\n  - name: app\n    remote: https://github.com/example/app.git\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(map[string]any{"repo": "app", "pr": "7", "forge": "github", "slug": "example/app", "head_sha": "1234567890abcdef1234567890abcdef12345678", "round": 1, "repo_dir": app, "public": true, "local": true})
+	if err := os.WriteFile(filepath.Join(bundle, "manifest.json"), data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	forgeLog := filepath.Join(bin, "forge.log")
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_FORGE_LOG\"\nexit 2\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_FORGE_LOG", forgeLog)
+	oldArgs := os.Args
+	t.Cleanup(func() { os.Args = oldArgs })
+	os.Args = []string{"wtc", "review", "run", bundle, "--collection", collection, "--post"}
+	if err := run(); err == nil || !strings.Contains(err.Error(), "run without --post, push") {
+		t.Fatalf("run --post on a local bundle: %v", err)
+	}
+	if calls, _ := os.ReadFile(forgeLog); len(calls) != 0 {
+		t.Fatalf("run --post on a local bundle reached the forge: %s", calls)
+	}
+}

@@ -68,6 +68,13 @@ func readReviewManifest(bundle string) (ReviewManifest, error) {
 	return manifest, nil
 }
 
+// LocalReviewBundle reports whether bundle was built with --local.
+func LocalReviewBundle(bundle string) bool {
+	var manifest ReviewManifest
+	data, err := os.ReadFile(filepath.Join(bundle, "manifest.json"))
+	return err == nil && json.Unmarshal(data, &manifest) == nil && manifest.Local
+}
+
 func reviewForgeCommand(worktree, name string, args []string, input []byte) ([]byte, error) {
 	cmd := forgecli.Command(name, args...)
 	cmd.Dir = worktree
@@ -192,6 +199,14 @@ func (c *Context) PostReviewBundle(bundle string, opt ReviewPostOptions) (Review
 		return ReviewPostResult{}, fmt.Errorf("invalid review post mode %q", mode)
 	}
 	prHead, err := reviewPRHead(manifest)
+	if manifest.Local {
+		if err != nil {
+			return ReviewPostResult{}, fmt.Errorf("cannot verify that the locally reviewed %s is pushed: %w", manifest.HeadSHA[:7], err)
+		}
+		if !SameReviewSHA(manifest.HeadSHA, prHead) {
+			return ReviewPostResult{}, fmt.Errorf(branding.Text("local review of %s is not the PR head (%s) yet: push exactly that commit, then {{command}} review post %s"), manifest.HeadSHA[:7], prHead[:min(7, len(prHead))], bundle)
+		}
+	}
 	if err != nil && !opt.Force {
 		return ReviewPostResult{}, fmt.Errorf("cannot verify PR head: %w", err)
 	}

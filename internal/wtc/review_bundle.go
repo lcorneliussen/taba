@@ -26,6 +26,8 @@ type ReviewBundleOptions struct {
 	Public    bool
 	Private   bool
 	NoCatchUp bool
+	// Local reviews the bundle head before it is pushed to the PR.
+	Local bool
 }
 
 type ReviewManifest struct {
@@ -56,6 +58,8 @@ type ReviewManifest struct {
 	ModeReason   string `json:"mode_reason"`
 	Downstream   string `json:"downstream,omitempty"`
 	Upstream     string `json:"upstream,omitempty"`
+	// Local bundles post only once the PR head is HeadSHA.
+	Local bool `json:"local,omitempty"`
 }
 
 type ReviewBundle struct {
@@ -135,6 +139,12 @@ func (c *Context) BuildReviewBundle(opt ReviewBundleOptions) (ReviewBundle, erro
 	}
 	if opt.PR != "" && !prNumber.MatchString(opt.PR) {
 		return ReviewBundle{}, fmt.Errorf("invalid PR number %q", opt.PR)
+	}
+	if opt.Local && reviewOnly {
+		return ReviewBundle{}, fmt.Errorf("--local reviews your own unpushed commits; a review-only collection follows the PR head")
+	}
+	if opt.Local {
+		opt.NoCatchUp = true
 	}
 	if opt.Head == "" {
 		opt.Head = "HEAD"
@@ -218,6 +228,12 @@ func (c *Context) BuildReviewBundle(opt ReviewBundleOptions) (ReviewBundle, erro
 			prBranch = branchFromEnlistment
 		}
 	}
+	if opt.Local && opt.PR == "" {
+		return ReviewBundle{}, fmt.Errorf("--local needs a PR: a branch-only review already uses local refs")
+	}
+	if opt.Local && prHead == "" {
+		return ReviewBundle{}, fmt.Errorf("--local needs the PR head from the forge to tell a local commit from the pushed one")
+	}
 	if reviewOnly && opt.PR != "" && opt.Head == "HEAD" {
 		if err := followReviewHead(c.Collection, worktree, forge, opt.PR, prBranch, prBase, prHead); err != nil {
 			return ReviewBundle{}, fmt.Errorf("move review worktree to PR #%s head: %w", opt.PR, err)
@@ -262,7 +278,17 @@ func (c *Context) BuildReviewBundle(opt ReviewBundleOptions) (ReviewBundle, erro
 	if opt.Head != "HEAD" {
 		branch = opt.Head
 	}
-	if prHead != "" && !SameReviewSHA(headSHA, prHead) {
+	local := false
+	if opt.Local {
+		local = !SameReviewSHA(headSHA, prHead)
+		if !local {
+			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: %s is already the PR head; building an ordinary bundle\n"), headSHA[:7])
+		} else {
+			if dirty, err := reviewGit(worktree, "status", "--porcelain", "--untracked-files=no"); err == nil && len(strings.TrimSpace(string(dirty))) > 0 {
+				fmt.Fprintln(os.Stderr, branding.Text("{{command}}: warning: uncommitted changes are not part of the local review; it covers the committed HEAD only"))
+			}
+		}
+	} else if prHead != "" && !SameReviewSHA(headSHA, prHead) {
 		fmt.Fprintf(os.Stderr, branding.Text("{{command}}: warning: local head %s differs from PR head %s\n"), headSHA[:7], prHead[:min(7, len(prHead))])
 	}
 	baseRef := opt.Base
@@ -363,7 +389,7 @@ func (c *Context) BuildReviewBundle(opt ReviewBundleOptions) (ReviewBundle, erro
 	if err := os.MkdirAll(filepath.Join(dir, "concerns"), 0755); err != nil {
 		return ReviewBundle{}, err
 	}
-	manifest := ReviewManifest{Repo: opt.Repo, PR: opt.PR, Forge: forge, Slug: slug, URL: prURL, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA, HeadBranch: branch, Round: round, RepoDir: worktree, ConfigRoot: c.ConfigRoot, Collection: filepath.Base(c.Collection), Public: opt.Public, Audience: audience, ModeReason: reason, DevelopmentBase: developmentBase, ObservedPRBase: prBase}
+	manifest := ReviewManifest{Repo: opt.Repo, PR: opt.PR, Forge: forge, Slug: slug, URL: prURL, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA, HeadBranch: branch, Round: round, RepoDir: worktree, ConfigRoot: c.ConfigRoot, Collection: filepath.Base(c.Collection), Public: opt.Public, Audience: audience, ModeReason: reason, DevelopmentBase: developmentBase, ObservedPRBase: prBase, Local: local}
 	if forge == "github" && opt.PR != "" {
 		manifest.RepositoryID = reviewRecordedRepositoryID(worktree, slug, opt.PR)
 	}
@@ -465,6 +491,9 @@ func writeReviewManifest(dir string, m ReviewManifest) error {
 	}
 	if m.ObservedPRBase != "" {
 		fields = append(fields, [2]string{"OBSERVED_PR_BASE", m.ObservedPRBase})
+	}
+	if m.Local {
+		fields = append(fields, [2]string{"LOCAL", "true"})
 	}
 	var b strings.Builder
 	b.WriteString("# review bundle manifest (sourceable)\n")
