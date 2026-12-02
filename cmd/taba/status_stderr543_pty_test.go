@@ -209,8 +209,12 @@ func (m status543Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m status543Model) View() tea.View { return m.view.View() }
 
-// The script drives the live view, which shows kept lines in its log.
+// keptStderrReceived makes the harness a statusStderrViewer, as the live view
+// it wraps is: without it, report would replay every kept line on exit as for
+// the loading frame.
 func (m status543Model) keptStderrReceived() int { return m.view.keptStderrReceived() }
+
+var _ statusStderrViewer = status543Model{}
 
 func status543Snapshot(branch string) wtc.StatusSnapshot {
 	return wtc.StatusSnapshot{Collection: "synthetic", GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),

@@ -33,7 +33,8 @@ import (
 // and before a dev handover replaces the process, the kept lines are reported
 // on the restored stderr: replayed when the run failed or ended before a live
 // view could show them (the loading frame of a configured one-shot status),
-// otherwise counted in one line. A replay leaves the alternate screen behind,
+// otherwise counted in one line, followed by any line the view never
+// received. A replay leaves the alternate screen behind,
 // so it carries no control sequences: a kept screen clear must not wipe the
 // report or the terminal's scrollback.
 
@@ -285,7 +286,8 @@ func (c *statusStderrCapture) finish(replay bool, w io.Writer) {
 }
 
 // statusStderrReplaySafe is a kept line as printed to the restored terminal:
-// escape sequences removed and other control characters but tab replaced.
+// escape sequences removed, and control characters other than tab replaced
+// with a space.
 func statusStderrReplaySafe(line string) string {
 	return strings.Map(func(r rune) rune {
 		if r != '\t' && (r < ' ' || r == 0x7f || r >= 0x80 && r <= 0x9f) {
