@@ -4170,3 +4170,56 @@ test("panel: a read with a failed run and one still going is followed up", async
     } finally { view.dispose(); }
   } finally { controlledCollection = undefined; }
 });
+
+test("a manual refresh is done only when the reads it started are no longer still going", async () => {
+  const params = [];
+  const answer = (statusRead, fields = {}) => ({ ...collection([repo("api", fields)]), statusRead });
+  const answers = [
+    answer({ state: "complete", at: 0, ageMs: 0, refreshing: false }),
+    answer({ state: "refreshing", at: 0, ageMs: 5000, refreshing: true }),
+    answer({ state: "complete", at: 0, ageMs: 0, refreshing: false }, { ahead: 1, unpublished: 1 }),
+  ];
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: answers[Math.min(params.length - 1, answers.length - 1)] }; };
+  try {
+    const { host, view } = await mount("panel", answers[0]);
+    try {
+      const refreshing = [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.doesNotMatch(readable(host), /Collection status refreshed/, "not while a follow-up is due");
+      await refreshing;
+      assert.deepEqual(params, [undefined, undefined, { follow: true }]);
+      assert.match(readable(host), /Collection status refreshed/);
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});
+
+test("a follow-up read whose facts did not change leaves the panel's controls in place", async () => {
+  const params = [];
+  const answer = (ageMs, refreshing) => ({ ...collection([repo("api", { ahead: 2, unpublished: 2 })]), statusRead: { state: refreshing ? "refreshing" : "complete", at: 0, ageMs, refreshing } });
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: params.length === 1 ? answer(5000, true) : params.length === 2 ? answer(11000, true) : answer(0, false) }; };
+  try {
+    const { host, view } = await mount("panel", null);
+    try {
+      const control = [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? ""));
+      assert.ok(control?.isConnected);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await settle();
+      assert.equal(params.length, 2);
+      assert.ok(control.isConnected, "only the age changed: no re-render");
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});
+
+test("a second view shares a load that just finished, however old what it shows is", async () => {
+  const params = [];
+  const old = { ...collection([repo("api")]), statusRead: { state: "failed", at: 0, ageMs: 600000, refreshing: false } };
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: old }; };
+  try {
+    const panel = await mount("panel", old);
+    const card = await mount("composer", old, undefined, contexts.get(panel.host).props.sessionKey);
+    try {
+      assert.equal(params.length, 1, "the card reads what the panel just loaded");
+      assert.ok(texts(panel.host).includes("Updated 10m ago"));
+    } finally { card.view.dispose(); panel.view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});

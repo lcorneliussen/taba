@@ -290,7 +290,8 @@ function watchCollection(host, sessionKey, agentId, onChange) {
   const notify = () => entry.listeners.forEach((fn) => fn(entry));
   const load = (force, follow = false) => {
     if (entry.inflight) return entry.inflight;
-    if (!force && entry.data && Date.now() - entry.at < REFRESH_MS / 2) return Promise.resolve(entry);
+    // Views share a load that finished lately, however old what it shows is.
+    if (!force && entry.data && Date.now() - (entry.loadedAt ?? 0) < REFRESH_MS / 2) return Promise.resolve(entry);
     // The gateway's portals, to show beside the services they expose.
     const generation = entry.generation ?? 0;
     entry.readHost = host; entry.readAgent = agentId;
@@ -302,15 +303,24 @@ function watchCollection(host, sessionKey, agentId, onChange) {
         // What was known while status is read again, or after a read failed,
         // is as old as that read (an age, as the gateway's clock is not this
         // one); with nothing known, as old as this answer.
-        entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.at = Date.now() - (Number.isFinite(data.statusRead?.ageMs) ? data.statusRead.ageMs : 0);
+        entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.loadedAt = Date.now(); entry.at = entry.loadedAt - (Number.isFinite(data.statusRead?.ageMs) ? data.statusRead.ageMs : 0);
         again = stillReading(data);
         reconcileRecoveryActivity(data.collection?.sessionKey ?? sessionKey, data.repos ?? []);
       }, (err) => { if (generation === (entry.generation ?? 0)) entry.error = String(err?.message ?? err); })
       .then(() => {
         entry.inflight = null;
+        // entry.following settles with the follow-up's load, for a refresh
+        // that is done only when nothing is still being read.
         if (again && entry.listeners.size) {
           clearTimeout(entry.follow);
-          entry.follow = setTimeout(() => { entry.follow = null; if (entry.listeners.size && !entry.paused) void load(true, true); }, FOLLOW_MS);
+          entry.followDone?.(entry);
+          entry.following = new Promise((resolve) => {
+            entry.followDone = resolve;
+            entry.follow = setTimeout(() => {
+              entry.follow = entry.following = entry.followDone = null;
+              resolve(entry.listeners.size && !entry.paused ? load(true, true) : entry);
+            }, FOLLOW_MS);
+          });
         }
         notify();
         return entry;
@@ -339,9 +349,13 @@ function watchCollection(host, sessionKey, agentId, onChange) {
       };
       // Ending this observation does not cancel the host read.
       operation.cancel = (status = "Refresh observation ended when the collection view closed.") => finish("cancelled", status);
-      operation.promise = Promise.resolve().then(() => {
+      operation.promise = Promise.resolve().then(async () => {
         if (entry.manual !== operation) return null;
-        return load(true);
+        // Done when the follow-ups are: a read answered with what was known
+        // while its runs go on has not refreshed the collection yet.
+        let result = await load(true);
+        while (result && !result.error && entry.following && entry.manual === operation) result = await entry.following;
+        return result;
       }).then(result => {
         if (entry.manual !== operation) return null;
         if (generation !== (entry.generation ?? 0) || store.get(sessionKey) !== entry || !result) {
@@ -378,6 +392,8 @@ function watchCollection(host, sessionKey, agentId, onChange) {
         entry.manual?.cancel();
         clearInterval(entry.timer);
         clearTimeout(entry.follow);
+        entry.followDone?.(entry);
+        entry.follow = entry.following = entry.followDone = null;
         store.delete(sessionKey);
       }
     },
@@ -423,9 +439,12 @@ function syncTimeLabels(root, entry, { composer = false } = {}) {
     }
   }
 }
+// What a view shows of a read, without when it was read: the age is a label
+// that ticks on its own, and a newer read of the same facts changes nothing.
+const stampData = (data) => data?.statusRead ? { ...data, statusRead: { state: data.statusRead.state, refreshing: data.statusRead.refreshing } } : data;
 function collectionStamp(entry, sessionKey) {
   const key = entry?.data?.collection?.sessionKey ?? sessionKey;
-  return JSON.stringify([entry?.data, entry?.error, feedbackStore.get(key), [...(activityStore.get(key)?.values() ?? [])], [...requestFeedback].filter(([id]) => id.startsWith(`${key}|`))]);
+  return JSON.stringify([stampData(entry?.data), entry?.error, feedbackStore.get(key), [...(activityStore.get(key)?.values() ?? [])], [...requestFeedback].filter(([id]) => id.startsWith(`${key}|`))]);
 }
 
 const ciText = (pr) => ({ success: "CI passed", failure: `CI ${pr.failed} failed`, pending: `CI ${pr.running} running` })[pr.checks] ?? "no checks";
