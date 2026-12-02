@@ -34,9 +34,9 @@ import (
 // on the restored stderr: replayed when the run failed or ended before a live
 // view could show them (the loading frame of a configured one-shot status),
 // otherwise counted in one line, followed by any line the view never
-// received. A replay leaves the alternate screen behind,
-// so it carries no control sequences: a kept screen clear must not wipe the
-// report or the terminal's scrollback.
+// received. Printed lines reach the normal screen, after the alternate screen
+// is left, so their control sequences are removed: a kept screen clear would
+// otherwise wipe the report and the terminal's scrollback.
 
 const (
 	// statusStderrMaxLines bounds the lines kept; older lines are counted

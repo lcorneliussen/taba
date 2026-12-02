@@ -2618,10 +2618,12 @@ func runStatusProgram(model tea.Model, ctx context.Context, cancel context.Cance
 	// returns it to that state on every return, including Bubble Tea's
 	// recovered panics, SIGINT/SIGTERM and cancellation.
 	defer statusAltScrollRestore()
-	// Raw writes to descriptor 2 go to the refresh log while the program
-	// runs; it is restored as soon as Run returns, so everything after it,
-	// including a dev handover's exec and the returned error, has the
-	// original stderr. See status_stderr.go.
+	// Raw writes to descriptor 2 are kept while the program runs: the live
+	// view shows them in its refresh log, and lines it did not show are
+	// printed when the program ends (all of them after the loading frame
+	// alone). Descriptor 2 is restored as soon as Run returns, so everything
+	// after it, including a dev handover's exec and the returned error, has
+	// the original stderr. See status_stderr.go.
 	capture := startStatusStderr()
 	defer func() { capture.report(final, err != nil, os.Stderr) }()
 	// Replies to terminal queries are read before a tea.Quit; exits through
