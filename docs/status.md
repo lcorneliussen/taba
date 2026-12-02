@@ -269,7 +269,7 @@ Status never restarts, logs in, changes accounts or widens access. Plain
 `n` opens explicit next-action choices; the view rechecks status before acting.
 Displaying status does not dispatch an agent prompt. Retirement observations
 separate preservation blockers from unknown coverage; see
-[retirement](retirement.md). `--procs` is a separate herdr process view.
+[retirement](retirement.md). `--procs` is a separate view of the processes in the collections' panes.
 
 ## Freshness, missing facts and controls
 
