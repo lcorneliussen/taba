@@ -646,3 +646,39 @@ test("a read says a run is still going even when another of its runs failed, and
   assert.equal(later.statusRead.state, "failed");
   assert.equal(later.statusRead.refreshing, false);
 });
+
+test("a run that started before a change is not what a later read knows", async (t) => {
+  const { entries, ok } = await onDisk(t);
+  const held = [];
+  let calls = 0;
+  const fail = { code: 2, stdout: "", stderr: "boom" };
+  const { collection, act } = register(entries, async () => {
+    calls++;
+    if (calls === 1) return ok({ ahead: 1 });
+    if (calls === 2 || calls === 3) return new Promise((resolve) => held.push(resolve));
+    return fail;
+  }, async () => ({ code: 0, stdout: "{}", stderr: "" }));
+  assert.equal((await collection("agent:main:c")).repos[0].ahead, 1);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  // A slow run is going when a catch-up changes what status reads.
+  const before = collection("agent:main:c");
+  await turns();
+  t.mock.timers.tick(STATUS_WAIT_MS);
+  assert.equal((await before).repos[0].ahead, 1);
+  assert.equal((await act("catch-up", entries[1].sessionKey)).ok, true);
+  // What was read before the catch-up is not shown as known after it.
+  const after = collection("agent:main:c");
+  await turns();
+  held[1](fail);
+  const failed = await after;
+  assert.equal(failed.statusRead.state, "failed");
+  assert.equal(failed.repos[0].error, "status unavailable");
+  assert.equal(failed.repos[0].ahead, undefined);
+  // Nor does the slow run, settling now with what it read before, become it.
+  held[0](ok({ ahead: 5 }));
+  await turns();
+  const later = await collection("agent:main:c");
+  assert.equal(later.statusRead.state, "failed");
+  assert.equal(later.repos[0].error, "status unavailable");
+  assert.equal(later.repos[0].ahead, undefined);
+});

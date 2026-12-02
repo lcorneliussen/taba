@@ -765,7 +765,9 @@ export default {
     // Per command line, the outcome of its latest run and the latest document
     // read, so that a view need not wait for the forges, nor lose what it knew
     // when a run fails (#602). A run that started earlier than the one
-    // recorded never replaces it.
+    // recorded never replaces it, and only a run of the current generation
+    // is known: one that started before this plugin changed what status
+    // reads read what is no longer there.
     const statusSettled = new Map();
     const statusKnown = new Map();
     let statusRunSeq = 0;
@@ -789,7 +791,7 @@ export default {
           .then((outcome) => {
             Object.assign(outcome, { at: Date.now(), generation: own.generation, seq: own.seq });
             remember(statusSettled, key, outcome);
-            if (outcome.text) remember(statusKnown, key, outcome);
+            if (outcome.text && own.generation === statusGeneration) remember(statusKnown, key, outcome);
             return outcome;
           })
           .finally(() => { if (statusRuns.get(key) === own) statusRuns.delete(key); });
@@ -816,7 +818,8 @@ export default {
     // (failed). A read that acts on status never gets what was known.
     const statusRead = (argv, outcome, { useKnown = false } = {}) => {
       if (outcome?.text) return { state: "complete", doc: JSON.parse(outcome.text), at: outcome.at, error: null };
-      const known = useKnown ? statusKnown.get(JSON.stringify(argv)) : null;
+      const latest = useKnown ? statusKnown.get(JSON.stringify(argv)) : null;
+      const known = latest?.generation === statusGeneration ? latest : null;
       return { state: outcome ? "failed" : "refreshing", doc: known ? JSON.parse(known.text) : null, at: known?.at ?? null, error: outcome?.error ?? null };
     };
     // How long the collection view waits for status before it is shown what
