@@ -22,18 +22,19 @@ func (e *statusRepoReadError) Error() string { return e.path + " " + e.phase + "
 func (e *statusRepoReadError) Unwrap() error { return e.err }
 
 // statusCountUnknownReason explains a failed ahead or behind count that
-// leaves the count unknown rather than failing the row: HEAD has no commit
-// yet, or ref names no commit. It returns "" for any other failure, including
-// a canceled read, which is not evidence of either.
+// leaves the count unknown rather than failing the row: HEAD is on a branch
+// with no commit yet, or ref names no commit. It returns "" for any other
+// failure, including a HEAD that does not resolve for another reason and a
+// canceled read, which is not evidence of either.
 func statusCountUnknownReason(ctx context.Context, t catchUpTarget, ref gitref.Ref) string {
 	if ctx.Err() != nil {
 		return ""
 	}
 	if _, err := statusGitContext(ctx, t.path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
-		if ctx.Err() != nil {
-			return ""
+		if statusHeadUnborn(ctx, t.path) {
+			return "HEAD has no commits yet"
 		}
-		return "HEAD has no commits yet"
+		return ""
 	}
 	if !statusRefMissing(ctx, t.path, ref) {
 		return ""
@@ -51,6 +52,21 @@ func statusCountUnknownReason(ctx context.Context, t catchUpTarget, ref gitref.R
 		return missing + "check default_ref or " + set
 	}
 	return missing + "set a base with " + set
+}
+
+// statusHeadUnborn reports a HEAD that names a local branch which does not
+// exist yet, as after init or switch --orphan.
+func statusHeadUnborn(ctx context.Context, worktree string) bool {
+	name, err := statusGitContext(ctx, worktree, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		return false
+	}
+	branch, err := gitref.Parse(name)
+	if err != nil || !branch.IsLocalBranch() {
+		return false
+	}
+	_, err = statusGitContext(ctx, worktree, "show-ref", "--verify", "--quiet", branch.String())
+	return err != nil && ctx.Err() == nil
 }
 
 // statusRefRemote is the remote a remote-tracking ref belongs to. A local

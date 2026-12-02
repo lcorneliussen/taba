@@ -1,6 +1,7 @@
 package wtc
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -39,7 +40,7 @@ func emptyOrigin627(t *testing.T, c *Context, widget string) {
 	owner := filepath.Join(c.Workspace, ".bare", "widget.git")
 	empty := filepath.Join(c.Workspace, "empty-widget.git")
 	fixtureGit(t, "init", "-q", "--bare", empty)
-	fixtureGit(t, "--git-dir="+owner, "branch", "-q", "main", "origin/main")
+	fixtureGit(t, "--git-dir="+owner, "branch", "-q", "--no-track", "main", "origin/main")
 	fixtureGit(t, "--git-dir="+owner, "remote", "set-url", "origin", empty)
 	fixtureGit(t, "--git-dir="+owner, "update-ref", "-d", "refs/remotes/origin/main")
 	fixtureGit(t, "-C", widget, "switch", "-q", "-c", "topic", "main")
@@ -337,5 +338,21 @@ func TestStatus627RefRemote(t *testing.T) {
 		if got, ok := statusRefRemote(tc.ref); got != tc.remote || ok != (tc.remote != "") {
 			t.Fatalf("statusRefRemote(%s) = %q %v", tc.ref, got, ok)
 		}
+	}
+}
+
+// Only a branch with no commit yet is an unborn HEAD. A HEAD that names a
+// missing object is another failure, which the row read reports.
+func TestStatus627BrokenHEADIsNotUnborn(t *testing.T) {
+	_, widget := missingBase627Collection(t)
+	target := catchUpTarget{path: widget, managed: true, ref: gitref.RemoteBranch("origin", "main")}
+	fixtureGit(t, "-C", widget, "switch", "-q", "--orphan", "fresh")
+	if got := statusCountUnknownReason(context.Background(), target, target.ref); got != "HEAD has no commits yet" {
+		t.Fatalf("unborn HEAD reason: %q", got)
+	}
+	head := fixtureGit(t, "-C", widget, "rev-parse", "--path-format=absolute", "--git-path", "HEAD")
+	fixtureFile(t, head, strings.Repeat("1", 40)+"\n", 0644)
+	if got := statusCountUnknownReason(context.Background(), target, target.ref); got != "" {
+		t.Fatalf("broken HEAD reported as %q", got)
 	}
 }
