@@ -592,3 +592,23 @@ func TestReviewAgyCapabilityTimesOut(t *testing.T) {
 		t.Fatalf("capability check waited %s for a hung agy", elapsed)
 	}
 }
+
+// An agy whose --help exits successfully but leaves a child holding the
+// output pipe passes the check with the help it printed, without waiting for
+// that child.
+func TestReviewAgyCapabilityAcceptsHelpWithLingeringChild(t *testing.T) {
+	resetReviewAgyCapability(t)
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s\\n' '" + reviewAgyFullHelp + "' >&2\nsleep 30 &\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	if err := reviewAgyCapability(); err != nil {
+		t.Fatalf("agy whose --help exited successfully was refused: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("capability check waited %s for agy's child", elapsed)
+	}
+}

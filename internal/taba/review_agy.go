@@ -3,6 +3,7 @@ package taba
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -48,10 +49,15 @@ func reviewAgyCapability() error {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "agy", "--help")
 		// A child that keeps the output pipe open must not hold the check
-		// past its time limit.
+		// past its time limit, or a second past agy's exit.
 		cmd.WaitDelay = time.Second
 		out, err := cmd.CombinedOutput()
-		if ctx.Err() != nil {
+		// ErrWaitDelay means agy itself exited successfully and only that
+		// child held the pipe: the help agy printed is what it offers.
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil
+		}
+		if err != nil && ctx.Err() != nil {
 			reviewAgyHelp.err = fmt.Errorf("cannot check the agy client: agy --help did not finish within %s", reviewAgyHelpTimeout)
 			return
 		}
