@@ -56,8 +56,9 @@ Run that command in the collection the PR belongs to. Typical reasons:
   the PR shares status's forge request allowance and cooldown. Either the
   allowance was spent, or the forge was cooling down or rate-limited the read.
 
-The ownership checks are local and run before that forge read, so a lasting
-ambiguity costs no forge request on later passes.
+The ownership checks are local and run before that read, so a lasting
+ambiguity needs no live PR read on later passes. The open-PR list that finds
+the PR in the first place is still read as usual.
 
 Catch-up reports the same outcome in an `enlist` row: `updated` when it enlisted
 the PR, or `skipped` with the reason and the command. Neither changes the

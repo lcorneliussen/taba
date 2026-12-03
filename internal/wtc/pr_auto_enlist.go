@@ -47,8 +47,9 @@ func (c *Context) autoEnlistBranchPR(ctx context.Context, repoName, dir, branch,
 	if !valid || dir == "" || branch == "" || ValidatePRIdentity(repoName, number) != nil {
 		return held("its forge identity cannot be verified")
 	}
-	// Local checks first: an existing entry or a lasting ambiguity costs no
-	// forge read on each pass. The lock below settles races with writers.
+	// Local checks first: an existing entry or a lasting ambiguity needs no
+	// live PR read on later passes (the open-PR list that found the PR is read
+	// before this). The lock below settles races with writers.
 	if records, err := c.ListPRs(); err == nil {
 		if claimed, _ := c.prRecordsClaim(records, repoName, dir, key, number); claimed != nil {
 			return autoEnlistResult{Record: *claimed}, nil
