@@ -59,6 +59,9 @@ try {
       await label.waitFor({ state: "visible" });
       const before = await label.boundingBox();
       await label.hover();
+      // The revealed name stops at the table's edge rather than widening the view.
+      const reveal = await label.evaluate(node => ({ right: node.firstElementChild.getBoundingClientRect().right, edge: node.closest(".wtc-table").getBoundingClientRect().right }));
+      assert(reveal.right <= reveal.edge + 1, `${scenario}/${view}/${width}: hover reveal passes the table edge (${reveal.right} > ${reveal.edge})`);
       assert.equal(await label.getAttribute("title"), `example-org/${repos[i].repo}`);
       assert.deepEqual(await label.boundingBox(), before, "hover must not change layout");
       await label.focus();

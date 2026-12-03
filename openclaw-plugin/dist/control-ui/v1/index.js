@@ -983,7 +983,8 @@ function serviceLayout(groups, data, width, narrow = width > 0 && width < NARROW
 }
 const REPO_IDENTITY_INSET = 26;
 // Repository names keep at least this many characters before the table
-// folds into its narrow layout; ~8px (1ch) of the bold label.
+// folds into its narrow layout. The label's minimum is set in CSS ch; the
+// breakpoint estimates that width at REPO_NAME_CHAR_PX per character.
 const REPO_NAME_MIN_CHARS = 14, REPO_NAME_CHAR_PX = 8;
 const repoNameMinChars = r => Math.min(String(r?.repo ?? r?.project ?? r?.label ?? "?").length, REPO_NAME_MIN_CHARS);
 const pullRequestRows = (repos) => {
