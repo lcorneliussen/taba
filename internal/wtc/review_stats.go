@@ -55,6 +55,25 @@ func collectReviewStats(path, agent, model string, elapsed time.Duration, status
 		}
 		return stats
 	}
+	if agent == "agy" {
+		// agy's JSON result: usage with input, output, thinking and cache-read
+		// tokens, and num_turns. It reports no cost or cache writes. Thinking
+		// is counted as output, as claude's output_tokens include it.
+		for _, object := range objects {
+			usage := reviewMap(object["usage"])
+			if usage == nil {
+				continue
+			}
+			stats.InputTokens = reviewIntPtr(usage["input_tokens"])
+			if out := reviewIntPtr(usage["output_tokens"]); out != nil {
+				total := *out + reviewInt(usage["thinking_tokens"])
+				stats.OutputTokens = &total
+			}
+			stats.CacheReadTokens = reviewIntPtr(usage["cache_read_tokens"])
+			stats.Turns = reviewIntPtr(object["num_turns"])
+		}
+		return stats
+	}
 	if agent != "claude" && agent != "grok" {
 		return stats
 	}

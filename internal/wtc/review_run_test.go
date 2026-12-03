@@ -276,6 +276,8 @@ func TestReviewStatsParseBuiltinUsage(t *testing.T) {
 		{"codex", "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":300,\"cached_input_tokens\":100,\"output_tokens\":20}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":70,\"cached_input_tokens\":10,\"output_tokens\":5}}\n", 260, 25, 110},
 		{"claude", "{\"type\":\"result\",\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"cache_read_input_tokens\":4},\"total_cost_usd\":0.05,\"num_turns\":2}", 12, 3, 4},
 		{"grok", "{\"text\":\"done\",\"usage\":{\"input_tokens\":9,\"output_tokens\":2,\"cache_read_input_tokens\":1}}", 9, 2, 1},
+		// agy may print a notice before its JSON result; thinking counts as output.
+		{"agy", "jetski: notice\n{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"num_turns\":2,\"usage\":{\"input_tokens\":120,\"output_tokens\":30,\"thinking_tokens\":5,\"cache_read_tokens\":40}}\n", 120, 35, 40},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			stats := collectReviewStats(filepath.Join(t.TempDir(), "stats.json"), tc.agent, "", 0, "ok", []byte(tc.output))

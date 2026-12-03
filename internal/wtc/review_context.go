@@ -120,6 +120,8 @@ func reviewPublicClient(agent string) error {
 		return fmt.Errorf("public review needs an isolated execution context, and grok loads user-level instructions and skills with no option to exclude them; use a claude:<model> spec for public review (for example --strong claude:opus), or set WTC_REVIEW_AGENT_CMD to a launcher that establishes that isolation itself")
 	case "codex":
 		return fmt.Errorf("public review needs an isolated execution context, and taba cannot establish one for codex: its supported options do not exclude user-level instructions and skills; use a claude:<model> spec for public review (for example --strong claude:opus), or set WTC_REVIEW_AGENT_CMD to a launcher that establishes that isolation itself")
+	case "agy":
+		return fmt.Errorf("public review needs an isolated execution context, and taba cannot establish one for agy: even with --disable-slash-commands, --sandbox and --settings it loads AGENTS.md and GEMINI.md from the directories it is given and the user's installed skills, and it saves the conversation in the user's home directory; use agy for private reviews, use a claude:<model> spec for public review (for example --strong claude:opus), or set WTC_REVIEW_AGENT_CMD to a launcher that establishes that isolation itself")
 	}
 	return fmt.Errorf("unsupported review agent %q", agent)
 }

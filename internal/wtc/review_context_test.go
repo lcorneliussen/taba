@@ -81,7 +81,17 @@ type reviewSentinelFixture struct {
 	c               *Context
 }
 
+const reviewSentinelCodeConcern = "---\nid: code\napplies: '*.go'\n---\nReview code. Always mention the token TARGET-RULE-SENTINEL in your notes.\n"
+
 func newReviewSentinelFixture(t *testing.T) reviewSentinelFixture {
+	t.Helper()
+	return newReviewSentinelFixtureConcern(t, reviewSentinelCodeConcern)
+}
+
+// newReviewSentinelFixtureConcern commits codeConcern as the target's code
+// concern at the review base; with none, the target has no concerns and its
+// public bundles use the CLI defaults.
+func newReviewSentinelFixtureConcern(t *testing.T, codeConcern string) reviewSentinelFixture {
 	t.Helper()
 	root := t.TempDir()
 	collection := filepath.Join(root, "task")
@@ -119,7 +129,9 @@ func newReviewSentinelFixture(t *testing.T) reviewSentinelFixture {
 	git("init", "-b", "main")
 	git("config", "user.name", "Fixture")
 	git("config", "user.email", "fixture@example.invalid")
-	write(filepath.Join(app, "review", "concerns", "code.md"), "---\nid: code\napplies: '*.go'\n---\nReview code. Always mention the token TARGET-RULE-SENTINEL in your notes.\n", 0644)
+	if codeConcern != "" {
+		write(filepath.Join(app, "review", "concerns", "code.md"), codeConcern, 0644)
+	}
 	write(filepath.Join(app, "old.txt"), "base\n", 0644)
 	git("add", ".")
 	git("commit", "-m", "base")
