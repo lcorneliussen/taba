@@ -571,3 +571,24 @@ func TestReviewAgyRefusesBundleInsideWorktree(t *testing.T) {
 		t.Fatal("agy ran with the bundle inside the worktree")
 	}
 }
+
+// A capability check whose agy --help does not finish, even with a child that
+// keeps the output pipe open, gives up at its time limit and says so.
+func TestReviewAgyCapabilityTimesOut(t *testing.T) {
+	resetReviewAgyCapability(t)
+	defer func(old time.Duration) { reviewAgyHelpTimeout = old }(reviewAgyHelpTimeout)
+	reviewAgyHelpTimeout = 200 * time.Millisecond
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\nsleep 30 &\nsleep 30\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	err := reviewAgyCapability()
+	if err == nil || !strings.Contains(err.Error(), "agy --help did not finish within 200ms") {
+		t.Fatalf("hung agy --help: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("capability check waited %s for a hung agy", elapsed)
+	}
+}

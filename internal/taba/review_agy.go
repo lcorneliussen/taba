@@ -32,7 +32,8 @@ import (
 // passed only when configured and are not checked.
 var reviewAgyLaunchFlags = []string{"--output-format", "--mode", "--sandbox", "--disable-slash-commands", "--add-dir", "--settings"}
 
-const reviewAgyHelpTimeout = 30 * time.Second
+// reviewAgyHelpTimeout bounds the capability check; tests shorten it.
+var reviewAgyHelpTimeout = 30 * time.Second
 
 var reviewAgyHelp struct {
 	once sync.Once
@@ -45,7 +46,11 @@ func reviewAgyCapability() error {
 		// the review.
 		ctx, cancel := context.WithTimeout(context.Background(), reviewAgyHelpTimeout)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "agy", "--help").CombinedOutput()
+		cmd := exec.CommandContext(ctx, "agy", "--help")
+		// A child that keeps the output pipe open must not hold the check
+		// past its time limit.
+		cmd.WaitDelay = time.Second
+		out, err := cmd.CombinedOutput()
 		if ctx.Err() != nil {
 			reviewAgyHelp.err = fmt.Errorf("cannot check the agy client: agy --help did not finish within %s", reviewAgyHelpTimeout)
 			return
@@ -74,7 +79,7 @@ func reviewAgyCapability() error {
 
 // reviewAgyArgs starts agy for one non-interactive turn. It passes no
 // --print: with stdin not a terminal, agy reads the prompt from stdin and
-// prints one JSON result, as in print mode. Slash commands are off, the
+// prints one JSON result. Slash commands are off, the
 // terminal sandbox is on, edits are auto-approved in its working directory
 // (the bundle stage) and edits of the reviewed worktree are denied. agy itself
 // denies requests it cannot ask about without a terminal, such as commands or
