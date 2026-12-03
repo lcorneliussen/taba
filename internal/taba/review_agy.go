@@ -1,6 +1,7 @@
 package taba
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,14 +9,16 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
 )
 
-// The agy client reviews private bundles only. Measured with agy 1.5.22 in
-// print mode, with --disable-slash-commands, --sandbox and --settings given:
+// The agy client reviews private bundles only. Measured with agy 1.5.22
+// running one non-interactive turn (print mode), with --disable-slash-commands,
+// --sandbox and --settings given:
 // it still loaded AGENTS.md and GEMINI.md from its working directory and from
 // every --add-dir directory, the workspace's skills, the skills installed in
 // the user's configuration and its full tool set, including commands and web
@@ -29,6 +32,8 @@ import (
 // passed only when configured and are not checked.
 var reviewAgyLaunchFlags = []string{"--output-format", "--mode", "--sandbox", "--disable-slash-commands", "--add-dir", "--settings"}
 
+const reviewAgyHelpTimeout = 30 * time.Second
+
 var reviewAgyHelp struct {
 	once sync.Once
 	err  error
@@ -36,8 +41,15 @@ var reviewAgyHelp struct {
 
 func reviewAgyCapability() error {
 	reviewAgyHelp.once.Do(func() {
-		// agy prints its help on stderr.
-		out, err := exec.Command("agy", "--help").CombinedOutput()
+		// agy prints its help on stderr. A client that hangs must not stall
+		// the review.
+		ctx, cancel := context.WithTimeout(context.Background(), reviewAgyHelpTimeout)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "agy", "--help").CombinedOutput()
+		if ctx.Err() != nil {
+			reviewAgyHelp.err = fmt.Errorf("cannot check the agy client: agy --help did not finish within %s", reviewAgyHelpTimeout)
+			return
+		}
 		if err != nil {
 			reviewAgyHelp.err = fmt.Errorf("cannot check the agy client: %v", err)
 			return
@@ -60,12 +72,15 @@ func reviewAgyCapability() error {
 	return reviewAgyHelp.err
 }
 
-// reviewAgyArgs starts agy headless, reading its prompt from stdin, with
-// slash commands off, the terminal sandbox on, edits auto-approved in its
-// working directory (the bundle stage) and edits of the reviewed worktree
-// denied. agy itself denies requests that headless mode cannot ask about,
-// such as commands or writes elsewhere, unless the user's agy settings allow
-// them.
+// reviewAgyArgs starts agy for one non-interactive turn. It passes no
+// --print: with stdin not a terminal, agy reads the prompt from stdin and
+// prints one JSON result, as in print mode. Slash commands are off, the
+// terminal sandbox is on, edits are auto-approved in its working directory
+// (the bundle stage) and edits of the reviewed worktree are denied. agy itself
+// denies requests it cannot ask about without a terminal, such as commands or
+// writes elsewhere, unless the user's agy settings allow them. The deny rule
+// and those denials were checked separately from the isolation measurements
+// above, in a scratch directory with agy 1.5.22.
 func reviewAgyArgs(model, repoDir string) []string {
 	var deny []string
 	for _, dir := range reviewAgyPaths(repoDir) {
