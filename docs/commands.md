@@ -49,7 +49,7 @@ the view does not run them on every refresh.
 - `wtc commands --json` lists the command surface for agents.
 - `taba eject 'skills/taba-*'` copies selected embedded defaults into the harness so they can be customized. Existing files are never overwritten. Ejecting a prompt (`taba eject 'prompts/launch/*'`) also records the full default text at `harness/prompts/.base/<path>`.
 - `taba prompts list` lists every prompt Taba sends to agents (launch note, first-agent prompt, next-step prompts, review check and hosted-review instructions) with its effective source: `project` for a `harness/prompts/<path>` override, otherwise `embedded`. `taba prompts show <id>` prints the effective template. `taba prompts explain <id>` shows the file used, the declared inputs, the embedded version, and the base recorded at eject, including whether the embedded default changed since. All three accept `--json`.
-- `wtc pr path|list|enlist|unlist` manages the collection-local `.wtc-prs` file used by status and catch-up.
+- `wtc pr path|list|enlist|unlist` manages the collection-local `.wtc-prs` file used by status and catch-up. Status and catch-up also enlist an open or draft PR they find for a checked-out branch when no other collection owns it; see [Branch-discovered PRs](status-discovered-prs.md).
 - `wtc registry refresh` regenerates the local bare-owner map and reports registry mismatches.
 - `wtc mcp render [--dry-run]` renders the harness MCP registry into Claude, Cursor, and Codex config files for this collection.
 - `wtc secrets link [--repo <name>] [--dry-run] [--include-prod]` links gitignored control-root files into checked-out worktrees, preserving displaced local files in collection backups.

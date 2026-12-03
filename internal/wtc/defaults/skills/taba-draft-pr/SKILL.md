@@ -65,7 +65,8 @@ conventions want it, never as a substitute for enlisting.
 
 If a draft already exists, just push; there is nothing else to do. Check
 `taba pr list` first — if it was never enlisted (an older draft, or one
-opened by hand), enlist it now rather than leaving it invisible to catch-up.
+opened by hand), enlist it now. Status and catch-up enlist it on their next
+pass when ownership is clear, but enlisting now makes it immediate.
 
 ## What this skill deliberately does not do
 
