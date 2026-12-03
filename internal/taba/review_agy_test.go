@@ -1,6 +1,7 @@
 package taba
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func resetReviewAgyCapability(t *testing.T) {
@@ -28,7 +30,8 @@ var reviewAgyFullHelp = strings.Join(append([]string{"--print", "--model", "--ef
 // as agy does. Any other call appends its working directory, arguments and
 // stdin to the returned record. In mode "ok" it writes passing findings for
 // the code concern in its working directory and prints an agy JSON result; in
-// mode "error" it prints a failed result and still exits 0, as agy does.
+// mode "error" it prints a failed result and still exits 0, as agy does. Any
+// other mode is printed as the result.
 func fakeReviewAgy(t *testing.T, help, mode string) (record string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -41,6 +44,8 @@ func fakeReviewAgy(t *testing.T, help, mode string) (record string) {
 			"printf 'jetski: notice\\n{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"response\":\"done\",\"num_turns\":2,\"usage\":{\"input_tokens\":120,\"output_tokens\":30,\"thinking_tokens\":5,\"cache_read_tokens\":40}}\\n'\n"
 	case "error":
 		script += "printf '{\"conversation_id\":\"\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"synthetic agy failure\"}\\n'\n"
+	default:
+		script += "printf '%s\\n' '" + mode + "'\n"
 	}
 	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
@@ -323,9 +328,10 @@ func TestPrivateReviewRefusesAgyWithoutLaunchOptions(t *testing.T) {
 }
 
 // A private concern that prefers agy runs with agy first when it is
-// installed, and with its tier chain, explained, when it is not.
+// installed, and with its tier chain, explained, when it is not. A comment
+// after the preference is not part of it.
 func TestPrivateReviewPreferenceUsesAgyWhenAvailable(t *testing.T) {
-	const concern = "---\nid: code\napplies: '*.go'\nprefer: agy:gemini-pref\n---\nReview code.\n"
+	const concern = "---\nid: code\napplies: '*.go'\nprefer: agy:gemini-pref   # or agy:\n---\nReview code.\n"
 	t.Run("installed", func(t *testing.T) {
 		f := newReviewSentinelFixture(t)
 		t.Setenv("TABA_REVIEW_AGENT_CMD", "")
@@ -414,6 +420,62 @@ func TestReviewAgyFailure(t *testing.T) {
 		err := reviewAgyFailure([]byte(tc.output))
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || err.Error() != tc.want) {
 			t.Fatalf("reviewAgyFailure(%q) = %v", tc.output, err)
+		}
+	}
+}
+
+// Only the error text of agy's failed result decides whether a usage limit
+// stopped it: the response and a successful result's text may mention limits
+// in the code under review.
+func TestReviewAgyUsageLimitFallsBackOnlyOnItsError(t *testing.T) {
+	t.Setenv("TABA_REVIEW_AGENT_CMD", "")
+	for _, tc := range []struct {
+		name, result, agent, err string
+	}{
+		{"limit", `{"status":"ERROR","response":"","error":"quota exhausted"}`, "test", `unsupported review agent "test"`},
+		{"other failure", `{"status":"ERROR","response":"The rate limit check is missing","error":"bad request"}`, "agy", "agy reported an error: bad request"},
+		{"success", `{"status":"SUCCESS","response":"The quota and rate limit checks are missing","error":""}`, "agy", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetReviewAgyCapability(t)
+			fakeReviewAgy(t, reviewAgyFullHelp, tc.result)
+			bundle, repo := t.TempDir(), t.TempDir()
+			prompt := filepath.Join(bundle, "code.md")
+			if err := os.WriteFile(prompt, []byte("Review code."), 0644); err != nil {
+				t.Fatal(err)
+			}
+			agent, _, _, _, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: repo}, prompt, "agy: test:", time.Minute, filepath.Join(bundle, "stats.json"))
+			if agent != tc.agent || tc.err == "" && err != nil || tc.err != "" && (err == nil || err.Error() != tc.err) {
+				t.Fatalf("chain ran %q with %v; want %q with %q", agent, err, tc.agent, tc.err)
+			}
+		})
+	}
+}
+
+// agy refuses a bundle copy inside the reviewed worktree, as given or through
+// a link, because the worktree's deny rule would cover it too.
+func TestReviewAgyStage(t *testing.T) {
+	root := t.TempDir()
+	repo, outside := filepath.Join(root, "repo"), filepath.Join(root, "reviews", "bundle")
+	inside := filepath.Join(repo, ".reviews", "bundle")
+	link := filepath.Join(root, "link")
+	for _, dir := range []string{outside, inside} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := reviewAgyStage(outside, repo); err != nil {
+		t.Fatalf("bundle outside the worktree refused: %v", err)
+	}
+	if err := reviewAgyStage(filepath.Join(root, "repo-sibling"), repo); err != nil {
+		t.Fatalf("a sibling sharing the worktree's prefix was refused: %v", err)
+	}
+	for _, tc := range [][2]string{{inside, repo}, {repo, repo}, {inside, link}, {filepath.Join(link, ".reviews", "bundle"), repo}} {
+		if err := reviewAgyStage(tc[0], tc[1]); err == nil || !strings.Contains(err.Error(), "build the bundle outside the worktree") {
+			t.Fatalf("reviewAgyStage(%s, %s) = %v", tc[0], tc[1], err)
 		}
 	}
 }

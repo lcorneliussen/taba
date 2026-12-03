@@ -636,7 +636,9 @@ func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, mani
 			needs = strings.TrimSpace(strings.TrimPrefix(line, "needs:"))
 		}
 		if strings.HasPrefix(line, "prefer:") {
-			prefer = strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "prefer:")), `"'`)
+			// An agent spec never holds "#": the rest of the line is a comment.
+			value, _, _ := strings.Cut(strings.TrimPrefix(line, "prefer:"), "#")
+			prefer = strings.Trim(strings.TrimSpace(value), `"'`)
 		}
 	}
 	if needs == "downstream" && !hasReviewSnapshots(bundle) {
@@ -823,6 +825,11 @@ func runReviewChain(ctx context.Context, dirs reviewRunDirs, prompt, specs strin
 		_ = os.Remove(statsPath)
 		output, elapsed, err := launchReviewAgent(ctx, dirs, prompt, agent, model, timeout, statsPath)
 		limited := reviewAgentLimited(output, err)
+		if agent == "agy" && envcompat.Getenv("TABA_REVIEW_AGENT_CMD") == "" {
+			if agyLimited, found := reviewAgyLimited(output); found {
+				limited = agyLimited
+			}
+		}
 		if limited && err == nil {
 			err = fmt.Errorf("%s reported a review usage limit", agent)
 		}
@@ -906,6 +913,9 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 			cmd = exec.CommandContext(ctx, "grok", args...)
 		case agent == "agy":
 			if err := reviewAgyCapability(); err != nil {
+				return nil, 0, err
+			}
+			if err := reviewAgyStage(bundle, repoDir); err != nil {
 				return nil, 0, err
 			}
 			cmd = exec.CommandContext(ctx, "agy", reviewAgyArgs(model, repoDir)...)

@@ -66,9 +66,9 @@ func reviewAgyCapability() error {
 // such as commands or writes elsewhere, unless the user's agy settings allow
 // them.
 func reviewAgyArgs(model, repoDir string) []string {
-	deny := []string{"write_file(" + repoDir + ")"}
-	if real, err := filepath.EvalSymlinks(repoDir); err == nil && real != repoDir {
-		deny = append(deny, "write_file("+real+")")
+	var deny []string
+	for _, dir := range reviewAgyPaths(repoDir) {
+		deny = append(deny, "write_file("+dir+")")
 	}
 	settings, _ := json.Marshal(map[string]any{"permissions": map[string]any{"deny": deny}})
 	args := []string{"--output-format", "json"}
@@ -81,22 +81,62 @@ func reviewAgyArgs(model, repoDir string) []string {
 	return append(args, "--mode", "accept-edits", "--sandbox", "--disable-slash-commands", "--add-dir", repoDir, "--settings", string(settings))
 }
 
+// reviewAgyResult finds agy's JSON result in its output: the run's status
+// and the error text agy gave with it.
+func reviewAgyResult(output []byte) (status, reason string, found bool) {
+	for _, object := range reviewJSONObjects(output) {
+		if status, ok := object["status"].(string); ok {
+			reason, _ := object["error"].(string)
+			return status, reason, true
+		}
+	}
+	return "", "", false
+}
+
 // reviewAgyFailure reports a run that agy itself marked as failed: its JSON
 // result carries a status other than SUCCESS, and the process may still exit
 // with status 0.
 func reviewAgyFailure(output []byte) error {
-	for _, object := range reviewJSONObjects(output) {
-		status, ok := object["status"].(string)
-		if !ok || status == "SUCCESS" {
-			continue
+	status, reason, found := reviewAgyResult(output)
+	if !found || status == "SUCCESS" {
+		return nil
+	}
+	if reason == "" {
+		reason = "status " + status
+	}
+	return fmt.Errorf("agy reported an error: %s", reason)
+}
+
+// reviewAgyLimited says whether agy's JSON result reports a usage limit. Only
+// a failed result's error text counts: the response is the reviewer's own
+// text and may mention quotas or rate limits in the code under review. found
+// is false when the output holds no agy result.
+func reviewAgyLimited(output []byte) (limited, found bool) {
+	status, reason, found := reviewAgyResult(output)
+	return found && status != "SUCCESS" && reviewLimitMessage.MatchString(reason), found
+}
+
+// reviewAgyStage refuses a run whose working copy of the bundle lies inside
+// the reviewed worktree. The rule that stops agy from writing to the worktree
+// would also stop it from writing its findings there.
+func reviewAgyStage(stage, repoDir string) error {
+	for _, dir := range reviewAgyPaths(repoDir) {
+		for _, path := range reviewAgyPaths(stage) {
+			if rel, err := filepath.Rel(dir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("agy cannot run this review: the bundle is inside the reviewed worktree %s, and the rule that keeps agy from writing to the worktree would also stop it from writing its findings; build the bundle outside the worktree (taba review bundle puts it in the collection's review directory)", repoDir)
+			}
 		}
-		reason, _ := object["error"].(string)
-		if reason == "" {
-			reason = "status " + status
-		}
-		return fmt.Errorf("agy reported an error: %s", reason)
 	}
 	return nil
+}
+
+// reviewAgyPaths returns a path as given and, when different, its real path.
+func reviewAgyPaths(path string) []string {
+	paths := []string{filepath.Clean(path)}
+	if real, err := filepath.EvalSymlinks(path); err == nil && real != paths[0] {
+		paths = append(paths, real)
+	}
+	return paths
 }
 
 // reviewConcernSpec returns the agent chain a concern runs with. A concern's

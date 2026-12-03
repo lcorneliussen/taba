@@ -36,8 +36,14 @@ private review, with the prompt on stdin and:
   `--settings` deny rule for writes to that worktree
 
 Before the first launch taba checks that `agy --help` offers each of these
-options and stops the concern with the missing ones named otherwise. A result
-that agy marks as failed fails the concern even when agy exits with status 0.
+options and stops the concern with the missing ones named otherwise. agy does
+not run when the bundle is inside the reviewed worktree, because the deny rule
+for the worktree would also stop it from writing its findings; `taba review
+bundle` puts bundles in the collection's review directory, outside every
+worktree. A result that agy marks as failed fails the concern even when agy
+exits with status 0. The next entry in the chain runs only when the error text
+of that failed result names a usage limit, not when the review's own text
+mentions one.
 Token counts come from agy's JSON result; agy reports no cost. agy keeps each
 conversation in the user's home directory, as it does outside taba.
 
