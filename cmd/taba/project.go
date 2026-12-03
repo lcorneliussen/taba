@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // addProjectCommand adds the singular project group: read-only inspection of
@@ -44,7 +44,7 @@ commands yet. {{command}} init makes an ad-hoc collection.`),
 	project.AddCommand(projectListCommand(asJSON), projectShowCommand(asJSON))
 	configure := &cobra.Command{Use: "configure", Short: "Write a project default", Args: cobra.NoArgs}
 
-	var opt wtc.ProjectTunnelOptions
+	var opt taba.ProjectTunnelOptions
 	tunnel := &cobra.Command{Use: "tunnel <service> <name>", Short: "Write a named tunnel every collection inherits",
 		Long: branding.Text(`Write the named tunnel <name> for <service> to <project-root>/.config/tunnels.toml.
 Every collection of the project inherits it; a collection's own entry with the
@@ -84,7 +84,7 @@ stopping, unregistering or reconciling a tunnel, stay with
 		}
 		if !*asJSON {
 			fmt.Println(projectTunnelSummary(result, nil))
-			fmt.Print(wtc.RuntimeText(result.Items))
+			fmt.Print(taba.RuntimeText(result.Items))
 		}
 		return nil
 	}
@@ -139,8 +139,8 @@ func runProjectList(asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	inspection, err := wtc.InspectProject(cwd, false)
-	list := localProjectList{Source: inspection.Source, Scope: inspection.Scope, Directory: inspection.Directory, Location: inspection.Location, Collection: inspection.Collection, SharedOwners: inspection.SharedOwners, Projects: []wtc.LocalProject{}}
+	inspection, err := taba.InspectProject(cwd, false)
+	list := localProjectList{Source: inspection.Source, Scope: inspection.Scope, Directory: inspection.Directory, Location: inspection.Location, Collection: inspection.Collection, SharedOwners: inspection.SharedOwners, Projects: []taba.LocalProject{}}
 	if inspection.Project != nil {
 		list.Projects = append(list.Projects, *inspection.Project)
 	}
@@ -156,7 +156,7 @@ func runProjectShow(asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	inspection, err := wtc.InspectProject(cwd, true)
+	inspection, err := taba.InspectProject(cwd, true)
 	return emitInspection(inspection, projectShowSummary(inspection, err), err, asJSON)
 }
 
@@ -179,16 +179,16 @@ func emitInspection(data any, summary string, err error, asJSON bool) error {
 // localProjectList is the local listing. Source and scope tell it apart from
 // the gateway listing, whose JSON is unchanged.
 type localProjectList struct {
-	Source       string             `json:"source"`
-	Scope        string             `json:"scope"`
-	Directory    string             `json:"directory"`
-	Location     wtc.LocationKind   `json:"location"`
-	Collection   string             `json:"collection,omitempty"`
-	SharedOwners string             `json:"shared_owners,omitempty"`
-	Projects     []wtc.LocalProject `json:"projects"`
+	Source       string              `json:"source"`
+	Scope        string              `json:"scope"`
+	Directory    string              `json:"directory"`
+	Location     taba.LocationKind   `json:"location"`
+	Collection   string              `json:"collection,omitempty"`
+	SharedOwners string              `json:"shared_owners,omitempty"`
+	Projects     []taba.LocalProject `json:"projects"`
 }
 
-func locationError(kind wtc.LocationKind, err error) string {
+func locationError(kind taba.LocationKind, err error) string {
 	return fmt.Sprintf("This directory's project location is %s: %v", kind, err)
 }
 
@@ -204,7 +204,7 @@ func localProjectListSummary(list localProjectList, err error) string {
 		p := list.Projects[0]
 		fmt.Fprintf(&b, "%s (%s project) at %s — %s\n", p.Name, p.Mode, p.Root, locationPhrase(list.Location, list.Collection))
 		b.WriteString(branding.Text("Its repositories: {{command}} project show.\n"))
-	case list.Location == wtc.LocationAdHoc:
+	case list.Location == taba.LocationAdHoc:
 		fmt.Fprintf(&b, "No project: %s is a standalone ad-hoc collection with its own registry.\n", list.Collection)
 		b.WriteString(branding.Text("Its repositories: {{command}} project show.\n"))
 	default:
@@ -214,13 +214,13 @@ func localProjectListSummary(list localProjectList, err error) string {
 	return b.String()
 }
 
-func projectShowSummary(inspection wtc.ProjectInspection, err error) string {
+func projectShowSummary(inspection taba.ProjectInspection, err error) string {
 	if err != nil {
 		return locationError(inspection.Location, err)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Location: %s\n", locationPhrase(inspection.Location, inspection.Collection))
-	if inspection.Location == wtc.LocationUninitialized {
+	if inspection.Location == taba.LocationUninitialized {
 		b.WriteString(uninitializedText(inspection.SharedOwners))
 		b.WriteString(branding.Text(localScopeNote))
 		return b.String()
@@ -255,15 +255,15 @@ func projectShowSummary(inspection wtc.ProjectInspection, err error) string {
 	return b.String()
 }
 
-func locationPhrase(kind wtc.LocationKind, collection string) string {
+func locationPhrase(kind taba.LocationKind, collection string) string {
 	switch kind {
-	case wtc.LocationProject:
+	case taba.LocationProject:
 		return "project root"
-	case wtc.LocationCollection:
+	case taba.LocationCollection:
 		return "member collection " + collection
-	case wtc.LocationAdHoc:
+	case taba.LocationAdHoc:
 		return "ad-hoc collection " + collection
-	case wtc.LocationUninitialized:
+	case taba.LocationUninitialized:
 		return "uninitialized"
 	}
 	return string(kind)
@@ -283,15 +283,15 @@ project root, {{command}} env root --harness <owner> records it from there.
 	return text
 }
 
-func configureProjectTunnel(opt wtc.ProjectTunnelOptions) (wtc.ProjectTunnelResult, error) {
-	result := wtc.ProjectTunnelResult{Scope: "project", Name: opt.Name, Disabled: opt.Disable}
+func configureProjectTunnel(opt taba.ProjectTunnelOptions) (taba.ProjectTunnelResult, error) {
+	result := taba.ProjectTunnelResult{Scope: "project", Name: opt.Name, Disabled: opt.Disable}
 	if opt.Disable == (opt.DefinitionFile != "") {
 		return result, fmt.Errorf("give either --definition <file> with the complete entry or --disable")
 	}
 	c, err := startContext()
 	if err != nil {
 		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
-			if location, locErr := wtc.DiscoverLocation(cwd); locErr == nil && location.Kind == wtc.LocationProject {
+			if location, locErr := taba.DiscoverLocation(cwd); locErr == nil && location.Kind == taba.LocationProject {
 				return result, fmt.Errorf(branding.Text("run {{command}} project configure tunnel in one of this project's collections, which resolves %s to its repository: %w"), opt.Service, err)
 			}
 		}
@@ -300,7 +300,7 @@ func configureProjectTunnel(opt wtc.ProjectTunnelOptions) (wtc.ProjectTunnelResu
 	return c.ConfigureProjectTunnel(opt)
 }
 
-func projectTunnelSummary(result wtc.ProjectTunnelResult, err error) string {
+func projectTunnelSummary(result taba.ProjectTunnelResult, err error) string {
 	if err != nil {
 		return err.Error()
 	}

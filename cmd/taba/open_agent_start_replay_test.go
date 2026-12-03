@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // openAgentStartFixture is a collection whose herdr records each agent start,
 // then fails it with reply. With launched, the agent appears in its pane.
-func openAgentStartFixture(t *testing.T, reply string, launched bool) (c *wtc.Context, starts func() int) {
+func openAgentStartFixture(t *testing.T, reply string, launched bool) (c *taba.Context, starts func() int) {
 	t.Helper()
 	c, _, bin, log, _ := openTestFixture(t)
 	state := `{"created":true,"panes":[{"pane_id":"p1","tab_id":"t1","label":"agent"},{"pane_id":"p2","tab_id":"t1","label":"status","x":0,"y":1}],"tabs":[{"tab_id":"t1","label":"main"}]}`

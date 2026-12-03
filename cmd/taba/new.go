@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addNewCommand(root *cobra.Command, asJSON *bool) {
@@ -38,7 +38,7 @@ func addNewCommand(root *cobra.Command, asJSON *bool) {
 		if tip {
 			fmt.Fprintln(os.Stderr, "note: --tip is already the default")
 		}
-		opt := wtc.NewOptions{Issue: issue, Tracker: tracker, PR: pr, Branch: branch, Review: review, RepoBases: repoBases, BaseReason: baseReason}
+		opt := taba.NewOptions{Issue: issue, Tracker: tracker, PR: pr, Branch: branch, Review: review, RepoBases: repoBases, BaseReason: baseReason}
 		if pr == "" {
 			opt.Slug, opt.Repos = args[0], args[1:]
 		} else {
@@ -54,7 +54,7 @@ func addNewCommand(root *cobra.Command, asJSON *bool) {
 }
 
 // runNew creates a collection from the one c describes, then opens it.
-func runNew(c *wtc.Context, opt wtc.NewOptions, open, noOpen, asJSON bool) error {
+func runNew(c *taba.Context, opt taba.NewOptions, open, noOpen, asJSON bool) error {
 	result, err := c.NewCollection(opt)
 	if err != nil {
 		return err
@@ -68,13 +68,13 @@ func runNew(c *wtc.Context, opt wtc.NewOptions, open, noOpen, asJSON bool) error
 // newFromDirectory runs the same creation for options parsed once: from a
 // collection it creates from that collection; from a project root that has a
 // generated root selection it creates from the recorded project source.
-func newFromDirectory(dir string, opt wtc.NewOptions, open, noOpen, asJSON bool) error {
-	c, err := wtc.Discover(dir)
+func newFromDirectory(dir string, opt taba.NewOptions, open, noOpen, asJSON bool) error {
+	c, err := taba.Discover(dir)
 	if err == nil {
 		return runNew(c, opt, open, noOpen, asJSON)
 	}
-	if location, locErr := wtc.DiscoverLocation(dir); locErr == nil && location.Collection == "" {
-		if root, ok := wtc.FindProjectRoot(dir); ok {
+	if location, locErr := taba.DiscoverLocation(dir); locErr == nil && location.Collection == "" {
+		if root, ok := taba.FindProjectRoot(dir); ok {
 			return runNewAtRoot(root, opt, open, noOpen, asJSON)
 		}
 	}
@@ -82,8 +82,8 @@ func newFromDirectory(dir string, opt wtc.NewOptions, open, noOpen, asJSON bool)
 }
 
 // runNewAtRoot creates a collection from the project source a root records.
-func runNewAtRoot(root string, opt wtc.NewOptions, open, noOpen, asJSON bool) error {
-	result, creating, err := wtc.NewCollectionAtRoot(root, opt)
+func runNewAtRoot(root string, opt taba.NewOptions, open, noOpen, asJSON bool) error {
+	result, creating, err := taba.NewCollectionAtRoot(root, opt)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func runNewAtRoot(root string, opt wtc.NewOptions, open, noOpen, asJSON bool) er
 	return emit(envelope{OK: true, Data: result, Summary: "done: " + result.Collection}, asJSON)
 }
 
-func openAfterNew(source *wtc.Context, collection string, explicitOpen, noOpen bool) error {
+func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen bool) error {
 	if noOpen {
 		return nil
 	}
@@ -113,7 +113,7 @@ func openAfterNew(source *wtc.Context, collection string, explicitOpen, noOpen b
 	if host := newTerminalHost(kind, ""); host.Available() != nil {
 		return fmt.Errorf("collection created at %s, but %s is unavailable: %w", collection, host.Kind(), host.Available())
 	}
-	target, err := wtc.OpenCollection(collection)
+	target, err := taba.OpenCollection(collection)
 	if err != nil {
 		return fmt.Errorf("collection created at %s, but cannot read its configuration: %w", collection, err)
 	}

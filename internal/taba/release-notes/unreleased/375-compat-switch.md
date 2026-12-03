@@ -1,0 +1,3 @@
+## Changed
+
+- A project can turn the old wtc names off with `[compat] wtc = false` in its harness `taba.toml`, and one collection can try that first with `TABA_WTC_COMPAT=off` in its `.env.collection.local`. A collection's setting wins over its project's. With the names off, `WTC_*` variables are no longer read, generated environments carry `TABA_*` names only, `taba skills render` drops the `wtc-*` skill shims, and `taba doctor` fails while a convention is left to migrate. `taba doctor` shows the setting and where it comes from. Unset still means on; a later 0.2.x release turns the default off, and 0.3 removes the wtc names (#375). <!-- taba:allow-wtc: describes the switch -->

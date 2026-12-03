@@ -9,17 +9,17 @@ import (
 	"testing"
 
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestRepositoryBaseGatewayKeepsPublicationSeparate(t *testing.T) {
 	state, _ := harnessGateway(t)
 	withGatewayConfig(t, `{"harnesses":[{"name":"platform","remote":"https://github.com/example-org/platform-harness.git","ref":"main"}]}`)
 	folder := openclaw.NewCollectionFolder(state, "staging", "platform")
-	if err := wtc.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
+	if err := taba.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
 		t.Fatal(err)
 	}
-	c, err := wtc.LinkGatewayCollection(folder, []wtc.LinkedRepo{{Name: "api", Remote: "https://github.com/example-org/api.git", DefaultRef: "origin/develop", Path: filepath.Join(state, "repos", "api")}})
+	c, err := taba.LinkGatewayCollection(folder, []taba.LinkedRepo{{Name: "api", Remote: "https://github.com/example-org/api.git", DefaultRef: "origin/develop", Path: filepath.Join(state, "repos", "api")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestRepositoryBaseBrowseUsesServingExecutable(t *testing.T) {
 	}
 	t.Setenv("BASE_BROWSE_LOG", log)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	if err := browseHere(&wtc.Context{Collection: collection, Workspace: root}); err != nil {
+	if err := browseHere(&taba.Context{Collection: collection, Workspace: root}); err != nil {
 		t.Fatal(err)
 	}
 	args, err := os.ReadFile(log)
@@ -100,7 +100,7 @@ func TestRepositoryBaseBrowseUsesServingExecutable(t *testing.T) {
 	if !strings.Contains(string(args), "vim.g.wtc_base_command = ") || !strings.Contains(string(args), executable) {
 		t.Fatal("browse can dispatch to an unrelated installed CLI")
 	}
-	view, err := wtc.ReadDefault("browse/wtc-browse.lua")
+	view, err := taba.ReadDefault("browse/wtc-browse.lua")
 	if err != nil {
 		t.Fatal(err)
 	}

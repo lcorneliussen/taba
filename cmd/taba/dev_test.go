@@ -10,7 +10,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusNextChildBypassesDevBuild(t *testing.T) {
@@ -24,7 +24,7 @@ func TestStatusNextChildBypassesDevBuild(t *testing.T) {
 	t.Setenv("TABA_DEV_BUILD", "on")
 	t.Setenv("WTC_DEV_BUILD", "on")
 	runner := statusNextDefaultRunner()
-	if out, err := runner.command(&wtc.Context{Collection: t.TempDir()}, []string{"-test.run=^TestStatusNextChildBypassesDevBuild$"}); err != nil {
+	if out, err := runner.command(&taba.Context{Collection: t.TempDir()}, []string{"-test.run=^TestStatusNextChildBypassesDevBuild$"}); err != nil {
 		t.Fatalf("child bypass: %v %s", err, out)
 	}
 }

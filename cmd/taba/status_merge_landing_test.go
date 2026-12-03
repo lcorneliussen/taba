@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // Canonical snapshots from synthetic forge responses preserve two separate
@@ -20,7 +20,7 @@ func TestStatusMergedUnknownCanonicalSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var snapshot wtc.StatusSnapshot
+			var snapshot taba.StatusSnapshot
 			if err := json.Unmarshal(data, &snapshot); err != nil {
 				t.Fatal(err)
 			}
@@ -70,19 +70,19 @@ func TestStatusMergeLandingStateControls(t *testing.T) {
 	merged := "MERGED"
 	for _, tc := range []struct {
 		name string
-		row  wtc.StatusPRRow
+		row  taba.StatusPRRow
 		want string
 	}{
-		{"provider-unknown", wtc.StatusPRRow{State: "UNKNOWN"}, "unknown"},
-		{"draft", wtc.StatusPRRow{State: "DRAFT", Draft: true}, "◇ draft"},
-		{"landed", wtc.StatusPRRow{State: "MERGED", Merge: &merged, OnBranch: true, Landing: &wtc.StatusLanding{State: "landed"}}, "⚠ catch-up"},
-		{"follow-up", wtc.StatusPRRow{State: "MERGED", Merge: &merged, OnBranch: true, Landing: &wtc.StatusLanding{State: "follow-up"}}, "⚠ extra"},
-		{"off-branch", wtc.StatusPRRow{State: "MERGED", Merge: &merged}, "merged"},
-		{"off-branch-build", wtc.StatusPRRow{State: "MERGED", Merge: &merged, Follow: &wtc.StatusFollow{Stage: "prod", Checks: "PENDING"}}, "● prod"},
+		{"provider-unknown", taba.StatusPRRow{State: "UNKNOWN"}, "unknown"},
+		{"draft", taba.StatusPRRow{State: "DRAFT", Draft: true}, "◇ draft"},
+		{"landed", taba.StatusPRRow{State: "MERGED", Merge: &merged, OnBranch: true, Landing: &taba.StatusLanding{State: "landed"}}, "⚠ catch-up"},
+		{"follow-up", taba.StatusPRRow{State: "MERGED", Merge: &merged, OnBranch: true, Landing: &taba.StatusLanding{State: "follow-up"}}, "⚠ extra"},
+		{"off-branch", taba.StatusPRRow{State: "MERGED", Merge: &merged}, "merged"},
+		{"off-branch-build", taba.StatusPRRow{State: "MERGED", Merge: &merged, Follow: &taba.StatusFollow{Stage: "prod", Checks: "PENDING"}}, "● prod"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.row.Repo, tc.row.Number, tc.row.Title = "widget", "7", "Synthetic control"
-			lines := statusTUIPRLines(wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{tc.row}}, 140, false, false)
+			lines := statusTUIPRLines(taba.StatusSnapshot{PRs: []taba.StatusPRRow{tc.row}}, 140, false, false)
 			layout := statusTUIPRLayout(140, tc.row)
 			start := layout.number + 1 + layout.repo + 1
 			if cell := strings.TrimSpace(ansi.Cut(lines[3], start, start+layout.state)); cell != tc.want {
@@ -95,14 +95,14 @@ func TestStatusMergeLandingStateControls(t *testing.T) {
 func TestStatusMergedLandingDetailGeometry(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	firstURL, secondURL := "https://github.com/example/widget/pull/7", "https://github.com/example/widget/pull/8"
-	first := wtc.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true, URL: &firstURL,
-		Landing: &wtc.StatusLanding{State: "unknown"}, DisplayTitle: "MERGED — landing unknown; inspect branch; still on topic"}
-	second := wtc.StatusPRRow{Repo: "widget", Number: "8", State: "MERGED", OnBranch: true, URL: &secondURL,
-		Landing: &wtc.StatusLanding{State: "landed"}, Title: "Synthetic next PR"}
+	first := taba.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true, URL: &firstURL,
+		Landing: &taba.StatusLanding{State: "unknown"}, DisplayTitle: "MERGED — landing unknown; inspect branch; still on topic"}
+	second := taba.StatusPRRow{Repo: "widget", Number: "8", State: "MERGED", OnBranch: true, URL: &secondURL,
+		Landing: &taba.StatusLanding{State: "landed"}, Title: "Synthetic next PR"}
 	for _, width := range []int{32, 40, 52, 80, 100, 140, 220} {
-		snapshot := wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{first, second}}
+		snapshot := taba.StatusSnapshot{PRs: []taba.StatusPRRow{first, second}}
 		var positions []int
-		lines := statusTUIPRLines(snapshot, width, false, false, func(line int, row wtc.StatusPRRow) {
+		lines := statusTUIPRLines(snapshot, width, false, false, func(line int, row taba.StatusPRRow) {
 			positions = append(positions, line)
 		})
 		wantGap := 1 // no explanation lines between PR rows at any width

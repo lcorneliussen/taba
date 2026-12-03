@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusSettingsUseControlRootAndEnvironmentOverride(t *testing.T) {
@@ -14,7 +14,7 @@ func TestStatusSettingsUseControlRootAndEnvironmentOverride(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "wtc.env"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c := &wtc.Context{ConfigRoot: root}
+	c := &taba.Context{ConfigRoot: root}
 	t.Setenv("WTC_STATUS_WATCH", "")
 	t.Setenv("WTC_STATUS_WATCH_BG", "")
 	t.Setenv("WTC_STATUS_NO_CLICK", "")
@@ -34,7 +34,7 @@ func TestStatusSettingsUseControlRootAndEnvironmentOverride(t *testing.T) {
 }
 
 func TestTabaSettingsKeepEnvironmentBeforeFilePrecedence(t *testing.T) {
-	c := &wtc.Context{ConfigRoot: t.TempDir()}
+	c := &taba.Context{ConfigRoot: t.TempDir()}
 	if err := os.WriteFile(filepath.Join(c.ConfigRoot, "wtc.env"), []byte("TABA_STATUS_WATCH='19'\nWTC_STATUS_WATCH=17\nTABA_AGENT_KIND=codex\nWTC_AGENT_KIND=claude\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestTabaSettingsKeepEnvironmentBeforeFilePrecedence(t *testing.T) {
 }
 
 func TestTabaMachineDefaultsFile(t *testing.T) {
-	c := &wtc.Context{ConfigRoot: t.TempDir()}
+	c := &taba.Context{ConfigRoot: t.TempDir()}
 	t.Setenv("WTC_STATUS_WATCH", "")
 	t.Setenv("TABA_STATUS_WATCH", "")
 	if err := os.WriteFile(filepath.Join(c.ConfigRoot, "taba.env"), []byte("TABA_STATUS_WATCH=19\n"), 0600); err != nil {

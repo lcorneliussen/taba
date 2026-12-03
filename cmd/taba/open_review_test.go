@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func openReviewTestGit(t *testing.T, dir string, args ...string) string {
@@ -23,7 +23,7 @@ func openReviewTestGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func openReviewTestRepo(t *testing.T, c *wtc.Context) (dir, base, head string) {
+func openReviewTestRepo(t *testing.T, c *taba.Context) (dir, base, head string) {
 	t.Helper()
 	dir = filepath.Join(c.Collection, "example")
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -42,11 +42,11 @@ func openReviewTestRepo(t *testing.T, c *wtc.Context) (dir, base, head string) {
 	return
 }
 
-func openReviewTestBundle(t *testing.T, c *wtc.Context, name, base, head string) string {
+func openReviewTestBundle(t *testing.T, c *taba.Context, name, base, head string) string {
 	t.Helper()
-	return openReviewTestManifest(t, c, name, wtc.ReviewManifest{Repo: "example", Collection: "sample", Forge: "github", Slug: "example/example", HeadBranch: "feature", BaseSHA: base, HeadSHA: head, Round: 1, RepoDir: "/untrusted/ignored"})
+	return openReviewTestManifest(t, c, name, taba.ReviewManifest{Repo: "example", Collection: "sample", Forge: "github", Slug: "example/example", HeadBranch: "feature", BaseSHA: base, HeadSHA: head, Round: 1, RepoDir: "/untrusted/ignored"})
 }
-func openReviewTestManifest(t *testing.T, c *wtc.Context, name string, m wtc.ReviewManifest) string {
+func openReviewTestManifest(t *testing.T, c *taba.Context, name string, m taba.ReviewManifest) string {
 	t.Helper()
 	dir := filepath.Join(c.Collection, ".wtc-reviews", name)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -71,7 +71,7 @@ func TestOpenReviewSelectsLatestApplicablePinnedBundle(t *testing.T) {
 	// The reviewed head stays pinned even after a commit and dirty edits.
 	openReviewTestGit(t, dir, "commit", "--allow-empty", "-m", "later")
 	os.WriteFile(filepath.Join(dir, "change.txt"), []byte("unreviewed working tree\n"), 0644)
-	for _, m := range []wtc.ReviewManifest{
+	for _, m := range []taba.ReviewManifest{
 		{Repo: "example", Collection: "foreign", Forge: "github", Slug: "example/example", HeadBranch: "feature", BaseSHA: base, HeadSHA: base},
 		{Repo: "example", Collection: "sample", Forge: "github", Slug: "example/example", HeadBranch: "unrelated", BaseSHA: base, HeadSHA: base},
 		{Repo: "../outside", Collection: "sample", HeadBranch: "feature", BaseSHA: base, HeadSHA: base},
@@ -444,7 +444,7 @@ func TestOpenReviewResolvesHarnessAliasAndRejectsMultipleSiblingBundles(t *testi
 	c.Config.Harness.Name = ""
 	openReviewTestRepo(t, c)
 	openReviewTestBundle(t, c, "app", base, head)
-	openReviewTestManifest(t, c, "harness", wtc.ReviewManifest{Repo: "harness", Collection: "sample", Forge: "github", Slug: "example/example", HeadBranch: "feature", BaseSHA: base, HeadSHA: head})
+	openReviewTestManifest(t, c, "harness", taba.ReviewManifest{Repo: "harness", Collection: "sample", Forge: "github", Slug: "example/example", HeadBranch: "feature", BaseSHA: base, HeadSHA: head})
 	if _, _, err := openReviewBundleRange(c); err == nil || !strings.Contains(err.Error(), "multiple siblings") {
 		t.Fatalf("ambiguous bundles accepted: %v", err)
 	}

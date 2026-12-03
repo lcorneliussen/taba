@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 	openclawplugin "taba.sh/taba/openclaw-plugin"
 )
 
@@ -140,7 +140,7 @@ func writeOpenClawPlugin(dir, version string) error {
 // as <name>/SKILL.md: the gateway's agents get the procedures for their host,
 // from the same binary.
 func writeOpenClawSkills(dir string) error {
-	paths, err := wtc.DefaultPaths()
+	paths, err := taba.DefaultPaths()
 	if err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func writeOpenClawSkills(dir string) error {
 		if len(parts) != 3 || parts[0] != "skills" || parts[2] != "SKILL.openclaw.md" {
 			continue
 		}
-		data, err := wtc.ReadDefault(path)
+		data, err := taba.ReadDefault(path)
 		if err != nil {
 			return err
 		}

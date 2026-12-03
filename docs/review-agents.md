@@ -1,6 +1,6 @@
 # Review agents
 
-`wtc review run` starts one reviewer process per concern and one lead. Which
+`taba review run` starts one reviewer process per concern and one lead. Which
 client runs each of them comes from the model tiers: `HARNESS_REVIEW_STRONG`,
 `HARNESS_REVIEW_STANDARD`, `HARNESS_REVIEW_FAST` and `HARNESS_REVIEW_LEAD`, or
 `--strong`, `--standard`, `--fast` and `--lead` for one run. Each is a chain of
@@ -17,7 +17,7 @@ usage limit. An empty model, as in `agy:`, uses the client's own default.
 A public review runs only with a client that taba can start without the user's
 and the project's instructions, skills, hooks and MCP servers (see
 [review audiences](review-audiences.md)). A custom launcher set in
-`WTC_REVIEW_AGENT_CMD` replaces every built-in client and is responsible for
+`TABA_REVIEW_AGENT_CMD` replaces every built-in client and is responsible for
 its own isolation.
 
 ## agy

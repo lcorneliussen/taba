@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"taba.sh/taba/internal/next"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 	"testing"
 )
 
-func batchFixture(t *testing.T) (*wtc.Context, []wtc.StatusRepo) {
+func batchFixture(t *testing.T) (*taba.Context, []taba.StatusRepo) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "task")
 	if err := os.MkdirAll(filepath.Join(root, "harness"), 0755); err != nil {
@@ -21,14 +21,14 @@ func batchFixture(t *testing.T) (*wtc.Context, []wtc.StatusRepo) {
 	if err := os.WriteFile(filepath.Join(root, "harness", ".harness-repos.yml"), []byte("repos:\n  - name: api\n    remote: https://github.com/example/api.git\n    default_ref: origin/main\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	c, err := wtc.OpenCollection(root)
+	c, err := taba.OpenCollection(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rows []wtc.StatusRepo
+	var rows []taba.StatusRepo
 	for _, name := range []string{"api", "web", "docs"} {
 		choices := next.ChoicesFor(next.Facts{Collection: "task", Repo: name, Host: next.HostLocal, Branch: "topic", Head: "h1", PR: &next.PR{Number: 7, State: "open", Checks: "success", Mergeable: "mergeable"}})
-		rows = append(rows, wtc.StatusRepo{Collection: "task", Dir: name, Repo: name, Worktree: filepath.Join(root, name), Next: choices.Primary(), Choices: &choices})
+		rows = append(rows, taba.StatusRepo{Collection: "task", Dir: name, Repo: name, Worktree: filepath.Join(root, name), Next: choices.Primary(), Choices: &choices})
 	}
 	return c, rows
 }
@@ -38,9 +38,9 @@ func TestStatusNextBatchCombinesHandoffsAndKeepsIndependentFailure(t *testing.T)
 	prompts := 0
 	reads := 0
 	run := statusNextRunner{
-		readStatus: func(*wtc.Context) (wtc.StatusSnapshot, error) {
+		readStatus: func(*taba.Context) (taba.StatusSnapshot, error) {
 			reads++
-			return wtc.StatusSnapshot{Repos: rows[1:]}, nil
+			return taba.StatusSnapshot{Repos: rows[1:]}, nil
 		},
 		herdr: func(_ string, args ...string) (openHerdrResponse, error) {
 			var r openHerdrResponse
@@ -73,10 +73,10 @@ func TestStatusNextBatchCancellationStopsQueuedWork(t *testing.T) {
 	c, rows := batchFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	reads := 0
-	run := statusNextRunner{readStatus: func(*wtc.Context) (wtc.StatusSnapshot, error) {
+	run := statusNextRunner{readStatus: func(*taba.Context) (taba.StatusSnapshot, error) {
 		reads++
 		cancel()
-		return wtc.StatusSnapshot{Repos: rows}, nil
+		return taba.StatusSnapshot{Repos: rows}, nil
 	}, herdr: func(string, ...string) (openHerdrResponse, error) {
 		t.Fatal("cancelled handoff ran")
 		return openHerdrResponse{}, nil
@@ -94,14 +94,14 @@ func TestStatusNextAlternativeRequiresExactFreshChoice(t *testing.T) {
 	if r.Next.Step != "review" {
 		t.Fatal(r.Next)
 	}
-	got, err := statusNextCurrent(r, wtc.StatusSnapshot{Repos: rows})
+	got, err := statusNextCurrent(r, taba.StatusSnapshot{Repos: rows})
 	if err != nil || got.Next.Step != "review" {
 		t.Fatal(got, err)
 	}
 	changed := rows[0]
 	choices := next.ChoicesFor(next.Facts{Collection: "task", Repo: "api", Head: "h2", Dirty: 1})
 	changed.Choices = &choices
-	if _, err := statusNextCurrent(r, wtc.StatusSnapshot{Repos: []wtc.StatusRepo{changed}}); err == nil {
+	if _, err := statusNextCurrent(r, taba.StatusSnapshot{Repos: []taba.StatusRepo{changed}}); err == nil {
 		t.Fatal("stale alternative accepted")
 	}
 }
@@ -113,7 +113,7 @@ func TestStatusNextSelectionPreviewAndRemovedTargets(t *testing.T) {
 		step.Step = "push"
 		rows[i].Next = &step
 	}
-	m := statusTUIModel{context: c, snapshot: wtc.StatusSnapshot{Repos: rows}, showNext: true, width: 100, height: 30}
+	m := statusTUIModel{context: c, snapshot: taba.StatusSnapshot{Repos: rows}, showNext: true, width: 100, height: 30}
 	key := func(code rune, text string) tea.Cmd {
 		model, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: code, Text: text}))
 		m = model.(statusTUIModel)
@@ -144,7 +144,7 @@ func TestStatusNextSelectionPreviewAndRemovedTargets(t *testing.T) {
 
 func TestStatusNextPendingHandoffRequiresExplicitRetry(t *testing.T) {
 	_, rows := batchFixture(t)
-	m := statusTUIModel{snapshot: wtc.StatusSnapshot{Repos: rows[:1]}, showNext: true, nextPending: map[string]bool{statusNextPendingKey(rows[0]): true}}
+	m := statusTUIModel{snapshot: taba.StatusSnapshot{Repos: rows[:1]}, showNext: true, nextPending: map[string]bool{statusNextPendingKey(rows[0]): true}}
 	model, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
 	m = model.(statusTUIModel)
 	if cmd != nil || !strings.Contains(m.nextNotice, "handoff is pending") {
@@ -173,25 +173,25 @@ func TestStatusNextCancellationAtDispatchBoundary(t *testing.T) {
 				r.Next = &next.Step{Step: "catch-up", By: next.ByWTC, Key: "k", Command: []string{"wtc", "catch-up", "task", "--repos", "api"}}
 			case "status-url":
 				r.Next = &next.Step{Step: "merge-pr", By: next.ByPerson, Key: "url"}
-				r.PR = &wtc.StatusPRFacts{URL: "https://example.invalid/pr/7"}
+				r.PR = &taba.StatusPRFacts{URL: "https://example.invalid/pr/7"}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			writes := 0
 			run := statusNextRunner{
-				readStatus: func(*wtc.Context) (wtc.StatusSnapshot, error) {
+				readStatus: func(*taba.Context) (taba.StatusSnapshot, error) {
 					if boundary == "status-command" || boundary == "status-url" {
 						cancel()
 					}
-					return wtc.StatusSnapshot{Repos: []wtc.StatusRepo{r}}, nil
+					return taba.StatusSnapshot{Repos: []taba.StatusRepo{r}}, nil
 				},
-				busy: func(*wtc.Context) (string, error) {
+				busy: func(*taba.Context) (string, error) {
 					if boundary == "busy-command" {
 						cancel()
 					}
 					return "", nil
 				},
-				command: func(*wtc.Context, []string) (string, error) { writes++; return "unexpected", nil },
+				command: func(*taba.Context, []string) (string, error) { writes++; return "unexpected", nil },
 				openURL: func(string) error { writes++; return nil },
 				herdr: func(_ string, args ...string) (openHerdrResponse, error) {
 					var out openHerdrResponse
@@ -212,7 +212,7 @@ func TestStatusNextCancellationAtDispatchBoundary(t *testing.T) {
 					return out, nil
 				},
 			}
-			result := statusNextBatch(ctx, c, []wtc.StatusRepo{r}, run)().(statusNextDoneMsg)
+			result := statusNextBatch(ctx, c, []taba.StatusRepo{r}, run)().(statusNextDoneMsg)
 			if writes != 0 {
 				t.Fatalf("dispatch started after cancellation: %s (%d)", result.text, writes)
 			}
@@ -240,7 +240,7 @@ func TestStatusNextCatchUpNeedsOneClick(t *testing.T) {
 	if _, ok := statusNextCommand(r); ok {
 		t.Fatal("implicit callers must retain the agent gate")
 	}
-	m := statusTUIModel{context: c, snapshot: wtc.StatusSnapshot{Repos: []wtc.StatusRepo{r}}, showNext: true, nextSelected: map[string]wtc.StatusRepo{statusNextIdentity(r): r}}
+	m := statusTUIModel{context: c, snapshot: taba.StatusSnapshot{Repos: []taba.StatusRepo{r}}, showNext: true, nextSelected: map[string]taba.StatusRepo{statusNextIdentity(r): r}}
 	model, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
 	m = model.(statusTUIModel)
 	if cmd == nil || !m.nextRunning {

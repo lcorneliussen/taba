@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // A pane in an unknown credential context keeps no shared observations: here
@@ -31,8 +31,8 @@ func TestStatusPane562UnknownContextPaneKeepsObservedPRRows(t *testing.T) {
 	t.Setenv("GH_CONFIG_DIR", ghConfig)
 
 	root := t.TempDir()
-	pane562Write(t, filepath.Join(root, wtc.AdHocConfigDir, "repos.yml"), "repos:\n  - name: widget\n    remote: https://github.com/example/widget.git\n    default_ref: origin/main\n", 0600)
-	c, err := wtc.OpenCollection(root)
+	pane562Write(t, filepath.Join(root, taba.AdHocConfigDir, "repos.yml"), "repos:\n  - name: widget\n    remote: https://github.com/example/widget.git\n    default_ref: origin/main\n", 0600)
+	c, err := taba.OpenCollection(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ esac
 `, 0700)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	model := statusTUIModel{width: 120, height: 40, focused: true, snapshot: wtc.StatusSnapshot{Collection: filepath.Base(root)}}
+	model := statusTUIModel{width: 120, height: 40, focused: true, snapshot: taba.StatusSnapshot{Collection: filepath.Base(root)}}
 	pass := func() {
 		t.Helper()
 		snapshot, _, err := c.StatusLiveSnapshotWithFetchAge(false, true, 0)

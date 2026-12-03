@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusSquashTableAndDenseNotes(t *testing.T) {
 	for _, state := range []string{"landed", "follow-up", "unknown"} {
-		snapshot := wtc.StatusSnapshot{Collection: "sample", Repos: []wtc.StatusRepo{{Dir: "widget", Branch: "topic", BranchDisplay: "topic [gone]", Ahead: 3, AheadRef: "origin/main", AheadBasis: "development-tip", UpstreamState: "gone", Landing: &wtc.StatusLanding{State: state}}}, PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true, Landing: &wtc.StatusLanding{State: state}, DisplayTitle: state + "; synthetic change"}}}
+		snapshot := taba.StatusSnapshot{Collection: "sample", Repos: []taba.StatusRepo{{Dir: "widget", Branch: "topic", BranchDisplay: "topic [gone]", Ahead: 3, AheadRef: "origin/main", AheadBasis: "development-tip", UpstreamState: "gone", Landing: &taba.StatusLanding{State: state}}}, PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true, Landing: &taba.StatusLanding{State: state}, DisplayTitle: state + "; synthetic change"}}}
 		table := statusTable(snapshot, false, 140)
 		want := map[string]string{"landed": "catch-up", "follow-up": "follow-up", "unknown": "unknown"}[state]
 		if !strings.Contains(table, want) || !strings.Contains(table, "upstream gone") || !strings.Contains(table, "↑3 vs origin/main") {
@@ -31,7 +31,7 @@ func TestStatusSquashTableAndDenseNotes(t *testing.T) {
 func TestStatusSquashStateCellFitsDenseLayouts(t *testing.T) {
 	for _, width := range []int{32, 40, 80, 140} {
 		for _, state := range []string{"follow-up", "unknown"} {
-			snapshot := wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true, Landing: &wtc.StatusLanding{State: state}, DisplayTitle: "Synthetic change"}}}
+			snapshot := taba.StatusSnapshot{PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true, Landing: &taba.StatusLanding{State: state}, DisplayTitle: "Synthetic change"}}}
 			lines := statusTUIPRLines(snapshot, width, false, false)
 			layout := statusTUIPRLayout(width)
 			start := layout.number + 1 + layout.repo + 1

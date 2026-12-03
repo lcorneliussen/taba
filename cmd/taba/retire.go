@@ -12,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/retry"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 const cleanupWorkspaceLabel = "--cleanup--"
@@ -43,7 +43,7 @@ func addRetireCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		c, err := wtc.Discover(cwd)
+		c, err := taba.Discover(cwd)
 		if err != nil {
 			return err
 		}
@@ -73,7 +73,7 @@ func addRetireCommand(root *cobra.Command, asJSON *bool) {
 				return err
 			}
 			if _, inPane := host.Here(); !inPane {
-				result, err := c.RetireCollection(wtc.RetireOptions{Name: name, Force: force, Self: true, InPlace: true})
+				result, err := c.RetireCollection(taba.RetireOptions{Name: name, Force: force, Self: true, InPlace: true})
 				if err != nil {
 					return err
 				}
@@ -83,7 +83,7 @@ func addRetireCommand(root *cobra.Command, asJSON *bool) {
 		if name == filepath.Base(c.Collection) {
 			return handoffSelfRetire(c, name, force, *asJSON)
 		}
-		result, err := c.RetireCollection(wtc.RetireOptions{Name: name, Force: force, CloseWorkspace: retireEverywhere(c)})
+		result, err := c.RetireCollection(taba.RetireOptions{Name: name, Force: force, CloseWorkspace: retireEverywhere(c)})
 		if err != nil {
 			return err
 		}
@@ -99,7 +99,7 @@ func addRetireCommand(root *cobra.Command, asJSON *bool) {
 	root.AddCommand(worker)
 }
 
-func emitRetireResult(name string, result wtc.RetireResult, asJSON bool) error {
+func emitRetireResult(name string, result taba.RetireResult, asJSON bool) error {
 	summary := fmt.Sprintf("retired %s", name)
 	if !result.FolderRemoved {
 		summary = fmt.Sprintf("retired %s; files remain: %s", name, strings.Join(result.Leftovers, ", "))
@@ -107,7 +107,7 @@ func emitRetireResult(name string, result wtc.RetireResult, asJSON bool) error {
 	return emit(envelope{OK: true, Data: result, Summary: summary}, asJSON)
 }
 
-func handoffSelfRetire(c *wtc.Context, name string, force, asJSON bool) error {
+func handoffSelfRetire(c *taba.Context, name string, force, asJSON bool) error {
 	located, err := retireHost(c)
 	if err != nil {
 		return err
@@ -118,7 +118,7 @@ func handoffSelfRetire(c *wtc.Context, name string, force, asJSON bool) error {
 	if !inPane || session == "" || sourceID == "" || sourcePane == "" {
 		return errors.New("retiring the current collection requires its " + retireHostTitle(host) + " pane; use another collection otherwise")
 	}
-	if _, err := c.RetirePreflight(wtc.RetireOptions{Name: name, Force: force, Self: true}); err != nil {
+	if _, err := c.RetirePreflight(taba.RetireOptions{Name: name, Force: force, Self: true}); err != nil {
 		return err
 	}
 	workspaces, err := host.Workspaces()
@@ -222,17 +222,17 @@ func runRetireWorker(name string, force, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	if current, err := wtc.Discover(root); err == nil && current.Collection == root {
+	if current, err := taba.Discover(root); err == nil && current.Collection == root {
 		return errors.New("retire worker is still inside the target collection")
 	}
-	c, err := wtc.OpenCollection(filepath.Join(root, name))
+	c, err := taba.OpenCollection(filepath.Join(root, name))
 	if err != nil {
 		return fmt.Errorf("retire worker cannot open target collection: %w", err)
 	}
 	if c.Workspace != root {
 		return errors.New("retire worker is outside the target workspace root")
 	}
-	if _, err := c.RetirePreflight(wtc.RetireOptions{Name: name, Force: force, Self: true}); err != nil {
+	if _, err := c.RetirePreflight(taba.RetireOptions{Name: name, Force: force, Self: true}); err != nil {
 		return err
 	}
 	fmt.Printf("Waiting for the source pane to finish before retiring %s...\n", name)
@@ -248,7 +248,7 @@ func runRetireWorker(name string, force, asJSON bool) error {
 			return fmt.Errorf("another agent appeared in pane %s; retirement remains pending", pane.ID)
 		}
 	}
-	result, err := c.RetireCollection(wtc.RetireOptions{Name: name, Force: force, Self: true, WorkspaceID: sourceID, CloseWorkspace: retireCloser(host)})
+	result, err := c.RetireCollection(taba.RetireOptions{Name: name, Force: force, Self: true, WorkspaceID: sourceID, CloseWorkspace: retireCloser(host)})
 	if err != nil {
 		return err
 	}
@@ -304,12 +304,12 @@ func (w *retireSourceWatch) finished(pane openPaneInfo, now time.Time) bool {
 	return now.Sub(w.unchangedAt) >= retireQuietScreen
 }
 
-func retireHost(c *wtc.Context) (terminalHost, error) {
+func retireHost(c *taba.Context) (terminalHost, error) {
 	kind, err := openMultiplexer(c)
 	return newTerminalHost(kind, ""), err
 }
 
-func retireEverywhere(c *wtc.Context) func(name, expectedID string) (bool, string) {
+func retireEverywhere(c *taba.Context) func(name, expectedID string) (bool, string) {
 	rex := retireCloser(newTerminalHost("rex", openSession(c, "")))
 	return func(name, expectedID string) (bool, string) {
 		herdrClosed, herdrWarning := c.CloseHerdrWorkspace(name, expectedID)

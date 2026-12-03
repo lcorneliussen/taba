@@ -14,7 +14,7 @@ import (
 
 	"taba.sh/taba/internal/next"
 	"taba.sh/taba/internal/prompts"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // rexTestAgents opens a Rex session per collection under "test" whose only
@@ -238,7 +238,7 @@ func TestStatusNextPastesThePromptIntoTheRexAgent(t *testing.T) {
 	t.Setenv("WTC_MULTIPLEXER", "rex")
 	ids := rexTestAgents(t, map[string]rexTestBlock{"sample": {Label: "agent", Fg: "claude", Status: "idle"}})
 	pane := ids["sample"]
-	repo := wtc.StatusRepo{Collection: "sample", Dir: "api", Next: &next.Step{Step: "address-review", By: next.ByAgent, Key: "k"}}
+	repo := taba.StatusRepo{Collection: "sample", Dir: "api", Next: &next.Step{Step: "address-review", By: next.ByAgent, Key: "k"}}
 	prompt, err := prompts.Render(c.Prompts(), "launch.first-agent-review", map[string]string{"start": "Fix the build"})
 	if err != nil {
 		t.Fatal(err)
@@ -333,7 +333,7 @@ func TestCatchUpAndRolloutLeaveAWorkingRexAgentAlone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var report wtc.CatchUpReport
+			var report taba.CatchUpReport
 			if err := json.Unmarshal(data, &report); err != nil {
 				t.Fatalf("%v (%v): %s", err, runErr, data)
 			}

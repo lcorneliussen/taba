@@ -7,23 +7,23 @@ import (
 	"testing"
 
 	"taba.sh/taba/internal/prompts"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestReviewReadyGateRejectsBlockersEvenWithPassingVerdict(t *testing.T) {
 	zero, one := 0, 1
 	for _, tc := range []struct {
 		name  string
-		state wtc.ReviewStatus
+		state taba.ReviewStatus
 		allow bool
 	}{
-		{"current pass", wtc.ReviewStatus{State: "current", Verdict: "pass", Blockers: &zero}, true},
-		{"current pass with notes", wtc.ReviewStatus{State: "current", Verdict: "pass-with-notes", Blockers: &zero}, true},
-		{"pass with blocker", wtc.ReviewStatus{State: "current", Verdict: "pass", Blockers: &one}, false},
-		{"notes with blocker", wtc.ReviewStatus{State: "current", Verdict: "pass-with-notes", Blockers: &one}, false},
-		{"missing count", wtc.ReviewStatus{State: "current", Verdict: "pass"}, false},
-		{"stale", wtc.ReviewStatus{State: "stale", Verdict: "pass", Blockers: &zero}, false},
-		{"pending", wtc.ReviewStatus{State: "current", Verdict: "pending", Blockers: &zero}, false},
+		{"current pass", taba.ReviewStatus{State: "current", Verdict: "pass", Blockers: &zero}, true},
+		{"current pass with notes", taba.ReviewStatus{State: "current", Verdict: "pass-with-notes", Blockers: &zero}, true},
+		{"pass with blocker", taba.ReviewStatus{State: "current", Verdict: "pass", Blockers: &one}, false},
+		{"notes with blocker", taba.ReviewStatus{State: "current", Verdict: "pass-with-notes", Blockers: &one}, false},
+		{"missing count", taba.ReviewStatus{State: "current", Verdict: "pass"}, false},
+		{"stale", taba.ReviewStatus{State: "stale", Verdict: "pass", Blockers: &zero}, false},
+		{"pending", taba.ReviewStatus{State: "current", Verdict: "pending", Blockers: &zero}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := reviewReadyAllowed(tc.state); got != tc.allow {
@@ -43,7 +43,7 @@ func TestReviewReadyRefusesInReviewModeEvenWhenAuthorized(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(collection, "harness", ".harness-repos.yml"), []byte("repos:\n  - name: app\n    remote: https://github.com/example/app.git\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(collection, wtc.ReviewModeFile), []byte(`{"schema_version":1,"repo":"app","dir":"app","pr":"7"}`), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(collection, taba.ReviewModeFile), []byte(`{"schema_version":1,"repo":"app","dir":"app","pr":"7"}`), 0644); err != nil {
 		t.Fatal(err)
 	}
 	// A forge call would fail the test: the refusal must come first.
@@ -60,7 +60,7 @@ func TestFirstAgentPromptSaysReviewOnly(t *testing.T) {
 	collection := t.TempDir()
 	render := func(collection, kind string) string {
 		t.Helper()
-		prompt, err := firstAgentPrompt(prompts.Context{Defaults: wtc.PromptDefaults()}, collection, kind)
+		prompt, err := firstAgentPrompt(prompts.Context{Defaults: taba.PromptDefaults()}, collection, kind)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +82,7 @@ func TestFirstAgentPromptSaysReviewOnly(t *testing.T) {
 	if got := render(collection, "codex"); !strings.Contains(got, "taba-start skill (.agents/skills/taba-start/SKILL.md)") {
 		t.Fatalf("codex prompt = %q", got)
 	}
-	if err := os.WriteFile(filepath.Join(collection, wtc.ReviewModeFile), []byte("{}\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(collection, taba.ReviewModeFile), []byte("{}\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	for _, kind := range []string{"claude", "codex"} {

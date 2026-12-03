@@ -5,7 +5,7 @@
 (* docs/formal/verify-intent-marker/SKILL.md.                              *)
 (*                                                                         *)
 (* A run is one invocation of a command: review post creating the review   *)
-(* comment (internal/wtc/review_post.go), or open starting the collection  *)
+(* comment (internal/taba/review_post.go), or open starting the collection  *)
 (* agent (cmd/taba/open_collection.go). Runs overlap, crash at any step,   *)
 (* and run again later. Each one goes through retry.Intent.Do              *)
 (* (internal/retry/retry.go): create the marker file exclusively, ask Done *)

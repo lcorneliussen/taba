@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
-func retireHandoffFixture(t *testing.T, sourceID string) (*wtc.Context, string) {
+func retireHandoffFixture(t *testing.T, sourceID string) (*taba.Context, string) {
 	t.Helper()
 	root := t.TempDir()
 	collection := filepath.Join(root, "finished")
@@ -22,7 +22,7 @@ func retireHandoffFixture(t *testing.T, sourceID string) (*wtc.Context, string) 
 	if err := os.WriteFile(filepath.Join(harness, ".harness-repos.yml"), []byte(registry), 0644); err != nil {
 		t.Fatal(err)
 	}
-	c, err := wtc.OpenCollection(collection)
+	c, err := taba.OpenCollection(collection)
 	if err != nil {
 		t.Fatal(err)
 	}

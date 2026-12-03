@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addInitCommand(root *cobra.Command, asJSON *bool) {
@@ -25,7 +25,7 @@ func addInitCommand(root *cobra.Command, asJSON *bool) {
 		if len(args) == 1 {
 			dir = args[0]
 		}
-		result, err := wtc.InitAdHoc(dir)
+		result, err := taba.InitAdHoc(dir)
 		if err != nil {
 			return err
 		}

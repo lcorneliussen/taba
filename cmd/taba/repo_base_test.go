@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func repositoryBaseCLI(t *testing.T, args ...string) (string, error) {
@@ -283,7 +283,7 @@ func TestRepositoryBaseBrowseFinalComparison(t *testing.T) {
 		}
 		fmt.Fprintf(&script, "responses[%q]={code=%d,stdout=%q,stderr=%q}\n", strings.Join(args, "|"), code, stdout.String(), stderr.String())
 	}
-	view, err := wtc.ReadDefault("browse/wtc-browse.lua")
+	view, err := taba.ReadDefault("browse/wtc-browse.lua")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 const sandboxMetadata = `{"collection":"42-fix","collection_project":"platform","projects":[{"name":"platform","harness":"https://github.com/example/platform-harness.git","ref":"main","default":true,"project_id":"harness-id","destination":"main","repos":[{"name":"api","remote":"https://github.com/example/api.git","role":"HTTP service","default_ref":"origin/develop","project_id":"api-id","destination":"develop"}]}]}`
@@ -135,7 +135,7 @@ func TestSandboxProjectProjectionFiltersAndRedacts(t *testing.T) {
 	}
 	h := openclaw.Harness{Name: "platform", Remote: "https://user:secret@github.com/example-org/platform-harness", Ref: "main"}
 	for _, remote := range []string{"https://user:secret@github.com/example-org/api.git?token=secret", "/fixture/secret-repository", "file:///fixture/secret-repository"} {
-		p := sandboxProjectMetadata(gatewayProject{Name: h.Name, Ref: h.Ref}, h, harnessRegistry{repos: []wtc.Repo{{Name: "api", Remote: remote}}}, "")
+		p := sandboxProjectMetadata(gatewayProject{Name: h.Name, Ref: h.Ref}, h, harnessRegistry{repos: []taba.Repo{{Name: "api", Remote: remote}}}, "")
 		body, _ := json.Marshal(p)
 		for _, forbidden := range []string{"secret", "token", "/fixture"} {
 			if strings.Contains(string(body), forbidden) {
@@ -252,7 +252,7 @@ func TestSandboxProjectsEnforceRecordedCollectionVisibility(t *testing.T) {
 			git(filepath.Join(state, "repos", "api"), "worktree", "add", "-q", "-b", "openclaw/42-fix", dir)
 			t.Chdir(dir)
 			folder := openclaw.NewCollectionFolder(state, "42-fix", project)
-			if err := wtc.RecordGatewayHarness(folder, project, "https://github.com/example-org/"+project+"-harness"); err != nil {
+			if err := taba.RecordGatewayHarness(folder, project, "https://github.com/example-org/"+project+"-harness"); err != nil {
 				t.Fatal(err)
 			}
 			body, err := executeSandboxProjects(t, "--project", "platform")

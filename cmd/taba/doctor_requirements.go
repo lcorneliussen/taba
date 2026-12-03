@@ -2,11 +2,11 @@ package main
 
 import (
 	"fmt"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
-func doctorRequirements(c *wtc.Context, flags requirementsFlags) (map[string]any, wtc.RequirementsInventory, error) {
-	inventory, err := c.ListConfigRequirements(wtc.RequirementsOptions{Examples: flags.examples, ProcessEnvironment: flags.process})
+func doctorRequirements(c *taba.Context, flags requirementsFlags) (map[string]any, taba.RequirementsInventory, error) {
+	inventory, err := c.ListConfigRequirements(taba.RequirementsOptions{Examples: flags.examples, ProcessEnvironment: flags.process})
 	if err != nil {
 		return nil, inventory, err
 	}

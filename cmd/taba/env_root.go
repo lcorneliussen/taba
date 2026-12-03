@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // addEnvRootCommand registers `env root`: create, refresh or check the
@@ -19,7 +19,7 @@ func addEnvRootCommand(envCmd *cobra.Command, asJSON *bool) {
 	cmd := &cobra.Command{
 		Use:   "root",
 		Short: "Select the project's CLI release at the project root",
-		Long: "Generate " + wtc.RootSelectionFile + " at the project root from the harness pin at the default ref\n" +
+		Long: "Generate " + taba.RootSelectionFile + " at the project root from the harness pin at the default ref\n" +
 			"the harness owner's own registry declares, so the project's CLI runs there without a global default.\n" +
 			"Run in a collection, or at a root that already has the generated file. At a root\n" +
 			"without one, name the harness owner with --harness. --check reports the project\n" +
@@ -37,10 +37,10 @@ func addEnvRootCommand(envCmd *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		opt := wtc.RootSyncOptions{Harness: harness, Create: true, Check: check, DryRun: dryRun}
-		var collection *wtc.Context
-		if location, err := wtc.DiscoverLocation(dir); err == nil && location.Collection != "" {
-			if collection, err = wtc.Discover(dir); err != nil {
+		opt := taba.RootSyncOptions{Harness: harness, Create: true, Check: check, DryRun: dryRun}
+		var collection *taba.Context
+		if location, err := taba.DiscoverLocation(dir); err == nil && location.Collection != "" {
+			if collection, err = taba.Discover(dir); err != nil {
 				return err
 			}
 			opt.Root = collection.Workspace
@@ -49,7 +49,7 @@ func addEnvRootCommand(envCmd *cobra.Command, asJSON *bool) {
 					return err
 				}
 			}
-		} else if root, ok := wtc.FindProjectRoot(dir); ok {
+		} else if root, ok := taba.FindProjectRoot(dir); ok {
 			opt.Root = root
 		} else if harness != "" {
 			if _, err := os.Stat(filepath.Join(dir, ".bare", harness+".git")); err != nil {
@@ -59,7 +59,7 @@ func addEnvRootCommand(envCmd *cobra.Command, asJSON *bool) {
 		} else {
 			return errors.New(branding.Text("not in a collection or at a project root with a generated selection; run `{{command}} env root` in a collection, or at the root with --harness <owner>"))
 		}
-		report, err := wtc.SyncRootSelection(opt)
+		report, err := taba.SyncRootSelection(opt)
 		if collection != nil {
 			report.Collection = collection.CollectionSelection(report.Source)
 		}
@@ -78,7 +78,7 @@ func addEnvRootCommand(envCmd *cobra.Command, asJSON *bool) {
 	envCmd.AddCommand(cmd)
 }
 
-func rootSummary(report wtc.RootSelectionReport) string {
+func rootSummary(report taba.RootSelectionReport) string {
 	switch {
 	case report.Changed && report.DryRun:
 		return "root selection: would update"
@@ -89,7 +89,7 @@ func rootSummary(report wtc.RootSelectionReport) string {
 	}
 }
 
-func printRootReport(report wtc.RootSelectionReport) {
+func printRootReport(report taba.RootSelectionReport) {
 	if report.Source != nil {
 		s := report.Source
 		fmt.Printf("project source:  %s %s @ %s → %s %s\n", s.Owner, s.Ref, shortSHA(s.Commit), s.Pin, s.Version)
