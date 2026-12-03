@@ -53,8 +53,8 @@ Run that command in the collection the PR belongs to. Typical reasons:
 - `its state could not be confirmed with <forge>`: the forge read failed; the
   next pass tries again.
 - `forge reads are paused; a later pass tries again`: the read that confirms
-  the PR shares status's forge request allowance and cooldown, and none was
-  available.
+  the PR shares status's forge request allowance and cooldown. Either the
+  allowance was spent, or the forge was cooling down or rate-limited the read.
 
 The ownership checks are local and run before that forge read, so a lasting
 ambiguity costs no forge request on later passes.

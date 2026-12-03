@@ -10,7 +10,7 @@ import (
 	"taba.sh/taba/internal/gitref"
 )
 
-// Automatic enlistment (#378): an ordinary status pass or catch-up of this
+// Automatic enlistment: an ordinary status pass or catch-up of this
 // collection that finds an open or draft PR for a branch checked out here adds
 // it to the collection's PR file, with the URL and title the forge reports.
 // It settles only what this collection evidently owns. Anything else is held
@@ -108,8 +108,9 @@ func (c *Context) autoEnlistBranchPR(ctx context.Context, repoName, dir, branch,
 }
 
 // prRecordsClaim finds the record among records that names the PR with
-// inventory key. unverifiable reports a record with the same number, naming
-// the same repository, whose forge identity cannot be read: it may be this PR.
+// inventory key. unverifiable reports a record with the same number whose
+// repository is named like this one (by repository or directory name) and whose
+// forge identity cannot be read: it may be this PR.
 func (c *Context) prRecordsClaim(records []PRRecord, repoName, dir, key, number string) (claimed *PRRecord, unverifiable bool) {
 	for i, record := range records {
 		if record.Number != number {
@@ -130,9 +131,9 @@ func (c *Context) prRecordsClaim(records []PRRecord, repoName, dir, key, number 
 	return nil, unverifiable
 }
 
-// autoEnlistOtherWorktree names another worktree of the repository with branch
-// checked out. Git normally refuses that, but a forced checkout or a second
-// clone of the same owner is possible, and then ownership is ambiguous.
+// autoEnlistOtherWorktree names another worktree of this repository's shared
+// owner with branch checked out. Git normally refuses a branch in two worktrees,
+// but a forced checkout can do it, and then ownership is ambiguous.
 func (c *Context) autoEnlistOtherWorktree(ctx context.Context, dir, branch string) string {
 	path := filepath.Join(c.Collection, dir)
 	self, err := filepath.EvalSymlinks(path)

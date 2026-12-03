@@ -468,3 +468,108 @@ func TestEnlistForgeLookupReadsLiveState(t *testing.T) {
 		t.Fatalf("bitbucket declined = %+v", bb)
 	}
 }
+
+// autoEnlistDirect calls automatic enlistment for PR #7 on the harness branch
+// topic, as status does after discovery.
+func autoEnlistDirect(c *Context) (PRRecord, string, error) {
+	return c.autoEnlistBranchPR(context.Background(), "agent-harness", "harness", "topic", "github.com", "example/agent-harness", "7")
+}
+
+var autoEnlistOpenHead = prForgeHead{Branch: "topic", URL: "https://github.com/example/agent-harness/pull/7", Title: "Synthetic change", State: "OPEN"}
+
+// A record for the PR written while the forge read runs (a manual enlist or
+// another pass) is found again under the PR lock and kept as it is.
+func TestAutoEnlistKeepsRecordWrittenDuringForgeRead(t *testing.T) {
+	c, _ := autoEnlistFixture(t, "github.com", false, "")
+	old := enlistForgeLookup
+	enlistForgeLookup = func(context.Context, string, string, string) (prForgeHead, error) {
+		if _, err := c.EnlistPR(PRRecord{Repo: "reference", Number: "7", URL: "https://github.com/EXAMPLE/agent-harness/pull/7", Title: "Earlier title"}); err != nil {
+			t.Error(err)
+		}
+		return autoEnlistOpenHead, nil
+	}
+	t.Cleanup(func() { enlistForgeLookup = old })
+	record, hold, err := autoEnlistDirect(c)
+	if err != nil || hold != "" || record.Repo != "reference" || record.Title != "Earlier title" {
+		t.Fatalf("concurrent record not kept: %+v %q %v", record, hold, err)
+	}
+	records, err := c.ListPRs()
+	if err != nil || len(records) != 1 || records[0].Repo != "reference" {
+		t.Fatalf("PR file after concurrent enlist: %+v %v", records, err)
+	}
+}
+
+func TestAutoEnlistHoldsUnverifiableOrUncheckableEntries(t *testing.T) {
+	const mismatched = "agent-harness 7 - https://bitbucket.org/example/agent-harness/pull-requests/7\n"
+	for _, tc := range []struct {
+		name, hold string
+		setup      func(t *testing.T, c *Context)
+	}{
+		{"own entry cannot be verified", "an enlisted entry with the same number cannot be verified", func(t *testing.T, c *Context) {
+			fixtureFile(t, c.PRFile(), prHeader+mismatched, 0644)
+		}},
+		{"sibling entry cannot be verified", "collection other has an entry with the same number that cannot be verified", func(t *testing.T, c *Context) {
+			dir := autoEnlistSibling(t, c, "other", "--detach", "origin/main")
+			fixtureFile(t, filepath.Join(dir, ".wtc-prs"), prHeader+mismatched, 0644)
+		}},
+		{"unopenable sibling with a PR file", "collection broken cannot be checked for this PR", func(t *testing.T, c *Context) {
+			dir := filepath.Join(c.Workspace, "broken")
+			fixtureFile(t, filepath.Join(dir, "harness", ".git"), "gitdir: "+filepath.Join(dir, "missing")+"\n", 0644)
+			fixtureFile(t, filepath.Join(dir, ".wtc-prs"), prHeader, 0644)
+			if _, err := OpenCollection(dir); err == nil {
+				t.Fatal("fixture sibling must fail to open")
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := autoEnlistFixture(t, "github.com", false, "")
+			autoEnlistStubLookup(t, autoEnlistOpenHead)
+			tc.setup(t, c)
+			before, _ := os.ReadFile(c.PRFile())
+			record, hold, err := autoEnlistDirect(c)
+			if err != nil || hold != tc.hold || record != (PRRecord{}) {
+				t.Fatalf("got %+v %q %v, want hold %q", record, hold, err, tc.hold)
+			}
+			if after, _ := os.ReadFile(c.PRFile()); string(after) != string(before) {
+				t.Fatalf("held PR changed the PR file:\n%s\n%s", before, after)
+			}
+		})
+	}
+}
+
+// A collection that cannot be opened and has no PR file holds nothing this
+// collection could take, so it does not block enlistment.
+func TestAutoEnlistIgnoresUnopenableSiblingWithoutPRFile(t *testing.T) {
+	c, _ := autoEnlistFixture(t, "github.com", false, "")
+	autoEnlistStubLookup(t, autoEnlistOpenHead)
+	dir := filepath.Join(c.Workspace, "broken")
+	fixtureFile(t, filepath.Join(dir, "harness", ".git"), "gitdir: "+filepath.Join(dir, "missing")+"\n", 0644)
+	record, hold, err := autoEnlistDirect(c)
+	if err != nil || hold != "" || record.Number != "7" {
+		t.Fatalf("unopenable sibling without PR file held enlistment: %+v %q %v", record, hold, err)
+	}
+}
+
+func TestAutoEnlistReportsUnwritablePRFile(t *testing.T) {
+	c, _ := autoEnlistFixture(t, "github.com", false, "")
+	autoEnlistStubLookup(t, autoEnlistOpenHead)
+	// The lock exists, so only the write of the PR file itself fails.
+	fixtureFile(t, filepath.Join(c.Collection, ".wtc-prs.lock"), "", 0600)
+	if err := os.Chmod(c.Collection, 0555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(c.Collection, 0755) })
+	if _, hold, err := autoEnlistDirect(c); err == nil || hold != "" {
+		t.Fatalf("unwritable PR file: hold %q err %v", hold, err)
+	}
+	var report CatchUpReport
+	report.Initiator = c.Collection
+	c.catchUpAutoEnlist(&report, catchUpTarget{collection: "main", path: c.Harness, repo: "agent-harness", harness: true}, "topic")
+	rows := autoEnlistCatchUpRows(report)
+	if len(rows) != 1 || rows[0].Outcome != "skipped" || report.ExitStatus != 0 || !strings.Contains(rows[0].Reason, "the PR file could not be written; run ") {
+		t.Fatalf("catch-up write failure: %+v", report)
+	}
+	if _, err := os.Stat(c.PRFile()); !os.IsNotExist(err) {
+		t.Fatalf("PR file appeared: %v", err)
+	}
+}

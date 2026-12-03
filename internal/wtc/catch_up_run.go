@@ -909,7 +909,7 @@ func (c *Context) refreshEnv() error {
 	return c.RunHook("env.post", nil)
 }
 
-// catchUpMayEnlist allows automatic enlistment (#378) only for this
+// catchUpMayEnlist allows automatic enlistment only for this
 // collection's own repositories in a catch-up that changes things: never in a
 // dry run, a workspace sweep, another collection or a standalone checkout.
 func catchUpMayEnlist(c *Context, t catchUpTarget, opt CatchUpOptions) bool {

@@ -929,7 +929,7 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 					worktreeDir: row.Dir,
 				}
 				// An ordinary pass of this collection enlists what it evidently
-				// owns (#378); the manual command covers the rest.
+				// owns; the manual command covers the rest.
 				hold := ""
 				if enlist {
 					record, why, err := c.autoEnlistBranchPR(ctx, row.Repo, row.Dir, row.Branch, forge, slug, number)
