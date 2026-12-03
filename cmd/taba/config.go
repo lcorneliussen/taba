@@ -7,7 +7,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 type requirementsFlags struct {
@@ -37,13 +37,13 @@ func addConfigCommands(root *cobra.Command, asJSON *bool) {
 			if err != nil {
 				return fmt.Errorf("cannot identify configuration directory")
 			}
-			var c *wtc.Context
+			var c *taba.Context
 			if collection != "" {
-				c, err = wtc.OpenCollection(collection)
+				c, err = taba.OpenCollection(collection)
 			} else {
-				c, err = wtc.Discover(dir)
+				c, err = taba.Discover(dir)
 			}
-			var result wtc.RequirementsInventory
+			var result taba.RequirementsInventory
 			standalone := lint && collection == "" && repo == "" && err != nil
 			// A plain example path explicitly selects standalone static lint; it must
 			// be relative to the current repository root, never a receiving project.
@@ -54,9 +54,9 @@ func addConfigCommands(root *cobra.Command, asJSON *bool) {
 				if flags.process {
 					return fmt.Errorf("standalone config lint does not inspect process inputs")
 				}
-				result, err = wtc.LintRepositoryRequirements(dir, flags.examples)
+				result, err = taba.LintRepositoryRequirements(dir, flags.examples)
 			} else if err == nil {
-				result, err = c.ListConfigRequirements(wtc.RequirementsOptions{Examples: flags.examples, Repo: repo, ProcessEnvironment: flags.process, Lint: lint})
+				result, err = c.ListConfigRequirements(taba.RequirementsOptions{Examples: flags.examples, Repo: repo, ProcessEnvironment: flags.process, Lint: lint})
 			}
 			if err != nil {
 				return err
@@ -67,7 +67,7 @@ func addConfigCommands(root *cobra.Command, asJSON *bool) {
 	}
 	root.AddCommand(config)
 }
-func printRequirementsInventory(result wtc.RequirementsInventory, asJSON, lint bool) error {
+func printRequirementsInventory(result taba.RequirementsInventory, asJSON, lint bool) error {
 	okay := result.LintOK
 	summary := fmt.Sprintf("%d requirement(s), %d diagnostic(s); local readiness %s", len(result.Items), len(result.Diagnostics), result.LocalReadiness)
 	if lint {
@@ -86,7 +86,7 @@ func printRequirementsInventory(result wtc.RequirementsInventory, asJSON, lint b
 	}
 	return nil
 }
-func printRequirementsRows(result wtc.RequirementsInventory) {
+func printRequirementsRows(result taba.RequirementsInventory) {
 	if len(result.Items) > 0 {
 		out := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(out, "REPOSITORY/NAME\tTARGET/KIND\tREQUIREMENT/CONDITION\tSTATE/APPLICABILITY\tDECLARATION\tSOURCE/SCOPE\tPURPOSE; AFFECTS; SETUP; DOC")

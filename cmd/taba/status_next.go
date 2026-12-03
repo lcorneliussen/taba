@@ -13,7 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"taba.sh/taba/internal/next"
 	"taba.sh/taba/internal/prompts"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 type statusNextDoneMsg struct {
@@ -24,23 +24,23 @@ type statusNextDoneMsg struct {
 }
 
 type statusNextHandoff struct {
-	owner  *wtc.Context
-	repo   wtc.StatusRepo
+	owner  *taba.Context
+	repo   taba.StatusRepo
 	prompt prompts.Text
 }
 
 // Keep process boundaries replaceable in tests; state comparison and routing
 // are the same as in the live view.
 type statusNextRunner struct {
-	readStatus func(*wtc.Context) (wtc.StatusSnapshot, error)
-	busy       func(*wtc.Context) (string, error)
-	command    func(*wtc.Context, []string) (string, error)
+	readStatus func(*taba.Context) (taba.StatusSnapshot, error)
+	busy       func(*taba.Context) (string, error)
+	command    func(*taba.Context, []string) (string, error)
 	openURL    func(string) error
 	herdr      func(string, ...string) (openHerdrResponse, error)
 }
 
-func statusNextRepos(snapshot wtc.StatusSnapshot) []wtc.StatusRepo {
-	var repos []wtc.StatusRepo
+func statusNextRepos(snapshot taba.StatusSnapshot) []taba.StatusRepo {
+	var repos []taba.StatusRepo
 	for _, r := range snapshot.Repos {
 		if r.Next != nil {
 			repos = append(repos, r)
@@ -60,12 +60,12 @@ func statusNextLabel(s *next.Step) string {
 	return s.Step
 }
 
-func statusNextLines(snapshot wtc.StatusSnapshot, width int, styled bool, selected int, marked ...map[string]wtc.StatusRepo) []string {
+func statusNextLines(snapshot taba.StatusSnapshot, width int, styled bool, selected int, marked ...map[string]taba.StatusRepo) []string {
 	lines, _ := statusNextRows(snapshot, width, styled, selected, marked...)
 	return lines
 }
 
-func statusNextRows(snapshot wtc.StatusSnapshot, width int, styled bool, selected int, marked ...map[string]wtc.StatusRepo) ([]string, []statusTUIRow) {
+func statusNextRows(snapshot taba.StatusSnapshot, width int, styled bool, selected int, marked ...map[string]taba.StatusRepo) ([]string, []statusTUIRow) {
 	repos := statusNextRepos(snapshot)
 	if len(repos) == 0 {
 		return nil, nil
@@ -119,7 +119,7 @@ func statusNextRows(snapshot wtc.StatusSnapshot, width int, styled bool, selecte
 
 // A click selects a fact, not arbitrary argv. A refresh must still propose
 // the same step in the same checkout before execution or an agent handoff.
-func statusNextCurrent(wanted wtc.StatusRepo, snapshot wtc.StatusSnapshot) (wtc.StatusRepo, error) {
+func statusNextCurrent(wanted taba.StatusRepo, snapshot taba.StatusSnapshot) (taba.StatusRepo, error) {
 	for _, r := range snapshot.Repos {
 		if r.Collection != wanted.Collection || r.Dir != wanted.Dir || r.Worktree != wanted.Worktree || wanted.Next == nil {
 			continue
@@ -133,10 +133,10 @@ func statusNextCurrent(wanted wtc.StatusRepo, snapshot wtc.StatusSnapshot) (wtc.
 			return r, nil
 		}
 	}
-	return wtc.StatusRepo{}, fmt.Errorf("the selected action changed or is blocked; refresh and choose again")
+	return taba.StatusRepo{}, fmt.Errorf("the selected action changed or is blocked; refresh and choose again")
 }
 
-func statusNextCommand(r wtc.StatusRepo, userSelected ...bool) ([]string, bool) {
+func statusNextCommand(r taba.StatusRepo, userSelected ...bool) ([]string, bool) {
 	s := r.Next
 	repo := r.Repo
 	if repo == "" {
@@ -150,21 +150,21 @@ func statusNextCommand(r wtc.StatusRepo, userSelected ...bool) ([]string, bool) 
 	return append(want[1:], "--clean-only", "--idle-only"), true
 }
 
-func statusNextRun(c *wtc.Context, selected wtc.StatusRepo) tea.Cmd {
+func statusNextRun(c *taba.Context, selected taba.StatusRepo) tea.Cmd {
 	return statusNextRunWith(c, selected, statusNextDefaultRunner())
 }
 
 func statusNextDefaultRunner() statusNextRunner {
 	return statusNextRunner{
-		readStatus: (*wtc.Context).StatusForgePreview,
+		readStatus: (*taba.Context).StatusForgePreview,
 		busy:       collectionAgentBusy,
-		command: func(owner *wtc.Context, argv []string) (string, error) {
+		command: func(owner *taba.Context, argv []string) (string, error) {
 			binary, err := os.Executable()
 			if err != nil {
 				return "", err
 			}
 			cmd := exec.Command(binary, argv...)
-			cmd.Env = append(os.Environ(), wtc.DevBuildBypassEnv()...)
+			cmd.Env = append(os.Environ(), taba.DevBuildBypassEnv()...)
 			cmd.Dir = owner.Collection
 			out, err := cmd.CombinedOutput()
 			return strings.TrimSpace(string(out)), err
@@ -174,17 +174,17 @@ func statusNextDefaultRunner() statusNextRunner {
 	}
 }
 
-func statusNextRunWith(c *wtc.Context, selected wtc.StatusRepo, run statusNextRunner) tea.Cmd {
+func statusNextRunWith(c *taba.Context, selected taba.StatusRepo, run statusNextRunner) tea.Cmd {
 	return statusNextRunInContext(context.Background(), c, selected, run, false)
 }
 
-func statusNextRunInContext(ctx context.Context, c *wtc.Context, selected wtc.StatusRepo, run statusNextRunner, deferHandoff bool) tea.Cmd {
+func statusNextRunInContext(ctx context.Context, c *taba.Context, selected taba.StatusRepo, run statusNextRunner, deferHandoff bool) tea.Cmd {
 	return func() tea.Msg {
 		failed := func(err error) tea.Msg { return statusNextDoneMsg{err: err} }
 		if c == nil || selected.Collection == "" || selected.Collection == "." || selected.Collection == ".." || filepath.Base(selected.Collection) != selected.Collection {
 			return failed(fmt.Errorf("cannot locate this collection"))
 		}
-		owner, err := wtc.OpenCollection(filepath.Join(c.Workspace, selected.Collection))
+		owner, err := taba.OpenCollection(filepath.Join(c.Workspace, selected.Collection))
 		if err != nil {
 			return failed(err)
 		}
@@ -242,7 +242,7 @@ func statusNextRunInContext(ctx context.Context, c *wtc.Context, selected wtc.St
 	}
 }
 
-func statusNextHost(owner *wtc.Context, run statusNextRunner) (terminalHost, error) {
+func statusNextHost(owner *taba.Context, run statusNextRunner) (terminalHost, error) {
 	kind, err := openMultiplexer(owner)
 	switch {
 	case err != nil:
@@ -253,7 +253,7 @@ func statusNextHost(owner *wtc.Context, run statusNextRunner) (terminalHost, err
 	return &herdrHost{session: openSession(owner, ""), call: run.herdr}, nil
 }
 
-func statusNextPrompt(owner *wtc.Context, r wtc.StatusRepo, prompt prompts.Text, run statusNextRunner, contexts ...context.Context) tea.Msg {
+func statusNextPrompt(owner *taba.Context, r taba.StatusRepo, prompt prompts.Text, run statusNextRunner, contexts ...context.Context) tea.Msg {
 	failed := func(err error) tea.Msg { return statusNextDoneMsg{err: err} }
 	ctx := context.Background()
 	if len(contexts) > 0 {
@@ -325,7 +325,7 @@ func statusNextPrompt(owner *wtc.Context, r wtc.StatusRepo, prompt prompts.Text,
 // Selected batches serialize collection-wide commands and send one prompt per
 // author conversation. Each target is freshly checked; failures do not roll
 // back independent work, and an accepted handoff is never called completed.
-func statusNextBatch(ctx context.Context, c *wtc.Context, targets []wtc.StatusRepo, run statusNextRunner) tea.Cmd {
+func statusNextBatch(ctx context.Context, c *taba.Context, targets []taba.StatusRepo, run statusNextRunner) tea.Cmd {
 	return func() tea.Msg {
 		var lines []string
 		var pending []string
@@ -409,9 +409,9 @@ func statusNextBatch(ctx context.Context, c *wtc.Context, targets []wtc.StatusRe
 	}
 }
 
-func statusNextIdentity(r wtc.StatusRepo) string { return r.Collection + "/" + r.Dir }
+func statusNextIdentity(r taba.StatusRepo) string { return r.Collection + "/" + r.Dir }
 
-func statusNextCycle(r wtc.StatusRepo) wtc.StatusRepo {
+func statusNextCycle(r taba.StatusRepo) taba.StatusRepo {
 	if r.Choices == nil || len(r.Choices.Actions) == 0 {
 		return r
 	}
@@ -427,8 +427,8 @@ func statusNextCycle(r wtc.StatusRepo) wtc.StatusRepo {
 
 // Keep captured targets even when a refresh removes their row. They must fail
 // revalidation visibly instead of silently disappearing from the user's batch.
-func statusNextTargets(snapshot wtc.StatusSnapshot, selected map[string]wtc.StatusRepo) []wtc.StatusRepo {
-	var out []wtc.StatusRepo
+func statusNextTargets(snapshot taba.StatusSnapshot, selected map[string]taba.StatusRepo) []taba.StatusRepo {
+	var out []taba.StatusRepo
 	seen := map[string]bool{}
 	for _, r := range statusNextRepos(snapshot) {
 		key := statusNextIdentity(r)
@@ -450,7 +450,7 @@ func statusNextTargets(snapshot wtc.StatusSnapshot, selected map[string]wtc.Stat
 	return out
 }
 
-func statusNextPendingKey(r wtc.StatusRepo) string {
+func statusNextPendingKey(r taba.StatusRepo) string {
 	key := r.Next.Key
 	if r.Choices != nil {
 		parts := strings.Split(key, ":")
@@ -461,7 +461,7 @@ func statusNextPendingKey(r wtc.StatusRepo) string {
 
 // Person-approved operations and pushes keep a preview. Catch-up, local work
 // and handoffs run directly; Then hints never grant follow-up authority.
-func statusNextConfirmTargets(targets []wtc.StatusRepo) bool {
+func statusNextConfirmTargets(targets []taba.StatusRepo) bool {
 	for _, r := range targets {
 		if r.Next.Approve == next.ApprovePerson || r.Next.Step == "push" {
 			return true

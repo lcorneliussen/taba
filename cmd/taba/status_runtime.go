@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // statusRuntimeGroup is one line of the detail table: a service with its
@@ -13,14 +13,14 @@ import (
 // only; reasons, errors and recommendations are in the details view.
 type statusRuntimeGroup struct {
 	repo, name string
-	members    []wtc.RuntimeItem
+	members    []taba.RuntimeItem
 	local      string
-	localLive  bool              // the service with the local URL is running
-	localTone  string            // its state colour
-	tunnels    []wtc.RuntimeItem // shown endpoints, in task order
+	localLive  bool               // the service with the local URL is running
+	localTone  string             // its state colour
+	tunnels    []taba.RuntimeItem // shown endpoints, in task order
 }
 
-func statusRuntimeGroups(snapshot wtc.StatusSnapshot) []statusRuntimeGroup {
+func statusRuntimeGroups(snapshot taba.StatusSnapshot) []statusRuntimeGroup {
 	var groups []statusRuntimeGroup
 	index := map[string]int{}
 	for _, item := range snapshot.Runtime {
@@ -58,7 +58,7 @@ func statusRuntimeURLLabel(raw string) string {
 		}
 		return host
 	}
-	if provider := wtc.RuntimeTunnelProvider(raw); provider != "" {
+	if provider := taba.RuntimeTunnelProvider(raw); provider != "" {
 		return provider
 	}
 	return host
@@ -92,7 +92,7 @@ type statusRuntimeLayout struct {
 
 // statusRuntimeTunnelShown includes tunnels in use, declaration defaults,
 // explicit on choices and lifecycle problems.
-func statusRuntimeTunnelShown(item wtc.RuntimeItem) bool {
+func statusRuntimeTunnelShown(item taba.RuntimeItem) bool {
 	switch item.State {
 	case "starting", "running", "ready", "failed", "exited":
 		return true
@@ -102,7 +102,7 @@ func statusRuntimeTunnelShown(item wtc.RuntimeItem) bool {
 
 const statusRuntimeTunnelsHeader = "TUNNELS"
 
-func statusTUIRuntimeLayout(snapshot wtc.StatusSnapshot, width int) statusRuntimeLayout {
+func statusTUIRuntimeLayout(snapshot taba.StatusSnapshot, width int) statusRuntimeLayout {
 	l := statusRuntimeLayout{marks: len("KEY"), repo: len("REPO"), name: len("NAME"), state: len("STATE"), local: 5}
 	for _, g := range statusRuntimeGroups(snapshot) {
 		state, _ := g.state()
@@ -146,8 +146,8 @@ const statusRuntimeTunnelsSeparator = ", "
 // its state, unless it is the service's only tunnel and the member STATE
 // shows. Public exposure is labeled [public]; unknown exposure, which is
 // treated as public, [public?].
-func (g statusRuntimeGroup) tunnelLabel(item wtc.RuntimeItem) string {
-	name := func(item wtc.RuntimeItem) string {
+func (g statusRuntimeGroup) tunnelLabel(item taba.RuntimeItem) string {
+	name := func(item taba.RuntimeItem) string {
 		if item.Provider != "" {
 			return item.Provider
 		}
@@ -170,7 +170,7 @@ func (g statusRuntimeGroup) tunnelLabel(item wtc.RuntimeItem) string {
 			label += " " + state
 		}
 	}
-	if item.Exposure == wtc.ExposurePublic {
+	if item.Exposure == taba.ExposurePublic {
 		return label + " [public]"
 	}
 	if statusRuntimeExposed(item) {
@@ -192,7 +192,7 @@ func (g statusRuntimeGroup) tunnelsWidth() int {
 
 // statusRuntimeTunnelSpan is where one tunnel label is drawn on its line.
 type statusRuntimeTunnelSpan struct {
-	item         wtc.RuntimeItem
+	item         taba.RuntimeItem
 	label, text  string // text is what is drawn: the label, or its start and …
 	start, width int
 }
@@ -250,7 +250,7 @@ func (l statusRuntimeLayout) urlAt(g statusRuntimeGroup, x int) string {
 }
 
 // statusRuntimeState shortens the hook fact the way the repo summary does.
-func statusRuntimeState(item wtc.RuntimeItem) string {
+func statusRuntimeState(item taba.RuntimeItem) string {
 	switch {
 	case item.Kind == "configuration" && item.Error != "":
 		// A refused declaration, not an unobserved task.
@@ -276,7 +276,7 @@ func statusRuntimeState(item wtc.RuntimeItem) string {
 
 // statusRuntimeTrouble includes tunnel lifecycle problems and live tasks that
 // cannot answer or whose provider cannot serve: ready is only a startup probe.
-func statusRuntimeTrouble(item wtc.RuntimeItem) bool {
+func statusRuntimeTrouble(item taba.RuntimeItem) bool {
 	running := item.State == "ready" || item.State == "running"
 	return item.Lifecycle != "" || running && (item.Answering == "no" || item.Login != "")
 }
@@ -285,7 +285,7 @@ func statusRuntimeTrouble(item wtc.RuntimeItem) bool {
 // list: the LOCAL marks of the service and its tunnels, repo, name, the state
 // that most needs attention, the local URL, then its tunnels in one TUNNELS
 // column, each named by its provider; hover and click give the full address.
-func statusTUIRuntimeLines(snapshot wtc.StatusSnapshot, width int, styled bool, position ...func(int, statusRuntimeGroup)) []string {
+func statusTUIRuntimeLines(snapshot taba.StatusSnapshot, width int, styled bool, position ...func(int, statusRuntimeGroup)) []string {
 	if len(snapshot.Runtime) == 0 {
 		return nil
 	}
@@ -338,7 +338,7 @@ func statusTUIRuntimeLines(snapshot wtc.StatusSnapshot, width int, styled bool, 
 				// Known exposure follows the task's health color.
 				item := span.item
 				_, tone := statusRuntimeMark(item)
-				if item.Exposure != wtc.ExposurePublic && statusRuntimeExposed(item) && statusRuntimeLive(item) && !statusRuntimeTrouble(item) {
+				if item.Exposure != taba.ExposurePublic && statusRuntimeExposed(item) && statusRuntimeLive(item) && !statusRuntimeTrouble(item) {
 					tone = statusToneWarning
 				}
 				if styled && statusTUIURL(item.URL) != "" && statusRuntimeLive(item) {
@@ -369,8 +369,8 @@ func statusTUIRuntimeLines(snapshot wtc.StatusSnapshot, width int, styled bool, 
 }
 
 // statusRuntimeItems lists the services, tunnels and resource hooks a repo row owns.
-func statusRuntimeItems(snapshot wtc.StatusSnapshot, row wtc.StatusRepo) []wtc.RuntimeItem {
-	var items []wtc.RuntimeItem
+func statusRuntimeItems(snapshot taba.StatusSnapshot, row taba.StatusRepo) []taba.RuntimeItem {
+	var items []taba.RuntimeItem
 	for _, item := range snapshot.Runtime {
 		if item.Repo == row.Repo && item.Collection == row.Collection {
 			items = append(items, item)
@@ -384,7 +384,7 @@ func statusRuntimeItems(snapshot wtc.StatusSnapshot, row wtc.StatusRepo) []wtc.R
 // mark wins. Otherwise a service takes the first letter of its service name
 // (w for web), a tunnel the first letter of its own name (t for tunnel), in
 // upper case when it is public, and resource hooks are r.
-func statusRuntimeMark(item wtc.RuntimeItem) (string, string) {
+func statusRuntimeMark(item taba.RuntimeItem) (string, string) {
 	first := func(name string) rune {
 		for _, r := range strings.TrimPrefix(name[strings.LastIndex(name, "/")+1:], "@") {
 			if unicode.IsLetter(r) || unicode.IsDigit(r) {
@@ -440,7 +440,7 @@ type statusRuntimeSlot struct {
 // statusRuntimeSlots lays out marks per service: a service and its tunnels
 // joined by "/", services apart by a space, so "w/t r" reads as web with its
 // tunnel, then resources.
-func statusRuntimeSlots(items []wtc.RuntimeItem) []statusRuntimeSlot {
+func statusRuntimeSlots(items []taba.RuntimeItem) []statusRuntimeSlot {
 	var keys []string
 	members := map[string][]int{}
 	for i, item := range items {
@@ -465,7 +465,7 @@ func statusRuntimeSlots(items []wtc.RuntimeItem) []statusRuntimeSlot {
 	return slots
 }
 
-func statusRuntimeCell(items []wtc.RuntimeItem, width int, styled bool) string {
+func statusRuntimeCell(items []taba.RuntimeItem, width int, styled bool) string {
 	var b strings.Builder
 	slots := statusRuntimeSlots(items)
 	for i, slot := range slots {
@@ -495,7 +495,7 @@ func statusRuntimeCell(items []wtc.RuntimeItem, width int, styled bool) string {
 }
 
 // statusRuntimeHover is the footer text for the mark under the pointer.
-func statusRuntimeHover(item wtc.RuntimeItem) string {
+func statusRuntimeHover(item taba.RuntimeItem) string {
 	parts := []string{item.Path, item.Kind, item.State}
 	if item.Kind == "endpoint" {
 		parts[1] = statusRuntimeExposure(item)
@@ -519,28 +519,28 @@ func statusRuntimeHover(item wtc.RuntimeItem) string {
 
 // statusRuntimeExposed is true for an endpoint that may be reachable from the
 // internet: public, or not known to be protected.
-func statusRuntimeExposed(item wtc.RuntimeItem) bool {
+func statusRuntimeExposed(item taba.RuntimeItem) bool {
 	if item.Kind != "endpoint" {
 		return false
 	}
 	switch item.Exposure {
-	case wtc.ExposureTailnet, wtc.ExposureAccount, wtc.ExposureProtected:
+	case taba.ExposureTailnet, taba.ExposureAccount, taba.ExposureProtected:
 		return false
 	}
 	return true
 }
 
 // statusRuntimeExposure says who can reach an endpoint and how wtc knows.
-func statusRuntimeExposure(item wtc.RuntimeItem) string {
+func statusRuntimeExposure(item taba.RuntimeItem) string {
 	what := "tunnel"
 	if item.Provider != "" {
 		what = item.Provider + " tunnel"
 	}
 	reach := map[string]string{
-		wtc.ExposureTailnet:   "tailnet only",
-		wtc.ExposureAccount:   "allowed accounts only",
-		wtc.ExposureProtected: "protected",
-		wtc.ExposurePublic:    "public, reachable from the internet",
+		taba.ExposureTailnet:   "tailnet only",
+		taba.ExposureAccount:   "allowed accounts only",
+		taba.ExposureProtected: "protected",
+		taba.ExposurePublic:    "public, reachable from the internet",
 	}[item.Exposure]
 	if reach == "" {
 		if item.ManagedTunnel {
@@ -549,11 +549,11 @@ func statusRuntimeExposure(item wtc.RuntimeItem) string {
 		return what + ", exposure unknown (treated as public; set x-wtc public: false if it is protected)"
 	}
 	how := map[string]string{
-		wtc.ExposureVerified: "checked with the provider",
-		wtc.ExposureDeclared: "declared",
-		wtc.ExposureRecorded: "as the running session was started; the policy now declares less",
-		wtc.ExposureCommand:  "from its command",
-		wtc.ExposureDefault:  "provider default",
+		taba.ExposureVerified: "checked with the provider",
+		taba.ExposureDeclared: "declared",
+		taba.ExposureRecorded: "as the running session was started; the policy now declares less",
+		taba.ExposureCommand:  "from its command",
+		taba.ExposureDefault:  "provider default",
 	}[item.ExposureBasis]
 	if how != "" {
 		reach += " (" + how + ")"
@@ -572,7 +572,7 @@ func (g statusRuntimeGroup) resourceType() string {
 }
 
 // statusRuntimeLive is true while a task runs, so its address can answer.
-func statusRuntimeLive(item wtc.RuntimeItem) bool {
+func statusRuntimeLive(item taba.RuntimeItem) bool {
 	switch item.State {
 	case "ready", "running", "starting":
 		return true

@@ -183,7 +183,7 @@ This uses normal CLI invocations and the TUI timer, not a permanent daemon; no
 process means no continuous background build. Poltergeist is not required.
 
 Tagged releases build macOS and Linux binaries through GoReleaser. Generic
-instructions and skills live under `internal/wtc/defaults/` and are embedded
+instructions and skills live under `internal/taba/defaults/` and are embedded
 in the CLI. Project-owned overrides belong in harness repositories.
 
 ## Runtime integration
@@ -192,8 +192,8 @@ The Go suite covers opt-in configuration, read-only status, resource ownership,
 lifecycle failures, and retirement. To enable the real runner tests:
 
 ```sh
-WTC_TEST_DEKIT=/absolute/path/to/dekit go test ./internal/wtc -run TestDekitRuntimeIntegration -v
-WTC_TEST_DEKIT=/absolute/path/to/dekit WTC_TEST_DOCKER_IMAGE=postgres:17-alpine go test ./internal/wtc -run TestDekitSharedDockerPostgres -v
+WTC_TEST_DEKIT=/absolute/path/to/dekit go test ./internal/taba -run TestDekitRuntimeIntegration -v
+WTC_TEST_DEKIT=/absolute/path/to/dekit WTC_TEST_DOCKER_IMAGE=postgres:17-alpine go test ./internal/taba -run TestDekitSharedDockerPostgres -v
 ```
 
 Use dekit 0.10.0 and pull the supplied Docker image first. The Docker test
@@ -215,7 +215,7 @@ check applies, how to read a counterexample, and how to update the model.
 
 [Release notes](release-notes.md) are committed and embedded separately from
 generated harness guidance. A change that affects behaviour adds its own
-fragment, `internal/wtc/release-notes/unreleased/<issue>-<slug>.md`; it never
+fragment, `internal/taba/release-notes/unreleased/<issue>-<slug>.md`; it never
 edits a shared file, so concurrent branches do not conflict over notes. Before
 tagging, `go run ./tools/release-notes cut <version>` turns the fragments into
 the numbered note; the release workflow publishes that exact file as the

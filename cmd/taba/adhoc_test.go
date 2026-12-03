@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func runWTC(t *testing.T, args ...string) error {
@@ -52,7 +52,7 @@ func TestInitThenRetireInPlaceOutsideHerdr(t *testing.T) {
 	if err := run(); err == nil || !strings.Contains(err.Error(), "ad-hoc") {
 		t.Fatalf("browse reached beyond an ad-hoc collection: %v", err)
 	}
-	c, err := wtc.Discover(dir)
+	c, err := taba.Discover(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

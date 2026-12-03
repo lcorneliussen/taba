@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestTabaEnvironmentConflictKeepsJSONOutputClean(t *testing.T) {
@@ -150,7 +150,7 @@ func TestEnvPreflightsPinAndShowsMiseDryRun(t *testing.T) {
 
 func TestDevBuildVersionsPassTheHarnessRange(t *testing.T) {
 	for _, describe := range []string{"v0.1.39-0-g69e3a79", "v0.1.39-3-g69e3a79", "v0.1.39-3-g69e3a79-dirty"} {
-		v, err := wtc.DevVersion(describe)
+		v, err := taba.DevVersion(describe)
 		if err != nil || !compatible(">=0.1.39,<0.2", v) {
 			t.Fatalf("dev build %s (%s) should satisfy the range its release does: %v", v, describe, err)
 		}

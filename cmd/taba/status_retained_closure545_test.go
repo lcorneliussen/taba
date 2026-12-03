@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // retained545Flow is one synthetic collection whose provider answers are
@@ -19,7 +19,7 @@ import (
 // state without any network.
 type retained545Flow struct {
 	t      *testing.T
-	c      *wtc.Context
+	c      *taba.Context
 	dir    string
 	forge  string
 	target string
@@ -46,14 +46,14 @@ func newRetained545Flow(t *testing.T, forge string) *retained545Flow {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "")
 	root := t.TempDir()
-	config := filepath.Join(root, wtc.AdHocConfigDir)
+	config := filepath.Join(root, taba.AdHocConfigDir)
 	if err := os.MkdirAll(config, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(config, "repos.yml"), []byte("repos:\n  - name: widget\n    remote: https://"+forge+"/example/widget.git\n    default_ref: origin/main\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := wtc.OpenCollection(root)
+	c, err := taba.OpenCollection(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func (f *retained545Flow) failing(on bool) {
 	_ = os.Remove(path)
 }
 
-func (f *retained545Flow) foreground() wtc.StatusSnapshot {
+func (f *retained545Flow) foreground() taba.StatusSnapshot {
 	f.t.Helper()
 	snapshot, err := f.c.StatusForegroundSnapshot(context.Background())
 	if err != nil {
@@ -136,7 +136,7 @@ func (f *retained545Flow) foreground() wtc.StatusSnapshot {
 	return snapshot
 }
 
-func (f *retained545Flow) background() wtc.StatusSnapshot {
+func (f *retained545Flow) background() taba.StatusSnapshot {
 	f.t.Helper()
 	snapshot, _, err := f.c.StatusLiveSnapshotContext(context.Background(), false, true, time.Hour)
 	if err != nil {
@@ -145,7 +145,7 @@ func (f *retained545Flow) background() wtc.StatusSnapshot {
 	return snapshot
 }
 
-func retained545Row(t *testing.T, snapshot wtc.StatusSnapshot, number string) wtc.StatusPRRow {
+func retained545Row(t *testing.T, snapshot taba.StatusSnapshot, number string) taba.StatusPRRow {
 	t.Helper()
 	for _, row := range snapshot.PRs {
 		if row.Number == number {
@@ -153,10 +153,10 @@ func retained545Row(t *testing.T, snapshot wtc.StatusSnapshot, number string) wt
 		}
 	}
 	t.Fatalf("PR %s missing: %+v", number, snapshot.PRs)
-	return wtc.StatusPRRow{}
+	return taba.StatusPRRow{}
 }
 
-func retained545ActiveSignals(row wtc.StatusPRRow) wtc.StatusPRRow {
+func retained545ActiveSignals(row taba.StatusPRRow) taba.StatusPRRow {
 	checks, merge, review := "FAILURE", "CONFLICTING", "changes"
 	row.Checks, row.Merge, row.Review = &checks, &merge, &review
 	return row
@@ -172,7 +172,7 @@ type retained545Expect struct {
 // status and the help detail. A known closure keeps its lifecycle label and
 // strike, its freshness mark leads the title, and it shows no active check,
 // merge or review signals; anything else is never closed.
-func retained545Render(t *testing.T, step string, snapshot wtc.StatusSnapshot, want retained545Expect) wtc.StatusPRRow {
+func retained545Render(t *testing.T, step string, snapshot taba.StatusSnapshot, want retained545Expect) taba.StatusPRRow {
 	t.Helper()
 	row := retained545Row(t, snapshot, "7")
 	if row.State != want.state || row.Freshness != want.freshness || row.ObservationReason != want.reason {
@@ -182,13 +182,13 @@ func retained545Render(t *testing.T, step string, snapshot wtc.StatusSnapshot, w
 		t.Fatalf("%s: closure changed draft/archive/orphan facts: %+v orphans=%v", step, row, snapshot.Orphans)
 	}
 	closed := want.state == "CLOSED" || want.state == "DECLINED"
-	if got := wtc.StatusPRKnownClosure(row, time.Now()); got != closed {
+	if got := taba.StatusPRKnownClosure(row, time.Now()); got != closed {
 		t.Fatalf("%s: known closure %v, want %v", step, got, closed)
 	}
 	label := strings.ToLower(want.state)
 	// The age ticks while frames render; match the mark's kind, not its value.
 	var mark *regexp.Regexp
-	if m := wtc.StatusPRFreshnessMark(row.Freshness, row.ObservedAt, time.Now()); m != "" {
+	if m := taba.StatusPRFreshnessMark(row.Freshness, row.ObservedAt, time.Now()); m != "" {
 		mark = regexp.MustCompile(regexp.QuoteMeta(m[:2]) + `(\d+[smhd]|\?) `)
 	}
 	for _, width := range []int{34, 80, 120} {
@@ -224,7 +224,7 @@ func retained545Render(t *testing.T, step string, snapshot wtc.StatusSnapshot, w
 				if closed && activeState != label {
 					t.Fatalf("%s: historical conflict replaced the closure label: %q", step, activePlain)
 				}
-				if md := (wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{active}}).Markdown(); strings.Contains(md, "✗") != !closed {
+				if md := (taba.StatusSnapshot{PRs: []taba.StatusPRRow{active}}).Markdown(); strings.Contains(md, "✗") != !closed {
 					t.Fatalf("%s: Markdown signals (closed=%v):\n%s", step, closed, md)
 				}
 			}
@@ -234,7 +234,7 @@ func retained545Render(t *testing.T, step string, snapshot wtc.StatusSnapshot, w
 	if strings.Contains(markdown, " "+label+" ") != closed || strings.Contains(markdown, "◇ draft") {
 		t.Fatalf("%s: Markdown lifecycle disagrees with the table:\n%s", step, markdown)
 	}
-	detail := wtc.StatusPRObservationDetail(row)
+	detail := taba.StatusPRObservationDetail(row)
 	if !strings.Contains(detail, "last "+label) || want.reason != "" && !strings.Contains(detail, want.reason) {
 		t.Fatalf("%s: detail %q", step, detail)
 	}
@@ -257,20 +257,20 @@ func TestStatusRetainedClosure545CollectorToRender(t *testing.T) {
 		f.enlist("8", "Never observed")
 		deferred := f.foreground()
 		row := retained545Render(t, "deferred", deferred, retained545Expect{"CLOSED", "deferred", "shared-budget"})
-		if row.StateSource != "detail-cache" || !strings.Contains(wtc.StatusPRObservationDetail(row), "recheck reason shared-budget") {
+		if row.StateSource != "detail-cache" || !strings.Contains(taba.StatusPRObservationDetail(row), "recheck reason shared-budget") {
 			t.Fatalf("deferred closure provenance: %+v", row)
 		}
 		// The retained closure sorts with completed work, after an open PR and
 		// the never-observed one.
-		open := wtc.StatusPRRow{Repo: "widget", Number: "9", State: "OPEN", Title: "Active", Freshness: "live", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-		if ordered := wtc.StatusPRsByPriority(append(deferred.PRs, open)); ordered[len(ordered)-1].Number != "7" {
+		open := taba.StatusPRRow{Repo: "widget", Number: "9", State: "OPEN", Title: "Active", Freshness: "live", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		if ordered := taba.StatusPRsByPriority(append(deferred.PRs, open)); ordered[len(ordered)-1].Number != "7" {
 			t.Fatalf("retained closure not ordered with completed work: %+v", ordered)
 		}
-		if ordered := wtc.StatusPRsByPriority([]wtc.StatusPRRow{row, open}); ordered[0].Number != "9" {
+		if ordered := taba.StatusPRsByPriority([]taba.StatusPRRow{row, open}); ordered[0].Number != "9" {
 			t.Fatalf("retained closure ordered before an open PR: %+v", ordered)
 		}
 		never := retained545Row(t, deferred, "8")
-		if wtc.StatusPRKnownClosure(never, time.Now()) || never.ObservedAt != "" {
+		if taba.StatusPRKnownClosure(never, time.Now()) || never.ObservedAt != "" {
 			t.Fatalf("never-observed row: %+v", never)
 		}
 		frame := strings.Join(statusTUIPRLines(deferred, 120, true, false), "\n")
@@ -282,19 +282,19 @@ func TestStatusRetainedClosure545CollectorToRender(t *testing.T) {
 		// A pane holding the live closure keeps it through a deferred pass that
 		// brought no observation of its own.
 		unobserved := deferred
-		unobserved.PRs = append([]wtc.StatusPRRow(nil), deferred.PRs...)
+		unobserved.PRs = append([]taba.StatusPRRow(nil), deferred.PRs...)
 		for i := range unobserved.PRs {
 			if unobserved.PRs[i].Number == "7" {
 				unobserved.PRs[i].State, unobserved.PRs[i].ObservedAt, unobserved.PRs[i].StateSource = "", "", ""
 			}
 		}
-		pane := retained545Render(t, "pane-deferred", wtc.StatusPreferNewerObservations(unobserved, live), retained545Expect{"CLOSED", "deferred", "shared-budget"})
+		pane := retained545Render(t, "pane-deferred", taba.StatusPreferNewerObservations(unobserved, live), retained545Expect{"CLOSED", "deferred", "shared-budget"})
 		if pane.ObservedAt != retained545Row(t, live, "7").ObservedAt {
 			t.Fatalf("pane retention changed the observation time: %+v", pane)
 		}
 
 		stale := deferred
-		stale.PRs = append([]wtc.StatusPRRow(nil), deferred.PRs...)
+		stale.PRs = append([]taba.StatusPRRow(nil), deferred.PRs...)
 		for i := range stale.PRs {
 			if stale.PRs[i].Number == "7" {
 				stale.PRs[i].Freshness, stale.PRs[i].ObservationReason = "stale", "observation-expired"
@@ -312,7 +312,7 @@ func TestStatusRetainedClosure545CollectorToRender(t *testing.T) {
 		f.provider(`[{"number":7,"state":"OPEN","title":"Synthetic closure","isDraft":false}]`, `{"number":7,"state":"OPEN","title":"Synthetic closure","isDraft":false}`)
 		reopened := f.foreground()
 		retained545Render(t, "reopened", reopened, retained545Expect{"OPEN", "live", ""})
-		retained545Render(t, "pane-reopened", wtc.StatusPreferNewerObservations(reopened, failed), retained545Expect{"OPEN", "live", ""})
+		retained545Render(t, "pane-reopened", taba.StatusPreferNewerObservations(reopened, failed), retained545Expect{"OPEN", "live", ""})
 	})
 	t.Run("bitbucket.org", func(t *testing.T) {
 		// A Bitbucket decline is recorded in the PR registry once observed and

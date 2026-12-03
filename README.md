@@ -53,7 +53,7 @@ you change before committing. No harness is required. Continue with the
 **OpenClaw gateway:** do not run `taba init` or `taba new`. Ask the agent to start
 a managed collection. Read [Under OpenClaw](https://taba.sh/docs/openclaw/) and
 the [gateway integration reference](docs/openclaw.md). An agent setting up taba
-should start with [`taba docs setup.md`](internal/wtc/defaults/setup.md).
+should start with [`taba docs setup.md`](internal/taba/defaults/setup.md).
 
 ## See it in action
 
@@ -70,7 +70,7 @@ Real commands against synthetic local repositories:
 | Learn the workflows | [Website handbook](https://taba.sh/docs/getting-started/) |
 | Exact command options | [Command reference](docs/commands.md), `taba <command> --help` |
 | Set up a team harness | [Handbook](https://taba.sh/docs/team-harness/), [harness design](docs/harness-design.md) |
-| Configure hooks, environment, secrets, or services | [Embedded customization guide](internal/wtc/defaults/instructions/customize.md), `taba docs` |
+| Configure hooks, environment, secrets, or services | [Embedded customization guide](internal/taba/defaults/instructions/customize.md), `taba docs` |
 | Understand a release or upgrade | [Release notes and upgrades](docs/release-notes.md), `taba release-notes --since <old-pin>` |
 | Try an unreleased main build in one collection | [Edge builds](docs/edge-builds.md) |
 | The rename from wtc | [Environment compatibility](docs/rename-compatibility.md), [configuration inputs](docs/rename-config-inputs.md), [command names](docs/rename-invocation.md), [rename announcement](https://taba.sh/wtc-is-now-taba/) |

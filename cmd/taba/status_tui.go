@@ -18,7 +18,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/gitref"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 type statusTickMsg time.Time
@@ -36,12 +36,12 @@ type statusProgressMsg struct {
 }
 
 type statusLoadedMsg struct {
-	receiver  *wtc.Context
+	receiver  *taba.Context
 	requestID uint64
-	intent    wtc.StatusRefreshIntent
-	snapshot  wtc.StatusSnapshot
-	processes []wtc.StatusProcess
-	fetched   wtc.StatusFetchReport
+	intent    taba.StatusRefreshIntent
+	snapshot  taba.StatusSnapshot
+	processes []taba.StatusProcess
+	fetched   taba.StatusFetchReport
 	err       error
 	at        time.Time
 }
@@ -49,7 +49,7 @@ type statusLoadedMsg struct {
 type statusOpenedMsg struct{ err error }
 
 type statusDevMsg struct {
-	state wtc.DevFollowState
+	state taba.DevFollowState
 	err   error
 }
 
@@ -78,7 +78,7 @@ type statusTUIModel struct {
 	foreground        bool
 	pendingForeground bool
 
-	context           *wtc.Context
+	context           *taba.Context
 	runtimeReading    bool      // a service state read is in flight
 	runtimeReadAt     time.Time // when the last one started
 	runtimeSeen       bool
@@ -86,11 +86,11 @@ type statusTUIModel struct {
 	observedUntil     time.Time
 	resourceSignature string
 	snapshotLoaded    bool
-	snapshot          wtc.StatusSnapshot
+	snapshot          taba.StatusSnapshot
 	all               bool
 	procs             bool
 	reposOnly         bool
-	processes         []wtc.StatusProcess
+	processes         []taba.StatusProcess
 	noFetch           bool
 	fetchAge          time.Duration
 	noClick           bool
@@ -111,8 +111,8 @@ type statusTUIModel struct {
 	selectedNext      int
 	nextRunning       bool
 	nextNotice        string
-	nextSelected      map[string]wtc.StatusRepo
-	nextPreview       []wtc.StatusRepo
+	nextSelected      map[string]taba.StatusRepo
+	nextPreview       []taba.StatusRepo
 	nextPending       map[string]bool
 	nextCancel        context.CancelFunc
 	progressLog       []string
@@ -159,9 +159,9 @@ type statusTUIPress struct {
 type statusTUIRow struct {
 	key        string
 	start, end int
-	repo       *wtc.StatusRepo
+	repo       *taba.StatusRepo
 	service    *statusRuntimeGroup
-	pr         *wtc.StatusPRRow
+	pr         *taba.StatusPRRow
 }
 
 type statusTUIContent struct {
@@ -302,7 +302,7 @@ func (m statusTUIModel) visibleRow(x, y int) (statusTUIRow, bool) {
 	return statusTUIRow{}, false
 }
 
-func statusTUIRepoKey(row wtc.StatusRepo) string {
+func statusTUIRepoKey(row taba.StatusRepo) string {
 	return "repo:" + row.Collection + "\x00" + row.Dir + "\x00" + row.Worktree
 }
 
@@ -310,11 +310,11 @@ func statusTUITick() tea.Cmd {
 	return tea.Tick(time.Second, func(at time.Time) tea.Msg { return statusTickMsg(at) })
 }
 
-func statusTUIRefreshContext(ctx context.Context, c *wtc.Context, all, procs, noFetch bool, fetchAge time.Duration) tea.Cmd {
+func statusTUIRefreshContext(ctx context.Context, c *taba.Context, all, procs, noFetch bool, fetchAge time.Duration) tea.Cmd {
 	return statusTUIRefreshID(ctx, c, all, procs, noFetch, fetchAge, 0)
 }
-func statusTUIRefreshID(ctx context.Context, c *wtc.Context, all, procs, noFetch bool, fetchAge time.Duration, id uint64) tea.Cmd {
-	return statusTUIRefreshCollectorContext(ctx, c, procs, id, func(collector *wtc.Context) statusLoadedMsg {
+func statusTUIRefreshID(ctx context.Context, c *taba.Context, all, procs, noFetch bool, fetchAge time.Duration, id uint64) tea.Cmd {
+	return statusTUIRefreshCollectorContext(ctx, c, procs, id, func(collector *taba.Context) statusLoadedMsg {
 		receiver, err := collector.StatusReadContext(ctx)
 		if err != nil {
 			return statusLoadedMsg{err: err, at: time.Now()}
@@ -323,10 +323,10 @@ func statusTUIRefreshID(ctx context.Context, c *wtc.Context, all, procs, noFetch
 		return statusLoadedMsg{receiver: receiver, snapshot: snapshot, fetched: report, err: err, at: time.Now()}
 	})
 }
-func statusTUIRefreshWithCollector(c *wtc.Context, procs bool, collect func(*wtc.Context) statusLoadedMsg) tea.Cmd {
+func statusTUIRefreshWithCollector(c *taba.Context, procs bool, collect func(*taba.Context) statusLoadedMsg) tea.Cmd {
 	return statusTUIRefreshCollectorContext(context.Background(), c, procs, 0, collect)
 }
-func statusTUIRefreshCollectorContext(ctx context.Context, c *wtc.Context, procs bool, id uint64, collect func(*wtc.Context) statusLoadedMsg) tea.Cmd {
+func statusTUIRefreshCollectorContext(ctx context.Context, c *taba.Context, procs bool, id uint64, collect func(*taba.Context) statusLoadedMsg) tea.Cmd {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -396,12 +396,12 @@ func (m *statusTUIModel) startForegroundRefresh() tea.Cmd {
 				}
 			}
 			receiver, err := collector.StatusReadContext(ctx)
-			var snapshot wtc.StatusSnapshot
+			var snapshot taba.StatusSnapshot
 			if err == nil {
 				snapshot, err = receiver.StatusForegroundSnapshot(ctx)
 			}
 			select {
-			case events <- statusLoadedMsg{receiver: receiver, requestID: id, intent: wtc.StatusRefreshForeground, snapshot: snapshot, err: err, at: time.Now()}:
+			case events <- statusLoadedMsg{receiver: receiver, requestID: id, intent: taba.StatusRefreshForeground, snapshot: snapshot, err: err, at: time.Now()}:
 			case <-ctx.Done():
 			}
 		}()
@@ -413,7 +413,7 @@ func statusCheckDev(collection string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		state, err := wtc.EnsureDevFollow(ctx, collection)
+		state, err := taba.EnsureDevFollow(ctx, collection)
 		return statusDevMsg{state: state, err: err}
 	}
 }
@@ -494,7 +494,7 @@ func (m statusTUIModel) devTick() (tea.Model, tea.Cmd, bool) {
 	if m.devAllowed && !m.devChecking && m.context != nil && time.Since(m.devCheckAt) >= every {
 		if m.devCollection == "" {
 			cwd, _ := os.Getwd()
-			m.devCollection = wtc.FindCollectionRoot(cwd)
+			m.devCollection = taba.FindCollectionRoot(cwd)
 		}
 		if m.devCollection == "" {
 			m.devAllowed = false
@@ -546,7 +546,7 @@ func (m statusTUIModel) Init() tea.Cmd {
 // cycle: a full refresh, with its fetches and forge calls, would show a
 // stopped or crashed service only minutes later.
 type statusRuntimeMsg struct {
-	items []wtc.RuntimeItem
+	items []taba.RuntimeItem
 	at    time.Time
 }
 
@@ -555,7 +555,7 @@ type statusRuntimeMsg struct {
 // than the polling interval, and otherwise just ticks again.
 type statusRuntimeTickMsg struct{}
 
-func statusTUIRuntimeRefresh(c *wtc.Context) tea.Cmd {
+func statusTUIRuntimeRefresh(c *taba.Context) tea.Cmd {
 	return func() tea.Msg { items, at := c.RuntimeStatusObserved(); return statusRuntimeMsg{items: items, at: at} }
 }
 
@@ -677,13 +677,13 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.requestID != 0 && msg.requestID != m.refreshID {
 			return m, nil
 		}
-		if clean, changed := wtc.StatusWithoutChangedAuth(m.snapshot); changed {
+		if clean, changed := taba.StatusWithoutChangedAuth(m.snapshot); changed {
 			m.snapshot = clean
 			m.snapshotLoaded = false
 		}
-		if msg.err == nil && !wtc.StatusSnapshotAuthCurrent(msg.snapshot) {
+		if msg.err == nil && !taba.StatusSnapshotAuthCurrent(msg.snapshot) {
 			msg.err = fmt.Errorf("forge credential context changed before delivery")
-			msg.snapshot = wtc.StatusSnapshot{}
+			msg.snapshot = taba.StatusSnapshot{}
 		}
 
 		if m.refreshCancel != nil {
@@ -705,7 +705,7 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		outcome := "Refresh finished"
 		if msg.err != nil {
 			outcome = "Refresh failed: " + msg.err.Error()
-		} else if msg.intent == wtc.StatusRefreshForeground {
+		} else if msg.intent == taba.StatusRefreshForeground {
 			deferred, unavailable, observed := 0, 0, 0
 			for _, row := range msg.snapshot.PRs {
 				switch row.Freshness {
@@ -727,9 +727,9 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.progressLog = append(m.progressLog, fmt.Sprintf("%s  %s", msg.at.Sub(m.startedAt).Truncate(time.Second), outcome))
 		m.focusLogTail()
-		if msg.intent == wtc.StatusRefreshForeground {
+		if msg.intent == taba.StatusRefreshForeground {
 			for _, row := range msg.snapshot.PRs {
-				m.progressLog = append(m.progressLog, statusTUISafe(wtc.StatusPRObservationDetail(row)))
+				m.progressLog = append(m.progressLog, statusTUISafe(taba.StatusPRObservationDetail(row)))
 			}
 		}
 		if msg.err == nil {
@@ -760,7 +760,7 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if runtimeAt.IsZero() {
 				runtimeAt = statusSnapshotTime(msg.snapshot)
 			}
-			m.snapshot = wtc.StatusPreferNewerObservations(msg.snapshot, m.snapshot)
+			m.snapshot = taba.StatusPreferNewerObservations(msg.snapshot, m.snapshot)
 			m.selectedNext = min(m.selectedNext, max(0, len(statusNextRepos(m.snapshot))-1))
 			for i, row := range statusNextRepos(m.snapshot) {
 				if statusNextIdentity(row) == selectedKey {
@@ -832,7 +832,7 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			changed = m.resourceSignature != "" && signature != m.resourceSignature
 			m.resourceSignature = signature
 			if changed {
-				if clean, invalid := wtc.StatusWithoutChangedAuth(m.snapshot); invalid {
+				if clean, invalid := taba.StatusWithoutChangedAuth(m.snapshot); invalid {
 					m.snapshot = clean
 					m.snapshotLoaded = false
 				}
@@ -975,7 +975,7 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "space", " ":
 				if !m.nextRunning && m.selectedNext < len(repos) {
 					if m.nextSelected == nil {
-						m.nextSelected = map[string]wtc.StatusRepo{}
+						m.nextSelected = map[string]taba.StatusRepo{}
 					}
 					r := repos[m.selectedNext]
 					id := statusNextIdentity(r)
@@ -989,7 +989,7 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "right", "l":
 				if !m.nextRunning && m.selectedNext < len(repos) {
 					if m.nextSelected == nil {
-						m.nextSelected = map[string]wtc.StatusRepo{}
+						m.nextSelected = map[string]taba.StatusRepo{}
 					}
 					r := repos[m.selectedNext]
 					id := statusNextIdentity(r)
@@ -1002,7 +1002,7 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "s":
 				if !m.nextRunning {
 					if m.nextSelected == nil {
-						m.nextSelected = map[string]wtc.StatusRepo{}
+						m.nextSelected = map[string]taba.StatusRepo{}
 					}
 					for _, r := range repos {
 						if _, ok := m.nextSelected[statusNextIdentity(r)]; !ok && !m.nextPending[statusNextPendingKey(r)] && (r.Choices == nil || r.Choices.Select(r.Next.Key) != nil) {
@@ -1053,7 +1053,7 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.nextRunning = true
 					m.nextNotice = "Rechecking selected actions; c cancels queued work…"
 					m.revealNextNotice()
-					return m, statusNextBatch(ctx, m.context, append([]wtc.StatusRepo(nil), m.nextPreview...), statusNextDefaultRunner())
+					return m, statusNextBatch(ctx, m.context, append([]taba.StatusRepo(nil), m.nextPreview...), statusNextDefaultRunner())
 				}
 				if !m.refreshing && !m.nextRunning && m.selectedNext < len(repos) {
 					if m.nextPending[statusNextPendingKey(repos[m.selectedNext])] {
@@ -1222,11 +1222,11 @@ func statusTUIFit(value string, width int) string {
 	return b.String() + strings.Repeat(" ", width-1-used) + "…"
 }
 
-func statusTUIPRConflict(pr *wtc.StatusPRFacts) bool {
+func statusTUIPRConflict(pr *taba.StatusPRFacts) bool {
 	return pr != nil && (pr.Merge == "CONFLICTING" || pr.Merge == "DIRTY")
 }
 
-func statusTUIBehind(row wtc.StatusRepo) string {
+func statusTUIBehind(row taba.StatusRepo) string {
 	count := ""
 	if row.Behind > 0 {
 		count = fmt.Sprint(row.Behind)
@@ -1259,7 +1259,7 @@ func statusTUIPRSignals(checks, merge, review *string, styled bool) [3]string {
 	return cells
 }
 
-func statusTUIPRSuffix(pr *wtc.StatusPRFacts, styled bool) string {
+func statusTUIPRSuffix(pr *taba.StatusPRFacts, styled bool) string {
 	cells := statusTUIPRSignals(&pr.Checks, &pr.Merge, &pr.Review, styled)
 	suffix := strings.Join(cells[:], " ")
 	if pr.Freshness == "stale" || pr.Freshness == "deferred" || pr.Freshness == "unavailable" {
@@ -1304,7 +1304,7 @@ type statusRepoLayout struct {
 	hasTip, hasProd                                                   bool
 }
 
-func statusTUIRepoLayout(snapshot wtc.StatusSnapshot, width int) statusRepoLayout {
+func statusTUIRepoLayout(snapshot taba.StatusSnapshot, width int) statusRepoLayout {
 	l := statusRepoLayout{name: 16, branch: 30, pr: 15, number: 1, tree: 4, ahead: 3, behind: 3, tip: 8, prod: 8,
 		showTree: true, showSync: true}
 	compactPRWidth := 1
@@ -1447,7 +1447,7 @@ func (l statusRepoLayout) tipStart() int {
 	return start + 1
 }
 
-func statusTUIRepoURL(row wtc.StatusRepo) string {
+func statusTUIRepoURL(row taba.StatusRepo) string {
 	if row.Forge != "github.com" && row.Forge != "bitbucket.org" {
 		return ""
 	}
@@ -1458,7 +1458,7 @@ func statusTUIRepoURL(row wtc.StatusRepo) string {
 	return "https://" + row.Forge + "/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1])
 }
 
-func statusTUIBranchURL(row wtc.StatusRepo) string {
+func statusTUIBranchURL(row taba.StatusRepo) string {
 	base := statusTUIRepoURL(row)
 	if base == "" || row.Branch == "" {
 		return ""
@@ -1469,7 +1469,7 @@ func statusTUIBranchURL(row wtc.StatusRepo) string {
 	return base + "/tree/" + strings.ReplaceAll(url.PathEscape(row.Branch), "%2F", "/")
 }
 
-func statusTUIBuildCell(prefix string, build *wtc.StatusBuild) string {
+func statusTUIBuildCell(prefix string, build *taba.StatusBuild) string {
 	if build == nil {
 		return "·"
 	}
@@ -1495,13 +1495,13 @@ func statusTUIBuildCell(prefix string, build *wtc.StatusBuild) string {
 	return cell
 }
 
-func statusTUIRepoPRCell(pr *wtc.StatusPRFacts, width int, styled bool, numberWidth ...int) string {
+func statusTUIRepoPRCell(pr *taba.StatusPRFacts, width int, styled bool, numberWidth ...int) string {
 	if pr == nil || pr.Number == "" {
 		return statusTUIFit("·", width)
 	}
 	if pr.Merge != "MERGED" {
 		copy := *pr
-		copy.Freshness = wtc.StatusPRPresentationFreshness(copy.Freshness, copy.ObservedAt, copy.URL, time.Now())
+		copy.Freshness = taba.StatusPRPresentationFreshness(copy.Freshness, copy.ObservedAt, copy.URL, time.Now())
 		pr = &copy
 	}
 	n := ansi.StringWidth(statusTUIPRNumber(pr.Number))
@@ -1563,7 +1563,7 @@ func statusTUIRepoPRCell(pr *wtc.StatusPRFacts, width int, styled bool, numberWi
 // Markdown, JSON and `repo base show`; plain output names the repositories.
 const statusTUIBaseMarker = "*"
 
-func statusTUIBaseOverride(row wtc.StatusRepo) bool {
+func statusTUIBaseOverride(row taba.StatusRepo) bool {
 	return row.DevelopmentBase != nil && row.DevelopmentBase.Source == "collection"
 }
 
@@ -1573,13 +1573,13 @@ func statusTUIBaseOverride(row wtc.StatusRepo) bool {
 //   - origin/<override branch>, or the override branch itself as a local
 //     branch for an owner without a remote: it uses the override;
 //   - any other ref is an open PR's base, which replaced the comparison.
-func statusTUIComparesOverride(row wtc.StatusRepo) bool {
+func statusTUIComparesOverride(row taba.StatusRepo) bool {
 	return statusTUIBaseOverride(row) && (row.ComparisonRef == "" ||
 		gitref.OriginBranch(row.ComparisonRef) == gitref.OriginBranch(row.DevelopmentBase.EffectiveRef))
 }
 
 // statusTUIBehindCell is the ↓ cell text, marked while it uses the override.
-func statusTUIBehindCell(row wtc.StatusRepo) string {
+func statusTUIBehindCell(row taba.StatusRepo) string {
 	text := statusTUIBehind(row)
 	if statusTUIComparesOverride(row) {
 		text += statusTUIBaseMarker
@@ -1590,7 +1590,7 @@ func statusTUIBehindCell(row wtc.StatusRepo) string {
 // statusTUIBaseOverrideDetails describes collection base overrides for an
 // explicit detail surface. Repositories that share a ref and reason share one
 // entry, so a repeated reason is shown once.
-func statusTUIBaseOverrideDetails(snapshot wtc.StatusSnapshot) []string {
+func statusTUIBaseOverrideDetails(snapshot taba.StatusSnapshot) []string {
 	type group struct {
 		ref, reason string
 		names       []string
@@ -1628,7 +1628,7 @@ func statusTUIBaseOverrideDetails(snapshot wtc.StatusSnapshot) []string {
 
 // statusTUIBaseOverrideNote is plain output's pointer to the override details,
 // which a non-interactive table cannot open: a blank separator and one line.
-func statusTUIBaseOverrideNote(snapshot wtc.StatusSnapshot, width int) []string {
+func statusTUIBaseOverrideNote(snapshot taba.StatusSnapshot, width int) []string {
 	var names []string
 	for _, row := range snapshot.Repos {
 		if statusTUIBaseOverride(row) {
@@ -1642,14 +1642,14 @@ func statusTUIBaseOverrideNote(snapshot wtc.StatusSnapshot, width int) []string 
 	return []string{"", statusTUIFit(statusTUISafe(text), max(1, width))}
 }
 
-func statusTUIRepoName(snapshot wtc.StatusSnapshot, row wtc.StatusRepo) string {
+func statusTUIRepoName(snapshot taba.StatusSnapshot, row taba.StatusRepo) string {
 	if snapshot.ShowCollectionColumn {
 		return row.Collection + "/" + row.Dir
 	}
 	return row.Dir
 }
 
-func statusTUIRepoLines(snapshot wtc.StatusSnapshot, width int, styled bool, position ...func(int, wtc.StatusRepo)) []string {
+func statusTUIRepoLines(snapshot taba.StatusSnapshot, width int, styled bool, position ...func(int, taba.StatusRepo)) []string {
 	l := statusTUIRepoLayout(snapshot, width)
 	header := statusTUIFit("REPO", l.name) + " " + statusTUIFit("BRANCH", l.branch)
 	if l.showRuntime {
@@ -1687,7 +1687,7 @@ func statusTUIRepoLines(snapshot wtc.StatusSnapshot, width int, styled bool, pos
 // statusTUIRepoRow renders one repository as exactly one physical line. Row
 // renderers return a string, not lines: explanations, reasons and diagnostics
 // belong in an explicit detail surface, never beneath the row.
-func statusTUIRepoRow(snapshot wtc.StatusSnapshot, l statusRepoLayout, row wtc.StatusRepo, styled bool) string {
+func statusTUIRepoRow(snapshot taba.StatusSnapshot, l statusRepoLayout, row taba.StatusRepo, styled bool) string {
 	name := statusTUIRepoName(snapshot, row)
 	tree := "·"
 	if row.Conflict {
@@ -1776,13 +1776,13 @@ func statusTUIRepoRow(snapshot wtc.StatusSnapshot, l statusRepoLayout, row wtc.S
 }
 
 // runtimeItemAt returns the service, tunnel or resource whose mark is at a cell.
-func (m statusTUIModel) runtimeItemAt(x, y int) (wtc.RuntimeItem, bool) {
+func (m statusTUIModel) runtimeItemAt(x, y int) (taba.RuntimeItem, bool) {
 	if m.showLog || m.showNext || m.procs {
-		return wtc.RuntimeItem{}, false
+		return taba.RuntimeItem{}, false
 	}
 	row, ok := m.visibleRow(x, y)
 	if !ok || row.repo == nil {
-		return wtc.RuntimeItem{}, false
+		return taba.RuntimeItem{}, false
 	}
 	width := m.width
 	if width <= 0 {
@@ -1794,7 +1794,7 @@ func (m statusTUIModel) runtimeItemAt(x, y int) (wtc.RuntimeItem, bool) {
 	if index := x - layout.runtimeStart(); layout.showRuntime && index >= 0 && index < min(len(slots), layout.runtime) && slots[index].item >= 0 {
 		return items[slots[index].item], true
 	}
-	return wtc.RuntimeItem{}, false
+	return taba.RuntimeItem{}, false
 }
 
 func (m statusTUIModel) buildClickTarget(x, y int) string {
@@ -1831,7 +1831,7 @@ func (m statusTUIModel) buildClickTarget(x, y int) string {
 		if !layout.showBuilds {
 			return ""
 		}
-		var build *wtc.StatusBuild
+		var build *taba.StatusBuild
 		if start := layout.tipStart(); layout.hasTip && x >= start && x < start+layout.tip {
 			build = r.Tip
 		} else if start := layout.prodStart(); layout.hasProd && x >= start && x < start+layout.prod {
@@ -1898,7 +1898,7 @@ func statusTUIPRGlyph(value *string) string {
 
 // statusTUIFollowState names the tier a merged PR is waiting on and how that
 // tier's build stands, with the tone to show it in.
-func statusTUIFollowState(follow *wtc.StatusFollow) (string, string) {
+func statusTUIFollowState(follow *taba.StatusFollow) (string, string) {
 	if follow == nil {
 		return "merged", statusToneDim
 	}
@@ -1922,14 +1922,14 @@ func statusTUIFollowState(follow *wtc.StatusFollow) (string, string) {
 	return "merged", statusToneDim
 }
 
-func statusTUIMergedPR(row wtc.StatusPRRow) bool {
+func statusTUIMergedPR(row taba.StatusPRRow) bool {
 	// Match the existing retention rule when an older snapshot lacks optional
 	// merge signals. Unconfirmed state-only payloads gain no new authority.
 	knownState := row.State == "MERGED" && row.Freshness != "stale" && row.Freshness != "deferred" && row.Freshness != "unavailable"
 	return knownState || row.Merge != nil && *row.Merge == "MERGED" || row.MergedOn != nil && *row.MergedOn != ""
 }
 
-func statusTUIPresentationRow(row wtc.StatusPRRow, now time.Time) wtc.StatusPRRow {
+func statusTUIPresentationRow(row taba.StatusPRRow, now time.Time) taba.StatusPRRow {
 	if row.Archived || statusTUIMergedPR(row) {
 		return row
 	}
@@ -1938,7 +1938,7 @@ func statusTUIPresentationRow(row wtc.StatusPRRow, now time.Time) wtc.StatusPRRo
 	if row.URL != nil {
 		url = *row.URL
 	}
-	row.Freshness = wtc.StatusPRPresentationFreshness(old, row.ObservedAt, url, now)
+	row.Freshness = taba.StatusPRPresentationFreshness(old, row.ObservedAt, url, now)
 	if row.Freshness != old {
 		row.ObservationReason = "unknown"
 		if row.Freshness == "stale" {
@@ -1948,11 +1948,11 @@ func statusTUIPresentationRow(row wtc.StatusPRRow, now time.Time) wtc.StatusPRRo
 	return row
 }
 
-func statusTUIVisiblePRs(snapshot wtc.StatusSnapshot, showArchived bool) ([]wtc.StatusPRRow, int) {
-	active := make([]wtc.StatusPRRow, 0, len(snapshot.PRs))
-	merged := make([]wtc.StatusPRRow, 0)
-	archived := make([]wtc.StatusPRRow, 0)
-	for _, row := range wtc.StatusPRsByPriority(snapshot.PRs) {
+func statusTUIVisiblePRs(snapshot taba.StatusSnapshot, showArchived bool) ([]taba.StatusPRRow, int) {
+	active := make([]taba.StatusPRRow, 0, len(snapshot.PRs))
+	merged := make([]taba.StatusPRRow, 0)
+	archived := make([]taba.StatusPRRow, 0)
+	for _, row := range taba.StatusPRsByPriority(snapshot.PRs) {
 		switch {
 		case row.Archived:
 			archived = append(archived, row)
@@ -1975,7 +1975,7 @@ type statusPRLayout struct {
 	signals                    bool
 }
 
-func statusTUIPRLayout(width int, rows ...wtc.StatusPRRow) statusPRLayout {
+func statusTUIPRLayout(width int, rows ...taba.StatusPRRow) statusPRLayout {
 	l := statusPRLayout{number: 5, repo: 16, state: 10, signalWidths: [3]int{1, 1, 1}, signals: true}
 	identifier := 1
 	for _, row := range rows {
@@ -2020,7 +2020,7 @@ func statusTUIPRLayout(width int, rows ...wtc.StatusPRRow) statusPRLayout {
 	return l
 }
 
-func statusTUIPRLines(snapshot wtc.StatusSnapshot, width int, showArchived, styled bool, position ...func(int, wtc.StatusPRRow)) []string {
+func statusTUIPRLines(snapshot taba.StatusSnapshot, width int, showArchived, styled bool, position ...func(int, taba.StatusPRRow)) []string {
 	if snapshot.ShowCollectionColumn {
 		return nil
 	}
@@ -2049,7 +2049,7 @@ func statusTUIPRLines(snapshot wtc.StatusSnapshot, width int, showArchived, styl
 		// Lifecycle and freshness are separate: expiry, a deferred or a failed
 		// recheck ages the observation, not a known closure. Keep the terminal
 		// label while showing its recheck age separately below.
-		knownClosed := wtc.StatusPRKnownClosure(row, time.Now())
+		knownClosed := taba.StatusPRKnownClosure(row, time.Now())
 		row = statusTUIPresentationRow(row, time.Now())
 		label := statusTUISafe(row.DisplayTitle)
 		if label == "" {
@@ -2107,7 +2107,7 @@ func statusTUIPRLines(snapshot wtc.StatusSnapshot, width int, showArchived, styl
 		}
 		number := statusTUIPRNumberCell(row.Number, target, l.number, styled, linkTone)
 		repo := statusTUIFit(statusTUISafe(row.Repo), l.repo)
-		if mark := wtc.StatusPRFreshnessMark(row.Freshness, row.ObservedAt, time.Now()); mark != "" && !merged {
+		if mark := taba.StatusPRFreshnessMark(row.Freshness, row.ObservedAt, time.Now()); mark != "" && !merged {
 			if closed {
 				label = mark + " " + label
 			} else if retained {
@@ -2190,7 +2190,7 @@ func statusTUIPRLines(snapshot wtc.StatusSnapshot, width int, showArchived, styl
 
 // statusTUIRetiredLines lists the folders a retire left behind. Only workspace
 // sweeps carry them, so they render outside the collection's PR section.
-func statusTUIRetiredLines(snapshot wtc.StatusSnapshot, width int, styled bool) []string {
+func statusTUIRetiredLines(snapshot taba.StatusSnapshot, width int, styled bool) []string {
 	var lines []string
 	for _, retired := range snapshot.Retired {
 		// Names come from the filesystem or the marker; keep controls out.
@@ -2232,7 +2232,7 @@ func (m statusTUIModel) headerLine() string {
 		name = "(all)"
 	}
 	if m.snapshot.Standalone && !m.procs {
-		name += " · " + wtc.StatusStandaloneLabel
+		name += " · " + taba.StatusStandaloneLabel
 	}
 	age := "loading"
 	if m.snapshotLoaded {
@@ -2280,8 +2280,8 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 	primary := m.headerLine()
 	header := statusTUIStyle(primary, statusToneHeading)
 	if remaining := width - ansi.StringWidth(primary); remaining > 0 {
-		suffix := " · " + wtc.RunningCLIVersion()
-		if target := wtc.StatusVersionNotesURL(wtc.CLIVersion); target != "" {
+		suffix := " · " + taba.RunningCLIVersion()
+		if target := taba.StatusVersionNotesURL(taba.CLIVersion); target != "" {
 			suffix = statusTUILinkTone(suffix, target, statusToneDim)
 		} else {
 			suffix = statusTUIStyle(suffix, statusToneDim)
@@ -2334,7 +2334,7 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 			if row.Archived && !m.showArchived {
 				continue
 			}
-			help = append(help, statusTUISafe(wtc.StatusPRObservationDetail(statusTUIPresentationRow(row, time.Now()))))
+			help = append(help, statusTUISafe(taba.StatusPRObservationDetail(statusTUIPresentationRow(row, time.Now()))))
 			if row.OnBranch && (row.State == "MERGED" || statusTUIMergedPR(row)) {
 				help = append(help, row.LandingLabel())
 			}
@@ -2400,10 +2400,10 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		return statusTUIContent{lines: lines, rows: rows, nextRows: nextRows, noticeStart: noticeStart}
 	}
 	if m.procs {
-		lines = append(lines, strings.Split(strings.TrimSuffix(wtc.StatusProcessesText(m.processes), "\n"), "\n")...)
+		lines = append(lines, strings.Split(strings.TrimSuffix(taba.StatusProcessesText(m.processes), "\n"), "\n")...)
 	} else {
 		base := len(lines)
-		lines = append(lines, statusTUIRepoLines(m.snapshot, width, true, func(line int, row wtc.StatusRepo) {
+		lines = append(lines, statusTUIRepoLines(m.snapshot, width, true, func(line int, row taba.StatusRepo) {
 			rows = append(rows, statusTUIRow{key: statusTUIRepoKey(row), start: base + line, end: base + line + 1, repo: &row})
 		})...)
 		base = len(lines)
@@ -2417,7 +2417,7 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		}
 		if !m.reposOnly {
 			base = len(lines)
-			lines = append(lines, statusTUIPRLines(m.snapshot, width, m.showArchived, true, func(line int, row wtc.StatusPRRow) {
+			lines = append(lines, statusTUIPRLines(m.snapshot, width, m.showArchived, true, func(line int, row taba.StatusPRRow) {
 				rows = append(rows, statusTUIRow{key: "pr:" + row.Repo + "#" + row.Number, start: base + line, end: base + line + 1, pr: &row})
 			})...)
 		}
@@ -2534,7 +2534,7 @@ type statusWatcherReadyMsg struct {
 	err     error
 }
 
-func statusRegisterWatcher(c *wtc.Context, ctx context.Context, cancel context.CancelFunc) tea.Cmd {
+func statusRegisterWatcher(c *taba.Context, ctx context.Context, cancel context.CancelFunc) tea.Cmd {
 	return func() tea.Msg {
 		registration, stopWaiting := context.WithTimeout(ctx, 5*time.Second)
 		defer stopWaiting()
@@ -2547,7 +2547,7 @@ func statusRegisterWatcher(c *wtc.Context, ctx context.Context, cancel context.C
 	}
 }
 
-func newStatusTUIModel(c *wtc.Context, all, procs, reposOnly, noFetch, noClick, mouse bool, interval, background, fetchAge time.Duration, ctx context.Context, cancel context.CancelFunc) statusTUIModel {
+func newStatusTUIModel(c *taba.Context, all, procs, reposOnly, noFetch, noClick, mouse bool, interval, background, fetchAge time.Duration, ctx context.Context, cancel context.CancelFunc) statusTUIModel {
 	c = c.WithStatusContext(ctx)
 	model := statusTUIModel{context: c, uiContext: ctx, uiCancel: cancel, watcherPending: true, all: all, procs: procs, reposOnly: reposOnly, noFetch: noFetch, noClick: noClick, mouseCapture: mouse, fetchAge: fetchAge, interval: interval, background: background, refreshing: true}
 	model.startedAt = time.Now()
@@ -2564,16 +2564,16 @@ func newStatusTUIModel(c *wtc.Context, all, procs, reposOnly, noFetch, noClick, 
 			model.runtimeObservedAt = model.lastRefresh
 		}
 	}
-	model.devAllowed = !wtc.DevBuildDisabled() && version != "dev"
+	model.devAllowed = !taba.DevBuildDisabled() && version != "dev"
 	model.devCheckAt = time.Now()
 	cwd, _ := os.Getwd()
-	model.devCollection = wtc.FindCollectionRoot(cwd)
+	model.devCollection = taba.FindCollectionRoot(cwd)
 	model.devResume = takeStatusDevPresentation()
 	model.restoreDevPresentation()
 	return model
 }
 
-func runStatusTUI(c *wtc.Context, all, procs, reposOnly, noFetch, noClick, mouse bool, interval, background, fetchAge time.Duration) error {
+func runStatusTUI(c *taba.Context, all, procs, reposOnly, noFetch, noClick, mouse bool, interval, background, fetchAge time.Duration) error {
 	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
 		return fmt.Errorf("status TUI requires a terminal")
 	}

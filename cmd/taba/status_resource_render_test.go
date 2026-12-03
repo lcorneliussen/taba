@@ -5,15 +5,15 @@ import (
 	"testing"
 	"time"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func BenchmarkStatusResourceUnchangedRuntimeView(b *testing.B) {
 	for _, width := range []int{42, 160} {
 		b.Run(fmt.Sprint(width), func(b *testing.B) {
-			m := statusTUIModel{width: width, height: 40, paintAt: time.Now(), snapshot: wtc.StatusSnapshot{
-				Collection: "fixture", Repos: []wtc.StatusRepo{{Repo: "widget", Dir: "widget", BranchDisplay: "topic", Tree: "clean"}},
-				PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", State: "OPEN", Title: "Synthetic change", Freshness: "cached"}},
+			m := statusTUIModel{width: width, height: 40, paintAt: time.Now(), snapshot: taba.StatusSnapshot{
+				Collection: "fixture", Repos: []taba.StatusRepo{{Repo: "widget", Dir: "widget", BranchDisplay: "topic", Tree: "clean"}},
+				PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", State: "OPEN", Title: "Synthetic change", Freshness: "cached"}},
 			}}
 			want := m.View().Content
 			b.ReportAllocs()

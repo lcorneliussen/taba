@@ -83,7 +83,7 @@ linters:
         linters: [forbidigo]
       # The forge request budget waits for a refill under its own model
       # (docs/formal/verify-forge-cache-order).
-      - path: ^internal/wtc/status_forge_budget\.go$
+      - path: ^internal/taba/status_forge_budget\.go$
         linters: [forbidigo]
       # Releasing a flock: closing the descriptor releases it too. Taking a
       # lock (LOCK_EX, LOCK_SH) is still checked.

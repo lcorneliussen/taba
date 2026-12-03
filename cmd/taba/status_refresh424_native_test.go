@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // The child runs the real model and collector in the Python fixture's PTY.
@@ -16,7 +16,7 @@ func TestStatus424NativeChild(t *testing.T) {
 	if root == "" {
 		return
 	}
-	c, err := wtc.OpenCollection(root)
+	c, err := taba.OpenCollection(root)
 	if err != nil {
 		t.Fatal(err)
 	}

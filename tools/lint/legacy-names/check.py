@@ -144,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
     if grown:
         rc = 1
         print("legacy-names: new wtc naming. Use the taba name; for a deliberate backwards-compatibility "
-              f"mention add `{MARKER}: <reason>` on that line.", file=sys.stderr)
+              f"mention add `{MARKER}: <reason>` on that line. A renamed or moved file keeps its "
+              "debt: rename its line in baseline.tsv.", file=sys.stderr)
         for r, (b, n) in sorted(grown.items()):
             print(f"  {r}: {n} (allowed {b})", file=sys.stderr)
     if shrunk:

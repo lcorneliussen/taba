@@ -5,33 +5,33 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // statusMixedTunnelSnapshot has three services behind devtunnel and
 // tailscale tunnels: a public one, a tailnet one beside one of unknown
 // exposure, and one whose intended tunnel is missing.
-func statusMixedTunnelSnapshot() wtc.StatusSnapshot {
-	item := func(group, name, kind string) wtc.RuntimeItem {
-		return wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/" + group, Path: "widget/" + group + "/" + name, Kind: kind, State: "ready"}
+func statusMixedTunnelSnapshot() taba.StatusSnapshot {
+	item := func(group, name, kind string) taba.RuntimeItem {
+		return taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/" + group, Path: "widget/" + group + "/" + name, Kind: kind, State: "ready"}
 	}
-	service := func(group, port string) wtc.RuntimeItem {
+	service := func(group, port string) taba.RuntimeItem {
 		s := item(group, "server", "service")
 		s.URL = "http://127.0.0.1:" + port
 		return s
 	}
-	tunnel := func(group, name, provider, url, exposure string) wtc.RuntimeItem {
+	tunnel := func(group, name, provider, url, exposure string) taba.RuntimeItem {
 		t := item(group, name, "endpoint")
 		t.Provider, t.URL, t.Exposure = provider, url, exposure
 		return t
 	}
 	missing := tunnel("docs", "tunnel", "devtunnel", "", "")
 	missing.State, missing.TunnelIntent, missing.Lifecycle = "idle", "on", "tunnel intended on but not running"
-	return wtc.StatusSnapshot{Collection: "fixture",
-		Repos: []wtc.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", BranchDisplay: "feature", Tree: "clean"}},
-		Runtime: []wtc.RuntimeItem{
-			service("api", "42001"), tunnel("api", "tunnel", "devtunnel", "https://synth0a1b-42001.euw.devtunnels.ms", wtc.ExposurePublic),
-			service("web", "42002"), tunnel("web", "tailnet", "tailscale", "https://workstation.example.ts.net:42002", wtc.ExposureTailnet),
+	return taba.StatusSnapshot{Collection: "fixture",
+		Repos: []taba.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", BranchDisplay: "feature", Tree: "clean"}},
+		Runtime: []taba.RuntimeItem{
+			service("api", "42001"), tunnel("api", "tunnel", "devtunnel", "https://synth0a1b-42001.euw.devtunnels.ms", taba.ExposurePublic),
+			service("web", "42002"), tunnel("web", "tailnet", "tailscale", "https://workstation.example.ts.net:42002", taba.ExposureTailnet),
 			tunnel("web", "tunnel", "devtunnel", "https://synth0a1b-42002.euw.devtunnels.ms", ""),
 			service("docs", "42003"), missing,
 		}}
@@ -203,8 +203,8 @@ func TestStatusRuntimeNarrowTunnelsCutShortInTheirColumn(t *testing.T) {
 // the member STATE shows; trouble on a live tunnel is named too.
 func TestStatusRuntimeTunnelStateWords(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
-	base := func(name, kind, state string) wtc.RuntimeItem {
-		return wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/" + name, Kind: kind, State: state, Exposure: wtc.ExposureTailnet}
+	base := func(name, kind, state string) taba.RuntimeItem {
+		return taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/" + name, Kind: kind, State: state, Exposure: taba.ExposureTailnet}
 	}
 	service := base("server", "service", "ready")
 	service.URL = "http://127.0.0.1:42002"
@@ -222,19 +222,19 @@ func TestStatusRuntimeTunnelStateWords(t *testing.T) {
 	unobserved.URL = "https://synthetic-preview.trycloudflare.com"
 	for _, tc := range []struct {
 		name         string
-		items        []wtc.RuntimeItem
+		items        []taba.RuntimeItem
 		state, cells string
 	}{
-		{"only tunnel missing", []wtc.RuntimeItem{service, missing}, "tunnel missing", "devtunnel"},
-		{"missing beside another", []wtc.RuntimeItem{service, tailnet, missing}, "tunnel missing", "tailscale, devtunnel missing"},
-		{"live trouble beside another", []wtc.RuntimeItem{service, login, missing}, "login", "tailscale login, devtunnel missing"},
-		{"service failed, tunnel missing", []wtc.RuntimeItem{failedService, missing}, "failed", "devtunnel missing"},
-		{"service and tunnel failed", []wtc.RuntimeItem{failedService, failedTunnel}, "failed", "devtunnel failed"},
-		{"only tunnel failed", []wtc.RuntimeItem{service, failedTunnel}, "failed", "devtunnel"},
-		{"tunnel state not observed", []wtc.RuntimeItem{service, unobserved, tailnet}, "", "cloudflare, tailscale"},
+		{"only tunnel missing", []taba.RuntimeItem{service, missing}, "tunnel missing", "devtunnel"},
+		{"missing beside another", []taba.RuntimeItem{service, tailnet, missing}, "tunnel missing", "tailscale, devtunnel missing"},
+		{"live trouble beside another", []taba.RuntimeItem{service, login, missing}, "login", "tailscale login, devtunnel missing"},
+		{"service failed, tunnel missing", []taba.RuntimeItem{failedService, missing}, "failed", "devtunnel missing"},
+		{"service and tunnel failed", []taba.RuntimeItem{failedService, failedTunnel}, "failed", "devtunnel failed"},
+		{"only tunnel failed", []taba.RuntimeItem{service, failedTunnel}, "failed", "devtunnel"},
+		{"tunnel state not observed", []taba.RuntimeItem{service, unobserved, tailnet}, "", "cloudflare, tailscale"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lines := statusTUIRuntimeLines(wtc.StatusSnapshot{Runtime: tc.items}, 120, false)
+			lines := statusTUIRuntimeLines(taba.StatusSnapshot{Runtime: tc.items}, 120, false)
 			header, row := lines[2], lines[3]
 			if got := strings.TrimSpace(row[strings.Index(header, "STATE"):strings.Index(header, "URL")]); tc.state != "" && got != tc.state {
 				t.Fatalf("STATE %q, want %q: %q", got, tc.state, row)
@@ -251,11 +251,11 @@ func TestStatusRuntimeTunnelStateWords(t *testing.T) {
 func TestStatusRuntimeTunnelsShareOneColumn(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "")
-	item := func(name, kind, provider, url string, public bool) wtc.RuntimeItem {
-		return wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/" + name, Group: "widget/web", Kind: kind, State: "ready", URL: url, Provider: provider, Exposure: map[bool]string{true: wtc.ExposurePublic, false: wtc.ExposureTailnet}[public]}
+	item := func(name, kind, provider, url string, public bool) taba.RuntimeItem {
+		return taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/" + name, Group: "widget/web", Kind: kind, State: "ready", URL: url, Provider: provider, Exposure: map[bool]string{true: taba.ExposurePublic, false: taba.ExposureTailnet}[public]}
 	}
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", BranchDisplay: "feature", Tree: "clean"}},
-		Runtime: []wtc.RuntimeItem{item("server", "service", "", "http://127.0.0.1:3000", false),
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", BranchDisplay: "feature", Tree: "clean"}},
+		Runtime: []taba.RuntimeItem{item("server", "service", "", "http://127.0.0.1:3000", false),
 			item("tailnet", "endpoint", "tailscale", "https://workstation.example.ts.net:8443", false),
 			item("preview", "endpoint", "cloudflare", "https://calm-river.trycloudflare.com", true)}}
 	model := statusTUIModel{width: 120, height: 40, snapshot: snapshot}

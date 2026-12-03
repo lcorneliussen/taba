@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 const (
@@ -92,7 +92,7 @@ func statusTUIFitANSI(value string, width int) string {
 	return ansi.Truncate(value, width, "…") + ansi.ResetHyperlink() + "\x1b[0m"
 }
 
-func statusTUIBuildLink(cell string, build *wtc.StatusBuild) string {
+func statusTUIBuildLink(cell string, build *taba.StatusBuild) string {
 	if build == nil {
 		return statusTUIStyle(cell, statusToneDim)
 	}

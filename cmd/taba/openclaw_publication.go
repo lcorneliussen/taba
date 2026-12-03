@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addOpenClawPublicationCommand(oc *cobra.Command) {
@@ -16,11 +16,11 @@ func addOpenClawPublicationCommand(oc *cobra.Command) {
 		_ = command.MarkFlagRequired(name)
 	}
 	command.RunE = func(cmd *cobra.Command, args []string) error {
-		c, err := wtc.OpenCollection(collection)
+		c, err := taba.OpenCollection(collection)
 		if err != nil {
 			return err
 		}
-		record, err := c.EnlistGatewayPublication(worktree, wtc.PRRecord{URL: prURL, Branch: branch})
+		record, err := c.EnlistGatewayPublication(worktree, taba.PRRecord{URL: prURL, Branch: branch})
 		if err != nil {
 			return err
 		}

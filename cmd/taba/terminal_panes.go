@@ -5,11 +5,11 @@ import (
 	"errors"
 	"path/filepath"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // catchUpPanes is nil for herdr, which catch-up reaches itself.
-func catchUpPanes(c *wtc.Context) (wtc.CatchUpPanes, error) {
+func catchUpPanes(c *taba.Context) (taba.CatchUpPanes, error) {
 	kind, err := openMultiplexer(c)
 	if err != nil || kind == "herdr" {
 		return nil, err
@@ -19,7 +19,7 @@ func catchUpPanes(c *wtc.Context) (wtc.CatchUpPanes, error) {
 
 // collectionAgentBusy checks the collection's own agent in whichever
 // multiplexer holds it, without catch-up's initiating-agent exemption.
-func collectionAgentBusy(c *wtc.Context) (string, error) {
+func collectionAgentBusy(c *taba.Context) (string, error) {
 	panes, err := catchUpPanes(c)
 	if err != nil {
 		return "", err
@@ -30,7 +30,7 @@ func collectionAgentBusy(c *wtc.Context) (string, error) {
 	return panes.AgentBusy(filepath.Base(c.Collection))
 }
 
-func statusProcesses(c *wtc.Context) ([]wtc.StatusProcess, error) {
+func statusProcesses(c *taba.Context) ([]taba.StatusProcess, error) {
 	kind, err := openMultiplexer(c)
 	if err != nil {
 		return nil, err

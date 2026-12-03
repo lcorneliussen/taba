@@ -57,11 +57,11 @@ PR. Keep private adoption relationships in private records.
 
 ## Author a release
 
-The source of truth is `internal/wtc/release-notes/<version>.md`. These files are
+The source of truth is `internal/taba/release-notes/<version>.md`. These files are
 embedded directly; they are also passed to GoReleaser as the release body.
 
 1. **Every change adds its own fragment.** A pull request that changes behaviour
-   adds `internal/wtc/release-notes/unreleased/<issue>-<slug>.md` and never edits
+   adds `internal/taba/release-notes/unreleased/<issue>-<slug>.md` and never edits
    another change's fragment, so branches in flight do not conflict over
    release notes. A fragment holds `## <topic>` sections, each with at least
    one entry; the format is in that directory's `README.md`. `wtc release-notes

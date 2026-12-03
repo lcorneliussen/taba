@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // clearHosts makes the test a plain terminal; herdr adds a herdr session.
@@ -41,22 +41,22 @@ func syntheticProject(t *testing.T) (root, member string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(root, wtc.ProjectDescriptorFile), "schema_version = 1\nmode = 'local'\n")
+	writeFile(t, filepath.Join(root, taba.ProjectDescriptorFile), "schema_version = 1\nmode = 'local'\n")
 	writeFile(t, filepath.Join(root, ".taba/config/repos.yml"), "repos:\n  - name: widget\n    remote: https://example.invalid/widget.git\n    default_ref: origin/main\n    role: The widget service\n")
 	member = filepath.Join(root, "task")
-	writeFile(t, filepath.Join(member, wtc.CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n")
+	writeFile(t, filepath.Join(member, taba.CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n")
 	return root, member
 }
 
 type inspectEnvelope struct {
 	OK   bool `json:"ok"`
 	Data struct {
-		Source     string             `json:"source"`
-		Scope      string             `json:"scope"`
-		Location   string             `json:"location"`
-		Collection string             `json:"collection"`
-		Projects   []wtc.LocalProject `json:"projects"`
-		Project    *wtc.LocalProject  `json:"project"`
+		Source     string              `json:"source"`
+		Scope      string              `json:"scope"`
+		Location   string              `json:"location"`
+		Collection string              `json:"collection"`
+		Projects   []taba.LocalProject `json:"projects"`
+		Project    *taba.LocalProject  `json:"project"`
 		Repos      []struct {
 			Name   string `json:"name"`
 			Remote string `json:"remote"`
@@ -91,7 +91,7 @@ func TestProjectsOutsideOpenClaw(t *testing.T) {
 				t.Fatalf("project list differs from projects: %v\n%s\n%s", err, plural, singular)
 			}
 			env := decodeInspection(t, plural)
-			if !env.OK || env.Data.Source != "local" || env.Data.Scope != wtc.ProjectInspectionScope || len(env.Data.Projects) != 1 || env.Data.Projects[0].Root != root || env.Data.Projects[0].Mode != "local" {
+			if !env.OK || env.Data.Source != "local" || env.Data.Scope != taba.ProjectInspectionScope || len(env.Data.Projects) != 1 || env.Data.Projects[0].Root != root || env.Data.Projects[0].Mode != "local" {
 				t.Fatalf("herdr=%v %s: %+v", herdr, dir, env)
 			}
 			// Listing projects is not the repository inventory.
@@ -143,7 +143,7 @@ func TestProjectShowLocations(t *testing.T) {
 	adhoc := filepath.Join(adhocParent, "fix")
 	t.Setenv("WTC_DATA_HOME", filepath.Join(t.TempDir(), "data"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	if _, err := wtc.InitAdHoc(adhoc); err != nil {
+	if _, err := taba.InitAdHoc(adhoc); err != nil {
 		t.Fatal(err)
 	}
 
@@ -161,19 +161,19 @@ func TestProjectShowLocations(t *testing.T) {
 	}
 
 	unreadable := t.TempDir()
-	writeFile(t, filepath.Join(unreadable, wtc.ProjectDescriptorFile), "schema_version = 1\nmode = 'harness'\n[harness]\npath = 'project-config'\n")
+	writeFile(t, filepath.Join(unreadable, taba.ProjectDescriptorFile), "schema_version = 1\nmode = 'harness'\n[harness]\npath = 'project-config'\n")
 	if err := os.MkdirAll(filepath.Join(unreadable, "project-config"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	conflict := t.TempDir()
-	writeFile(t, filepath.Join(conflict, wtc.ProjectDescriptorFile), "schema_version = 1\nmode = 'local'\n")
-	writeFile(t, filepath.Join(conflict, wtc.CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n")
+	writeFile(t, filepath.Join(conflict, taba.ProjectDescriptorFile), "schema_version = 1\nmode = 'local'\n")
+	writeFile(t, filepath.Join(conflict, taba.CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n")
 
 	incompleteRoot := t.TempDir()
-	writeFile(t, filepath.Join(incompleteRoot, wtc.ProjectDescriptorFile), "schema_version = 99\n")
+	writeFile(t, filepath.Join(incompleteRoot, taba.ProjectDescriptorFile), "schema_version = 99\n")
 	incomplete := filepath.Join(incompleteRoot, "task")
-	writeFile(t, filepath.Join(incomplete, wtc.CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n")
+	writeFile(t, filepath.Join(incomplete, taba.CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n")
 
 	cases := []struct {
 		name, tree, dir, location string

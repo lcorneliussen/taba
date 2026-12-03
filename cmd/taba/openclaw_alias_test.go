@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestOpenClawRenameOldAndNewCollectionsReuseProject(t *testing.T) {
@@ -112,7 +112,7 @@ repos:
 }
 
 func TestOpenClawRegistryAliasResolutionDoesNotGuessOtherOwners(t *testing.T) {
-	r := harnessRegistry{repos: []wtc.Repo{{Name: "service", Aliases: []string{"api"}, Remote: "https://github.com/example-org/service.git"}}}
+	r := harnessRegistry{repos: []taba.Repo{{Name: "service", Aliases: []string{"api"}, Remote: "https://github.com/example-org/service.git"}}}
 	if got, ok := r.find("api"); !ok || got.Name != "service" {
 		t.Fatal("declared alias not found")
 	}
@@ -122,7 +122,7 @@ func TestOpenClawRegistryAliasResolutionDoesNotGuessOtherOwners(t *testing.T) {
 	if _, ok := r.findRemote("https://bitbucket.org/example-org/api"); ok {
 		t.Fatal("alias matched another forge")
 	}
-	r.repos = append(r.repos, wtc.Repo{Name: "api", Remote: "https://github.com/example-org/different.git"})
+	r.repos = append(r.repos, taba.Repo{Name: "api", Remote: "https://github.com/example-org/different.git"})
 	if got, ok := r.find("api"); !ok || got.Name != "api" {
 		t.Fatal("alias shadowed explicit registry name")
 	}
@@ -131,7 +131,7 @@ func TestOpenClawRegistryAliasResolutionDoesNotGuessOtherOwners(t *testing.T) {
 func TestOpenClawRemoteAliasesRequireVerifiedIdentityAndPreferExact(t *testing.T) {
 	// A logical alias is useful as a short name but grants no forge identity.
 	t.Setenv(openclaw.GatewayGitEnv, "http://gateway.invalid")
-	r := harnessRegistry{repos: []wtc.Repo{{Name: "service", Aliases: []string{"api"}, Remote: "https://github.com/example-org/service.git"}}}
+	r := harnessRegistry{repos: []taba.Repo{{Name: "service", Aliases: []string{"api"}, Remote: "https://github.com/example-org/service.git"}}}
 	oldURL := "https://github.com/example-org/api.git"
 	if _, ok := r.findRemote(oldURL); ok {
 		t.Fatal("logical alias granted an unverified URL")
@@ -140,11 +140,11 @@ func TestOpenClawRemoteAliasesRequireVerifiedIdentityAndPreferExact(t *testing.T
 	if got, ok := r.findRemote(oldURL); !ok || got.Name != "service" {
 		t.Fatal("verified origin alias not resolved")
 	}
-	r.repos = append(r.repos, wtc.Repo{Name: "legacy", Remote: oldURL})
+	r.repos = append(r.repos, taba.Repo{Name: "legacy", Remote: oldURL})
 	if got, ok := r.findRemote(oldURL); !ok || got.Name != "legacy" {
 		t.Fatal("verified alias shadowed an exact registered URL")
 	}
-	r.repos = append(r.repos, wtc.Repo{Name: "duplicate", Remote: oldURL})
+	r.repos = append(r.repos, taba.Repo{Name: "duplicate", Remote: oldURL})
 	if _, ok := r.findRemote(oldURL); ok {
 		t.Fatal("duplicate exact remotes were guessed")
 	}
@@ -202,7 +202,7 @@ repos:
 			}
 		}
 	}
-	r := harnessRegistry{repos: []wtc.Repo{{Name: "logical", Remote: "https://github.com/example-org/Mixed-Case.git"}}}
+	r := harnessRegistry{repos: []taba.Repo{{Name: "logical", Remote: "https://github.com/example-org/Mixed-Case.git"}}}
 	if got, ok := r.find("mixed-case"); !ok || got.Name != "logical" {
 		t.Fatal("origin short names lost case-insensitive matching")
 	}

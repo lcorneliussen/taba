@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestDoctorAllReportsConventionsFromTheWorkspaceRoot(t *testing.T) {
@@ -61,8 +61,8 @@ func TestDoctorAllReportsConventionsFromTheWorkspaceRoot(t *testing.T) {
 	var result struct {
 		Data struct {
 			Collections []struct {
-				Collection string                  `json:"collection"`
-				Findings   []wtc.ConventionFinding `json:"findings"`
+				Collection string                   `json:"collection"`
+				Findings   []taba.ConventionFinding `json:"findings"`
 			} `json:"collections"`
 		} `json:"data"`
 	}
@@ -113,7 +113,7 @@ func TestDoctorAllReportsConventionsFromTheWorkspaceRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	known := map[string]bool{}
-	for _, name := range wtc.ConventionCommands {
+	for _, name := range taba.ConventionCommands {
 		known[name] = true
 	}
 	var missing []string

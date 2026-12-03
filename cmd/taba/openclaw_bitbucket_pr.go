@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // The gateway's Collection card and pull request news read a Bitbucket
@@ -16,7 +16,7 @@ import (
 // cause, in the news; it is never shown as "no pull request".
 func init() {
 	openclaw.BitbucketPullRequest = func(dir, owner, repo, branch string) (*openclaw.PullRequest, *openclaw.ReadRefusal, *openclaw.ReadFreshness) {
-		return bitbucketCardPullRequest(wtc.BitbucketBranchRead("", owner+"/"+repo, branch), dir, branch)
+		return bitbucketCardPullRequest(taba.BitbucketBranchRead("", owner+"/"+repo, branch), dir, branch)
 	}
 }
 
@@ -24,11 +24,11 @@ func init() {
 // or refusal, both with the read identity and when the read completed, and
 // returns that freshness for every outcome, also when there is no pull
 // request.
-func bitbucketCardPullRequest(read wtc.BitbucketBranchReadResult, dir, branch string) (*openclaw.PullRequest, *openclaw.ReadRefusal, *openclaw.ReadFreshness) {
+func bitbucketCardPullRequest(read taba.BitbucketBranchReadResult, dir, branch string) (*openclaw.PullRequest, *openclaw.ReadRefusal, *openclaw.ReadFreshness) {
 	observed := read.ObservedAt.Format(time.RFC3339Nano)
 	fresh := &openclaw.ReadFreshness{ReadIdentity: read.Identity, ObservedAt: observed}
 	if read.Err != nil {
-		r := wtc.ClassifyBitbucketRefusal(read.Err, wtc.BitbucketReadCredentialLabel(""))
+		r := taba.ClassifyBitbucketRefusal(read.Err, taba.BitbucketReadCredentialLabel(""))
 		return nil, &openclaw.ReadRefusal{Cause: r.Cause, Status: r.Status, Message: r.Message, Access: r.Access(), ReadIdentity: read.Identity, ObservedAt: observed}, fresh
 	}
 	found := read.PR

@@ -12,7 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"taba.sh/taba/internal/next"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // Recording-only adapter for the real terminal model. It never calls Init,
@@ -26,11 +26,11 @@ func TestStatusRecordingFrames(t *testing.T) {
 		Columns int `json:"columns"`
 		Rows    int `json:"rows"`
 		Frames  []struct {
-			At       float64            `json:"at"`
-			Phase    string             `json:"phase"`
-			Snapshot wtc.StatusSnapshot `json:"snapshot"`
-			Facts    []next.Facts       `json:"facts"`
-			Keys     []string           `json:"keys"`
+			At       float64             `json:"at"`
+			Phase    string              `json:"phase"`
+			Snapshot taba.StatusSnapshot `json:"snapshot"`
+			Facts    []next.Facts        `json:"facts"`
+			Keys     []string            `json:"keys"`
 		} `json:"frames"`
 	}
 	data, err := os.ReadFile(input)

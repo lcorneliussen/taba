@@ -12,12 +12,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"taba.sh/taba/internal/next"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusNextActions(t *testing.T) {
-	r := wtc.StatusRepo{Collection: "task", Dir: "api", Worktree: "/synthetic/task/api", Next: &next.Step{Step: "return-to-tip", By: next.ByWTC, Key: "k", Reason: "The pull request merged", Command: []string{"wtc", "catch-up", "task", "--repos", "api"}}}
-	snapshot := wtc.StatusSnapshot{Collection: "task", Repos: []wtc.StatusRepo{r}}
+	r := taba.StatusRepo{Collection: "task", Dir: "api", Worktree: "/synthetic/task/api", Next: &next.Step{Step: "return-to-tip", By: next.ByWTC, Key: "k", Reason: "The pull request merged", Command: []string{"wtc", "catch-up", "task", "--repos", "api"}}}
+	snapshot := taba.StatusSnapshot{Collection: "task", Repos: []taba.StatusRepo{r}}
 	if text := statusTable(snapshot, true, 100); !strings.Contains(text, "Return to tip") || !strings.Contains(text, r.Next.Reason) {
 		t.Fatal(text)
 	}
@@ -26,7 +26,7 @@ func TestStatusNextActions(t *testing.T) {
 	}
 	changed := r
 	changed.Next = nil
-	if _, err := statusNextCurrent(r, wtc.StatusSnapshot{Repos: []wtc.StatusRepo{changed}}); err == nil {
+	if _, err := statusNextCurrent(r, taba.StatusSnapshot{Repos: []taba.StatusRepo{changed}}); err == nil {
 		t.Fatal("a stale action ran after the checkout became dirty")
 	}
 	argv, ok := statusNextCommand(r)
@@ -48,7 +48,7 @@ func TestStatusNextActions(t *testing.T) {
 		if _, ok := statusNextCommand(changed); ok {
 			t.Fatal("executed without required approval", approval)
 		}
-		if _, err := statusNextCurrent(r, wtc.StatusSnapshot{Repos: []wtc.StatusRepo{changed}}); err == nil {
+		if _, err := statusNextCurrent(r, taba.StatusSnapshot{Repos: []taba.StatusRepo{changed}}); err == nil {
 			t.Fatal("an approval change was not rechecked")
 		}
 	}
@@ -72,25 +72,25 @@ func TestStatusNextExecution(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(collection, "harness", ".harness-repos.yml"), []byte("repos:\n  - name: api\n    remote: https://github.com/example/api.git\n    default_ref: origin/main\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	c, err := wtc.OpenCollection(collection)
+	c, err := taba.OpenCollection(collection)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := wtc.StatusRepo{Collection: "task", Dir: "api", Worktree: filepath.Join(collection, "api"), Next: &next.Step{Step: "catch-up", By: next.ByWTC, Key: "k", Command: []string{"wtc", "catch-up", "task", "--repos", "api"}}}
+	r := taba.StatusRepo{Collection: "task", Dir: "api", Worktree: filepath.Join(collection, "api"), Next: &next.Step{Step: "catch-up", By: next.ByWTC, Key: "k", Command: []string{"wtc", "catch-up", "task", "--repos", "api"}}}
 	for _, state := range []string{"", "working", "blocked", "unknown"} {
 		t.Run("catch-up/"+state, func(t *testing.T) {
 			executed := false
 			run := statusNextRunner{
-				readStatus: func(*wtc.Context) (wtc.StatusSnapshot, error) {
-					return wtc.StatusSnapshot{Repos: []wtc.StatusRepo{r}}, nil
+				readStatus: func(*taba.Context) (taba.StatusSnapshot, error) {
+					return taba.StatusSnapshot{Repos: []taba.StatusRepo{r}}, nil
 				},
-				busy: func(*wtc.Context) (string, error) {
+				busy: func(*taba.Context) (string, error) {
 					if state == "unknown" {
 						return "", errors.New("cannot read agent state")
 					}
 					return state, nil
 				},
-				command: func(owner *wtc.Context, argv []string) (string, error) {
+				command: func(owner *taba.Context, argv []string) (string, error) {
 					executed = true
 					if owner.Collection != collection || strings.Join(argv, " ") != "catch-up task --repos api --clean-only --idle-only" {
 						t.Fatal(owner.Collection, argv)
@@ -104,7 +104,7 @@ func TestStatusNextExecution(t *testing.T) {
 			}
 			// Changing facts, even with the old key still selected, must
 			// reject the step before any execution or owner lookup.
-			run.readStatus = func(*wtc.Context) (wtc.StatusSnapshot, error) { return wtc.StatusSnapshot{}, nil }
+			run.readStatus = func(*taba.Context) (taba.StatusSnapshot, error) { return taba.StatusSnapshot{}, nil }
 			executed = false
 			if result := statusNextRunWith(c, r, run)().(statusNextDoneMsg); result.err == nil || executed {
 				t.Fatal(result, executed)
@@ -117,8 +117,8 @@ func TestStatusNextExecution(t *testing.T) {
 			agent.Next = &next.Step{Step: "fix-checks", By: next.ByAgent, Key: "agent", Skill: "wtc-follow", Reason: "checks failed"}
 			prompted := false
 			run := statusNextRunner{
-				readStatus: func(*wtc.Context) (wtc.StatusSnapshot, error) {
-					return wtc.StatusSnapshot{Repos: []wtc.StatusRepo{agent}}, nil
+				readStatus: func(*taba.Context) (taba.StatusSnapshot, error) {
+					return taba.StatusSnapshot{Repos: []taba.StatusRepo{agent}}, nil
 				},
 				herdr: func(_ string, argv ...string) (openHerdrResponse, error) {
 					var response openHerdrResponse
@@ -152,11 +152,11 @@ func TestStatusNextExecution(t *testing.T) {
 	}
 	pr := r
 	pr.Next = &next.Step{Step: "merge-pr", By: next.ByPerson, Key: "pr"}
-	pr.PR = &wtc.StatusPRFacts{URL: "https://example.invalid/pr/1"}
+	pr.PR = &taba.StatusPRFacts{URL: "https://example.invalid/pr/1"}
 	opened := ""
 	run := statusNextRunner{
-		readStatus: func(*wtc.Context) (wtc.StatusSnapshot, error) {
-			return wtc.StatusSnapshot{Repos: []wtc.StatusRepo{pr}}, nil
+		readStatus: func(*taba.Context) (taba.StatusSnapshot, error) {
+			return taba.StatusSnapshot{Repos: []taba.StatusRepo{pr}}, nil
 		},
 		openURL: func(url string) error { opened = url; return nil },
 	}
@@ -171,13 +171,13 @@ func TestStatusNextExecution(t *testing.T) {
 		t.Fatal("nil context accepted")
 	}
 
-	m := statusTUIModel{snapshot: wtc.StatusSnapshot{Repos: []wtc.StatusRepo{r, r}}, selectedNext: 1, nextRunning: true}
+	m := statusTUIModel{snapshot: taba.StatusSnapshot{Repos: []taba.StatusRepo{r, r}}, selectedNext: 1, nextRunning: true}
 	updated, refresh := m.Update(statusNextDoneMsg{text: "caught up"})
 	m = updated.(statusTUIModel)
 	if m.nextRunning || !m.refreshing || refresh == nil || m.nextNotice != "caught up" {
 		t.Fatal(m, refresh)
 	}
-	updated, _ = m.Update(statusLoadedMsg{snapshot: wtc.StatusSnapshot{Repos: []wtc.StatusRepo{r}}})
+	updated, _ = m.Update(statusLoadedMsg{snapshot: taba.StatusSnapshot{Repos: []taba.StatusRepo{r}}})
 	if updated.(statusTUIModel).selectedNext != 0 {
 		t.Fatal("selection did not follow shrinking action list")
 	}
@@ -200,7 +200,7 @@ func TestStatusNextHandoffDestination(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sent := false
-			run := statusNextRunner{readStatus: func(*wtc.Context) (wtc.StatusSnapshot, error) { return wtc.StatusSnapshot{Repos: rows}, nil },
+			run := statusNextRunner{readStatus: func(*taba.Context) (taba.StatusSnapshot, error) { return taba.StatusSnapshot{Repos: rows}, nil },
 				herdr: func(_ string, args ...string) (openHerdrResponse, error) {
 					var out openHerdrResponse
 					switch args[0] {
@@ -230,11 +230,11 @@ func TestStatusNextHandoffDestination(t *testing.T) {
 }
 
 func TestStatusNextCompactHintAndScrolling(t *testing.T) {
-	var rows []wtc.StatusRepo
+	var rows []taba.StatusRepo
 	for i := 0; i < 8; i++ {
-		rows = append(rows, wtc.StatusRepo{Collection: "task", Dir: fmt.Sprintf("repo%d", i), Next: &next.Step{Step: "commit", By: next.ByAgent, Key: fmt.Sprint(i), Reason: fmt.Sprintf("intended changes %d", i)}})
+		rows = append(rows, taba.StatusRepo{Collection: "task", Dir: fmt.Sprintf("repo%d", i), Next: &next.Step{Step: "commit", By: next.ByAgent, Key: fmt.Sprint(i), Reason: fmt.Sprintf("intended changes %d", i)}})
 	}
-	m := statusTUIModel{snapshot: wtc.StatusSnapshot{Collection: "task", Repos: rows}, width: 100, height: 12}
+	m := statusTUIModel{snapshot: taba.StatusSnapshot{Collection: "task", Repos: rows}, width: 100, height: 12}
 	idle := ansi.Strip(strings.Join(m.contentLines(), "\n"))
 	if !strings.Contains(idle, "[n] Next · repo0: Commit changes") || strings.Contains(idle, "intended changes") || strings.Contains(idle, "Next actions") {
 		t.Fatal(idle)
@@ -334,7 +334,7 @@ func TestStatusNextViewportRefreshRetainsFocusedIdentity(t *testing.T) {
 	}
 	wanted := m.snapshot.Repos[m.selectedNext].Dir
 	fresh := m.snapshot
-	fresh.Repos = append([]wtc.StatusRepo(nil), fresh.Repos...)
+	fresh.Repos = append([]taba.StatusRepo(nil), fresh.Repos...)
 	for i, j := 0, len(fresh.Repos)-1; i < j; i, j = i+1, j-1 {
 		fresh.Repos[i], fresh.Repos[j] = fresh.Repos[j], fresh.Repos[i]
 	}
@@ -458,7 +458,7 @@ func TestStatusNextRefreshRetainsNoticeReadingPosition(t *testing.T) {
 				t.Fatalf("fixture is not reading the notice: %q", got)
 			}
 			fresh := m.snapshot
-			fresh.Repos = append([]wtc.StatusRepo(nil), fresh.Repos...)
+			fresh.Repos = append([]taba.StatusRepo(nil), fresh.Repos...)
 			if change == "removed" {
 				for i := range fresh.Repos {
 					fresh.Repos[i].Next = nil

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestOpenCreatesWideWorkspaceWithoutStartingDisabledProcesses(t *testing.T) {
@@ -301,7 +301,7 @@ func openTestPane(t *testing.T, state []byte, label string) openTestPaneState {
 
 // openTestFixture builds a synthetic collection and a herdr stand-in that keeps
 // workspace, tab and pane state in a JSON file.
-func openTestFixture(t *testing.T) (c *wtc.Context, root, bin, log, collection string) {
+func openTestFixture(t *testing.T) (c *taba.Context, root, bin, log, collection string) {
 	t.Helper()
 	var err error
 	root = t.TempDir()
@@ -449,7 +449,7 @@ else:
 	t.Setenv("OPEN_TEST_STATE", filepath.Join(root, "state.json"))
 	log = filepath.Join(root, "calls.log")
 	t.Setenv("OPEN_TEST_CALLS", log)
-	c, err = wtc.OpenCollection(collection)
+	c, err = taba.OpenCollection(collection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +543,7 @@ printf '%s\n' '{"result":{}}'
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("OPEN_TEST_CALLS", log)
-	c := &wtc.Context{Collection: collection, ConfigRoot: root}
+	c := &taba.Context{Collection: collection, ConfigRoot: root}
 	if err := openStartAgent(c, openOptions{Session: "test"}, "pane-1"); err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 type envResult struct {
@@ -44,7 +44,7 @@ func repairGeneratedRoots(collection string, dryRun, asJSON bool) error {
 			return err
 		}
 	}
-	result, err := wtc.RepairGeneratedEnvironment(collection, dryRun)
+	result, err := taba.RepairGeneratedEnvironment(collection, dryRun)
 	if err != nil {
 		return err
 	}
@@ -61,7 +61,7 @@ func repairGeneratedRoots(collection string, dryRun, asJSON bool) error {
 	return emit(envelope{OK: true, Data: result, Summary: summary}, asJSON)
 }
 
-func refreshEnvCollection(c *wtc.Context, dryRun, invokeHooks bool) (envResult, error) {
+func refreshEnvCollection(c *taba.Context, dryRun, invokeHooks bool) (envResult, error) {
 	data, err := c.RenderEnv()
 	if err != nil {
 		return envResult{}, err
@@ -122,7 +122,7 @@ func printEnvPreview(result envResult) {
 	fmt.Print(result.Mise)
 }
 
-func addEnvListCommand(envCmd *cobra.Command, asJSON *bool, cwd func() (*wtc.Context, error)) {
+func addEnvListCommand(envCmd *cobra.Command, asJSON *bool, cwd func() (*taba.Context, error)) {
 	var collection string
 	var tui, noTUI bool
 	list := &cobra.Command{Use: "list", Short: "List environment variable names, scopes, and overrides without values", Args: cobra.NoArgs}
@@ -136,12 +136,12 @@ func addEnvListCommand(envCmd *cobra.Command, asJSON *bool, cwd func() (*wtc.Con
 		if tui && *asJSON {
 			return fmt.Errorf("--tui and --json cannot be combined")
 		}
-		var c *wtc.Context
+		var c *taba.Context
 		var err error
 		if collection == "" {
 			c, err = cwd()
 		} else {
-			c, err = wtc.OpenCollection(collection)
+			c, err = taba.OpenCollection(collection)
 		}
 		if err != nil {
 			return err
