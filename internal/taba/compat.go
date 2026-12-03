@@ -52,6 +52,18 @@ func (c *Context) WTCCompatSetting() (bool, WTCCompatSource) {
 	return wtcCompatDefault, WTCCompatDefault
 }
 
+// BothNames renders a generated setting for this collection, such as the
+// environment of a workspace opened from another collection.
+func (c *Context) BothNames(legacyName, value string) []string { return c.bothNames(legacyName, value) }
+
+// compatWord passes the setting to shell code.
+func compatWord(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
 // bothNames renders a generated setting under the names this collection reads.
 func (c *Context) bothNames(legacyName, value string) []string {
 	return envcompat.BothFor(c.WTCCompat(), legacyName, value)
