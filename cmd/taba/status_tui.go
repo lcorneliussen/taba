@@ -117,6 +117,7 @@ type statusTUIModel struct {
 	nextCancel        context.CancelFunc
 	progressLog       []string
 	progressStep      string
+	stderr            statusStderrMsg // raw stderr kept out of the view
 	progressKey       string
 	devAllowed        bool
 	devCollection     string
@@ -335,7 +336,7 @@ func statusTUIRefreshCollectorContext(ctx context.Context, c *wtc.Context, procs
 		go func() {
 			defer close(events)
 			if procs {
-				processes, err := c.StatusProcesses()
+				processes, err := statusProcesses(c)
 				select {
 				case events <- statusLoadedMsg{requestID: id, processes: processes, err: err, at: time.Now()}:
 				case <-ctx.Done():
@@ -582,6 +583,15 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.paintAt = time.Now()
 	}
 	switch msg := msg.(type) {
+	case statusStderrMsg:
+		// New lines keep an open log at its end, unless the reader has
+		// scrolled back.
+		following := m.showLog && m.scroll >= m.viewport(m.contentLayout()).limit
+		m.stderr = msg
+		if following {
+			m.focusLogTail()
+		}
+		return m, nil
 	case statusWatcherReadyMsg:
 		if msg.err != nil {
 			m.lifecycleErr = msg.err
@@ -2349,6 +2359,7 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		for _, entry := range m.progressLog {
 			lines = append(lines, strings.Split(ansi.Wrap(statusTUISafe(entry), width, ""), "\n")...)
 		}
+		lines = append(lines, statusStderrLogLines(m.stderr, width)...)
 		return statusTUIContent{lines: lines, rows: rows, nextRows: nextRows, noticeStart: noticeStart}
 	}
 	if m.showDetails {
@@ -2447,6 +2458,9 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		for _, line := range strings.Split(ansi.Wrap("warning: "+statusTUISafe(m.errorText), width, ""), "\n") {
 			lines = append(lines, statusTUIStyle(line, statusToneWarning))
 		}
+	}
+	if m.stderr.total > 0 {
+		lines = append(lines, "", statusTUIStyle(statusTUIFit(fmt.Sprintf("stderr: %d line(s) kept out of this view · l log", m.stderr.total), width), statusToneDim))
 	}
 	return statusTUIContent{lines: lines, rows: rows, nextRows: nextRows, noticeStart: noticeStart}
 }
@@ -2585,7 +2599,7 @@ func runStatusTUI(c *wtc.Context, all, procs, reposOnly, noFetch, noClick, mouse
 // statusFrameRate is the status renderer's paint cadence (frames per second).
 const statusFrameRate = 30
 
-func runStatusProgram(model tea.Model, ctx context.Context, cancel context.CancelFunc) (tea.Model, error) {
+func runStatusProgram(model tea.Model, ctx context.Context, cancel context.CancelFunc) (final tea.Model, err error) {
 	defer cancel()
 	// Each interactive CLI has its own scheduler. One CPU execution slot
 	// avoids waking spare workers for an otherwise idle view; concurrent
@@ -2604,9 +2618,21 @@ func runStatusProgram(model tea.Model, ctx context.Context, cancel context.Cance
 	// returns it to that state on every return, including Bubble Tea's
 	// recovered panics, SIGINT/SIGTERM and cancellation.
 	defer statusAltScrollRestore()
+	// Raw writes to descriptor 2 are kept while the program runs: the live
+	// view shows them in its refresh log, and lines it did not show are
+	// printed when the program ends (all of them after the loading frame
+	// alone). Descriptor 2 is restored as soon as Run returns, so everything
+	// after it, including a dev handover's exec and the returned error, has
+	// the original stderr. See status_stderr.go.
+	capture := startStatusStderr()
+	defer func() { capture.report(final, err != nil, os.Stderr) }()
 	// Replies to terminal queries are read before a tea.Quit; exits through
 	// ctx skip that. See status_replies.go.
-	final, err := newStatusProgram(model, append([]tea.ProgramOption{tea.WithContext(ctx), tea.WithFPS(statusFrameRate)}, statusProgramOptions...)...).Run()
+	program := newStatusProgram(model, append([]tea.ProgramOption{tea.WithContext(ctx), tea.WithFPS(statusFrameRate)}, statusProgramOptions...)...)
+	stopDelivery := capture.deliver(program)
+	final, err = program.Run()
+	stopDelivery()
+	capture.stop()
 	interrupted := ctx.Err() != nil
 	if start, ok := final.(statusStartupModel); ok && start.err != nil {
 		return final, start.err
@@ -2620,7 +2646,7 @@ func runStatusProgram(model tea.Model, ctx context.Context, cancel context.Cance
 			return final, updated.lifecycleErr
 		}
 		if err == nil && updated.devAutoExit && updated.devRestart != nil && updated.devIdle() {
-			return final, statusDevHandover(updated)
+			return final, statusStderrHandover(capture, updated)
 		}
 	}
 	if interrupted {
@@ -2638,6 +2664,13 @@ func statusDevHandover(m statusTUIModel) error {
 }
 
 var statusRestartDev = restartStatusDev
+
+// statusStderrHandover reports kept stderr before a dev handover: the exec
+// skips deferred calls.
+func statusStderrHandover(capture *statusStderrCapture, m statusTUIModel) error {
+	capture.report(m, false, os.Stderr)
+	return statusDevHandover(m)
+}
 
 // Focus reporting is a bounded positive hint, not an attached-client contract.
 // Unknown/no-event views keep a safety refresh; focus hints do not gate explicit Refresh.

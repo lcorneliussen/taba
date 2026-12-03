@@ -274,6 +274,11 @@ async function catchUpRepo(host, agentId, r, say, ask, request) {
 // the message box, so that both show the same thing and the gateway runs wtc status
 // once per refresh rather than once per view.
 const REFRESH_MS = 30000;
+// A read that came back while one of its status runs was still going
+// (statusRead.refreshing, whatever its state) is followed by one that joins
+// them, this soon after (#602).
+const FOLLOW_MS = 1000;
+const stillReading = (data) => data?.statusRead?.refreshing === true || data?.statusRead?.state === "refreshing";
 const store = new Map();
 function watchCollection(host, sessionKey, agentId, onChange) {
   let entry = store.get(sessionKey);
@@ -283,20 +288,49 @@ function watchCollection(host, sessionKey, agentId, onChange) {
   }
   let disposed = false;
   const notify = () => entry.listeners.forEach((fn) => fn(entry));
-  const load = (force) => {
+  const load = (force, follow = false) => {
     if (entry.inflight) return entry.inflight;
-    if (!force && entry.data && Date.now() - entry.at < REFRESH_MS / 2) return Promise.resolve(entry);
+    // Views share a load that finished lately, however old what it shows is.
+    if (!force && entry.data && Date.now() - (entry.loadedAt ?? 0) < REFRESH_MS / 2) return Promise.resolve(entry);
     // The gateway's portals, to show beside the services they expose.
     const generation = entry.generation ?? 0;
     entry.readHost = host; entry.readAgent = agentId;
-    entry.inflight = Promise.all([call(host, "collection", sessionKey, agentId), host.request("portal.list", {}).catch(() => null)])
+    let read = false, again = false;
+    entry.inflight = Promise.all([call(host, "collection", sessionKey, agentId, follow ? { follow: true } : undefined), host.request("portal.list", {}).catch(() => null)])
       .then(([data, portals]) => {
         if (generation !== (entry.generation ?? 0)) return;
         if (!data?.collection || !Array.isArray(data.repos) || data.cancelled) { entry.error = "Collection status refresh did not return a result."; return; }
-        entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.at = Date.now();
+        // What was known while status is read again, or after a read failed,
+        // is as old as that read (an age, as the gateway's clock is not this
+        // one); with nothing known, as old as this answer.
+        entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.loadedAt = Date.now(); entry.at = entry.loadedAt - (Number.isFinite(data.statusRead?.ageMs) ? data.statusRead.ageMs : 0);
+        read = true; again = stillReading(data);
         reconcileRecoveryActivity(data.collection?.sessionKey ?? sessionKey, data.repos ?? []);
       }, (err) => { if (generation === (entry.generation ?? 0)) entry.error = String(err?.message ?? err); })
-      .then(() => { entry.inflight = null; notify(); return entry; });
+      .then(() => {
+        entry.inflight = null;
+        // entry.following settles with the follow-up's load, for a refresh
+        // that is done only when nothing is still being read. What a load
+        // read replaces a follow-up that was due: one more if a run is still
+        // going, none if not. A load that read nothing leaves it in place,
+        // and a follow-up that fails is not repeated before the next poll.
+        if (read) {
+          clearTimeout(entry.follow);
+          entry.followDone?.(entry);
+          entry.follow = entry.following = entry.followDone = null;
+        }
+        if (read && again && entry.listeners.size) {
+          entry.following = new Promise((resolve) => {
+            entry.followDone = resolve;
+            entry.follow = setTimeout(() => {
+              entry.follow = entry.following = entry.followDone = null;
+              resolve(entry.listeners.size && !entry.paused ? load(true, true) : entry);
+            }, FOLLOW_MS);
+          });
+        }
+        notify();
+        return entry;
+      });
     notify();
     return entry.inflight;
   };
@@ -321,9 +355,13 @@ function watchCollection(host, sessionKey, agentId, onChange) {
       };
       // Ending this observation does not cancel the host read.
       operation.cancel = (status = "Refresh observation ended when the collection view closed.") => finish("cancelled", status);
-      operation.promise = Promise.resolve().then(() => {
+      operation.promise = Promise.resolve().then(async () => {
         if (entry.manual !== operation) return null;
-        return load(true);
+        // Done when the follow-ups are: a read answered with what was known
+        // while its runs go on has not refreshed the collection yet.
+        let result = await load(true);
+        while (result && !result.error && entry.following && entry.manual === operation) result = await entry.following;
+        return result;
       }).then(result => {
         if (entry.manual !== operation) return null;
         if (generation !== (entry.generation ?? 0) || store.get(sessionKey) !== entry || !result) {
@@ -359,6 +397,9 @@ function watchCollection(host, sessionKey, agentId, onChange) {
       if (entry.listeners.size === 0) {
         entry.manual?.cancel();
         clearInterval(entry.timer);
+        clearTimeout(entry.follow);
+        entry.followDone?.(entry);
+        entry.follow = entry.following = entry.followDone = null;
         store.delete(sessionKey);
       }
     },
@@ -404,9 +445,12 @@ function syncTimeLabels(root, entry, { composer = false } = {}) {
     }
   }
 }
+// What a view shows of a read, without when it was read: the age is a label
+// that ticks on its own, and a newer read of the same facts changes nothing.
+const stampData = (data) => data?.statusRead ? { ...data, statusRead: { state: data.statusRead.state, refreshing: data.statusRead.refreshing } } : data;
 function collectionStamp(entry, sessionKey) {
   const key = entry?.data?.collection?.sessionKey ?? sessionKey;
-  return JSON.stringify([entry?.data, entry?.error, feedbackStore.get(key), [...(activityStore.get(key)?.values() ?? [])], [...requestFeedback].filter(([id]) => id.startsWith(`${key}|`))]);
+  return JSON.stringify([stampData(entry?.data), entry?.error, feedbackStore.get(key), [...(activityStore.get(key)?.values() ?? [])], [...requestFeedback].filter(([id]) => id.startsWith(`${key}|`))]);
 }
 
 const ciText = (pr) => ({ success: "CI passed", failure: `CI ${pr.failed} failed`, pending: `CI ${pr.running} running` })[pr.checks] ?? "no checks";
@@ -2431,18 +2475,22 @@ function collectionTables(v) {
   }
   function repoRow(r) {
     const pr = r.pullRequest;
+    // A status read that failed keeps the last known pull request, but not
+    // its checks, merge state or review: those are unknown until read again.
+    const unknown = r.pullRequestUnknown;
     const open = pr?.state === "open";
     const n = toPush(r);
-    const ci = pr?.checks && pr.checks !== "none"
+    const ci = !unknown && pr?.checks && pr.checks !== "none"
       ? toned({ success: "✓", failure: "✗", pending: "●" }[pr.checks] ?? "·", TONE[pr.checks] ?? TONE.none, `${ciText(pr)}: ${pr.passed ?? 0} passed, ${pr.failed ?? 0} failed, ${pr.running ?? 0} running`)
       : null;
-    const conflict = open && pr.mergeable === "conflicting"
+    const conflict = !unknown && open && pr.mergeable === "conflicting"
       ? count("✗", `#${pr.number} conflicts with ${baseOf(r)}. Resolve: ask the conversation to merge the base in and resolve the conflicts`, TONE.failure,
         () => withRepoRequests([r],"resolve",({send}) => send(`${nameOf(r)}: pull request #${pr.number} conflicts with ${baseOf(r)}.`)))
       : null;
-    const review = open ? { approved: toned("✓", TONE.success, "approved"), changes_requested: toned("✗", TONE.failure, "changes requested"), review_required: muted("○", "review required") }[pr.review] ?? null : null;
-    const errorLabel = r.error === "checkout unavailable" ? r.recovery?.state === "restorable" ? "Evicted" : r.recovery?.state === "unavailable" ? "Snapshot unavailable" : r.recovery?.state === "snapshot-only" ? "Snapshot saved" : "No checkout" : r.error === "status unavailable" ? "No status" : r.error;
-    const branch = r.error ? toned(errorLabel, r.recovery?.state === "restorable" ? TONE.pending : TONE.failure, r.recovery?.state === "restorable" ? "OpenClaw evicted this checkout; a recovery snapshot is recorded. Restore (gateway admin) to resume; the gateway checks the snapshot again." : r.recovery?.reason ?? r.error)
+    const review = open && !unknown ? { approved: toned("✓", TONE.success, "approved"), changes_requested: toned("✗", TONE.failure, "changes requested"), review_required: muted("○", "review required") }[pr.review] ?? null : null;
+    const errorLabel = r.error === "checkout unavailable" ? r.recovery?.state === "restorable" ? "Evicted" : r.recovery?.state === "unavailable" ? "Snapshot unavailable" : r.recovery?.state === "snapshot-only" ? "Snapshot saved" : "No checkout" : r.error === "status unavailable" ? "No status" : r.error === "status pending" ? "Loading…" : r.error;
+    const branch = r.error === "status pending" ? muted(errorLabel, `${r.branch ? `${r.branch}: ` : ""}reading its status`)
+      : r.error ? toned(errorLabel, r.recovery?.state === "restorable" ? TONE.pending : TONE.failure, r.recovery?.state === "restorable" ? "OpenClaw evicted this checkout; a recovery snapshot is recorded. Restore (gateway admin) to resume; the gateway checks the snapshot again." : r.recovery?.reason ?? r.error)
         : untouched(r)
           ? css(el("code", { textContent: `at ${baseOf(r)}`, title: `Checked out on branch ${r.branch}; no task commits ahead of ${baseOf(r)}` }), "font-size:12px;color:var(--muted, #888)")
           : css(el("code", { textContent: r.branch ?? `at ${baseOf(r)}`, title: r.branch ? `${r.branch}, ${r.ahead ?? 0} ahead of ${baseOf(r)}` : `Detached HEAD at ${baseOf(r)}; no branch is checked out` }), "font-size:12px;color:var(--muted, #888)");
@@ -2463,7 +2511,9 @@ function collectionTables(v) {
       localChanges(r),
       busy.has(r.sessionKey) || sharedPushBusy(r) ? pendingPushCount(n) : pushCell(r, n),
       catchUpRunning(r) ? working() : toCatchUp(r) ? catchUpCell(r) : caughtUp ? toned("✓", TONE.success, "Caught up; no base changes remain in this snapshot") : null,
-      pr ? css(el("span", { title: `${pr.draft && open ? "Draft PR. " : ""}${pr.title ?? ""}` }, link(`#${pr.number}`, pr.url), pr.draft && open && !otherPRs(r).length ? muted("draft") : pr.state !== "open" ? muted(pr.state) : null), "display:inline-flex;gap:4px")
+      pr && unknown ? css(el("span", { title: `PR state unknown: ${unknown}. Last known: #${pr.number} ${pr.draft && open ? "draft" : pr.state}${pr.title ? `, ${pr.title}` : ""}` }, link(`#${pr.number}`, pr.url), toned("?", TONE.pending)), "display:inline-flex;gap:4px")
+        : unknown ? toned("PR unknown", TONE.pending, `PR state unknown: ${unknown}`)
+        : pr ? css(el("span", { title: `${pr.draft && open ? "Draft PR. " : ""}${pr.title ?? ""}` }, link(`#${pr.number}`, pr.url), pr.draft && open && !otherPRs(r).length ? muted("draft") : pr.state !== "open" ? muted(pr.state) : null), "display:inline-flex;gap:4px")
         // A read that was refused is not "no pull request" (#471).
         : r.pullRequestRefusal ? toned(r.pullRequestRefusal.access ? "⚠ PR read refused" : "PR read failed", r.pullRequestRefusal.access ? TONE.failure : TONE.pending, r.pullRequestRefusal.message) : null,
       ci, conflict, review, nextCell(r), prHints(r),
@@ -2556,7 +2606,7 @@ function collectionTables(v) {
     const commits = ready.reduce((n, r) => n + toPush(r), 0);
     const behind = repos.filter(canCatchUp);
     const prs = repos.filter((r) => r.pullRequest?.state === "open");
-    const worst = prs.map((r) => r.pullRequest).sort((a, b) => [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(a)) - [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(b)))[0];
+    const worst = prs.filter((r) => !r.pullRequestUnknown).map((r) => r.pullRequest).sort((a, b) => [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(a)) - [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(b)))[0];
     const archivedCount = repos.reduce((n, r) => n + otherPRs(r).filter((pr) => pr.state === "merged" || pr.state === "closed").length, 0);
     const out = [
       slot("±", files ? toned(String(files), TONE.pending) : null, "Changed files not committed yet"),
@@ -2564,8 +2614,8 @@ function collectionTables(v) {
         ? count(commits ? `↑ ${commits}` : "↑", `Push ${ready.map(nameOf).join(", ")}, each to its pull request or a new draft one`, TONE.pending, () => pushAll(ready)) : null),
       slot("↓", behind.some((r) => catchUpRunning(r)) ? working() : behind.length
         ? count(behind.some((r) => r.behind) ? `↓ ${behind.reduce((n, r) => n + (r.behind ?? 0), 0)}` : "↓", `Catch up ${behind.map((r) => `${nameOf(r)} (${r.behind || `#${r.pullRequest.number} merged`})`).join(", ")}: merge locally into live branches and return completed branches to the tip, without rebasing. For an open PR, Push publishes the updated branch afterward`, TONE.pending, () => catchUp(behind)) : null),
-      slot("PR", css(el("span", {}, prs.length ? toned(`${prs.length}${worst && prTone(worst) === TONE.failure ? " ✗" : worst && prTone(worst) === TONE.success ? " ✓" : ""}`, prTone(worst),
-        prs.map((r) => `${nameOf(r)} #${r.pullRequest.number}: ${[r.pullRequest.title, ...prState(r.pullRequest)].filter(Boolean).join(", ")}`).join("\n")) : archivedCount ? null : DOT(),
+      slot("PR", css(el("span", {}, prs.length ? toned(`${prs.length}${worst && prTone(worst) === TONE.failure ? " ✗" : worst && prTone(worst) === TONE.success ? " ✓" : ""}`, worst ? prTone(worst) : TONE.pending,
+        prs.map((r) => `${nameOf(r)} #${r.pullRequest.number}: ${[r.pullRequest.title, ...(r.pullRequestUnknown ? ["state unknown"] : prState(r.pullRequest))].filter(Boolean).join(", ")}`).join("\n")) : archivedCount ? null : DOT(),
         archivedCount ? nextButton(plural(archivedCount, "archived PR"), "Open completed pull requests in the collection's taba sidebar", openPRHistory) : null), "display:inline-flex;align-items:center;gap:4px")),
     ];
     if (groups.length) {
@@ -2666,7 +2716,7 @@ function collectionTables(v) {
       repoFacts.ahead ||= repos.some(r => r.dirty > 0 || toPush(r) > 0) || (workers ?? []).some(w => w.repos.some(r => r.toMerge > 0 || r.mergeError));
       repoFacts.behind ||= repos.some(r => toCatchUp(r)) || (workers ?? []).some(w => w.repos.some(r => r.behind > 0));
       repoFacts.nameChars = Math.max(0, ...repos.map(repoNameMinChars), ...(workers ?? []).flatMap(w => w.repos.map(repoNameMinChars)));
-      repoFacts.pr ||= repos.some(r => r.pullRequest || r.pullRequestRefusal || otherPRs(r).length);
+      repoFacts.pr ||= repos.some(r => r.pullRequest || r.pullRequestRefusal || r.pullRequestUnknown || otherPRs(r).length);
       actionColumns = Math.max(actionColumns, choosing ? 1 : 0, ...repos.map(r => repoActionOptions(r).filter(o => !o.disabled && o.label !== "Commit changes").length));
       const availableWidth = v.repoWidth?.() ?? v.width?.() ?? 0;
       narrow = repositoryCompact(availableWidth);
@@ -3412,7 +3462,7 @@ function mountCollection(container, context) {
     }
     const toolbar = tables.actionToolbar(repos);
     header.replaceChildren(
-      row(brand("14px", data.version), css(el("span", {}, css(timeLabel(entry.at, { prefix: "Updated ", updated: true }), "font-size:12px;color:var(--muted,#888)"),
+      row(brand("14px", data.version), css(el("span", {}, css(timeLabel(entry.at, { prefix: stillReading(data) ? "Refreshing… updated " : "Updated ", updated: true }), "font-size:12px;color:var(--muted,#888)"),
         iconButton("↻", "Refresh", () => trackedRefresh(watch, sessionKeyOf(), say, sessionKeyOf, () => !disposed))), "margin-left:auto;display:flex;align-items:center;gap:2px")),
       css(el("div", { textContent: data.collection.label ?? data.collection.sessionKey }), "font-size:16px;font-weight:600;color:var(--text-strong, inherit);overflow-wrap:anywhere"),
       row(data.collection.project ? muted(data.collection.project === "ad-hoc" ? "ad-hoc taba project" : `taba project ${data.collection.project}`) : null,

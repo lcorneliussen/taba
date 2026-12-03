@@ -53,6 +53,9 @@ func (c *Context) statusRuntime(snapshot *StatusSnapshot, all bool) {
 				continue
 			}
 			m.Binary = binary
+			// A sweep reads each collection's runner observation but never
+			// records one in it.
+			m.observeOnly = true
 			add(runtimeTaskDiagnostics(target.runtimeStatusObservation(m)))
 		}
 	}

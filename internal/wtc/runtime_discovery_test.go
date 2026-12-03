@@ -67,6 +67,14 @@ func discoverySnapshot(t *testing.T, root string) map[string]string {
 			out[path] = "symlink:" + target
 			return err
 		}
+		// A runner read records Taba's own runner observation; that one
+		// generated file in the collection's runtime root is the only
+		// write status may make. Its tests assert on it directly.
+		for _, namespace := range runtimeNamespaces {
+			if path == runtimeRunnerObservationPath(filepath.Join(root, namespace, "runtime")) {
+				return nil
+			}
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err

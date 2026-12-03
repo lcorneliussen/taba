@@ -268,6 +268,8 @@ func (c *Context) StatusLiveSnapshotWithFetchAge(all, noFetch bool, maxAge time.
 			continue
 		}
 		snapshot.Repos = append(snapshot.Repos, part.Repos...)
+		// Its own unreadable repositories keep the sweep partial.
+		snapshot.Unreadable = append(snapshot.Unreadable, part.Unreadable...)
 		snapshot.Retirement = append(snapshot.Retirement, part.Retirement...)
 		snapshot.StaleCount += part.StaleCount
 	}
