@@ -207,8 +207,14 @@ func (c *Context) RenderSkills(opt SkillRenderOptions) (SkillRenderResult, error
 		sources[name] = source{path: filepath.Join(c.Collection, ".wtc", "skills", name, "SKILL.md"), target: "../../.wtc/skills/" + name, data: base}
 	}
 	// Each renamed skill keeps its old name as a shim until 0.3, so agents and
-	// people who type /wtc-<name> are sent to the taba-<name> procedure.
+	// people who type /wtc-<name> are sent to the taba-<name> procedure. A
+	// collection with the old names off renders no shims, and the render
+	// below prunes the ones it rendered before.
+	compat := c.WTCCompat()
 	for name := range sources {
+		if !compat {
+			break
+		}
 		old, ok := legacySkillName(name)
 		if !ok {
 			continue

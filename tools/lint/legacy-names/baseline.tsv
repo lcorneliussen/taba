@@ -166,7 +166,7 @@
 1	examples/runtime/scripts/server.py
 4	internal/branding/branding.go
 10	internal/branding/branding_test.go
-9	internal/envcompat/env.go
+8	internal/envcompat/env.go
 14	internal/envcompat/env_test.go
 1	internal/forgecli/forgecli.go
 2	internal/next/choices.go

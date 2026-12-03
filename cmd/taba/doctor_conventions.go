@@ -11,8 +11,9 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-// conventionsCheck summarises findings as one doctor check. It never fails
-// doctor: during 0.2.x old names are supported.
+// conventionsCheck summarises findings as one doctor check. With the old
+// names on it never fails doctor; with them off, a convention left to
+// migrate is no longer read, so it fails doctor (see conventionsRequired).
 func conventionsCheck(findings []taba.ConventionFinding) map[string]any {
 	actionable, review := actionableFindings(findings), reviewFindings(findings)
 	detail := "no wtc conventions found"
@@ -20,6 +21,17 @@ func conventionsCheck(findings []taba.ConventionFinding) map[string]any {
 		detail = fmt.Sprintf("%d wtc convention(s) to migrate, %d waiting for taba, %d to review", actionable, len(findings)-actionable-review, review)
 	}
 	return map[string]any{"name": "conventions", "ok": actionable == 0, "detail": detail, "findings": findings}
+}
+
+// compatCheck reports the collection's compatibility setting and where
+// it comes from. It is information, never a failure.
+func compatCheck(c *taba.Context) map[string]any {
+	on, source := c.WTCCompatSetting()
+	state := "on"
+	if !on {
+		state = "off"
+	}
+	return map[string]any{"name": "wtc-compat", "ok": true, "detail": fmt.Sprintf("%s (%s)", state, source)} // taba:allow-wtc: compat switch, goes in 0.3
 }
 
 // printConventionFindings prints each convention once with its migration

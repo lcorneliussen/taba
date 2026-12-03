@@ -2,7 +2,7 @@
 
 wtc is now taba. A project still depends on names from the wtc days: harness and collection files, user directories, skill names, environment variables, and scripts that call `wtc`. This page lists each of these conventions, the taba name that replaces it, what the current release supports, and how to migrate.
 
-> **Future taba releases drop the wtc names.** 0.2.x still supports them; later releases are planned to stop with upgrade instructions and then ignore wtc names. See [the stages of the rename](https://taba.sh/wtc-is-now-taba/#the-timeline).
+> **taba 0.3 drops the wtc names.** 0.2.x supports them by default, and a project can [turn them off](#turn-the-old-names-off) to check that it no longer needs them. A later 0.2.x release turns them off by default, so a project that still needs them has to turn them on. See [the stages of the rename](https://taba.sh/wtc-is-now-taba/#the-timeline).
 
 Not every convention has a taba name yet. Those are marked "Old name only" below, and `taba doctor` reports them as *waiting* rather than asking you to migrate them.
 
@@ -14,7 +14,7 @@ taba doctor --all      # every collection in the workspace; also from the worksp
 taba conventions       # this list, from the installed release
 ```
 
-`doctor` prints each convention it finds once, with its migration step, followed by the places it was found. It checks the harness, the collection, your user directories, and the docs, scripts, configuration and CI tracked in each repository; source code, changelogs and release notes are left out. For old names in files it gives the line numbers. *migrate* means you can move it now. *waiting* means taba has no new name for it yet, or taba moves it itself. *review* marks a file that only mentions wtc in prose: usually that becomes taba too, but a sentence that explains the rename can stay. During 0.2.x, findings never fail `doctor`. `--json` returns the same findings.
+`doctor` prints each convention it finds once, with its migration step, followed by the places it was found. It checks the harness, the collection, your user directories, and the docs, scripts, configuration and CI tracked in each repository; source code, changelogs and release notes are left out. For old names in files it gives the line numbers. *migrate* means you can move it now. *waiting* means taba has no new name for it yet, or taba moves it itself. *review* marks a file that only mentions wtc in prose: usually that becomes taba too, but a sentence that explains the rename can stay. Findings fail `doctor` only once the wtc names are [turned off](#turn-the-old-names-off). `--json` returns the same findings.
 
 ## Migrate
 
@@ -30,6 +30,26 @@ Ask an agent in one of your collections:
 4. **Each collection:** rename `WTC-SCOPE.md` and update `.env.collection.local`.
 5. **Your machine:** rename `wtc.env` in the control root and the user directories once no wtc 0.1.x client on the machine uses them.
 6. Run `taba doctor --all` again until only *waiting* items remain.
+7. **Turn the old names off** in one collection, then for the project, as described below.
+
+## Turn the old names off
+
+Once `doctor` shows nothing left to migrate, check that the project works without the old names. In the harness `taba.toml`:
+
+```toml
+[compat]
+wtc = false
+```
+
+To try it in one collection before the whole project, set `TABA_WTC_COMPAT=off` in that collection's `.env.collection.local` and run `taba catch-up`. A collection's setting wins over its project's, so `TABA_WTC_COMPAT=on` keeps one collection on the old names while the project has turned them off. The environment variable of the same name wins over both. `taba doctor` shows the setting in force and where it comes from.
+
+With the wtc names off:
+
+- `WTC_*` variables are no longer read, and `taba env setup` writes `.env.collection` and `.env.toolchain` with `TABA_*` names only.
+- `taba skills render` writes no `wtc-*` skill shims and removes the ones it wrote before.
+- `taba doctor` fails while a convention is left to migrate.
+
+Other conventions follow the setting in later 0.2.x releases (#375). Leaving `wtc` unset means on during the current releases; a later 0.2.x release changes the default to off.
 
 ## The conventions
 

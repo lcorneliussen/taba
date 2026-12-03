@@ -294,7 +294,8 @@ collection in the workspace for conventions still in use.`}
 		}
 		findings = append(findings, taba.UserConventionFindings(c.ConfigRoot)...)
 		taba.SortConventionFindings(findings)
-		checks = append(checks, conventionsCheck(findings))
+		checks = append(checks, compatCheck(c), conventionsCheck(findings))
+		conventionsRequired := !c.WTCCompat()
 		requirements, inventory, err := doctorRequirements(c, doctorRequirementFlags)
 		if err != nil {
 			return err
@@ -306,7 +307,7 @@ collection in the workspace for conventions still in use.`}
 		checks = append(checks, tunnelsRow)
 		okay := true
 		for _, check := range checks {
-			if check["name"] == "git" || check["name"] == "registry" || check["name"] == "compatibility" || check["name"] == "requirements" {
+			if check["name"] == "git" || check["name"] == "registry" || check["name"] == "compatibility" || check["name"] == "requirements" || check["name"] == "conventions" && conventionsRequired {
 				if !check["ok"].(bool) {
 					okay = false
 				}

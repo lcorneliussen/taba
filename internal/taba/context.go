@@ -12,6 +12,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"gopkg.in/yaml.v3"
 	"taba.sh/taba/internal/branding"
+	"taba.sh/taba/internal/envcompat"
 )
 
 // Repo is one registry entry. Aliases are earlier names of a renamed
@@ -93,6 +94,12 @@ type Config struct {
 		// docs/configuration-requirements.md.
 		Ignore []string `toml:"ignore"`
 	} `toml:"requirements"`
+	Compat struct {
+		// Legacy keeps the old names working: old variables, skill shims and
+		// the other conventions in conventions.go. Unset means on during
+		// 0.2.x; see WTCCompat.
+		Legacy *bool `toml:"wtc"` // taba:allow-wtc: compat switch, goes in 0.3
+	} `toml:"compat"`
 	Status struct {
 		// ReturnMerged lets a status refresh return a clean worktree whose
 		// PR it sees merged to the development tip. Unset means on.
@@ -390,5 +397,6 @@ func (c *Context) load() error {
 			return fmt.Errorf("config: %w", err)
 		}
 	}
+	envcompat.SettleLegacy(c.WTCCompat())
 	return nil
 }
