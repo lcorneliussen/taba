@@ -20,6 +20,10 @@ jobs:
           version: v2.15.0
       - name: The ruleguard rules still flag the past bugs
         run: tools/lint/check-rules.sh
+      - name: No new legacy naming (ratchet, #375)
+        run: |
+          python3 -B -m unittest discover -s tools/lint/legacy-names -p '*_test.py'
+          python3 -B tools/lint/legacy-names/check.py
   test:
     runs-on: ubuntu-latest
     steps:

@@ -8,15 +8,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusTUIRunningVersionSurvivesCollectorStates(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "")
-	oldVersion := wtc.CLIVersion
-	t.Cleanup(func() { wtc.CLIVersion = oldVersion })
-	wtc.CLIVersion = "1.2.3"
+	oldVersion := taba.CLIVersion
+	t.Cleanup(func() { taba.CLIVersion = oldVersion })
+	taba.CLIVersion = "1.2.3"
 	model := statusTUIModel{width: 80, height: 24, focused: true, interval: time.Minute}
 	model.startRefresh()
 	assertVersion := func(state string) {
@@ -31,7 +31,7 @@ func TestStatusTUIRunningVersionSurvivesCollectorStates(t *testing.T) {
 		}
 	}
 	assertVersion("before first result")
-	model.snapshot = wtc.StatusSnapshot{Collection: "fixture", CLIVersion: "9.9.9"}
+	model.snapshot = taba.StatusSnapshot{Collection: "fixture", CLIVersion: "9.9.9"}
 	assertVersion("cached startup")
 	updated, _ := model.Update(statusLoadedMsg{snapshot: model.snapshot, at: time.Now()})
 	model = updated.(statusTUIModel)
@@ -59,20 +59,20 @@ func TestStatusTUIRunningVersionSurvivesCollectorStates(t *testing.T) {
 func TestStatusTUIVersionLinkPolicyAndRefreshClick(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "1")
-	oldVersion := wtc.CLIVersion
-	t.Cleanup(func() { wtc.CLIVersion = oldVersion })
+	oldVersion := taba.CLIVersion
+	t.Cleanup(func() { taba.CLIVersion = oldVersion })
 	for _, version := range []string{"dev", "0.1.62-dev.7", "1.2.3-rc.1", "", "unknown", "1.2.3\x1b\a\u009b"} {
-		wtc.CLIVersion = version
+		taba.CLIVersion = version
 		model := statusTUIModel{width: 100, height: 24, refreshing: true}
 		view := model.View().Content
 		if strings.Contains(view, "\x1b") || strings.Contains(view, "\a") || strings.Contains(view, "\u009b") {
 			t.Fatalf("unsafe or invented version link for %q: %q", version, view)
 		}
 	}
-	wtc.CLIVersion = "1.2.3"
+	taba.CLIVersion = "1.2.3"
 	model := statusTUIModel{width: 100, height: 24, refreshing: true, noClick: true}
 	view := model.View().Content
-	if !strings.Contains(view, ansi.SetHyperlink(wtc.StatusVersionNotesURL(wtc.CLIVersion))) {
+	if !strings.Contains(view, ansi.SetHyperlink(taba.StatusVersionNotesURL(taba.CLIVersion))) {
 		t.Fatal("NO_COLOR or --no-click suppressed native terminal hyperlink")
 	}
 	refreshAt := ansi.StringWidth(strings.Split(model.headerLine(), "refreshing")[0])
@@ -95,15 +95,15 @@ func TestStatusTUIVersionLinkPolicyAndRefreshClick(t *testing.T) {
 func TestStatusTUIVersionSuffixIsMutedAndYieldsToPrimaryHeading(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "")
-	oldVersion := wtc.CLIVersion
-	t.Cleanup(func() { wtc.CLIVersion = oldVersion })
+	oldVersion := taba.CLIVersion
+	t.Cleanup(func() { taba.CLIVersion = oldVersion })
 	for _, version := range []string{"1.2.3", "dev", ""} {
-		wtc.CLIVersion = version
+		taba.CLIVersion = version
 		model := statusTUIModel{width: 100, height: 24, refreshing: true,
 			lastRefresh: time.Now().Add(-3 * time.Second),
-			snapshot:    wtc.StatusSnapshot{Collection: "fixture"}}
+			snapshot:    taba.StatusSnapshot{Collection: "fixture"}}
 		primary := model.headerLine()
-		label := wtc.RunningCLIVersion()
+		label := taba.RunningCLIVersion()
 		header := strings.Split(model.View().Content, "\n")[0]
 		if !strings.HasPrefix(primary, "taba/wtc status · fixture · ") || !strings.HasSuffix(primary, "s old · refreshing") ||
 			strings.TrimRight(ansi.Strip(header), " ") != primary+" · "+label ||
@@ -123,14 +123,14 @@ func TestStatusTUIVersionSuffixIsMutedAndYieldsToPrimaryHeading(t *testing.T) {
 		if !strings.HasPrefix(ansi.Strip(header), primary) || ansi.StringWidth(header) > model.width {
 			t.Fatalf("partially clipped suffix displaced timing: %q", header)
 		}
-		if version == "1.2.3" && (!strings.Contains(header, ansi.SetHyperlink(wtc.StatusVersionNotesURL(version))) || !strings.Contains(header, ansi.ResetHyperlink())) {
+		if version == "1.2.3" && (!strings.Contains(header, ansi.SetHyperlink(taba.StatusVersionNotesURL(version))) || !strings.Contains(header, ansi.ResetHyperlink())) {
 			t.Fatalf("partially clipped release link is not terminated: %q", header)
 		}
 	}
 }
 
 func TestStatusTableUsesSnapshotProducer(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{CLIVersion: "9.9.9", Collection: "fixture"}
+	snapshot := taba.StatusSnapshot{CLIVersion: "9.9.9", Collection: "fixture"}
 	snapshot.GeneratedAt = "2026-10-28T00:00:00Z"
 	if got := statusTable(snapshot, false, 80); !strings.HasPrefix(got, "taba/wtc status · fixture · 2026-10-28T00:00:00Z · 9.9.9") {
 		t.Fatalf("table lost snapshot producer: %q", got)

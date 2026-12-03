@@ -1,0 +1,6 @@
+# Paths whose wtc mentions stay for good: <glob> <reason>.
+# Keep this short. Code that reads an old name belongs in baseline.tsv until
+# it is cut down to single lines marked `taba:allow-wtc: <reason>`.
+internal/taba/release-notes/0.1.*.md Published wtc release history; never rewritten.
+docs/conventions.md Generated table of old names and their taba names.
+tools/lint/legacy-names/* This check, its lists and its tests.

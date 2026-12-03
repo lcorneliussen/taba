@@ -9,11 +9,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addCatchUpCommand(root *cobra.Command, asJSON *bool) {
-	var opt wtc.CatchUpOptions
+	var opt taba.CatchUpOptions
 	var repos, dest, from, finishRecovery, expectedHead string
 	var harnessOnly, cont bool
 	cmd := &cobra.Command{Use: "catch-up [collection ...]", Short: "Catch up selected worktree collections"}
@@ -87,7 +87,7 @@ func addCatchUpCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		c, err := wtc.Discover(cwd)
+		c, err := taba.Discover(cwd)
 		if err != nil {
 			return err
 		}

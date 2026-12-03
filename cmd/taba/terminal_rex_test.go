@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // rexTestFixture keeps Rex's sessions, windows, focus and split trees in a
@@ -283,7 +283,7 @@ func rexTestCalls(t *testing.T) string {
 	return string(calls)
 }
 
-func rexTestOpen(t *testing.T, tools ...string) (*wtc.Context, string, string) {
+func rexTestOpen(t *testing.T, tools ...string) (*taba.Context, string, string) {
 	t.Helper()
 	c, _, bin, _, collection := openTestFixture(t)
 	rexTestSetup(t, bin)
@@ -894,7 +894,7 @@ func TestMultiplexerSettingAppliesEverywhere(t *testing.T) {
 	if err := os.MkdirAll(c.ConfigRoot, 0755); err != nil {
 		t.Fatal(err)
 	}
-	path, err := wtc.MachineEnvFile(c.ConfigRoot)
+	path, err := taba.MachineEnvFile(c.ConfigRoot)
 	if err != nil {
 		t.Fatal(err)
 	}

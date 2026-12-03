@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func openPtyHint(host terminalHost) string {
@@ -24,7 +24,7 @@ func openPtyHint(host terminalHost) string {
 	return branding.Text("the machine is out of pseudo-terminals (kern.tty.ptmx_max); close idle tool panes with {{command}} open --trim --all or " + stop)
 }
 
-func openTrimCommand(c *wtc.Context, names []string, opt openOptions, running bool, asJSON *bool) error {
+func openTrimCommand(c *taba.Context, names []string, opt openOptions, running bool, asJSON *bool) error {
 	if !running {
 		return fmt.Errorf("%s session %q is not running", openHostFor(opt).Kind(), opt.Session)
 	}
@@ -57,7 +57,7 @@ func openTrimCommand(c *wtc.Context, names []string, opt openOptions, running bo
 
 // openTrimCollection closes the idle tool panes of one collection's
 // workspace that nobody is using. Agent and status panes are never touched.
-func openTrimCollection(source *wtc.Context, name string, opt openOptions) openItem {
+func openTrimCollection(source *taba.Context, name string, opt openOptions) openItem {
 	item := openItem{Collection: name, Actions: []string{}}
 	host := openHostFor(opt)
 	workspaces, err := host.Workspaces()

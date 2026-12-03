@@ -8,16 +8,16 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/prompts"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // Outside a collection only the embedded defaults resolve.
-func promptsCommand(asJSON *bool, cwd func() (*wtc.Context, error)) *cobra.Command {
+func promptsCommand(asJSON *bool, cwd func() (*taba.Context, error)) *cobra.Command {
 	promptsContext := func() prompts.Context {
 		if c, err := cwd(); err == nil {
 			return c.Prompts()
 		}
-		return prompts.Context{Defaults: wtc.PromptDefaults(), Audience: prompts.Private}
+		return prompts.Context{Defaults: taba.PromptDefaults(), Audience: prompts.Private}
 	}
 	group := &cobra.Command{Use: "prompts", Short: "Inspect the agent prompts Taba sends and where each one resolves from"}
 	group.AddCommand(&cobra.Command{

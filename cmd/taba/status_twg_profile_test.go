@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // TestStatusReadsBitbucketThroughATWGProfile runs status in a synthetic
@@ -28,7 +28,7 @@ func TestStatusReadsBitbucketThroughATWGProfile(t *testing.T) {
 	}
 	t.Setenv("WTC_FORGE_MIN_INTERVAL", "0")
 	root := t.TempDir()
-	config := filepath.Join(root, wtc.AdHocConfigDir)
+	config := filepath.Join(root, taba.AdHocConfigDir)
 	if err := os.MkdirAll(config, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestStatusReadsBitbucketThroughATWGProfile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(config, "repos.yml"), []byte(repos), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := wtc.OpenCollection(root)
+	c, err := taba.OpenCollection(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ esac
 		raw, _ := os.ReadFile(log)
 		return strings.Count(string(raw), "pull-requests get 5 ")
 	}
-	row := func(number string) wtc.StatusPRRow {
+	row := func(number string) taba.StatusPRRow {
 		t.Helper()
 		snapshot, err := c.StatusForegroundSnapshot(context.Background())
 		if err != nil {
@@ -100,7 +100,7 @@ esac
 			}
 		}
 		t.Fatalf("no gadget row: %+v", snapshot.PRs)
-		return wtc.StatusPRRow{}
+		return taba.StatusPRRow{}
 	}
 
 	// A decline is dated from its activity, which only a known identity

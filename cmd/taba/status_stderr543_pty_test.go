@@ -17,7 +17,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"golang.org/x/sys/unix"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // Issue 543: raw writes to descriptor 2 landed between live view frames.
@@ -216,10 +216,10 @@ func (m status543Model) keptStderrReceived() int { return m.view.keptStderrRecei
 
 var _ statusStderrViewer = status543Model{}
 
-func status543Snapshot(branch string) wtc.StatusSnapshot {
-	return wtc.StatusSnapshot{Collection: "synthetic", GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: branch, Tree: "clean"}},
-		PRs:   []wtc.StatusPRRow{{Repo: "widget", Number: "7", Title: "Synthetic change"}}}
+func status543Snapshot(branch string) taba.StatusSnapshot {
+	return taba.StatusSnapshot{Collection: "synthetic", GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: branch, Tree: "clean"}},
+		PRs:   []taba.StatusPRRow{{Repo: "widget", Number: "7", Title: "Synthetic change"}}}
 }
 
 type status543Run struct {

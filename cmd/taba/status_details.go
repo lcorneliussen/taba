@@ -13,7 +13,7 @@ import (
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/next"
 	"taba.sh/taba/internal/prompts"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // The SERVICES table keeps one short state per service. The details view
@@ -25,8 +25,8 @@ import (
 // collection that reports the same cause, target and evidence.
 type statusRuntimeProblem struct {
 	collection string
-	diagnosis  wtc.RuntimeDiagnosis
-	items      []wtc.RuntimeItem
+	diagnosis  taba.RuntimeDiagnosis
+	items      []taba.RuntimeItem
 }
 
 // identity names a problem without its evidence text, which may change from
@@ -37,7 +37,7 @@ func (p statusRuntimeProblem) identity() string {
 	return strings.Join([]string{p.collection, d.Cause, d.Scope, d.Target, d.Next}, "\x00")
 }
 
-func statusRuntimeProblems(runtime []wtc.RuntimeItem) []statusRuntimeProblem {
+func statusRuntimeProblems(runtime []taba.RuntimeItem) []statusRuntimeProblem {
 	var problems []statusRuntimeProblem
 	index := map[string]int{}
 	for _, item := range runtime {
@@ -51,7 +51,7 @@ func statusRuntimeProblems(runtime []wtc.RuntimeItem) []statusRuntimeProblem {
 			continue
 		}
 		index[key] = len(problems)
-		p.items = []wtc.RuntimeItem{item}
+		p.items = []taba.RuntimeItem{item}
 		problems = append(problems, p)
 	}
 	return problems
@@ -61,23 +61,23 @@ func statusRuntimeProblems(runtime []wtc.RuntimeItem) []statusRuntimeProblem {
 // observed wrong.
 func statusRuntimeCause(cause string) string {
 	switch cause {
-	case wtc.DiagnosisRunnerStarting:
+	case taba.DiagnosisRunnerStarting:
 		return "runner starting; task state not observable yet"
-	case wtc.DiagnosisRunnerDiscovery:
+	case taba.DiagnosisRunnerDiscovery:
 		return "runner discovery record unavailable; task state unknown"
-	case wtc.DiagnosisRunnerUnavailable:
+	case taba.DiagnosisRunnerUnavailable:
 		return "runner state unavailable; task state unknown"
-	case wtc.DiagnosisTaskMissing:
+	case taba.DiagnosisTaskMissing:
 		return "runner has no record of this task"
-	case wtc.DiagnosisDeclaration:
+	case taba.DiagnosisDeclaration:
 		return "declaration refused"
-	case wtc.DiagnosisLogin:
+	case taba.DiagnosisLogin:
 		return "provider needs a login"
-	case wtc.DiagnosisNoAnswer:
+	case taba.DiagnosisNoAnswer:
 		return "address does not answer now"
-	case wtc.DiagnosisFailed:
+	case taba.DiagnosisFailed:
 		return "task failed"
-	case wtc.DiagnosisTunnelLifecycle:
+	case taba.DiagnosisTunnelLifecycle:
 		return "tunnel lifecycle needs attention"
 	}
 	return cause
@@ -88,18 +88,18 @@ func statusRuntimeCause(cause string) string {
 func statusRuntimeRecommendation(p statusRuntimeProblem, interactive ...bool) string {
 	d := p.diagnosis
 	switch d.Next {
-	case wtc.DiagnosisNextInspect:
-		if d.Scope == wtc.DiagnosisScopeRunner {
+	case taba.DiagnosisNextInspect:
+		if d.Scope == taba.DiagnosisScopeRunner {
 			return branding.Text("inspect the runner's evidence with {{command}} svc in collection ") + p.collection + "; this does not show that a restart is needed"
 		}
 		return branding.Text("read its output with {{command}} svc logs ") + d.Target + " in collection " + p.collection
-	case wtc.DiagnosisNextLogin:
+	case taba.DiagnosisNextLogin:
 		provider := d.Target
 		if provider == "" {
 			provider = "the provider"
 		}
 		return "log in with " + provider + "'s own flow, as the evidence says; status does not log in or change accounts"
-	case wtc.DiagnosisNextEdit:
+	case taba.DiagnosisNextEdit:
 		// The target is the refused file when the reader knew it, else the
 		// repository or the collection that owns the configuration.
 		item := p.items[0]
@@ -110,7 +110,7 @@ func statusRuntimeRecommendation(p statusRuntimeProblem, interactive ...bool) st
 			return "fix repo " + d.Target + "'s service declarations where the evidence points, then refresh"
 		}
 		return "fix collection " + d.Target + "'s runtime configuration (declaration settings, tunnel policy or recorded tunnel state) where the evidence points, then refresh"
-	case wtc.DiagnosisNextInvestigate:
+	case taba.DiagnosisNextInvestigate:
 		if len(interactive) > 0 && !interactive[0] {
 			return "no safe fix is known; ask collection " + p.collection + "'s agent to investigate this target and evidence"
 		}
@@ -144,7 +144,7 @@ func statusRuntimeObservedText(at, now time.Time) string {
 // statusRuntimeDetailsHint is the main view's pointer to the details: only
 // how many problems there are. Their causes and evidence belong to the
 // details view, never clipped onto the main view.
-func statusRuntimeDetailsHint(runtime []wtc.RuntimeItem, width int) string {
+func statusRuntimeDetailsHint(runtime []taba.RuntimeItem, width int) string {
 	problems := statusRuntimeProblems(runtime)
 	if len(problems) == 0 {
 		return ""
@@ -171,7 +171,7 @@ func statusRuntimeWrap(text, indent string, width int) []string {
 // notice, the result of the last key, follows the problems it is about, not
 // the full service list, so revealing it rarely hides the selected problem.
 // The returned notice row is empty without a notice.
-func statusRuntimeDetailLines(runtime []wtc.RuntimeItem, width int, styled bool, selected int, observed, now time.Time, pending map[string]bool, notice string) ([]string, []statusTUIRow, statusTUIRow) {
+func statusRuntimeDetailLines(runtime []taba.RuntimeItem, width int, styled bool, selected int, observed, now time.Time, pending map[string]bool, notice string) ([]string, []statusTUIRow, statusTUIRow) {
 	wrap := func(text, indent string) []string { return statusRuntimeWrap(text, indent, width) }
 	heading := func(text string) string {
 		if styled {
@@ -230,7 +230,7 @@ func statusRuntimeDetailLines(runtime []wtc.RuntimeItem, width int, styled bool,
 
 // statusRuntimeProblemNote lists the problems below the plain table, which
 // has no details view to open.
-func statusRuntimeProblemNote(runtime []wtc.RuntimeItem, width int) []string {
+func statusRuntimeProblemNote(runtime []taba.RuntimeItem, width int) []string {
 	problems := statusRuntimeProblems(runtime)
 	if len(problems) == 0 {
 		return nil
@@ -253,13 +253,13 @@ func statusRuntimeProblemLines(problems []statusRuntimeProblem, width int, style
 			mark = "› "
 		}
 		title := mark + "[" + d.Scope + "] " + statusRuntimeCause(d.Cause) + " · " + d.Target
-		if d.Scope == wtc.DiagnosisScopeRunner {
+		if d.Scope == taba.DiagnosisScopeRunner {
 			title = mark + "[runner] " + statusRuntimeCause(d.Cause) + " · collection " + p.collection
 		}
 		titleLines := wrap(title, "")
 		if styled {
 			tone := statusToneFailure
-			if d.Cause == wtc.DiagnosisRunnerStarting {
+			if d.Cause == taba.DiagnosisRunnerStarting {
 				tone = statusToneWarning
 			}
 			for j := range titleLines {
@@ -290,20 +290,20 @@ type statusDetailsDoneMsg struct {
 
 // statusDetailsRunner keeps the process boundaries replaceable in tests.
 type statusDetailsRunner struct {
-	read func(*wtc.Context) []wtc.RuntimeItem
+	read func(*taba.Context) []taba.RuntimeItem
 	next statusNextRunner
 }
 
 func statusDetailsDefaultRunner() statusDetailsRunner {
 	return statusDetailsRunner{
-		read: func(c *wtc.Context) []wtc.RuntimeItem { items, _ := c.RuntimeStatusObserved(); return items },
+		read: func(c *taba.Context) []taba.RuntimeItem { items, _ := c.RuntimeStatusObserved(); return items },
 		next: statusNextDefaultRunner(),
 	}
 }
 
 // statusRuntimeProblemCurrent finds the selected problem in a fresh read:
 // the same cause, scope, target and step in the same collection.
-func statusRuntimeProblemCurrent(wanted statusRuntimeProblem, fresh []wtc.RuntimeItem) (statusRuntimeProblem, bool) {
+func statusRuntimeProblemCurrent(wanted statusRuntimeProblem, fresh []taba.RuntimeItem) (statusRuntimeProblem, bool) {
 	for _, p := range statusRuntimeProblems(fresh) {
 		if p.identity() == wanted.identity() {
 			return p, true
@@ -316,17 +316,17 @@ func statusRuntimeProblemCurrent(wanted statusRuntimeProblem, fresh []wtc.Runtim
 // a problem that has no safe deterministic remedy. It rereads the services
 // first: a problem that changed or cleared is not sent. The prompt carries the
 // fresh target and evidence and is the overridable svc.investigate prompt.
-func statusRuntimeInvestigate(ctx context.Context, c *wtc.Context, selected statusRuntimeProblem, run statusDetailsRunner) tea.Cmd {
+func statusRuntimeInvestigate(ctx context.Context, c *taba.Context, selected statusRuntimeProblem, run statusDetailsRunner) tea.Cmd {
 	return func() tea.Msg {
 		failed := func(err error) tea.Msg { return statusDetailsDoneMsg{err: err} }
-		if selected.diagnosis.Next != wtc.DiagnosisNextInvestigate {
+		if selected.diagnosis.Next != taba.DiagnosisNextInvestigate {
 			return failed(fmt.Errorf("status does not run this step: %s", statusRuntimeRecommendation(selected)))
 		}
 		name := selected.collection
 		if c == nil || name == "" || name == "." || name == ".." || filepath.Base(name) != name {
 			return failed(fmt.Errorf("cannot locate this collection"))
 		}
-		owner, err := wtc.OpenCollection(filepath.Join(c.Workspace, name))
+		owner, err := taba.OpenCollection(filepath.Join(c.Workspace, name))
 		if err != nil {
 			return failed(err)
 		}
@@ -347,7 +347,7 @@ func statusRuntimeInvestigate(ctx context.Context, c *wtc.Context, selected stat
 		if err != nil {
 			return failed(err)
 		}
-		repo := wtc.StatusRepo{Collection: name, Dir: p.items[0].Dir, Next: &next.Step{Key: "svc-investigate:" + p.identity()}}
+		repo := taba.StatusRepo{Collection: name, Dir: p.items[0].Dir, Next: &next.Step{Key: "svc-investigate:" + p.identity()}}
 		sent, _ := statusNextPrompt(owner, repo, prompt, run.next, ctx).(statusNextDoneMsg)
 		done := statusDetailsDoneMsg{text: sent.text, err: sent.err}
 		if len(sent.pending) > 0 {
@@ -495,7 +495,7 @@ func (m statusTUIModel) detailsKey(key string) (statusTUIModel, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		p := problems[m.selectedDetail]
-		if p.diagnosis.Next != wtc.DiagnosisNextInvestigate {
+		if p.diagnosis.Next != taba.DiagnosisNextInvestigate {
 			m.detailNotice = "Status does not run this step: " + statusRuntimeRecommendation(p) + "."
 			m.revealDetailNotice()
 			return m, nil, true

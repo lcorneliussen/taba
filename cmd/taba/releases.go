@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addReleaseNotesCommand(root *cobra.Command, asJSON *bool) {
@@ -26,7 +26,7 @@ func addReleaseNotesCommand(root *cobra.Command, asJSON *bool) {
 			if len(args) != 0 || cmd.Flags().Changed("since") {
 				return fmt.Errorf("--list cannot be combined with a version or --since")
 			}
-			notes, err := wtc.EmbeddedReleaseNotes()
+			notes, err := taba.EmbeddedReleaseNotes()
 			if err != nil {
 				return err
 			}
@@ -43,7 +43,7 @@ func addReleaseNotesCommand(root *cobra.Command, asJSON *bool) {
 				return fmt.Errorf("version must not be empty")
 			}
 		}
-		notes, err := wtc.SelectReleaseNotes(version, since)
+		notes, err := taba.SelectReleaseNotes(version, since)
 		if err != nil {
 			return err
 		}

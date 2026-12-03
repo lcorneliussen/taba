@@ -168,7 +168,7 @@ is reported without echoing it.
 ## Migrated operations
 
 Every Bitbucket read below goes through one adapter
-(`internal/wtc/bitbucket_read.go`) with explicit `--workspace`/`--repo`,
+(`internal/taba/bitbucket_read.go`) with explicit `--workspace`/`--repo`,
 `--output json --output-summary none`, the version check described for
 catch-up, a 30 s bounded child, completeness decoded at every level, and a
 failure envelope classified without echoing messages:

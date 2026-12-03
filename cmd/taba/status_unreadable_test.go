@@ -5,12 +5,12 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusTableShowsUnreadableCollections(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Schema: 1, ShowCollectionColumn: true,
-		Unreadable: []wtc.StatusUnreadable{{Collection: "conflict", Reason: "collection context could not be opened"}, {Collection: "evil\x1b[2J\nname", Reason: "x"}}}
+	snapshot := taba.StatusSnapshot{Schema: 1, ShowCollectionColumn: true,
+		Unreadable: []taba.StatusUnreadable{{Collection: "conflict", Reason: "collection context could not be opened"}, {Collection: "evil\x1b[2J\nname", Reason: "x"}}}
 	for _, reposOnly := range []bool{false, true} {
 		table := statusTable(snapshot, reposOnly, 120)
 		if !strings.Contains(table, "unreadable conflict: collection context could not be opened") {
@@ -29,9 +29,9 @@ func TestStatusTableShowsUnreadableCollections(t *testing.T) {
 // The live view of a workspace sweep shows unreadable collections too; a
 // partial snapshot must not look complete.
 func TestStatusTUIShowsUnreadableCollections(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Schema: 1, ShowCollectionColumn: true,
-		Repos:      []wtc.StatusRepo{{Collection: "clean", Dir: "harness"}},
-		Unreadable: []wtc.StatusUnreadable{{Collection: "conflict", Reason: "collection context could not be opened"}, {Collection: "evil\x1b[2J\nname", Reason: "x"}}}
+	snapshot := taba.StatusSnapshot{Schema: 1, ShowCollectionColumn: true,
+		Repos:      []taba.StatusRepo{{Collection: "clean", Dir: "harness"}},
+		Unreadable: []taba.StatusUnreadable{{Collection: "conflict", Reason: "collection context could not be opened"}, {Collection: "evil\x1b[2J\nname", Reason: "x"}}}
 	for _, reposOnly := range []bool{false, true} {
 		model := statusTUIModel{snapshot: snapshot, width: 120, height: 40, reposOnly: reposOnly}
 		raw := strings.Join(model.contentLayout().lines, "\n")
@@ -47,9 +47,9 @@ func TestStatusTUIShowsUnreadableCollections(t *testing.T) {
 // Every output mode writes the full report first; a partial sweep then exits
 // nonzero, and a complete one does not.
 func TestWriteStatusReportRendersThenExitsForPartialSweep(t *testing.T) {
-	complete := wtc.StatusSnapshot{Schema: 1, ShowCollectionColumn: true, Repos: []wtc.StatusRepo{{Collection: "clean", Dir: "harness"}}}
+	complete := taba.StatusSnapshot{Schema: 1, ShowCollectionColumn: true, Repos: []taba.StatusRepo{{Collection: "clean", Dir: "harness"}}}
 	partial := complete
-	partial.Unreadable = []wtc.StatusUnreadable{{Collection: "conflict", Reason: "collection context could not be opened"}, {Collection: "other", Reason: "x"}}
+	partial.Unreadable = []taba.StatusUnreadable{{Collection: "conflict", Reason: "collection context could not be opened"}, {Collection: "other", Reason: "x"}}
 	for _, mode := range []struct {
 		name                     string
 		asJSON, table, reposOnly bool

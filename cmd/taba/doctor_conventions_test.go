@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestDoctorAllReportsConventionsFromTheWorkspaceRoot(t *testing.T) {
@@ -62,8 +62,8 @@ func TestDoctorAllReportsConventionsFromTheWorkspaceRoot(t *testing.T) {
 	var result struct {
 		Data struct {
 			Collections []struct {
-				Collection string                  `json:"collection"`
-				Findings   []wtc.ConventionFinding `json:"findings"`
+				Collection string                   `json:"collection"`
+				Findings   []taba.ConventionFinding `json:"findings"`
 			} `json:"collections"`
 		} `json:"data"`
 	}
@@ -114,7 +114,7 @@ func TestDoctorAllReportsConventionsFromTheWorkspaceRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	known := map[string]bool{}
-	for _, name := range wtc.ConventionCommands {
+	for _, name := range taba.ConventionCommands {
 		known[name] = true
 	}
 	var missing []string
@@ -132,7 +132,7 @@ func TestDoctorAllReportsConventionsFromTheWorkspaceRoot(t *testing.T) {
 // Findings that are only waiting or only to review leave the check ok and
 // do not ask anyone to migrate.
 func TestConventionsCheckWithoutActionableFindings(t *testing.T) {
-	findings := []wtc.ConventionFinding{
+	findings := []taba.ConventionFinding{
 		{ID: "generated-state", Path: "c", Blocked: true},
 		{ID: "repo-references", Path: "c/r/README.md", Detail: "1 other mention(s) of wtc; line 1", Review: true},
 	}
@@ -145,7 +145,7 @@ func TestConventionsCheckWithoutActionableFindings(t *testing.T) {
 	if strings.Contains(out.String(), "finish the migration") || !strings.Contains(out.String(), "review: c/r/README.md") {
 		t.Fatalf("section:\n%s", out.String())
 	}
-	findings = append(findings, wtc.ConventionFinding{ID: "scope-file", Path: "c/WTC-SCOPE.md"})
+	findings = append(findings, taba.ConventionFinding{ID: "scope-file", Path: "c/WTC-SCOPE.md"})
 	out.Reset()
 	printConventionSection(&out, findings)
 	if !strings.Contains(out.String(), "finish the migration") {

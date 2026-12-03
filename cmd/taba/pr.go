@@ -5,22 +5,22 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addPRCommands(root *cobra.Command, asJSON *bool) {
 	var collection string
 	pr := &cobra.Command{Use: "pr", Short: "Manage collection-local pull request links", Args: cobra.NoArgs}
 	pr.PersistentFlags().StringVar(&collection, "collection", "", "Collection directory (default: current)")
-	context := func() (*wtc.Context, error) {
+	context := func() (*taba.Context, error) {
 		if collection != "" {
-			return wtc.OpenCollection(collection)
+			return taba.OpenCollection(collection)
 		}
 		cwd, err := os.Getwd()
 		if err != nil {
 			return nil, err
 		}
-		return wtc.Discover(cwd)
+		return taba.Discover(cwd)
 	}
 	path := &cobra.Command{Use: "path", Short: "Print the collection PR file path", Args: cobra.NoArgs}
 	path.RunE = func(cmd *cobra.Command, args []string) error {
@@ -62,7 +62,7 @@ func addPRCommands(root *cobra.Command, asJSON *bool) {
 	enlist.Flags().StringVar(&url, "url", "", "Pull request URL (defaults to the forge's, else the recorded or derived URL)")
 	enlist.Flags().StringVar(&title, "title", "", "Pull request title (defaults to the forge's)")
 	enlist.RunE = func(cmd *cobra.Command, args []string) error {
-		if err := wtc.ValidatePRIdentity(args[0], args[1]); err != nil {
+		if err := taba.ValidatePRIdentity(args[0], args[1]); err != nil {
 			return err
 		}
 		c, err := context()
@@ -73,7 +73,7 @@ func addPRCommands(root *cobra.Command, asJSON *bool) {
 		if err := c.RunHook("pr.enlist.pre", values); err != nil {
 			return err
 		}
-		r, warning, err := c.EnlistPRVerified(wtc.PRRecord{Repo: args[0], Number: args[1], Branch: branch, URL: url, Title: title})
+		r, warning, err := c.EnlistPRVerified(taba.PRRecord{Repo: args[0], Number: args[1], Branch: branch, URL: url, Title: title})
 		if err != nil {
 			return err
 		}
@@ -97,7 +97,7 @@ func addPRCommands(root *cobra.Command, asJSON *bool) {
 	pr.AddCommand(enlist)
 	unlist := &cobra.Command{Use: "unlist <repo> <number>", Short: "Remove a collection PR link", Args: cobra.ExactArgs(2)}
 	unlist.RunE = func(cmd *cobra.Command, args []string) error {
-		if err := wtc.ValidatePRIdentity(args[0], args[1]); err != nil {
+		if err := taba.ValidatePRIdentity(args[0], args[1]); err != nil {
 			return err
 		}
 		c, err := context()

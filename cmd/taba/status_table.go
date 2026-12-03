@@ -6,20 +6,20 @@ import (
 
 	"github.com/mattn/go-runewidth"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
-func statusTable(snapshot wtc.StatusSnapshot, reposOnly bool, width int) string {
+func statusTable(snapshot taba.StatusSnapshot, reposOnly bool, width int) string {
 	name := snapshot.Collection
 	if name == "" {
 		name = "(all)"
 	}
 	if snapshot.Standalone {
-		name += " · " + wtc.StatusStandaloneLabel
+		name += " · " + taba.StatusStandaloneLabel
 	}
 	header := fmt.Sprintf("%s status · %s · %s", branding.Product, name, snapshot.GeneratedAt)
 	if remaining := width - runewidth.StringWidth(header); remaining > 0 {
-		header += statusTUIFit(" · "+wtc.StatusVersionLabel(snapshot.CLIVersion), remaining)
+		header += statusTUIFit(" · "+taba.StatusVersionLabel(snapshot.CLIVersion), remaining)
 	}
 	lines := []string{statusTUIFit(header, width), ""}
 	lines = append(lines, statusTUIRepoLines(snapshot, width, false)...)
@@ -42,7 +42,7 @@ func statusTable(snapshot wtc.StatusSnapshot, reposOnly bool, width int) string 
 
 // statusUnreadableLines names the collections a workspace sweep could not
 // read, with their sanitized reasons.
-func statusUnreadableLines(snapshot wtc.StatusSnapshot, width int) []string {
+func statusUnreadableLines(snapshot taba.StatusSnapshot, width int) []string {
 	var lines []string
 	for _, row := range snapshot.Unreadable {
 		lines = append(lines, statusTUIFit(statusTUISafe(fmt.Sprintf("unreadable %s: %s", row.Collection, row.Reason)), width))
@@ -53,7 +53,7 @@ func statusUnreadableLines(snapshot wtc.StatusSnapshot, width int) []string {
 	return lines
 }
 
-func statusRetirementLines(snapshot wtc.StatusSnapshot, width int) []string {
+func statusRetirementLines(snapshot taba.StatusSnapshot, width int) []string {
 	var lines []string
 	for _, a := range snapshot.Retirement {
 		lines = append(lines, statusTUIFit(fmt.Sprintf("Retirement %s: %s (%d blockers, %d unknown) · retire --dry-run", statusTUISafe(a.Collection), a.State, len(a.Blockers), len(a.Unknowns)), width))

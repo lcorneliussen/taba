@@ -16,7 +16,7 @@ import (
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // statusInteractiveTerminal reports whether stdin and stdout are terminals,
@@ -100,10 +100,10 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		// is an error from discovery, returned without starting the live
 		// view: no alternate screen and no terminal queries whose replies
 		// could outlive the process.
-		var c *wtc.Context
-		if wtc.StatusOutsideCollection(cwd) {
+		var c *taba.Context
+		if taba.StatusOutsideCollection(cwd) {
 			if len(args) == 0 && !all && !cached && !procs {
-				c, _, err = wtc.OpenStandaloneContext(context.Background(), cwd)
+				c, _, err = taba.OpenStandaloneContext(context.Background(), cwd)
 				if err != nil {
 					return err
 				}
@@ -120,7 +120,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 				return err
 			}
 		case c == nil:
-			c, err = wtc.Discover(cwd)
+			c, err = taba.Discover(cwd)
 		}
 		if err != nil {
 			return err
@@ -132,7 +132,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 			if err := c.RequireWorkspace("status <collection>"); err != nil {
 				return err
 			}
-			c, err = wtc.OpenCollection(filepath.Join(c.Workspace, args[0]))
+			c, err = taba.OpenCollection(filepath.Join(c.Workspace, args[0]))
 			if err != nil {
 				return err
 			}
@@ -182,7 +182,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 			if *asJSON {
 				return json.NewEncoder(os.Stdout).Encode(processes)
 			}
-			fmt.Print(wtc.StatusProcessesText(processes))
+			fmt.Print(taba.StatusProcessesText(processes))
 			return nil
 		}
 		if cached {
@@ -216,8 +216,8 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 			fmt.Print(text)
 			return nil
 		}
-		var snapshot wtc.StatusSnapshot
-		var fetched wtc.StatusFetchReport
+		var snapshot taba.StatusSnapshot
+		var fetched taba.StatusFetchReport
 		if forge {
 			snapshot, fetched, err = c.StatusLivePreviewWithFetchAge(noFetch, time.Duration(fetchAgeSeconds)*time.Second)
 		} else if local {
@@ -240,7 +240,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 // writeStatusReport renders a live or local report, then returns its exit. A
 // workspace sweep that could not read every collection is a partial result:
 // the report is written in full, and the exit status says so.
-func writeStatusReport(w io.Writer, snapshot wtc.StatusSnapshot, asJSON, table, reposOnly bool, width int) error {
+func writeStatusReport(w io.Writer, snapshot taba.StatusSnapshot, asJSON, table, reposOnly bool, width int) error {
 	var err error
 	switch {
 	case asJSON:
@@ -301,7 +301,7 @@ func statusDigits(value string) bool {
 	return true
 }
 
-func statusSetting(c *wtc.Context, name string) string {
+func statusSetting(c *taba.Context, name string) string {
 	if value, ok := envcompat.LookupEnv(name); ok && value != "" {
 		return value
 	}
@@ -310,7 +310,7 @@ func statusSetting(c *wtc.Context, name string) string {
 		// read the working directory.
 		return ""
 	}
-	path, err := wtc.MachineEnvFile(c.ConfigRoot)
+	path, err := taba.MachineEnvFile(c.ConfigRoot)
 	if err != nil {
 		return ""
 	}
@@ -330,7 +330,7 @@ func statusTrue(value string) bool {
 	return false
 }
 
-func statusIntervalSetting(c *wtc.Context, name string, fallback int) int {
+func statusIntervalSetting(c *taba.Context, name string, fallback int) int {
 	raw := statusSetting(c, name)
 	if raw == "" && name == "WTC_STATUS_WATCH" {
 		raw = statusSetting(c, "HARNESS_STATUS_WATCH")

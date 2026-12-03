@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 
 const root = dirname(fileURLToPath(import.meta.url));
-const out = resolve(root, "../../internal/wtc/assets");
+const out = resolve(root, "../../internal/taba/assets");
 const check = process.argv.includes("--check");
 const result = await build({
   absWorkingDir: root, entryPoints: ["entry.mjs"], bundle: true, platform: "node", format: "cjs", target: "node22",

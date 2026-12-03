@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestGatewayPortOriginSupportedSCP(t *testing.T) {
@@ -90,7 +90,7 @@ func TestGatewayProjectPortsSupportedSCPOnStatus(t *testing.T) {
 					git(harness, "commit", "-qm", "synthetic SCP port registry")
 					git(harness, "update-ref", "refs/remotes/origin/main", "HEAD")
 					folder := openclaw.NewCollectionFolder(state, "ports", "platform")
-					if err := wtc.RecordGatewayHarness(folder, "platform", recorded); err != nil {
+					if err := taba.RecordGatewayHarness(folder, "platform", recorded); err != nil {
 						t.Fatal(err)
 					}
 					rows := []openclaw.CheckoutStatus{{Repo: "web", Path: filepath.Join(state, "repos", "web")}, {Repo: "tools", Path: filepath.Join(state, "repos", "tools")}}

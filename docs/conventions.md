@@ -40,7 +40,7 @@ The tables below are generated from the CLI (`taba conventions`). The "In 0.2.x"
 - *New name written:* taba already writes the new name.
 - *Both ship:* both commands are installed and do the same.
 
-<!-- conventions:begin (replace with the output of `taba conventions`; edit internal/wtc/conventions.go) -->
+<!-- conventions:begin (replace with the output of `taba conventions`; edit internal/taba/conventions.go) -->
 
 ### Harness
 

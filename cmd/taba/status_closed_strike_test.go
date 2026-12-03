@@ -8,18 +8,18 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 var statusStrikeSGR = regexp.MustCompile(`\x1b\[[0-9;]*;9m`)
 
 // statusClosedStrikeRow renders one synthetic row next to an active control and
 // returns that row's raw line and its plain STATE cell.
-func statusClosedStrikeRow(t *testing.T, row wtc.StatusPRRow, width int) (string, string) {
+func statusClosedStrikeRow(t *testing.T, row taba.StatusPRRow, width int) (string, string) {
 	t.Helper()
-	active := wtc.StatusPRRow{Repo: "widget", Number: "9", State: "OPEN", Title: "Synthetic active", Freshness: "live",
+	active := taba.StatusPRRow{Repo: "widget", Number: "9", State: "OPEN", Title: "Synthetic active", Freshness: "live",
 		ObservedAt: time.Now().UTC().Format(time.RFC3339)}
-	snapshot := wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{active, row}}
+	snapshot := taba.StatusSnapshot{PRs: []taba.StatusPRRow{active, row}}
 	lines := statusTUIPRLines(snapshot, width, true, true)
 	if len(lines) != 5 {
 		t.Fatalf("width=%d: want two one-line PR rows:\n%s", width, ansi.Strip(strings.Join(lines, "\n")))
@@ -63,7 +63,7 @@ func TestStatusClosedStrikeBeforeArchive(t *testing.T) {
 					name := fmt.Sprintf("%s/archived=%v/draft=%v/%s", forge.state, archived, draft, freshness)
 					t.Run(name, func(t *testing.T) {
 						url := forge.url
-						row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: forge.state, Title: "Synthetic closure",
+						row := taba.StatusPRRow{Repo: "widget", Number: "7", State: forge.state, Title: "Synthetic closure",
 							Archived: archived, Draft: draft, Freshness: freshness, ObservedAt: observed, URL: &url}
 						for _, width := range []int{34, 80, 120} {
 							t.Setenv("NO_COLOR", "")
@@ -77,7 +77,7 @@ func TestStatusClosedStrikeBeforeArchive(t *testing.T) {
 							if !strings.Contains(line, "\x1b]8;;"+url) {
 								t.Errorf("width=%d: hyperlink lost", width)
 							}
-							if mark := wtc.StatusPRFreshnessMark(freshness, observed, time.Now()); mark != "" && !strings.Contains(ansi.Strip(line), mark+" ") {
+							if mark := taba.StatusPRFreshnessMark(freshness, observed, time.Now()); mark != "" && !strings.Contains(ansi.Strip(line), mark+" ") {
 								t.Errorf("width=%d: retained closure hides its freshness %q: %q", width, mark, ansi.Strip(line))
 							}
 							t.Setenv("NO_COLOR", "1")
@@ -87,7 +87,7 @@ func TestStatusClosedStrikeBeforeArchive(t *testing.T) {
 							}
 						}
 						// Archive visibility keeps its own policy.
-						hidden, count := statusTUIVisiblePRs(wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row}}, false)
+						hidden, count := statusTUIVisiblePRs(taba.StatusSnapshot{PRs: []taba.StatusPRRow{row}}, false)
 						if archived != (len(hidden) == 0 && count == 1) {
 							t.Errorf("archive toggle changed: hidden=%d count=%d", len(hidden), count)
 						}
@@ -109,19 +109,19 @@ func TestStatusClosedStrikeControls(t *testing.T) {
 	merged := "MERGED"
 	for _, tc := range []struct {
 		name, at string
-		row      wtc.StatusPRRow
+		row      taba.StatusPRRow
 	}{
-		{"open", observed, wtc.StatusPRRow{State: "OPEN", Freshness: "live"}},
-		{"open-draft", observed, wtc.StatusPRRow{State: "OPEN", Draft: true, Freshness: "live"}},
-		{"reopened", observed, wtc.StatusPRRow{State: "OPEN", Freshness: "live", ObservationReason: "provider-confirmed"}},
-		{"reopened-deferred", observed, wtc.StatusPRRow{State: "OPEN", Freshness: "deferred", ObservationReason: "shared-budget"}},
-		{"unknown", observed, wtc.StatusPRRow{State: "UNKNOWN", Freshness: "live"}},
-		{"merged", observed, wtc.StatusPRRow{State: "MERGED", Merge: &merged, Freshness: "live"}},
-		{"never-observed-deferred", "", wtc.StatusPRRow{Freshness: "deferred", ObservationReason: "shared-budget"}},
-		{"closed-without-observation", "", wtc.StatusPRRow{State: "CLOSED", Freshness: "deferred"}},
-		{"declined-malformed-time", "malformed", wtc.StatusPRRow{State: "DECLINED", Freshness: "stale"}},
-		{"closed-future-time", future, wtc.StatusPRRow{State: "CLOSED", Freshness: "unavailable"}},
-		{"closed-without-freshness", observed, wtc.StatusPRRow{State: "CLOSED"}},
+		{"open", observed, taba.StatusPRRow{State: "OPEN", Freshness: "live"}},
+		{"open-draft", observed, taba.StatusPRRow{State: "OPEN", Draft: true, Freshness: "live"}},
+		{"reopened", observed, taba.StatusPRRow{State: "OPEN", Freshness: "live", ObservationReason: "provider-confirmed"}},
+		{"reopened-deferred", observed, taba.StatusPRRow{State: "OPEN", Freshness: "deferred", ObservationReason: "shared-budget"}},
+		{"unknown", observed, taba.StatusPRRow{State: "UNKNOWN", Freshness: "live"}},
+		{"merged", observed, taba.StatusPRRow{State: "MERGED", Merge: &merged, Freshness: "live"}},
+		{"never-observed-deferred", "", taba.StatusPRRow{Freshness: "deferred", ObservationReason: "shared-budget"}},
+		{"closed-without-observation", "", taba.StatusPRRow{State: "CLOSED", Freshness: "deferred"}},
+		{"declined-malformed-time", "malformed", taba.StatusPRRow{State: "DECLINED", Freshness: "stale"}},
+		{"closed-future-time", future, taba.StatusPRRow{State: "CLOSED", Freshness: "unavailable"}},
+		{"closed-without-freshness", observed, taba.StatusPRRow{State: "CLOSED"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			url := "https://github.com/example/widget/pull/7"
@@ -144,7 +144,7 @@ func TestStatusClosedStrikeDumbTerminal(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "dumb")
 	url := "https://bitbucket.org/example/widget/pull-requests/7"
-	row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: "DECLINED", Title: "Synthetic declined", Freshness: "live",
+	row := taba.StatusPRRow{Repo: "widget", Number: "7", State: "DECLINED", Title: "Synthetic declined", Freshness: "live",
 		ObservedAt: time.Now().UTC().Format(time.RFC3339), URL: &url}
 	for _, width := range []int{34, 120} {
 		line, state := statusClosedStrikeRow(t, row, width)

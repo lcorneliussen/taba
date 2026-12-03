@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 var version = "dev"
@@ -36,7 +36,7 @@ func emit(v envelope, asJSON bool) error {
 }
 
 // doctorToolChecks finds git, mise and the multiplexer the collection uses.
-func doctorToolChecks(c *wtc.Context) (terminalHost, []map[string]any) {
+func doctorToolChecks(c *taba.Context) (terminalHost, []map[string]any) {
 	var checks []map[string]any
 	kind, err := openMultiplexer(c)
 	if err != nil {
@@ -92,13 +92,13 @@ func run() error {
 // anything, so help, completion and command metadata can be inspected.
 func newRootCommand(jsonFlag *bool) *cobra.Command {
 	root := commandRoot(jsonFlag)
-	wtc.CLIVersion = version
-	cwd := func() (*wtc.Context, error) {
+	taba.CLIVersion = version
+	cwd := func() (*taba.Context, error) {
 		dir, err := os.Getwd()
 		if err != nil {
 			return nil, err
 		}
-		return wtc.Discover(dir)
+		return taba.Discover(dir)
 	}
 	envCmd := &cobra.Command{Use: "env", Short: "Inspect or set up collection environment", Args: cobra.NoArgs}
 	var collection string
@@ -124,12 +124,12 @@ func newRootCommand(jsonFlag *bool) *cobra.Command {
 			return fmt.Errorf("--run-hooks requires --all and cannot be combined with --skip-hooks")
 		}
 		invokeHooks := !envSkipHooks && (!envAll || envRunHooks)
-		var c *wtc.Context
+		var c *taba.Context
 		var err error
 		if collection == "" {
 			c, err = cwd()
 		} else {
-			c, err = wtc.OpenCollection(collection)
+			c, err = taba.OpenCollection(collection)
 		}
 		if err != nil {
 			return err
@@ -159,7 +159,7 @@ func newRootCommand(jsonFlag *bool) *cobra.Command {
 		reservedPorts := map[int]bool{}
 		for _, dir := range collections {
 			item := envSweepResult{Collection: dir}
-			target, openErr := wtc.OpenCollection(dir)
+			target, openErr := taba.OpenCollection(dir)
 			if openErr != nil {
 				item.Error = openErr.Error()
 			} else {
@@ -292,8 +292,8 @@ collection in the workspace for conventions still in use.`}
 		if err != nil {
 			return err
 		}
-		findings = append(findings, wtc.UserConventionFindings(c.ConfigRoot)...)
-		wtc.SortConventionFindings(findings)
+		findings = append(findings, taba.UserConventionFindings(c.ConfigRoot)...)
+		taba.SortConventionFindings(findings)
 		checks = append(checks, conventionsCheck(findings))
 		requirements, inventory, err := doctorRequirements(c, doctorRequirementFlags)
 		if err != nil {
@@ -358,7 +358,7 @@ collection in the workspace for conventions still in use.`}
 		if err != nil {
 			return err
 		}
-		paths, err := wtc.Eject(c.Harness, args)
+		paths, err := taba.Eject(c.Harness, args)
 		if err != nil {
 			return err
 		}
@@ -371,7 +371,7 @@ collection in the workspace for conventions still in use.`}
 	root.AddCommand(eject)
 	customize := &cobra.Command{Use: "customize", Short: "Show harness and repository customization points", Args: cobra.NoArgs}
 	customize.RunE = func(cmd *cobra.Command, args []string) error {
-		guide, err := wtc.ReadDefault("instructions/customize.md")
+		guide, err := taba.ReadDefault("instructions/customize.md")
 		if err != nil {
 			return err
 		}

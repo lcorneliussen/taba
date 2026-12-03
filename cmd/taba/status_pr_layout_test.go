@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // statusPRLayoutWidths spans the narrow (no signals, 7-wide STATE), medium and
@@ -15,7 +15,7 @@ import (
 var statusPRLayoutWidths = []int{24, 32, 34, 40, 52, 80, 100, 140, 220}
 
 // statusPRLayoutCell returns the plain STATE and TITLE cells of row's line.
-func statusPRLayoutCell(t *testing.T, lines []string, width int, row wtc.StatusPRRow) (state, title string) {
+func statusPRLayoutCell(t *testing.T, lines []string, width int, row taba.StatusPRRow) (state, title string) {
 	t.Helper()
 	l := statusTUIPRLayout(width, row)
 	plain := ""
@@ -34,10 +34,10 @@ func statusPRLayoutCell(t *testing.T, lines []string, width int, row wtc.StatusP
 
 // assertOnePRLinePerRow checks the one-line-per-PR invariant: the PR table is
 // heading, header and exactly one line per visible PR, none wider than the pane.
-func assertOnePRLinePerRow(t *testing.T, snapshot wtc.StatusSnapshot, width int, styled bool) []string {
+func assertOnePRLinePerRow(t *testing.T, snapshot taba.StatusSnapshot, width int, styled bool) []string {
 	t.Helper()
 	var positions []int
-	lines := statusTUIPRLines(snapshot, width, false, styled, func(line int, _ wtc.StatusPRRow) {
+	lines := statusTUIPRLines(snapshot, width, false, styled, func(line int, _ taba.StatusPRRow) {
 		positions = append(positions, line)
 	})
 	if len(lines) != 3+len(snapshot.PRs) || len(positions) != len(snapshot.PRs) {
@@ -60,25 +60,25 @@ func TestStatusPRLayoutMergedLandingOneLine(t *testing.T) {
 	merged := "MERGED"
 	for _, tc := range []struct {
 		name    string
-		landing *wtc.StatusLanding
+		landing *taba.StatusLanding
 		state   string
 	}{
 		{"no-landing-record", nil, "⚠ catch-up"},
-		{"fully-landed", &wtc.StatusLanding{State: "landed"}, "⚠ catch-up"},
-		{"follow-up", &wtc.StatusLanding{State: "follow-up"}, "⚠ extra"},
-		{"unknown", &wtc.StatusLanding{State: "unknown", Reason: "full landing not established"}, "merged?"},
+		{"fully-landed", &taba.StatusLanding{State: "landed"}, "⚠ catch-up"},
+		{"follow-up", &taba.StatusLanding{State: "follow-up"}, "⚠ extra"},
+		{"unknown", &taba.StatusLanding{State: "unknown", Reason: "full landing not established"}, "merged?"},
 	} {
 		for _, mergeKnown := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/merge-signal=%v", tc.name, mergeKnown), func(t *testing.T) {
 				url := "https://example.test/widget/pull/7"
-				row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true, URL: &url,
+				row := taba.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true, URL: &url,
 					Landing: tc.landing, Title: "Synthetic readable title"}
 				if mergeKnown {
 					row.Merge = &merged
 				}
 				row.DisplayTitle = "MERGED — " + row.LandingLabel() + "; still on topic  " + row.Title
-				next := wtc.StatusPRRow{Repo: "widget", Number: "8", State: "OPEN", Title: "Synthetic next PR"}
-				snapshot := wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row, next}}
+				next := taba.StatusPRRow{Repo: "widget", Number: "8", State: "OPEN", Title: "Synthetic next PR"}
+				snapshot := taba.StatusSnapshot{PRs: []taba.StatusPRRow{row, next}}
 				for _, width := range statusPRLayoutWidths {
 					for _, styled := range []bool{false, true} {
 						lines := assertOnePRLinePerRow(t, snapshot, width, styled)
@@ -109,14 +109,14 @@ func TestStatusPRLayoutLandingStatesStayDistinct(t *testing.T) {
 	merged := "MERGED"
 	states := map[string]string{}
 	for _, landing := range []string{"landed", "follow-up", "unknown"} {
-		row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", Merge: &merged, OnBranch: true,
-			Landing: &wtc.StatusLanding{State: landing}, Title: "Synthetic"}
-		lines := statusTUIPRLines(wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row}}, 32, false, false)
+		row := taba.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", Merge: &merged, OnBranch: true,
+			Landing: &taba.StatusLanding{State: landing}, Title: "Synthetic"}
+		lines := statusTUIPRLines(taba.StatusSnapshot{PRs: []taba.StatusPRRow{row}}, 32, false, false)
 		state, _ := statusPRLayoutCell(t, lines, 32, row)
 		states[landing] = state
 	}
-	off := wtc.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", Merge: &merged, Title: "Synthetic"}
-	lines := statusTUIPRLines(wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{off}}, 32, false, false)
+	off := taba.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", Merge: &merged, Title: "Synthetic"}
+	lines := statusTUIPRLines(taba.StatusSnapshot{PRs: []taba.StatusPRRow{off}}, 32, false, false)
 	offState, _ := statusPRLayoutCell(t, lines, 32, off)
 	if states["unknown"] == states["landed"] || states["unknown"] == states["follow-up"] || states["unknown"] == offState ||
 		states["follow-up"] == states["landed"] || states["follow-up"] == offState || states["landed"] == offState {
@@ -127,12 +127,12 @@ func TestStatusPRLayoutLandingStatesStayDistinct(t *testing.T) {
 func TestStatusPRLayoutHelpKeepsLandingExplanation(t *testing.T) {
 	merged := "MERGED"
 	for _, landing := range []string{"", "landed", "follow-up", "unknown"} {
-		row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", Merge: &merged, OnBranch: true, Title: "Synthetic"}
+		row := taba.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", Merge: &merged, OnBranch: true, Title: "Synthetic"}
 		if landing != "" {
-			row.Landing = &wtc.StatusLanding{State: landing}
+			row.Landing = &taba.StatusLanding{State: landing}
 		}
 		for _, width := range []int{32, 100} {
-			model := statusTUIModel{snapshot: wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row}}, width: width, height: 80, showHelp: true}
+			model := statusTUIModel{snapshot: taba.StatusSnapshot{PRs: []taba.StatusPRRow{row}}, width: width, height: 80, showHelp: true}
 			plain := ansi.Strip(strings.Join(model.contentLayout().lines, " "))
 			flat := strings.Join(strings.Fields(plain), " ")
 			if !strings.Contains(flat, row.LandingLabel()) {
@@ -150,19 +150,19 @@ func TestStatusPRLayoutFreshnessOneLine(t *testing.T) {
 	twoHours := now.Add(-2 * time.Hour).Format(time.RFC3339Nano)
 	for _, tc := range []struct {
 		name string
-		row  wtc.StatusPRRow
+		row  taba.StatusPRRow
 		mark string
 	}{
-		{"stale", wtc.StatusPRRow{State: "OPEN", Freshness: "stale", ObservedAt: twoHours, ObservationReason: "observation-expired"}, "s:2h"},
-		{"deferred", wtc.StatusPRRow{State: "OPEN", Freshness: "deferred", ObservedAt: twoHours, ObservationReason: "shared-budget"}, "d:2h"},
-		{"unavailable-failed-retry", wtc.StatusPRRow{State: "OPEN", Freshness: "unavailable", ObservedAt: twoHours, ObservationReason: "rate-limit", RetryAt: "2026-11-16T11:00:00Z"}, "u:2h"},
-		{"never", wtc.StatusPRRow{Freshness: "unavailable"}, "never"},
-		{"refreshing", wtc.StatusPRRow{State: "OPEN", Freshness: "refreshing", ObservedAt: twoHours}, "r:2h"},
+		{"stale", taba.StatusPRRow{State: "OPEN", Freshness: "stale", ObservedAt: twoHours, ObservationReason: "observation-expired"}, "s:2h"},
+		{"deferred", taba.StatusPRRow{State: "OPEN", Freshness: "deferred", ObservedAt: twoHours, ObservationReason: "shared-budget"}, "d:2h"},
+		{"unavailable-failed-retry", taba.StatusPRRow{State: "OPEN", Freshness: "unavailable", ObservedAt: twoHours, ObservationReason: "rate-limit", RetryAt: "2026-11-16T11:00:00Z"}, "u:2h"},
+		{"never", taba.StatusPRRow{Freshness: "unavailable"}, "never"},
+		{"refreshing", taba.StatusPRRow{State: "OPEN", Freshness: "refreshing", ObservedAt: twoHours}, "r:2h"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := tc.row
 			row.Repo, row.Number, row.Title = "widget", "7", "Synthetic readable title"
-			snapshot := wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row}}
+			snapshot := taba.StatusSnapshot{PRs: []taba.StatusPRRow{row}}
 			for _, width := range statusPRLayoutWidths {
 				for _, styled := range []bool{false, true} {
 					lines := assertOnePRLinePerRow(t, snapshot, width, styled)
@@ -177,7 +177,7 @@ func TestStatusPRLayoutFreshnessOneLine(t *testing.T) {
 					}
 				}
 			}
-			detail := wtc.StatusPRObservationDetail(statusTUIPresentationRow(row, now))
+			detail := taba.StatusPRObservationDetail(statusTUIPresentationRow(row, now))
 			if row.ObservationReason != "" && !strings.Contains(detail, row.ObservationReason) {
 				t.Errorf("detail lost reason: %q", detail)
 			}
@@ -194,12 +194,12 @@ func TestStatusPRLayoutFreshnessOneLine(t *testing.T) {
 func TestStatusPRLayoutWideGlyphAndControlTitles(t *testing.T) {
 	merged := "MERGED"
 	for _, title := range []string{"同步状态表格的宽字符标题测试用例", "🚀🚀🚀 emoji title 🚀🚀🚀", "inject \x1b[31mred\x1b[0m\nsecond line\rcr"} {
-		row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", Merge: &merged, OnBranch: true,
-			Landing: &wtc.StatusLanding{State: "unknown"}, Title: title}
+		row := taba.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", Merge: &merged, OnBranch: true,
+			Landing: &taba.StatusLanding{State: "unknown"}, Title: title}
 		row.DisplayTitle = "MERGED — " + row.LandingLabel() + "; still on topic  " + title
 		for _, width := range statusPRLayoutWidths {
 			for _, styled := range []bool{false, true} {
-				lines := assertOnePRLinePerRow(t, wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row}}, width, styled)
+				lines := assertOnePRLinePerRow(t, taba.StatusSnapshot{PRs: []taba.StatusPRRow{row}}, width, styled)
 				if plain := ansi.Strip(lines[3]); strings.ContainsAny(plain, "\n\r\x1b") {
 					t.Fatalf("width=%d: control characters reached the row: %q", width, plain)
 				}
@@ -211,14 +211,14 @@ func TestStatusPRLayoutWideGlyphAndControlTitles(t *testing.T) {
 func TestStatusPRLayoutScrollSelectionGeometry(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	merged := "MERGED"
-	var prs []wtc.StatusPRRow
+	var prs []taba.StatusPRRow
 	for i, landing := range []string{"unknown", "landed", "follow-up", "unknown"} {
 		url := fmt.Sprintf("https://example.test/widget/pull/%d", 10+i)
-		prs = append(prs, wtc.StatusPRRow{Repo: "widget", Number: fmt.Sprint(10 + i), State: "MERGED", Merge: &merged, OnBranch: true,
-			URL: &url, Landing: &wtc.StatusLanding{State: landing}, Title: "Synthetic title with enough words to truncate"})
+		prs = append(prs, taba.StatusPRRow{Repo: "widget", Number: fmt.Sprint(10 + i), State: "MERGED", Merge: &merged, OnBranch: true,
+			URL: &url, Landing: &taba.StatusLanding{State: landing}, Title: "Synthetic title with enough words to truncate"})
 	}
 	for _, width := range []int{32, 40, 80, 140} {
-		model := statusTUIModel{snapshot: wtc.StatusSnapshot{PRs: prs}, width: width, height: 40}
+		model := statusTUIModel{snapshot: taba.StatusSnapshot{PRs: prs}, width: width, height: 40}
 		content := model.contentLayout()
 		if len(content.rows) != len(prs) {
 			t.Fatalf("width=%d: rows=%+v", width, content.rows)
@@ -249,15 +249,15 @@ func TestStatusPRLayoutUnconfirmedRetainedKeepsBranchWarning(t *testing.T) {
 	for _, freshness := range []string{"stale", "deferred", "unavailable"} {
 		for _, landing := range []string{"", "landed", "follow-up", "unknown"} {
 			t.Run(freshness+"/"+landing, func(t *testing.T) {
-				row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true,
+				row := taba.StatusPRRow{Repo: "widget", Number: "7", State: "MERGED", OnBranch: true,
 					Freshness: freshness, ObservedAt: old, Title: "Synthetic readable title"}
 				if landing != "" {
-					row.Landing = &wtc.StatusLanding{State: landing}
+					row.Landing = &taba.StatusLanding{State: landing}
 				}
-				mark := wtc.StatusPRFreshnessMark(freshness, old, time.Now())
+				mark := taba.StatusPRFreshnessMark(freshness, old, time.Now())
 				for _, width := range statusPRLayoutWidths {
 					for _, styled := range []bool{false, true} {
-						lines := assertOnePRLinePerRow(t, wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row}}, width, styled)
+						lines := assertOnePRLinePerRow(t, taba.StatusSnapshot{PRs: []taba.StatusPRRow{row}}, width, styled)
 						state, _ := statusPRLayoutCell(t, lines, width, row)
 						if state != "⚠ "+mark {
 							t.Errorf("width=%d styled=%v: STATE %q, want %q", width, styled, state, "⚠ "+mark)

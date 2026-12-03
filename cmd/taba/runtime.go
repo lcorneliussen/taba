@@ -12,15 +12,15 @@ import (
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
-func runtimeContext() (*wtc.Context, error) {
+func runtimeContext() (*taba.Context, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
-	return wtc.Discover(cwd)
+	return taba.Discover(cwd)
 }
 
 // startContext is runtimeContext for what starts services or tunnels, or
@@ -28,7 +28,7 @@ func runtimeContext() (*wtc.Context, error) {
 // tunnel). A worker's services are its task's: the worker merges into the
 // task, whose collection runs them. Stopping, listing and logs still work in
 // a worker's collection, for what ran there before.
-func startContext() (*wtc.Context, error) {
+func startContext() (*taba.Context, error) {
 	c, err := runtimeContext()
 	if err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ A name without its repository works when only one repository has it.`),
 			fmt.Println(branding.Text("No services. Enlist one with {{command}} svc add <name> -- <command>; {{command}} svc --help explains."))
 			return nil
 		}
-		fmt.Print(wtc.RuntimeText(items))
+		fmt.Print(taba.RuntimeText(items))
 		return nil
 	}
 	var dryRun bool
@@ -108,7 +108,7 @@ A name without its repository works when only one repository has it.`),
 		if *asJSON {
 			return emit(envelope{OK: true, Data: result, Summary: fmt.Sprintf("runtime: %d task(s)", len(result.Items))}, true)
 		}
-		fmt.Print(wtc.RuntimeText(result.Items))
+		fmt.Print(taba.RuntimeText(result.Items))
 		return nil
 	}
 	status := &cobra.Command{Use: "status", Aliases: []string{"ls", "list"}, Short: "List services and their state without starting them", Args: cobra.NoArgs}
@@ -121,7 +121,7 @@ A name without its repository works when only one repository has it.`),
 		if *asJSON {
 			return json.NewEncoder(os.Stdout).Encode(items)
 		}
-		fmt.Print(wtc.RuntimeText(items))
+		fmt.Print(taba.RuntimeText(items))
 		return nil
 	}
 	teardown := &cobra.Command{Use: "teardown", Short: "Stop the runtime and strictly tear down collection-owned resources", Args: cobra.NoArgs}
@@ -206,7 +206,7 @@ func runtimeActionCommand(action string, asJSON *bool) *cobra.Command {
 			return err
 		}
 		if !*asJSON {
-			fmt.Print(wtc.RuntimeText(result.Items))
+			fmt.Print(taba.RuntimeText(result.Items))
 		}
 		return nil
 	}
