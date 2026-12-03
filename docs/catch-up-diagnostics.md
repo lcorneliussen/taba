@@ -17,8 +17,11 @@ Check the CLI's login and repository access for authentication failures, network
 connectivity for transport failures or timeouts, and CLI installation or
 compatibility for execution or response errors. A generic failure reports the
 exit status: inspect the named operation locally for more detail before retrying.
-Bitbucket branches without an enlisted PR number need `wtc pr enlist` before
-catch-up can read their PR state. Unsupported or invalid origin remotes need
+A catch-up of this collection enlists an open or draft PR it finds for a
+branch that has none (see [Branch-discovered PRs](status-discovered-prs.md)).
+Other Bitbucket branches without an enlisted PR number, including every branch
+in a dry run or a workspace sweep, need `wtc pr enlist` before catch-up can
+read their PR state. Unsupported or invalid origin remotes need
 local configuration inspection; the diagnostic does not print the remote URL.
 
 PR lookup diagnostics classify stderr into fixed causes. They never reproduce raw stderr,

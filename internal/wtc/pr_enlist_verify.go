@@ -11,9 +11,11 @@ import (
 )
 
 // prForgeHead is what a forge reports about one PR for enlistment: the head
-// branch is authoritative, the URL and title fill omitted fields.
+// branch is authoritative, the URL and title fill omitted fields. State is
+// OPEN, DRAFT or the forge's terminal state; automatic enlistment requires a
+// live one.
 type prForgeHead struct {
-	Branch, URL, Title string
+	Branch, URL, Title, State string
 }
 
 // enlistForgeLookup reads one PR's head from its forge. Tests replace it.
@@ -22,7 +24,7 @@ var enlistForgeLookup = enlistForgeLookupContext
 func enlistForgeLookupContext(ctx context.Context, forge, slug, number string) (prForgeHead, error) {
 	switch forge {
 	case "github.com":
-		raw, err := statusJSONContext(ctx, "gh", "pr", "view", number, "--repo", slug, "--json", "number,headRefName,url,title")
+		raw, err := statusJSONContext(ctx, "gh", "pr", "view", number, "--repo", slug, "--json", "number,headRefName,url,title,state,isDraft")
 		if err != nil {
 			return prForgeHead{}, err
 		}
@@ -43,6 +45,8 @@ func enlistParseGitHub(raw []byte, number string) (prForgeHead, error) {
 		HeadRefName string `json:"headRefName"`
 		URL         string `json:"url"`
 		Title       string `json:"title"`
+		State       string `json:"state"`
+		IsDraft     bool   `json:"isDraft"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return prForgeHead{}, err
@@ -50,13 +54,15 @@ func enlistParseGitHub(raw []byte, number string) (prForgeHead, error) {
 	if fmt.Sprint(p.Number) != number {
 		return prForgeHead{}, fmt.Errorf("forge returned a different PR number")
 	}
-	return prForgeHead{Branch: p.HeadRefName, URL: p.URL, Title: p.Title}, nil
+	return prForgeHead{Branch: p.HeadRefName, URL: p.URL, Title: p.Title, State: enlistForgeState(p.State, p.IsDraft)}, nil
 }
 
 func enlistParseBitbucket(raw []byte, number string) (prForgeHead, error) {
 	var p struct {
 		ID     int    `json:"id"`
 		Title  string `json:"title"`
+		State  string `json:"state"`
+		Draft  bool   `json:"draft"`
 		Source struct {
 			Branch struct {
 				Name string `json:"name"`
@@ -74,7 +80,17 @@ func enlistParseBitbucket(raw []byte, number string) (prForgeHead, error) {
 	if fmt.Sprint(p.ID) != number {
 		return prForgeHead{}, fmt.Errorf("forge returned a different PR number")
 	}
-	return prForgeHead{Branch: p.Source.Branch.Name, URL: p.Links.HTML.Href, Title: p.Title}, nil
+	return prForgeHead{Branch: p.Source.Branch.Name, URL: p.Links.HTML.Href, Title: p.Title, State: enlistForgeState(p.State, p.Draft)}, nil
+}
+
+// enlistForgeState maps an OPEN PR that is a draft to DRAFT; any other state is
+// returned upper-cased, and an absent state stays empty.
+func enlistForgeState(state string, draft bool) string {
+	state = strings.ToUpper(strings.TrimSpace(state))
+	if state == "OPEN" && draft {
+		return "DRAFT"
+	}
+	return state
 }
 
 // EnlistPRVerified enlists a PR after reading its head branch from the forge.

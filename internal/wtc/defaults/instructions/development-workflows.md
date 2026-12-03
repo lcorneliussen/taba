@@ -84,7 +84,10 @@ taba pr unlist <repo> <n>
 
 File: `<collection>/.wtc-prs` (dies with `taba retire`). Catch-up's "has this
 PR merged?" check reads it first; `gh` only enriches state/title when asked,
-and is the fallback for a branch that was never enlisted.
+and is the fallback for a branch that was never enlisted. A PR opened without
+the skills is enlisted by the next status pass or catch-up of this collection
+when its ownership is clear; otherwise status shows `not enlisted` with the
+reason and the `taba pr enlist` command to run.
 
 Procedure: skill `taba-catch-up`. Command: `taba catch-up`.
 

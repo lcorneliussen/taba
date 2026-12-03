@@ -241,7 +241,11 @@ with `TWG_AGENT_DEFAULTS=1` added to that child process only.
   `<forge>/<repo> PR #<n>: twg bitbucket pull-requests get failed: <cause>`,
   with `branch left untouched`.
 
-Branch-only discovery (a branch with no enlisted PR) remains unsupported on
+A branch with no enlisted PR is looked up in the open pull-request list that
+status uses. In a catch-up of this collection (not `--dry-run`, not `--all`) an
+open or draft PR found there is enlisted first, under the ownership checks in
+[Branch-discovered PRs in status](status-discovered-prs.md), and its state is
+then read as above. Otherwise branch-only discovery remains unsupported on
 Bitbucket with either client.
 
 ## TWG contract evidence and gaps

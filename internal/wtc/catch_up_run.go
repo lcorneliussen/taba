@@ -10,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/forgecli"
 	"taba.sh/taba/internal/gitref"
 )
@@ -711,6 +713,9 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		branch, _ := catchUpGit(t.path, "symbolic-ref", "-q", "--short", "HEAD")
 		// An owner without a remote has no forge, so no PR to consult.
 		if branch != "" && branch != ref.Branch() && !t.noRemote && catchUpOperation(t) == "" {
+			if catchUpMayEnlist(c, t, opt) {
+				c.catchUpAutoEnlist(&report, t, branch)
+			}
 			pr = c.catchUpPRState(t, branch)
 		}
 		ref, refErr = catchUpRefForPR(t.path, ref, pr)
@@ -902,4 +907,66 @@ func (c *Context) refreshEnv() error {
 		return err
 	}
 	return c.RunHook("env.post", nil)
+}
+
+// catchUpMayEnlist allows automatic enlistment only for this
+// collection's own repositories in a catch-up that changes things: never in a
+// dry run, a workspace sweep, another collection or a standalone checkout.
+func catchUpMayEnlist(c *Context, t catchUpTarget, opt CatchUpOptions) bool {
+	return !opt.DryRun && !opt.All && !c.Standalone && t.collection == filepath.Base(c.Collection)
+}
+
+// catchUpAutoEnlist enlists an open or draft PR found for branch when none is
+// enlisted for it yet, so the PR state read that follows uses it. A held-back
+// PR is reported with the manual command; the state read then proceeds as it
+// would have without enlistment.
+func (c *Context) catchUpAutoEnlist(report *CatchUpReport, t catchUpTarget, branch string) {
+	dir := filepath.Base(t.path)
+	records, err := c.ListPRs()
+	if err != nil {
+		// The state read reports unreadable records.
+		return
+	}
+	repos := c.prRepositories()
+	for _, record := range records {
+		if record.Branch != branch {
+			continue
+		}
+		if match, err := repos.matchesDir(record.Repo, dir); err != nil || match {
+			return
+		}
+	}
+	name := ""
+	seen := map[*prRepository]bool{}
+	for _, candidates := range repos {
+		for _, repo := range candidates {
+			if seen[repo] || !slices.Contains(repo.dirs, dir) {
+				continue
+			}
+			seen[repo] = true
+			name = repo.name
+		}
+	}
+	if len(seen) != 1 {
+		return
+	}
+	if resolved, err := repos.resolve(name); err != nil || resolved == nil || resolved.dir() != dir {
+		return
+	}
+	slug, forge := repos.forge(name)
+	ctx := c.resourceContext()
+	number, err := statusDiscoverBranchContext(ctx, forge, slug, branch)
+	if err != nil || number == "" {
+		return
+	}
+	command := branding.Text("{{command}} pr enlist ") + shellQuote(name) + " " + number + " --branch " + shellQuote(branch)
+	result, err := c.autoEnlistBranchPR(ctx, name, dir, branch, forge, slug, number)
+	switch {
+	case err != nil:
+		report.add("enlist", t.collection, t.repo, "skipped", "PR #"+number+" on branch "+catchUpLookupLabel(branch)+" not enlisted: the PR file could not be written; run "+command, "", "", "")
+	case result.Hold != "":
+		report.add("enlist", t.collection, t.repo, "skipped", "PR #"+number+" on branch "+catchUpLookupLabel(branch)+" not enlisted: "+result.Hold+"; run "+command+" if it belongs here", "", "", "")
+	case result.Written:
+		report.add("enlist", t.collection, t.repo, "updated", "enlisted PR #"+result.Record.Number+" found on branch "+catchUpLookupLabel(branch), "", "", "")
+	}
 }

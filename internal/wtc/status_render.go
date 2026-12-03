@@ -355,7 +355,11 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 		for _, row := range active {
 			bits := []string{fmt.Sprintf("**%s**", row.Repo), "#" + row.Number}
 			if row.NotEnlisted && !s.Standalone {
-				bits = append(bits, "_not enlisted_", runtimeTextSafe(row.EnlistCommand))
+				label := "_not enlisted_"
+				if row.EnlistHold != "" {
+					label += " (" + runtimeTextSafe(row.EnlistHold) + ")"
+				}
+				bits = append(bits, label, runtimeTextSafe(row.EnlistCommand))
 			}
 			if label := statusFreshnessLabel(row.Freshness, row.ObservedAt); label != "" {
 				bits = append(bits, label)
