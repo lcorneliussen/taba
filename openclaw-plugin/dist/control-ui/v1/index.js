@@ -938,6 +938,10 @@ function serviceLayout(groups, data, width, narrow = width > 0 && width < NARROW
   return { ways, foldWays };
 }
 const REPO_IDENTITY_INSET = 26;
+// Repository names keep at least this many characters before the table
+// folds into its narrow layout; ~8px (1ch) of the bold label.
+const REPO_NAME_MIN_CHARS = 14, REPO_NAME_CHAR_PX = 8;
+const repoNameMinChars = r => Math.min(String(r?.repo ?? r?.project ?? r?.label ?? "?").length, REPO_NAME_MIN_CHARS);
 const pullRequestRows = (repos) => {
   const rows = new Map();
   for (const r of repos) for (const pr of [...(r.pullRequests ?? []), ...(r.pullRequest ? [r.pullRequest] : [])]) {
@@ -1023,7 +1027,7 @@ const REPO_NEXT_WIDTH = 132, REPO_COLUMN_GAP = 10;
 const headerActionCapacity = width => Math.max(1, Math.min(4, Math.floor(((width || 0) - 300) / 108)));
 const repositoryColumns = (narrow, actionWidth = REPO_NEXT_WIDTH, facts = { width: 104, pr: true }) => narrow
   ? [{ head: "Repository", width: "minmax(0,1fr)", overflow: true }, { head: "Next", width: `${actionWidth}px`, align: "end" }]
-  : [{ head: "Repository", width: "fit-content(40%)" }, { head: "Branch", width: "minmax(64px,200px)" }, { head: "Changes", width: `${facts.width}px` }, ...(facts.pr ? [{ head: "Pull request", width: "164px" }] : []), { head: "Next", width: `minmax(${actionWidth}px,1fr)`, align: "end" }];
+  : [{ head: "Repository", width: "fit-content(40%)", overflow: true, minWidth: `${facts.nameMin ?? 0}px` }, { head: "Branch", width: "minmax(64px,200px)" }, { head: "Changes", width: `${facts.width}px` }, ...(facts.pr ? [{ head: "Pull request", width: "164px" }] : []), { head: "Next", width: `minmax(${actionWidth}px,1fr)`, align: "end" }];
 const actionFeedback = () => el("style", { textContent: `
 .wtc-tunnel-trigger:hover,.wtc-tunnel-existing:hover,.wtc-tunnel-option:is(:hover,:focus-visible) { background:var(--bg-hover,rgba(128,128,128,.12)) !important;color:var(--text-strong,var(--text,inherit)) !important; }
 .wtc-tunnel-trigger:focus-visible,.wtc-tunnel-option:focus-visible { outline:2px solid var(--ring,var(--accent,#888));outline-offset:2px; }
@@ -1075,7 +1079,13 @@ const actionFeedback = () => el("style", { textContent: `
 .wtc-local-change .wtc-count-value { width:24px;justify-self:start; }
 .wtc-column-commit { justify-self:start;text-align:left; }
 
-.wtc-count-value { min-width:0;text-align:right;font-size:11px;overflow:hidden;text-overflow:ellipsis; }
+.wtc-count-value { min-width:0;text-align:left;padding-left:3px;font-size:11px;overflow:hidden;text-overflow:ellipsis; }
+.wtc-local-change .wtc-count-value { padding-left:0; }
+.wtc-repo-label>span { border-radius:3px; }
+.wtc-repo-identity .wtc-repo-label { min-width:0 !important; }
+.wtc-repo-label:is(:hover,:focus-visible) { overflow:visible !important;text-overflow:clip !important;position:relative;z-index:3; }
+.wtc-repo-label:is(:hover,:focus-visible)>span { display:inline-block;vertical-align:top;max-width:var(--wtc-reveal-max,none);overflow:hidden;text-overflow:ellipsis;background:var(--card,var(--bg,#161920));box-shadow:0 0 0 3px var(--card,var(--bg,#161920)); }
+.wtc-table>span:has(.wtc-repo-label:is(:hover,:focus-visible)) { z-index:4 !important; }
 @container wtc-panel (max-width:326px) { .wtc-brand-suffix { display:none; } }
 @container wtc-panel (max-width:400px) { .wtc-brand-version { max-width:48px !important; } }
 .wtc-collection>header>div:first-child { flex-wrap:nowrap !important; }
@@ -1155,11 +1165,13 @@ function collectionTables(v) {
     for (const event of ["pointerleave", "blur"]) button.addEventListener(event, () => preview(targets, false));
     return button;
   };
-  let repoFacts = { ahead: false, behind: false, pr: false };
+  let repoFacts = { ahead: false, behind: false, pr: false, nameChars: 0 };
   const FACT_GAP = 10;
   const factTracks = () => [44, ...(repoFacts.ahead ? [36] : []), ...(repoFacts.behind ? [36] : [])];
   const factWidth = () => factTracks().reduce((n, x) => n + x, 0) + (factTracks().length - 1) * FACT_GAP;
-  const repoBaseWidth = () => 128 + factWidth() + (repoFacts.pr ? 164 : 0) + (repoFacts.pr ? 4 : 3) * REPO_COLUMN_GAP;
+  // Icon rail, name, warning slot and the branch track's 64px minimum.
+  const repoNameWidth = () => 56 + Math.ceil(repoFacts.nameChars * REPO_NAME_CHAR_PX);
+  const repoBaseWidth = () => repoNameWidth() + 64 + factWidth() + (repoFacts.pr ? 164 : 0) + (repoFacts.pr ? 4 : 3) * REPO_COLUMN_GAP;
   const repositoryCompact = width => width > 0 && width < repoBaseWidth() + (actionColumns ? REPO_NEXT_WIDTH : 24);
   const repoCapacity = width => Math.max(1, Math.floor(((width || 0) - repoBaseWidth() - 24) / 108));
   const repositoryLayoutKey = width => `${repositoryCompact(width)}:${repositoryCompact(width) ? 1 : repoCapacity(width)}`;
@@ -1575,7 +1587,7 @@ function collectionTables(v) {
     if (batchKey === v.key()) return;
     batchKey = v.key();
     actionColumns = 0;
-    repoFacts = { ahead: false, behind: false, pr: false };
+    repoFacts = { ahead: false, behind: false, pr: false, nameChars: 0 };
     cancelPreparations("Preparation discarded after conversation switch; nothing was pushed.");
     choosing = false; selection = new Map(); batchResults = new Map(); batchLabels = new Map(); batchKeys = new Map(); batchKinds = new Map(); batchActivityIds = new Map(); batchPreview = null; batchExecution && (batchExecution.cancelled = true);
   }
@@ -2166,10 +2178,12 @@ function collectionTables(v) {
   const count = (text, title, tone, run) => {
     const b = css(el("button", { className: "wtc-action-control", type: "button", textContent: String(text), title, ariaLabel: title, disabled: batchIsRunning() }),
       `border:1px solid var(--wtc-control-border,var(--border, rgba(128,128,128,.4)));background:var(--wtc-control-bg,transparent);color:var(--wtc-control-text,${tone});cursor:pointer;font:inherit;font-size:12px;line-height:16px;min-height:var(--wtc-control-height,20px);min-width:var(--wtc-control-width,20px);padding:0 6px;border-radius:var(--radius-sm,6px);white-space:nowrap;font-variant-numeric:tabular-nums`);
-    const parts = String(text).match(/^([±↑↓]) (\d+)$/);
+    // A bare glyph (a merged branch with nothing behind) takes the same cell
+    // as a counted one, so arrows line up down the column and with the header.
+    const parts = String(text).match(/^([±↑↓])(?: (\d+))?$/);
     if (parts) {
       b.className += " wtc-count-control";
-      b.replaceChildren(el("span", { className: "wtc-count-icon", textContent: parts[1] + " " }), el("span", { className: "wtc-count-value", textContent: parts[2] }));
+      b.replaceChildren(el("span", { className: "wtc-count-icon", textContent: parts[2] ? parts[1] + " " : parts[1] }), el("span", { className: "wtc-count-value", textContent: parts[2] ?? "" }));
     }
     b.onclick = async (e) => {
       if (b.disabled) return;
@@ -2340,7 +2354,7 @@ function collectionTables(v) {
         }
         // Absolute icon rails keep their full hit area; text cells still clip.
         const overflow = c.overflow || value?.className === "wtc-lead-slot";
-        const cell = css(el("span", {}, blank ? baselineStrut() : null, value), `${align(c)}${blank ? `width:100%;box-sizing:border-box;min-height:calc(var(--wtc-control-height,20px) + 2px);display:flex;align-items:baseline;align-self:stretch;z-index:1;grid-row:${rowIndex+1};grid-column:${i+1};${c.align === "end" ? "justify-content:flex-end;" : ""}` : ""}min-width:0;overflow:${overflow ? "visible" : "hidden"};text-overflow:ellipsis;white-space:nowrap`);
+        const cell = css(el("span", {}, blank ? baselineStrut() : null, value), `${align(c)}${blank ? `width:100%;box-sizing:border-box;min-height:calc(var(--wtc-control-height,20px) + 2px);display:flex;align-items:baseline;align-self:stretch;z-index:1;grid-row:${rowIndex+1};grid-column:${i+1};${c.align === "end" ? "justify-content:flex-end;" : ""}` : ""}min-width:${c.minWidth ?? 0};overflow:${overflow ? "visible" : "hidden"};text-overflow:ellipsis;white-space:nowrap`);
         if (row.sessionKey) cell.setAttribute("data-repo-session", row.sessionKey);
         return cell;
       }));
@@ -2355,9 +2369,14 @@ function collectionTables(v) {
 
   const repoName = (r) => {
     const href = webUrlOf(r);
-    const label = css(el(href ? "a" : "span", { className: "wtc-repo-label", textContent: nameOf(r) ?? "?", title: [r.owner ? `${r.owner}/${nameOf(r)}` : nameOf(r), r.path].filter(Boolean).join("\n") }),
-      "color:var(--text-strong, inherit);font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;min-width:0");
+    // The name keeps room for its first REPO_NAME_MIN_CHARS characters; a
+    // longer one is cut, and hover or focus shows all of it in place.
+    const label = css(el(href ? "a" : "span", { className: "wtc-repo-label", title: [r.owner ? `${r.owner}/${nameOf(r)}` : nameOf(r), r.path].filter(Boolean).join("\n") }, el("span", { textContent: nameOf(r) ?? "?" })),
+      `color:var(--text-strong, inherit);font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;min-width:${repoNameMinChars(r)}ch`);
     if (href) Object.assign(label, { href, target: "_blank", rel: "noopener noreferrer" });
+    // The revealed name stops at the table's edge rather than widening the view.
+    const reveal = () => { const table = label.closest?.(".wtc-table"); if (table) label.style.setProperty("--wtc-reveal-max", `${Math.max(0, Math.floor(table.getBoundingClientRect().right - label.getBoundingClientRect().left))}px`); };
+    label.addEventListener?.("pointerenter", reveal); label.addEventListener?.("focus", reveal);
     const check = choosing ? el("input", { type: "checkbox", checked: selection.has(r.sessionKey), disabled: batchIsRunning() || reserved(r) || !r.next || !choicesOf(r).some(a => a.available), title: r.next ? "Select this repository’s action" : "No selectable next step", ariaLabel: `Select ${nameOf(r)}` }) : null;
     if (check) {
       check.style.cssText = "align-self:center;width:15px;height:15px;margin:0;accent-color:var(--accent,#75c8c1);flex:none";
@@ -2612,7 +2631,7 @@ function collectionTables(v) {
     const open = pullRequestRows(repos);
     const columns = [
       { head: "PR", width: "28px" },
-      { head: "Repo", width: "44px" },
+      { head: "Repo", width: "fit-content(160px)" },
       { head: "State", width: "44px" },
       { head: "C", width: "14px", title: "CI", align: "center" },
       { head: "M", width: "14px", title: "Merges with its base", align: "center" },
@@ -2646,13 +2665,14 @@ function collectionTables(v) {
       // Retain observed columns so refresh/progress cannot make facts jump sideways.
       repoFacts.ahead ||= repos.some(r => r.dirty > 0 || toPush(r) > 0) || (workers ?? []).some(w => w.repos.some(r => r.toMerge > 0 || r.mergeError));
       repoFacts.behind ||= repos.some(r => toCatchUp(r)) || (workers ?? []).some(w => w.repos.some(r => r.behind > 0));
+      repoFacts.nameChars = Math.max(0, ...repos.map(repoNameMinChars), ...(workers ?? []).flatMap(w => w.repos.map(repoNameMinChars)));
       repoFacts.pr ||= repos.some(r => r.pullRequest || r.pullRequestRefusal || otherPRs(r).length);
       actionColumns = Math.max(actionColumns, choosing ? 1 : 0, ...repos.map(r => repoActionOptions(r).filter(o => !o.disabled && o.label !== "Commit changes").length));
       const availableWidth = v.repoWidth?.() ?? v.width?.() ?? 0;
       narrow = repositoryCompact(availableWidth);
       inlineCapacity = Math.min(Math.max(1, actionColumns), narrow ? 1 : repoCapacity(availableWidth));
       const actionWidth = actionColumns ? inlineCapacity * 108 + 24 : 24;
-      const columns = repositoryColumns(narrow, actionWidth, { width: factWidth(), pr: repoFacts.pr });
+      const columns = repositoryColumns(narrow, actionWidth, { width: factWidth(), pr: repoFacts.pr, nameMin: repoNameWidth() });
       const sharedGrid = !narrow && globalThis.CSS?.supports?.("grid-template-columns", "subgrid");
       // Without subgrid, a flexible branch track and fixed action width align
       // the independently sized header and rows from their shared right edge.

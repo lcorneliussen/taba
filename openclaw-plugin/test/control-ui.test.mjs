@@ -3192,7 +3192,7 @@ test("sparse facts use one line at intermediate widths and observed columns stay
   const resize=width=>observers.slice(start).forEach(o=>o.fn([{contentRect:{width}}]));
   const refresh=async()=>{await [...host.all()].find(n=>n.tagName==="BUTTON"&&(n.title==="Refresh"||/^Updated .*Refresh/.test(n.title))).onclick({preventDefault(){},stopPropagation(){}});await settle();};
   try {
-   resize(390);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Next"]);
+   resize(440);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Next"]);
    assert.equal([...host.all()].some(n=>n.className==="wtc-repo-facts"),false);
    const tracks=[...host.all()].find(n=>n.className==="wtc-change-slots").style.cssText;
    collections.set(context.props.sessionKey,collection([repo("agent-harness"),repo("site",{dirty:0})]));await refresh();
@@ -3200,7 +3200,7 @@ test("sparse facts use one line at intermediate widths and observed columns stay
    collections.set(context.props.sessionKey,busy);await refresh();
    assert.deepEqual(tables(host)[0][0],["Repository","Next"],"a PR and more facts need folding at the same width");
    resize(560);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Pull request","Next"]);
-   calls.length=0;resize(390);resize(560);assert.equal(calls.length,0,"layout changes never dispatch actions");
+   calls.length=0;resize(440);resize(560);assert.equal(calls.length,0,"layout changes never dispatch actions");
   }finally{view.dispose();}
  }}finally{delete globalThis.ResizeObserver;}
 });
