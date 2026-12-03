@@ -400,8 +400,8 @@ func TestCatchUpAutoEnlistHoldsAmbiguousOwnership(t *testing.T) {
 	}
 }
 
-// A Bitbucket branch without an enlisted PR used to stop catch-up with a
-// manual enlist request; it is now found by branch, enlisted, and read.
+// A Bitbucket branch without an enlisted PR is found by branch, enlisted, and
+// its state read.
 func TestCatchUpAutoEnlistsBitbucketBranchPR(t *testing.T) {
 	c, _ := autoEnlistFixture(t, "bitbucket.org", true, "")
 	bin := t.TempDir()
@@ -471,7 +471,7 @@ func TestEnlistForgeLookupReadsLiveState(t *testing.T) {
 
 // autoEnlistDirect calls automatic enlistment for PR #7 on the harness branch
 // topic, as status does after discovery.
-func autoEnlistDirect(c *Context) (PRRecord, string, error) {
+func autoEnlistDirect(c *Context) (autoEnlistResult, error) {
 	return c.autoEnlistBranchPR(context.Background(), "agent-harness", "harness", "topic", "github.com", "example/agent-harness", "7")
 }
 
@@ -489,9 +489,9 @@ func TestAutoEnlistKeepsRecordWrittenDuringForgeRead(t *testing.T) {
 		return autoEnlistOpenHead, nil
 	}
 	t.Cleanup(func() { enlistForgeLookup = old })
-	record, hold, err := autoEnlistDirect(c)
-	if err != nil || hold != "" || record.Repo != "reference" || record.Title != "Earlier title" {
-		t.Fatalf("concurrent record not kept: %+v %q %v", record, hold, err)
+	result, err := autoEnlistDirect(c)
+	if err != nil || result.Hold != "" || result.Written || result.Record.Repo != "reference" || result.Record.Title != "Earlier title" {
+		t.Fatalf("concurrent record not kept: %+v %v", result, err)
 	}
 	records, err := c.ListPRs()
 	if err != nil || len(records) != 1 || records[0].Repo != "reference" {
@@ -526,9 +526,9 @@ func TestAutoEnlistHoldsUnverifiableOrUncheckableEntries(t *testing.T) {
 			autoEnlistStubLookup(t, autoEnlistOpenHead)
 			tc.setup(t, c)
 			before, _ := os.ReadFile(c.PRFile())
-			record, hold, err := autoEnlistDirect(c)
-			if err != nil || hold != tc.hold || record != (PRRecord{}) {
-				t.Fatalf("got %+v %q %v, want hold %q", record, hold, err, tc.hold)
+			result, err := autoEnlistDirect(c)
+			if err != nil || result != (autoEnlistResult{Hold: tc.hold}) {
+				t.Fatalf("got %+v %v, want hold %q", result, err, tc.hold)
 			}
 			if after, _ := os.ReadFile(c.PRFile()); string(after) != string(before) {
 				t.Fatalf("held PR changed the PR file:\n%s\n%s", before, after)
@@ -544,9 +544,9 @@ func TestAutoEnlistIgnoresUnopenableSiblingWithoutPRFile(t *testing.T) {
 	autoEnlistStubLookup(t, autoEnlistOpenHead)
 	dir := filepath.Join(c.Workspace, "broken")
 	fixtureFile(t, filepath.Join(dir, "harness", ".git"), "gitdir: "+filepath.Join(dir, "missing")+"\n", 0644)
-	record, hold, err := autoEnlistDirect(c)
-	if err != nil || hold != "" || record.Number != "7" {
-		t.Fatalf("unopenable sibling without PR file held enlistment: %+v %q %v", record, hold, err)
+	result, err := autoEnlistDirect(c)
+	if err != nil || result.Hold != "" || !result.Written || result.Record.Number != "7" {
+		t.Fatalf("unopenable sibling without PR file held enlistment: %+v %v", result, err)
 	}
 }
 
@@ -559,8 +559,8 @@ func TestAutoEnlistReportsUnwritablePRFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(c.Collection, 0755) })
-	if _, hold, err := autoEnlistDirect(c); err == nil || hold != "" {
-		t.Fatalf("unwritable PR file: hold %q err %v", hold, err)
+	if result, err := autoEnlistDirect(c); err == nil || result.Hold != "" {
+		t.Fatalf("unwritable PR file: %+v %v", result, err)
 	}
 	var report CatchUpReport
 	report.Initiator = c.Collection
@@ -571,5 +571,29 @@ func TestAutoEnlistReportsUnwritablePRFile(t *testing.T) {
 	}
 	if _, err := os.Stat(c.PRFile()); !os.IsNotExist(err) {
 		t.Fatalf("PR file appeared: %v", err)
+	}
+}
+
+// A PR already enlisted without a branch value is not reported or read again
+// on each catch-up: nothing is written, so nothing is enlisted.
+func TestCatchUpDoesNotReportExistingEnlistmentAsEnlisted(t *testing.T) {
+	c, _ := autoEnlistFixture(t, "github.com", false, "")
+	reads := autoEnlistStubLookup(t, autoEnlistOpenHead)
+	fixtureFile(t, c.PRFile(), prHeader+"agent-harness 7 - https://github.com/example/agent-harness/pull/7 Synthetic change\n", 0644)
+	before, _ := os.ReadFile(c.PRFile())
+	target := catchUpTarget{collection: "main", path: c.Harness, repo: "agent-harness", harness: true}
+	for pass := 0; pass < 2; pass++ {
+		var report CatchUpReport
+		report.Initiator = c.Collection
+		c.catchUpAutoEnlist(&report, target, "topic")
+		if rows := autoEnlistCatchUpRows(report); len(rows) != 0 {
+			t.Fatalf("pass %d reported an existing enlistment: %+v", pass, rows)
+		}
+	}
+	if *reads != 0 {
+		t.Fatalf("existing enlistment was read from the forge %d times", *reads)
+	}
+	if after, _ := os.ReadFile(c.PRFile()); string(after) != string(before) {
+		t.Fatalf("PR file changed:\n%s\n%s", before, after)
 	}
 }

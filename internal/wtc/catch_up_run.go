@@ -960,13 +960,13 @@ func (c *Context) catchUpAutoEnlist(report *CatchUpReport, t catchUpTarget, bran
 		return
 	}
 	command := branding.Text("{{command}} pr enlist ") + shellQuote(name) + " " + number + " --branch " + shellQuote(branch)
-	record, hold, err := c.autoEnlistBranchPR(ctx, name, dir, branch, forge, slug, number)
+	result, err := c.autoEnlistBranchPR(ctx, name, dir, branch, forge, slug, number)
 	switch {
 	case err != nil:
 		report.add("enlist", t.collection, t.repo, "skipped", "PR #"+number+" on branch "+catchUpLookupLabel(branch)+" not enlisted: the PR file could not be written; run "+command, "", "", "")
-	case hold != "":
-		report.add("enlist", t.collection, t.repo, "skipped", "PR #"+number+" on branch "+catchUpLookupLabel(branch)+" not enlisted: "+hold+"; run "+command+" if it belongs here", "", "", "")
-	default:
-		report.add("enlist", t.collection, t.repo, "updated", "enlisted PR #"+record.Number+" found on branch "+catchUpLookupLabel(branch), "", "", "")
+	case result.Hold != "":
+		report.add("enlist", t.collection, t.repo, "skipped", "PR #"+number+" on branch "+catchUpLookupLabel(branch)+" not enlisted: "+result.Hold+"; run "+command+" if it belongs here", "", "", "")
+	case result.Written:
+		report.add("enlist", t.collection, t.repo, "updated", "enlisted PR #"+result.Record.Number+" found on branch "+catchUpLookupLabel(branch), "", "", "")
 	}
 }

@@ -25,26 +25,40 @@ import (
 // Callers decide when writing is allowed: never in a standalone checkout, a
 // workspace sweep, a preview or a dry run.
 
+// autoEnlistResult is the outcome of one automatic enlistment: the record now
+// enlisted for the PR, whether this call wrote it, or the hold that left the PR
+// for the manual command.
+type autoEnlistResult struct {
+	Record  PRRecord
+	Written bool
+	Hold    string
+}
+
 // autoEnlistBranchPR enlists PR number of the repository named repoName,
 // checked out at dir on branch, unless ownership is not evidently this
-// collection's. It returns the enlisted record, or a hold explaining why the PR
-// was left for the manual command. A record already present for the PR is
-// returned as is, without rewriting the file.
-func (c *Context) autoEnlistBranchPR(ctx context.Context, repoName, dir, branch, forge, slug, number string) (PRRecord, string, error) {
+// collection's. A record already present for the PR is returned as is, without
+// a forge read or rewriting the file.
+func (c *Context) autoEnlistBranchPR(ctx context.Context, repoName, dir, branch, forge, slug, number string) (autoEnlistResult, error) {
+	held := func(hold string) (autoEnlistResult, error) { return autoEnlistResult{Hold: hold}, nil }
 	if c.Standalone || c.statusSweep {
-		return PRRecord{}, "this view does not enlist", nil
+		return held("this view does not enlist")
 	}
 	key, valid := statusPRInventoryKey(forge, slug, number)
 	if !valid || dir == "" || branch == "" || ValidatePRIdentity(repoName, number) != nil {
-		return PRRecord{}, "its forge identity cannot be verified", nil
+		return held("its forge identity cannot be verified")
 	}
-	// Local ownership first: a lasting ambiguity costs no forge read on each
-	// status pass.
+	// Local checks first: an existing entry or a lasting ambiguity costs no
+	// forge read on each pass. The lock below settles races with writers.
+	if records, err := c.ListPRs(); err == nil {
+		if claimed, _ := c.prRecordsClaim(records, repoName, dir, key, number); claimed != nil {
+			return autoEnlistResult{Record: *claimed}, nil
+		}
+	}
 	if hold := c.autoEnlistOtherWorktree(ctx, dir, branch); hold != "" {
-		return PRRecord{}, hold, nil
+		return held(hold)
 	}
 	if hold := c.autoEnlistSiblingClaim(ctx, repoName, dir, key, number); hold != "" {
-		return PRRecord{}, hold, nil
+		return held(hold)
 	}
 	// The live read shares status's forge budget and cooldown: a refused
 	// allowance dispatches nothing, and the next pass tries again.
@@ -55,26 +69,25 @@ func (c *Context) autoEnlistBranchPR(ctx context.Context, repoName, dir, branch,
 		return nil, lookupErr
 	})
 	if err != nil && refused.reason != "" {
-		return PRRecord{}, "forge reads are paused; a later pass tries again", nil
+		return held("forge reads are paused; a later pass tries again")
 	}
 	head.Branch, head.URL, head.Title = cleanPRField(head.Branch), cleanPRField(head.URL), cleanPRField(head.Title)
 	if err != nil || head.Branch == "" {
-		return PRRecord{}, "its state could not be confirmed with " + forge, nil
+		return held("its state could not be confirmed with " + forge)
 	}
 	if head.State != "OPEN" && head.State != "DRAFT" {
-		return PRRecord{}, "it is not open on " + forge, nil
+		return held("it is not open on " + forge)
 	}
 	if !c.enlistBranchIsHead(dir, branch, head.Branch) {
-		return PRRecord{}, "its head branch is not " + branch, nil
+		return held("its head branch is not " + branch)
 	}
-	record := PRRecord{Repo: repoName, Number: number, Branch: branch, URL: prURLForStatus(forge, slug, number), Title: head.Title}
+	result := autoEnlistResult{Record: PRRecord{Repo: repoName, Number: number, Branch: branch, URL: prURLForStatus(forge, slug, number), Title: head.Title}}
 	// Prefer the forge's own link when it names the same pull request.
 	if urlSlug, urlForge, err := statusParsePRURL(head.URL, number); err == nil {
 		if same, ok := statusPRInventoryKey(urlForge, urlSlug, number); ok && same == key {
-			record.URL = head.URL
+			result.Record.URL = head.URL
 		}
 	}
-	hold := ""
 	err = c.withPRLock(func() error {
 		records, err := c.ListPRs()
 		if err != nil {
@@ -82,13 +95,13 @@ func (c *Context) autoEnlistBranchPR(ctx context.Context, repoName, dir, branch,
 		}
 		switch claimed, unverifiable := c.prRecordsClaim(records, repoName, dir, key, number); {
 		case claimed != nil:
-			record = *claimed
+			result.Record = *claimed
 			return nil
 		case unverifiable:
-			hold = "an enlisted entry with the same number cannot be verified"
+			result = autoEnlistResult{Hold: "an enlisted entry with the same number cannot be verified"}
 			return nil
 		}
-		if err := c.rewritePRsLocked(record.Repo, record.Number, &record); err != nil {
+		if err := c.rewritePRsLocked(result.Record.Repo, result.Record.Number, &result.Record); err != nil {
 			return err
 		}
 		records, err = c.ListPRs()
@@ -96,15 +109,15 @@ func (c *Context) autoEnlistBranchPR(ctx context.Context, repoName, dir, branch,
 			return err
 		}
 		if claimed, _ := c.prRecordsClaim(records, repoName, dir, key, number); claimed != nil {
-			record = *claimed
+			result.Record, result.Written = *claimed, true
 			return nil
 		}
 		return fmt.Errorf("enlisted PR was not present after writing")
 	})
-	if err != nil || hold != "" {
-		return PRRecord{}, hold, err
+	if err != nil {
+		return autoEnlistResult{}, err
 	}
-	return record, "", nil
+	return result, nil
 }
 
 // prRecordsClaim finds the record among records that names the PR with

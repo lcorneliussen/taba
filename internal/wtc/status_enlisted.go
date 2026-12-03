@@ -932,17 +932,19 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 				// owns; the manual command covers the rest.
 				hold := ""
 				if enlist {
-					record, why, err := c.autoEnlistBranchPR(ctx, row.Repo, row.Dir, row.Branch, forge, slug, number)
+					result, err := c.autoEnlistBranchPR(ctx, row.Repo, row.Dir, row.Branch, forge, slug, number)
 					switch {
 					case err != nil:
 						hold = "the PR file could not be written"
 						c.statusProgress(fmt.Sprintf("Could not enlist %s#%s: %v", row.Repo, number, err))
-					case why != "":
-						hold = why
+					case result.Hold != "":
+						hold = result.Hold
 					default:
-						c.statusProgress(fmt.Sprintf("Enlisted %s#%s found on branch %s", row.Repo, number, row.Branch))
-						if record.Title != "" {
-							discovered.Title, discovered.DisplayTitle = record.Title, record.Title
+						if result.Written {
+							c.statusProgress(fmt.Sprintf("Enlisted %s#%s found on branch %s", row.Repo, number, row.Branch))
+						}
+						if result.Record.Title != "" {
+							discovered.Title, discovered.DisplayTitle = result.Record.Title, result.Record.Title
 						}
 					}
 				}
