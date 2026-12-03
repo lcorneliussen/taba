@@ -99,3 +99,44 @@ func TestProcessEnvironment(t *testing.T) {
 		t.Fatalf("process lookup: (%q, %v)", value, set)
 	}
 }
+
+func TestLegacyOffReadsTabaNamesOnly(t *testing.T) {
+	restoreLegacy(t, false, true)
+	t.Setenv("WTC_ENVCOMPAT_OFF", "legacy")                               // taba:allow-wtc: compat switch, goes in 0.3
+	if value, set := LookupEnv("WTC_ENVCOMPAT_OFF"); set || value != "" { // taba:allow-wtc: compat switch, goes in 0.3
+		t.Fatalf("old name read with compatibility off: (%q, %v)", value, set)
+	}
+	if got := Both("WTC_ENVCOMPAT_OFF", "x"); len(got) != 1 || got[0] != "TABA_ENVCOMPAT_OFF=x" { // taba:allow-wtc: compat switch, goes in 0.3
+		t.Fatalf("Both with compatibility off: %v", got)
+	}
+}
+
+func TestSettleLegacyFirstCallWins(t *testing.T) {
+	restoreLegacy(t, true, false)
+	SettleLegacy(false)
+	SettleLegacy(true)
+	if Legacy() {
+		t.Fatal("a later collection changed the process setting")
+	}
+}
+
+func TestParseSwitch(t *testing.T) {
+	for value, want := range map[string][2]bool{"on": {true, true}, "OFF": {false, true}, " 1 ": {true, true}, "no": {false, true}, "": {false, false}, "maybe": {false, false}} {
+		if on, ok := ParseSwitch(value); on != want[0] || ok != want[1] {
+			t.Errorf("ParseSwitch(%q) = %v, %v", value, on, ok)
+		}
+	}
+}
+
+// restoreLegacy sets the process switch for one test and restores it after.
+func restoreLegacy(t *testing.T, on, settled bool) {
+	legacy.Lock()
+	savedOn, savedSettled := legacy.on, legacy.settled
+	legacy.on, legacy.settled = on, settled
+	legacy.Unlock()
+	t.Cleanup(func() {
+		legacy.Lock()
+		legacy.on, legacy.settled = savedOn, savedSettled
+		legacy.Unlock()
+	})
+}

@@ -174,7 +174,7 @@ func (c *Context) RenderEnv() ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", entry.key, err)
 		}
-		for _, line := range envcompat.Both(entry.key, q) {
+		for _, line := range c.bothNames(entry.key, q) {
 			fmt.Fprintln(&b, line)
 		}
 	}

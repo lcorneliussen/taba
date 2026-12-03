@@ -14,7 +14,7 @@ import (
 
 // The network guard comes first: it reads HOME before forgeFixtures moves it,
 // and its check (that no real forge client was launched) runs last (#471).
-func TestMain(m *testing.M) { testenv.Main(m, networkGuardFixture, forgeFixtures) }
+func TestMain(m *testing.M) { testenv.Main(m, networkGuardFixture, forgeFixtures, settleLegacyOn) }
 
 func forgeFixtures() (cleanup func() error) {
 	statusTurnOffSharedForgeBudgetAndAudit()
