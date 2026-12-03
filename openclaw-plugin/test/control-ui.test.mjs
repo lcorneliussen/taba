@@ -3196,6 +3196,7 @@ test("sparse facts use one line at intermediate widths and observed columns stay
   const resize=width=>observers.slice(start).forEach(o=>o.fn([{contentRect:{width}}]));
   const refresh=async()=>{await [...host.all()].find(n=>n.tagName==="BUTTON"&&(n.title==="Refresh"||/^Updated .*Refresh/.test(n.title))).onclick({preventDefault(){},stopPropagation(){}});await settle();};
   try {
+   resize(360);assert.deepEqual(tables(host)[0][0],["Repository","Next"],"a 13-character name folds the table rather than being cut");
    resize(440);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Next"]);
    assert.equal([...host.all()].some(n=>n.className==="wtc-repo-facts"),false);
    const tracks=[...host.all()].find(n=>n.className==="wtc-change-slots").style.cssText;

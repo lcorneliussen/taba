@@ -2660,7 +2660,7 @@ function collectionTables(v) {
         ? count("discard?", `Click again to discard sub-session ${w.name}. ${subFacts(w)}`, TONE.failure, () => discardSub(w))
         : smallButton("✕", `Discard sub-session ${w.name}${w.repos.length > 1 ? `, in all its ${w.repos.length} repositories` : ""}: deletes its sessions, and OpenClaw removes its worktrees. ${subFacts(w)}`, () => discardSub(w));
     const name = css(el("span", { title: `Sub-session ${w.name}: a session of this conversation that worked in a checkout of its own (${w.collection}). Its work merges into the collection; it never gets a pull request.` },
-      muted("↳"), css(el("span", { textContent: w.name }), "font-weight:600"), discard), "display:inline-flex;align-items:center;gap:6px;padding-left:10px;min-width:0");
+      muted("↳"), css(el("span", { textContent: w.name }), "font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"), discard), "display:inline-flex;align-items:center;gap:6px;padding-left:10px;min-width:0;max-width:100%;overflow:hidden");
     const up = busyHere ? working()
       : r.mergeError ? toned("?", TONE.failure, r.mergeError)
       : r.toMerge > 0 ? count(`↑ ${r.toMerge}`, `${plural(r.toMerge, "commit")} on ${r.branch} not in the collection's ${nameOf(r)}. Merge them in (wtc catch-up --from ${r.branch}); never to the forge, never rebases`, TONE.pending, () => mergeSub(w, r))
@@ -2716,7 +2716,8 @@ function collectionTables(v) {
       // Retain observed columns so refresh/progress cannot make facts jump sideways.
       repoFacts.ahead ||= repos.some(r => r.dirty > 0 || toPush(r) > 0) || (workers ?? []).some(w => w.repos.some(r => r.toMerge > 0 || r.mergeError));
       repoFacts.behind ||= repos.some(r => toCatchUp(r)) || (workers ?? []).some(w => w.repos.some(r => r.behind > 0));
-      repoFacts.nameChars = Math.max(0, ...repos.map(repoNameMinChars), ...(workers ?? []).flatMap(w => w.repos.map(repoNameMinChars)));
+      // Sub-session rows show their session name and clip it; only repository names set the minimum.
+      repoFacts.nameChars = Math.max(0, ...repos.map(repoNameMinChars));
       repoFacts.pr ||= repos.some(r => r.pullRequest || r.pullRequestRefusal || r.pullRequestUnknown || otherPRs(r).length);
       actionColumns = Math.max(actionColumns, choosing ? 1 : 0, ...repos.map(r => repoActionOptions(r).filter(o => !o.disabled && o.label !== "Commit changes").length));
       const availableWidth = v.repoWidth?.() ?? v.width?.() ?? 0;
