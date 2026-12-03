@@ -166,8 +166,11 @@ live" is the safer read. Keep a **merged** PR enlisted after returning the
 worktree to the tip (§3.1) while main checks or required delivery remain.
 Status may archive old rows; that does not end `taba-follow` ownership.
 
-A branch with **no enlistment** (never enlisted, or the enlistment predates
-the PR) falls back to asking GitHub for that one branch, in every state:
+A branch with **no enlistment** in this collection is first checked for an
+open or draft PR: one this collection evidently owns is enlisted (an `enlist`
+row reports it; `--dry-run` and `--all` never enlist). Otherwise
+(never enlisted, or the enlistment predates the PR) it falls back to asking
+GitHub for that one branch, in every state:
 
 ```bash
 gh pr list --repo <slug> --head <branch> --state all --json state --jq '.[0].state'

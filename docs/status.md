@@ -57,13 +57,17 @@ collection, since each needs one; none of them starts the live view.
 | `↑2` | Two commits ahead of the upstream, or the development-ref fallback. |
 | `↓1` | One commit behind the development tip or an open PR's base. |
 | `↓1*` / `·*` | The behind count uses a collection-local base override. `?` in the live view lists each override's ref and reason. |
-| `?` in the ahead or behind cell | Unknown: an unmanaged worktree's comparison ref does not resolve. The row stays; Markdown names the ref. |
+| `?` in the ahead or behind cell | Unknown: the comparison ref does not resolve (a remote not yet pushed or fetched, a mismatched `default_ref`), `HEAD` has no commits yet, or the worktree could not be read. The row stays; Markdown and JSON `diagnostic` say why. |
 | `✗3` / `✗` in the behind cell | A local or PR conflict, retaining a nonzero behind count when available. A PR conflict does not imply a dirty checkout. |
 | `[gone]` after the branch | Git reports the configured upstream missing. It does not establish remote preservation of local work. |
 
 JSON names `ahead_ref`, `ahead_basis` (`upstream` or `development-tip`) and
-`upstream_state`; `ahead_unknown` and `behind_unknown` mark an unmanaged
-worktree's count left at 0 because its ref does not resolve. Ahead and behind
+`upstream_state`; `ahead_unknown` and `behind_unknown` mark a count left at 0
+because its ref does not resolve or `HEAD` has no commits yet, and
+`diagnostic` gives the reason in one fixed sentence, never raw Git output. A
+worktree that cannot be read keeps a row marked `unreadable`; its siblings and
+enlisted PRs still show, `unreadable` in the report names it, and the exit
+status says the result is partial. Ahead and behind
 need not use the same ref. Neither count is a changed-file count or a general
 proof that work needs pushing. Raw counts can remain after squash landing; see
 [squash status](squash-status.md).
@@ -463,6 +467,16 @@ logs/JSON for detail. Color supports the text and position; it does not replace 
 archived PRs; `q` quits. Repository, branch, PR and build cells are terminal
 hyperlinks that open with the terminal's modifier-click. `NO_COLOR` keeps
 links; `TERM=dumb` uses plain text.
+
+While the live view runs with stderr on a terminal, anything written to stderr
+by status or its child processes, including diagnostics the operating system
+prints in a child before it starts its command, is kept out of the view: a
+`stderr: N line(s)` line points to the end of the refresh log (`l`), which
+shows the last 200 lines. Failed commands are still reported as errors in the
+view. Stderr is restored when the view closes; a clean exit then says how many
+lines were kept, and a failed one, or a status that closes before its live
+view opens (`WTC_STATUS_WATCH=0`), prints them. A redirected stderr
+(`2>file`) is left alone.
 
 ### Mouse, selection and copying
 

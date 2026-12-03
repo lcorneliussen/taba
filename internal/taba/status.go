@@ -41,8 +41,9 @@ type StatusSnapshot struct {
 	Runtime      []RuntimeItem          `json:"runtime,omitempty"`
 	Retirement   []RetirementAssessment `json:"retirement,omitempty"`
 	// Unreadable lists collections a workspace sweep could not read, and in a
-	// local sweep repositories without a resolvable Git owner, each with a
-	// sanitized reason. A non-empty list is a partial result.
+	// local sweep repositories without a resolvable Git owner or worktrees that
+	// could not be read, each with a sanitized reason. A non-empty list is a
+	// partial result.
 	Unreadable []StatusUnreadable `json:"unreadable,omitempty"`
 }
 
@@ -80,6 +81,12 @@ type StatusRepo struct {
 	Prod          *StatusBuild `json:"prod"`
 	Runtime       string       `json:"runtime,omitempty"`
 	ReviewOnly    bool         `json:"review_only,omitempty"`
+	// Diagnostic says, in one fixed sentence, why a count is unknown or the
+	// row is degraded. It never carries raw Git output or local paths.
+	Diagnostic string `json:"diagnostic,omitempty"`
+	// Unreadable marks a row whose worktree could not be read; only its
+	// identity is known. The snapshot's Unreadable list names it too.
+	Unreadable bool `json:"unreadable,omitempty"`
 	// Next is the repository's next step, read from the facts above; nil
 	// when nothing waits on anyone.
 	Next    *next.Step    `json:"next,omitempty"`
@@ -138,6 +145,9 @@ type StatusPRRow struct {
 	// NotEnlisted marks transient branch discoveries, never durable follow-up ownership.
 	NotEnlisted   bool   `json:"not_enlisted,omitempty"`
 	EnlistCommand string `json:"enlist_command,omitempty"`
+	// EnlistHold says why an ordinary status pass left a discovered PR for the
+	// manual command instead of enlisting it, for example ambiguous ownership.
+	EnlistHold string `json:"enlist_hold,omitempty"`
 	// StateSource, Freshness and ObservedAt describe only PR state, independently
 	// of snapshot age. They do not date checks, reviews or mergeability.
 	StateSource     string         `json:"observation_source,omitempty"`
@@ -320,18 +330,27 @@ func statusLocalRepoContext(ctx context.Context, t catchUpTarget) (StatusRepo, e
 	} else if ahead, behind, ok := statusResourceCounts(ctx, t.path, upstream, t.ref); ok {
 		row.Ahead, row.Behind = ahead, behind
 	} else {
-		// On an unmanaged row, a comparison ref that does not resolve (a
-		// fallback or a stored unmanaged base) leaves its count unknown and
-		// keeps the row. Other count failures, and a registered repository's
-		// missing base, still fail it.
+		// A comparison ref that does not resolve (a remote not yet pushed or
+		// fetched, a mismatched default_ref, an unmanaged fallback) or an
+		// unborn HEAD leaves a count unknown, with a fixed diagnostic, and
+		// keeps the row. Other count failures return a read error, and the
+		// snapshot keeps that worktree as an unreadable row.
 		row.Ahead, err = statusCountContext(ctx, t.path, upstream.String()+"..HEAD")
-		if err != nil && (t.managed || !statusRefMissing(ctx, t.path, upstream)) {
-			return StatusRepo{}, fmt.Errorf("%s ahead count: %w", t.path, err)
+		if err != nil {
+			if row.Diagnostic = statusCountUnknownReason(ctx, t, upstream); row.Diagnostic == "" {
+				return StatusRepo{}, &statusRepoReadError{path: t.path, phase: "ahead count", err: err}
+			}
 		}
 		row.AheadUnknown = err != nil
 		row.Behind, err = statusCountContext(ctx, t.path, "HEAD.."+t.ref.String())
-		if err != nil && (t.managed || !statusRefMissing(ctx, t.path, t.ref)) {
-			return StatusRepo{}, fmt.Errorf("%s development-tip count: %w", t.path, err)
+		if err != nil {
+			reason := statusCountUnknownReason(ctx, t, t.ref)
+			if reason == "" {
+				return StatusRepo{}, &statusRepoReadError{path: t.path, phase: "development-tip count", err: err}
+			}
+			if row.Diagnostic == "" {
+				row.Diagnostic = reason
+			}
 		}
 		row.BehindUnknown = err != nil
 	}
@@ -340,7 +359,7 @@ func statusLocalRepoContext(ctx context.Context, t catchUpTarget) (StatusRepo, e
 	} else {
 		porcelain, err := statusGitContext(ctx, t.path, "status", "--porcelain")
 		if err != nil {
-			return StatusRepo{}, fmt.Errorf("%s working tree: %w", t.path, err)
+			return StatusRepo{}, &statusRepoReadError{path: t.path, phase: "working tree", err: err}
 		}
 		if porcelain != "" {
 			row.Changed = len(strings.Split(porcelain, "\n"))
@@ -391,7 +410,13 @@ func (c *Context) statusLocalSnapshot(all, includeChoices bool) (StatusSnapshot,
 		c.statusProgress(fmt.Sprintf("Reading worktrees %d/%d", i+1, len(targets)))
 		row, err := statusLocalRepoContext(c.resourceContext(), target)
 		if err != nil {
-			return snapshot, err
+			if err := statusCanceled(c.resourceContext(), err); err != nil {
+				return snapshot, err
+			}
+			// One unreadable worktree keeps its siblings and the enlisted PRs;
+			// the row and the partial result name it with a fixed reason.
+			row = statusUnreadableRepo(target, err)
+			snapshot.Unreadable = append(snapshot.Unreadable, StatusUnreadable{Collection: runtimeTextSafe(target.collection), Reason: unreadableWorktree + " " + runtimeTextSafe(row.Dir)})
 		}
 		if row.Behind != 0 {
 			snapshot.StaleCount++

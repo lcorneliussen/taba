@@ -164,7 +164,7 @@ func TestEnlistForgeLookupRunsGitHubView(t *testing.T) {
 	if err != nil || head.Branch != "feature/x" {
 		t.Fatalf("lookup = %+v, %v", head, err)
 	}
-	if raw, _ := os.ReadFile(calls); !strings.Contains(string(raw), "pr view 7 --repo example/widget --json number,headRefName,url,title") {
+	if raw, _ := os.ReadFile(calls); !strings.Contains(string(raw), "pr view 7 --repo example/widget --json number,headRefName,url,title,state,isDraft\n") {
 		t.Fatalf("gh argv = %s", raw)
 	}
 }

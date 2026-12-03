@@ -757,6 +757,9 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 		}
 	}
 	enlistedBranches := map[string]bool{}
+	// Only a pass that may record merges here may enlist: never a preview, a
+	// workspace sweep or a standalone checkout.
+	enlist := recordMerges && !c.statusSweep
 	// Retain the original references for branch-return authority. A recovered
 	// URL repairs status metadata; it must not move a checkout in this refresh.
 	originalRecords := append([]PRRecord(nil), records...)
@@ -915,18 +918,46 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 				MergeConflicts: detail.MergeConflicts, MergeSource: detail.MergeSource, MergeHead: mergeHead, MergeBase: mergeBase}
 			identity, valid := statusPRInventoryKey(forge, slug, number)
 			if !valid || !inventoried[identity] {
-				command := branding.Text("{{command}} pr enlist ") + shellQuote(row.Repo) + " " + number + " --branch " + shellQuote(row.Branch)
-				snapshot.PRs = append(snapshot.PRs, StatusPRRow{
+				discovered := StatusPRRow{
 					Repo: row.Repo, Number: detail.Number, State: detail.State,
-					NotEnlisted: true, EnlistCommand: command,
-					Title: detail.Title, DisplayTitle: "not enlisted — " + command + "  " + detail.Title,
+					Title: detail.Title, DisplayTitle: detail.Title,
 					Slug: slug, URL: statusString(prURLForStatus(forge, slug, number)),
 					Checks: statusString(detail.Checks), Merge: statusString(detail.Merge), Review: statusString(detail.Review),
 					Draft: detail.State == "DRAFT", HeadCommit: detail.HeadCommit, Base: detail.Base,
 					Freshness: detail.Freshness, ObservedAt: detail.ObservedAt, StateSource: detail.StateSource,
 					MergeConflicts: detail.MergeConflicts, MergeSource: detail.MergeSource, MergeHead: mergeHead, MergeBase: mergeBase,
 					worktreeDir: row.Dir,
-				})
+				}
+				// An ordinary pass of this collection enlists what it evidently
+				// owns; the manual command covers the rest.
+				hold := ""
+				if enlist {
+					result, err := c.autoEnlistBranchPR(ctx, row.Repo, row.Dir, row.Branch, forge, slug, number)
+					switch {
+					case err != nil:
+						hold = "the PR file could not be written"
+						c.statusProgress(fmt.Sprintf("Could not enlist %s#%s: %v", row.Repo, number, err))
+					case result.Hold != "":
+						hold = result.Hold
+					default:
+						if result.Written {
+							c.statusProgress(fmt.Sprintf("Enlisted %s#%s found on branch %s", row.Repo, number, row.Branch))
+						}
+						if result.Record.Title != "" {
+							discovered.Title, discovered.DisplayTitle = result.Record.Title, result.Record.Title
+						}
+					}
+				}
+				if !enlist || hold != "" {
+					command := branding.Text("{{command}} pr enlist ") + shellQuote(row.Repo) + " " + number + " --branch " + shellQuote(row.Branch)
+					discovered.NotEnlisted, discovered.EnlistCommand, discovered.EnlistHold = true, command, hold
+					label := "not enlisted"
+					if hold != "" {
+						label += " (" + hold + ")"
+					}
+					discovered.DisplayTitle = label + " — " + command + "  " + detail.Title
+				}
+				snapshot.PRs = append(snapshot.PRs, discovered)
 				if valid {
 					inventoried[identity] = true
 				}
@@ -1066,7 +1097,7 @@ func statusPRBase(snapshot *StatusSnapshot, index int, base string) {
 		return
 	}
 	r := &snapshot.Repos[index]
-	if !catchUpGitOK(r.Worktree, "check-ref-format", "--branch", base) {
+	if r.Unreadable || !catchUpGitOK(r.Worktree, "check-ref-format", "--branch", base) {
 		return
 	}
 	ref := gitref.RemoteBranch("origin", base)
@@ -1079,6 +1110,10 @@ func statusPRBase(snapshot *StatusSnapshot, index int, base string) {
 	}
 	r.Behind, r.BehindUnknown, r.baseRef = behind, false, ref
 	r.ComparisonRef = ref.Short()
+	if !r.AheadUnknown {
+		// The reason named the default base this count no longer uses.
+		r.Diagnostic = ""
+	}
 	if behind > 0 {
 		snapshot.StaleCount++
 	}

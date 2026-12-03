@@ -1,6 +1,9 @@
 package taba
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // Diagnosis causes: what observation failed or what was observed wrong. They
 // are stable codes for JSON consumers; presentation picks its own words.
@@ -8,6 +11,11 @@ const (
 	// The runner answered but is still starting, so task state is not
 	// observable yet. Nothing is known about the task itself.
 	DiagnosisRunnerStarting = "runner-starting"
+	// The runner has reported starting for longer than its startup grace:
+	// a live runner that lost its discovery record looks like this. Task
+	// state is unknown; nothing about task ownership or readiness is
+	// inferred, from a reachable port or otherwise.
+	DiagnosisRunnerDiscovery = "runner-discovery-unavailable"
 	// The runner, its binary or the collection's runtime manifest could not
 	// be read. Task state is unknown, not stopped.
 	DiagnosisRunnerUnavailable = "runner-unavailable"
@@ -64,6 +72,12 @@ type RuntimeDiagnosis struct {
 	// Target is what the recommendation acts on: the collection for a runner
 	// problem, the task path, the provider, or the declaring directory.
 	Target string `json:"target,omitempty"`
+	// Since and LastObserved date a runner discovery problem (RFC 3339):
+	// when Taba first saw the runner starting, and when it last recorded
+	// the runner running (recorded at most once a minute while unchanged).
+	// LastObserved is empty when Taba never recorded it running.
+	Since        string `json:"since,omitempty"`
+	LastObserved string `json:"last_observed,omitempty"`
 }
 
 // RuntimeDiagnose fills in the diagnosis of each item that has a problem, as
@@ -102,6 +116,12 @@ func runtimeDiagnosis(item RuntimeItem) *RuntimeDiagnosis {
 	d := &RuntimeDiagnosis{Detail: runtimeEvidence(item), Scope: DiagnosisScopeTask, Target: item.Path}
 	live := item.State == "ready" || item.State == "running"
 	switch {
+	case item.runnerStarting && item.runnerDiscovery.Lost:
+		d.Cause, d.Scope, d.Next, d.Target = DiagnosisRunnerDiscovery, DiagnosisScopeRunner, DiagnosisNextInspect, item.Collection
+		d.Since = item.runnerDiscovery.StartingSince.Format(time.RFC3339)
+		if !item.runnerDiscovery.LastRunningAt.IsZero() {
+			d.LastObserved = item.runnerDiscovery.LastRunningAt.Format(time.RFC3339)
+		}
 	case item.runnerStarting:
 		d.Cause, d.Scope, d.Next, d.Target = DiagnosisRunnerStarting, DiagnosisScopeRunner, DiagnosisNextInspect, item.Collection
 	case item.Kind == "configuration" && item.Error != "":

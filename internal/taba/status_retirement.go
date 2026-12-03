@@ -55,6 +55,9 @@ func statusRetirementFacts(snapshot *StatusSnapshot) {
 			a.Blockers = append(a.Blockers, reason)
 		}
 		for _, repo := range snapshot.Repos {
+			if repo.Collection == a.Collection && repo.Unreadable {
+				add(fmt.Sprintf("%s: worktree could not be read in status.", repo.Dir))
+			}
 			if repo.Collection == a.Collection && repo.PRUnconfirmed && repo.PR == nil {
 				add(fmt.Sprintf("%s: pull request state is unconfirmed in status.", repo.Dir))
 			}

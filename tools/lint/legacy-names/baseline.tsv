@@ -16,7 +16,7 @@
 62	cmd/taba/dev_test.go
 2	cmd/taba/doctor_bitbucket_client_test.go
 7	cmd/taba/doctor_conventions.go
-9	cmd/taba/doctor_conventions_test.go
+12	cmd/taba/doctor_conventions_test.go
 1	cmd/taba/doctor_named_tunnels.go
 7	cmd/taba/doctor_named_tunnels_test.go
 7	cmd/taba/doctor_requirements_test.go
@@ -93,6 +93,7 @@
 2	cmd/taba/status_runtime.go
 3	cmd/taba/status_runtime_test.go
 4	cmd/taba/status_startup.go
+3	cmd/taba/status_stderr543_test.go
 1	cmd/taba/status_tui.go
 13	cmd/taba/status_tui_test.go
 4	cmd/taba/status_twg_profile_test.go
@@ -150,9 +151,10 @@
 10	docs/sandbox-projects.md
 2	docs/service-discovery.md
 1	docs/squash-status.md
+1	docs/status-discovered-prs.md
 1	docs/status-mergeability.md
 1	docs/status-version.md
-7	docs/status.md
+8	docs/status.md
 5	docs/tunnel-doctor.md
 4	docs/tunnel-project-defaults.md
 1	docs/tunnel-provider-availability.md
@@ -235,8 +237,8 @@
 19	internal/taba/config_inputs_test.go
 1	internal/taba/config_requirements_adapter_test.go
 3	internal/taba/context_test.go
-111	internal/taba/conventions.go
-70	internal/taba/conventions_test.go
+131	internal/taba/conventions.go
+88	internal/taba/conventions_test.go
 4	internal/taba/defaults/agent-envrc
 4	internal/taba/defaults/bootstrap.md
 64	internal/taba/defaults/browse/wtc-browse.lua
@@ -305,6 +307,8 @@
 5	internal/taba/new.go
 12	internal/taba/new_test.go
 5	internal/taba/pr.go
+1	internal/taba/pr_auto_enlist.go
+12	internal/taba/pr_auto_enlist_test.go
 1	internal/taba/pr_declined562_test.go
 1	internal/taba/pr_enlist_preservation_test.go
 3	internal/taba/pr_enlist_verify_test.go
@@ -336,6 +340,8 @@
 1	internal/taba/release-notes/0.2.7.md
 2	internal/taba/release-notes/0.2.8.md
 2	internal/taba/release-notes/0.2.9.md
+2	internal/taba/release-notes/unreleased/375-doctor-repo-references.md
+1	internal/taba/release-notes/unreleased/375-legacy-names-ratchet.md
 6	internal/taba/release-notes/unreleased/547-doctor-skill-boundary.md
 1	internal/taba/release-notes/unreleased/552-rex-terminal.md
 1	internal/taba/release-notes/unreleased/562-list-first.md
@@ -508,7 +514,7 @@
 17	openclaw-plugin/sandbox-git.js
 6	openclaw-plugin/skills/taba/SKILL.md
 8	openclaw-plugin/skills/wtc/SKILL.md
-355	openclaw-plugin/test/control-ui.test.mjs
+360	openclaw-plugin/test/control-ui.test.mjs
 16	openclaw-plugin/test/decisions-live.test.mjs
 15	openclaw-plugin/test/diagnostic-interaction.test.mjs
 13	openclaw-plugin/test/env-compat.test.mjs
@@ -518,7 +524,7 @@
 11	openclaw-plugin/test/publication.test.mjs
 1	openclaw-plugin/test/restore.test.mjs
 39	openclaw-plugin/test/sandbox-git.test.mjs
-26	openclaw-plugin/test/status-refresh.test.mjs
+35	openclaw-plugin/test/status-refresh.test.mjs
 5	openclaw-plugin/tools/check-control-stability.mjs
 25	openclaw-plugin/tools/check-fact-cells.mjs
 10	openclaw-plugin/tools/check-publication-preview.mjs

@@ -8,11 +8,11 @@ import (
 )
 
 // StatusUnreadable is one collection a workspace sweep could not read, or,
-// in a local sweep, one whose named repository has no resolvable Git owner
-// while its other repositories were read. The reason is a fixed class, never
-// the raw error: an open failure may carry paths, environment values or output
-// that the report must not repeat. Only the repository-owner reason adds the
-// sanitized repository name.
+// in a local sweep, one whose named repository has no resolvable Git owner or
+// no readable worktree while its other repositories were read. The reason is a
+// fixed class, never the raw error: an open failure may carry paths,
+// environment values or output that the report must not repeat. Only the
+// repository-owner and worktree reasons add the sanitized repository name.
 type StatusUnreadable struct {
 	Collection string `json:"collection"`
 	Reason     string `json:"reason"`
@@ -31,6 +31,7 @@ const (
 	unreadableOther         = "collection context could not be opened"
 	unreadableStatus        = "collection status could not be read"
 	unreadableRepoOwner     = "cannot find Git owner of"
+	unreadableWorktree      = "cannot read worktree of"
 	unreadableInventory     = "collection inventory could not be read"
 )
 
