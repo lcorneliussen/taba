@@ -93,3 +93,10 @@ boilerplate, and messages that do not say what went wrong or what to do. Every
 finding carries a plain-English rewrite. It does not flag accurate technical
 detail or names a reader must type, and it never reports a blocker. It prefers
 `agy` when available.
+
+Like the other built-in concerns, it runs when the review has no concerns of
+its own: for a public review, none in the reviewed repository at the base
+commit; for a private review, none in the harness's `review/concerns`. Where
+your own concerns replace the built-in set, copy
+[`wording.md`](../internal/taba/defaults/review/concerns/wording.md) next to
+them to keep the check.

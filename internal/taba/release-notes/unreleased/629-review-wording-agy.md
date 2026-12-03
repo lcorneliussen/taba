@@ -1,11 +1,13 @@
 ## Review
 
-- **New `wording` review concern.** Every review now checks whether readers can
-  understand the PR title and description, release notes, and user-facing
-  help, errors and messages without reading the code. It flags opaque titles,
-  unexplained internal jargon and filler, and each finding suggests a
-  plain-English rewrite. Its most serious finding is `major`; it never reports
-  a blocker
+- **New `wording` review concern.** Reviews that use taba's built-in concerns
+  now also check whether readers can understand the PR title and description,
+  release notes, and user-facing help, errors and messages without reading the
+  code. It flags opaque titles, unexplained internal jargon and filler, and
+  each finding suggests a plain-English rewrite. Its most serious finding is
+  `major`; it never reports a blocker. A repository or harness with review
+  concerns of its own keeps using those; copy `wording.md` next to them to add
+  the check
   ([#629](https://github.com/lcorneliussen/taba/issues/629)).
 - **Private reviews can use the `agy` client.** Use `agy:<model>`, or `agy:`
   for agy's default model, in any review tier. A concern can set `prefer: agy`

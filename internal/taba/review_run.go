@@ -963,8 +963,12 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 		}
 		return output, elapsed, fmt.Errorf("review agent timed out after %s", timeout)
 	}
-	if err == nil && custom == "" && agent == "agy" {
-		err = reviewAgyFailure(output)
+	// agy's JSON result explains a failure better than its exit status, and
+	// it may report one while exiting with status 0.
+	if custom == "" && agent == "agy" {
+		if failure := reviewAgyFailure(output); failure != nil {
+			err = failure
+		}
 	}
 	return output, elapsed, err
 }

@@ -3,6 +3,7 @@ package taba
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -243,7 +244,9 @@ func TestPrivateReviewAgyLaunch(t *testing.T) {
 	bundle := privateAgyBundle(t, f, "---\nid: code\napplies: '*.go'\n---\nReview code.\n")
 	opt := reviewSentinelOptions
 	opt.Standard, opt.Only = "agy:gemini-test", []string{"code"}
-	_, _ = f.c.RunReviewBundle(bundle.Dir, opt) // the test: lead is unsupported
+	// The run itself fails: its lead uses the test: agent, which taba does
+	// not support. This test checks only how the concern launched agy.
+	_, _ = f.c.RunReviewBundle(bundle.Dir, opt)
 	data := readReviewFile(t, record)
 	head, stdin, _ := strings.Cut(data, "\nSTDIN\n")
 	lines := strings.Split(head, "\n")
@@ -477,5 +480,94 @@ func TestReviewAgyStage(t *testing.T) {
 		if err := reviewAgyStage(tc[0], tc[1]); err == nil || !strings.Contains(err.Error(), "build the bundle outside the worktree") {
 			t.Fatalf("reviewAgyStage(%s, %s) = %v", tc[0], tc[1], err)
 		}
+	}
+}
+
+// fakeCapturedReviewAgy installs an agy client that replays output captured
+// from agy 1.5.23 in testdata/agy: its help on stderr, and for any other call
+// the named stdout and stderr files and exit status.
+func fakeCapturedReviewAgy(t *testing.T, stdout, stderr string, exit int) (record string) {
+	t.Helper()
+	data, err := filepath.Abs(filepath.Join("testdata", "agy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	record = filepath.Join(t.TempDir(), "agy.record")
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --help ]; then cat '%s/help.txt' >&2; exit 0; fi\ntouch '%s'\n", data, record)
+	if stdout != "" {
+		script += fmt.Sprintf("cat '%s/%s'\n", data, stdout)
+	}
+	if stderr != "" {
+		script += fmt.Sprintf("cat '%s/%s' >&2\n", data, stderr)
+	}
+	script += fmt.Sprintf("exit %d\n", exit)
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return record
+}
+
+// Output captured from a real agy: its help passes the capability check, a
+// successful result is read as success with its usage, and a failed result
+// with exit status 1 and the error repeated on stderr fails with agy's own
+// error text rather than the exit status, and is not a usage limit.
+func TestReviewAgyCapturedOutput(t *testing.T) {
+	t.Setenv("TABA_REVIEW_AGENT_CMD", "")
+	resetReviewAgyCapability(t)
+	fakeCapturedReviewAgy(t, "success.json", "", 0)
+	if err := reviewAgyCapability(); err != nil {
+		t.Fatalf("captured agy help refused: %v", err)
+	}
+	run := func(t *testing.T) (string, []byte, reviewRunStats, error) {
+		t.Helper()
+		bundle, repo := t.TempDir(), t.TempDir()
+		prompt := filepath.Join(bundle, "code.md")
+		if err := os.WriteFile(prompt, []byte("Review code."), 0644); err != nil {
+			t.Fatal(err)
+		}
+		agent, _, output, stats, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: repo}, prompt, "agy: test:", time.Minute, filepath.Join(bundle, "stats.json"))
+		return agent, output, stats, err
+	}
+	t.Run("success", func(t *testing.T) {
+		agent, output, stats, err := run(t)
+		if agent != "agy" || err != nil || reviewAgyFailure(output) != nil {
+			t.Fatalf("captured success: %s %v", agent, err)
+		}
+		if stats.InputTokens == nil || *stats.InputTokens != 11232 || stats.OutputTokens == nil || *stats.OutputTokens != 42 || stats.Turns == nil || *stats.Turns != 1 {
+			t.Fatalf("captured usage: %+v", stats)
+		}
+	})
+	t.Run("error", func(t *testing.T) {
+		fakeCapturedReviewAgy(t, "error.stdout", "error.stderr", 1)
+		agent, _, _, err := run(t)
+		if agent != "agy" || err == nil || !strings.HasPrefix(err.Error(), "agy reported an error: invalid model selection") {
+			t.Fatalf("captured failure: %s %v", agent, err)
+		}
+	})
+}
+
+// A private review whose bundle lies inside the reviewed worktree does not
+// start agy.
+func TestReviewAgyRefusesBundleInsideWorktree(t *testing.T) {
+	t.Setenv("TABA_REVIEW_AGENT_CMD", "")
+	resetReviewAgyCapability(t)
+	record := fakeReviewAgy(t, reviewAgyFullHelp, "ok")
+	repo := t.TempDir()
+	bundle := filepath.Join(repo, ".reviews", "bundle")
+	if err := os.MkdirAll(bundle, 0755); err != nil {
+		t.Fatal(err)
+	}
+	prompt := filepath.Join(bundle, "code.md")
+	if err := os.WriteFile(prompt, []byte("Review code."), 0644); err != nil {
+		t.Fatal(err)
+	}
+	agent, _, _, _, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: repo}, prompt, "agy:", time.Minute, filepath.Join(bundle, "stats.json"))
+	if agent != "agy" || err == nil || !strings.Contains(err.Error(), "build the bundle outside the worktree") {
+		t.Fatalf("bundle inside the worktree: %s %v", agent, err)
+	}
+	if _, err := os.Stat(record); err == nil {
+		t.Fatal("agy ran with the bundle inside the worktree")
 	}
 }

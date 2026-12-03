@@ -24,8 +24,9 @@ import (
 // establish the public execution context for agy and reviewPublicClient
 // refuses it.
 
-// Options the private launch depends on. The capability check refuses an agy
-// whose help does not offer every one of them.
+// Options every private launch depends on. The capability check refuses an
+// agy whose help does not offer every one of them. --model and --effort are
+// passed only when configured and are not checked.
 var reviewAgyLaunchFlags = []string{"--output-format", "--mode", "--sandbox", "--disable-slash-commands", "--add-dir", "--settings"}
 
 var reviewAgyHelp struct {
@@ -94,8 +95,8 @@ func reviewAgyResult(output []byte) (status, reason string, found bool) {
 }
 
 // reviewAgyFailure reports a run that agy itself marked as failed: its JSON
-// result carries a status other than SUCCESS, and the process may still exit
-// with status 0.
+// result carries a status other than SUCCESS. agy 1.5.23 exits with status 1
+// then and repeats the error on stderr; the process may also exit with 0.
 func reviewAgyFailure(output []byte) error {
 	status, reason, found := reviewAgyResult(output)
 	if !found || status == "SUCCESS" {
