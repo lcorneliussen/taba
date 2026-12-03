@@ -83,8 +83,8 @@ func enlistParseBitbucket(raw []byte, number string) (prForgeHead, error) {
 	return prForgeHead{Branch: p.Source.Branch.Name, URL: p.Links.HTML.Href, Title: p.Title, State: enlistForgeState(p.State, p.Draft)}, nil
 }
 
-// enlistForgeState names an open draft DRAFT and keeps any other state as the
-// forge reported it, upper-cased; an absent state stays empty.
+// enlistForgeState maps an OPEN PR that is a draft to DRAFT; any other state is
+// returned upper-cased, and an absent state stays empty.
 func enlistForgeState(state string, draft bool) string {
 	state = strings.ToUpper(strings.TrimSpace(state))
 	if state == "OPEN" && draft {

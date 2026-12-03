@@ -574,8 +574,9 @@ func TestAutoEnlistReportsUnwritablePRFile(t *testing.T) {
 	}
 }
 
-// A PR already enlisted without a branch value is not reported or read again
-// on each catch-up: nothing is written, so nothing is enlisted.
+// A PR already enlisted without a branch value is found by number and URL, so
+// catch-up adds no enlist row, makes no forge read and does not rewrite the
+// file.
 func TestCatchUpDoesNotReportExistingEnlistmentAsEnlisted(t *testing.T) {
 	c, _ := autoEnlistFixture(t, "github.com", false, "")
 	reads := autoEnlistStubLookup(t, autoEnlistOpenHead)
