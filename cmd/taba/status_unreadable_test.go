@@ -62,7 +62,7 @@ func TestWriteStatusReportRendersThenExitsForPartialSweep(t *testing.T) {
 	} {
 		var out strings.Builder
 		err := writeStatusReport(&out, partial, mode.asJSON, mode.table, mode.reposOnly, 120)
-		if err == nil || err.Error() != "partial status: 2 collection(s) unreadable" {
+		if err == nil || err.Error() != "partial status: 2 collection(s) or worktree(s) unreadable" {
 			t.Fatalf("%s: partial sweep exit: %v", mode.name, err)
 		}
 		if out.Len() == 0 || !strings.Contains(out.String(), mode.want) {

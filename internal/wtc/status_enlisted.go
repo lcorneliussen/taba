@@ -1066,7 +1066,7 @@ func statusPRBase(snapshot *StatusSnapshot, index int, base string) {
 		return
 	}
 	r := &snapshot.Repos[index]
-	if !catchUpGitOK(r.Worktree, "check-ref-format", "--branch", base) {
+	if r.Unreadable || !catchUpGitOK(r.Worktree, "check-ref-format", "--branch", base) {
 		return
 	}
 	ref := gitref.RemoteBranch("origin", base)
@@ -1079,6 +1079,10 @@ func statusPRBase(snapshot *StatusSnapshot, index int, base string) {
 	}
 	r.Behind, r.BehindUnknown, r.baseRef = behind, false, ref
 	r.ComparisonRef = ref.Short()
+	if !r.AheadUnknown {
+		// The reason named the default base this count no longer uses.
+		r.Diagnostic = ""
+	}
 	if behind > 0 {
 		snapshot.StaleCount++
 	}
