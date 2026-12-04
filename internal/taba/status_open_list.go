@@ -461,8 +461,8 @@ func statusBBGETContext(parent context.Context, intent StatusRefreshIntent, endp
 	return statusBBGETWithOptionsContext(parent, intent, endpoint, user, pass, false)
 }
 
-// empty404 maps a 404 response to an empty values page. One request,
-// redirects included, is one REST call in the status profile.
+// statusBBGETWithOptionsContext is one request, redirects included, and so
+// one REST call in the status profile.
 func statusBBGETWithOptionsContext(parent context.Context, intent StatusRefreshIntent, endpoint, user, pass string, empty404 bool) ([]byte, error) {
 	done := statusProfileForgeCall(parent, statusClientREST)
 	raw, err := statusBBGETRequestContext(parent, intent, endpoint, user, pass, empty404)
@@ -470,6 +470,8 @@ func statusBBGETWithOptionsContext(parent context.Context, intent StatusRefreshI
 	return raw, err
 }
 
+// statusBBGETRequestContext reads one endpoint; empty404 maps a 404 response
+// to an empty values page.
 func statusBBGETRequestContext(parent context.Context, intent StatusRefreshIntent, endpoint, user, pass string, empty404 bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
