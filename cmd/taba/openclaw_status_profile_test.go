@@ -48,7 +48,7 @@ func profileGateway(t *testing.T) string {
 	worktree := filepath.Join(state, "worktrees", repo, collection)
 	git(clone, "worktree", "add", "-q", "-b", openclaw.Branch(collection), worktree)
 	// A fresh base needs no fetch: the test stays off the network.
-	if err := os.WriteFile(filepath.Join(git(clone, "rev-parse", "--absolute-git-dir"), "wtc-base-fetched"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(git(clone, "rev-parse", "--absolute-git-dir"), "wtc-base-fetched"), nil, 0o644); err != nil { // taba:allow-wtc: the marker name FetchBases reads
 		t.Fatal(err)
 	}
 
