@@ -356,9 +356,10 @@ func TestStatusBudget634ExplicitRefreshFindsANewPROnItsList(t *testing.T) {
 	}
 }
 
-// A settling read whose awaited refill goes to another reader waits for that
-// one refill, is then refused, and does not chase the next. The frozen clock
-// makes the refill never reach it, as if taken first.
+// A settling read waits once for the next refill, is refused when no token
+// has arrived, and does not chase the next refill. The bucket's clock is
+// frozen, so the awaited refill never arrives, as when another reader takes
+// it first.
 func TestStatusBudget634SettlingReadDoesNotChaseALostRefill(t *testing.T) {
 	foreground424Fixture(t, "exit 0\n")
 	const forge = "bitbucket.org"

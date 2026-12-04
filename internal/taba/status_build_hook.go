@@ -275,10 +275,10 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 
 // statusBuildFactsWithIntent reads the build tiers of every repository. A
 // background pass reuses a finished build of the commit the fetched
-// origin/<branch> ref of a tier points at (statusBuildRead), and reads the builds of an idle
-// repository, one on its base branch with no working branch and no PR, at the
-// slow cadence (statusIdleBuildAge). An explicit refresh reads them at the
-// ordinary cache age.
+// origin/<branch> ref of a tier points at (statusBuildRead), and reads the
+// builds of an idle repository, one on its base branch with no working branch
+// and no PR, at the slow cadence (statusIdleBuildAge). An explicit refresh
+// reads them at the ordinary cache age.
 func (c *Context) statusBuildFactsWithIntent(snapshot *StatusSnapshot, intent StatusRefreshIntent) error {
 	defer statusProfilePhase(c.resourceContext(), statusPhaseBuilds)()
 	hook, err := c.statusBuildHookPath()
