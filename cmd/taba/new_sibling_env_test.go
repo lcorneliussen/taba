@@ -96,7 +96,8 @@ func TestNewStillRefusesForeignControlRootForSibling(t *testing.T) {
 			t.Fatalf("refusal lacks %q: %v", want, err)
 		}
 	}
-	// The refusal carries "; no files changed"; new did create files.
+	// The cause ends in "; no files changed", which notOpened strips because
+	// new did create files.
 	if strings.Contains(err.Error(), "no files changed") {
 		t.Fatalf("refusal claims nothing changed after creating the collection: %v", err)
 	}
