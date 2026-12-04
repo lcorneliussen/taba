@@ -356,8 +356,8 @@ func TestStatusBudget634ExplicitRefreshFindsANewPROnItsList(t *testing.T) {
 	}
 }
 
-// A settling read whose awaited refill goes to another reader is deferred at
-// once: it waits for one refill and does not chase the next. The frozen clock
+// A settling read whose awaited refill goes to another reader waits for that
+// one refill, is then refused, and does not chase the next. The frozen clock
 // makes the refill never reach it, as if taken first.
 func TestStatusBudget634SettlingReadDoesNotChaseALostRefill(t *testing.T) {
 	foreground424Fixture(t, "exit 0\n")
@@ -485,6 +485,21 @@ func TestStatusBudget634SettledBuildFromTheBranchPage(t *testing.T) {
 	if recent.Load() != 1 || branch.Load() != 1 {
 		t.Fatalf("recent page read %d times and branch page %d times, want once each", recent.Load(), branch.Load())
 	}
+	// A recent page read after the branch page, still without the branch,
+	// leaves the branch page's build in use.
+	if _, err := statusBBBuildContext(context.Background(), "team/widget", "main"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		budget634Age(t, 24*time.Hour)
+		build, err := statusBBBuildContext(ctx, "team/widget", "main")
+		if err != nil || build == nil || build.SHA == nil || *build.SHA != head {
+			t.Fatalf("build %d after a newer recent page = %+v, %v", i, build, err)
+		}
+	}
+	if recent.Load() != 2 || branch.Load() != 1 {
+		t.Fatalf("recent page read %d times and branch page %d times, want 2 and 1", recent.Load(), branch.Load())
+	}
 }
 
 // A settling read under `r` that finds the PR open again does not settle it:
@@ -494,7 +509,7 @@ func TestStatusBudget634ExplicitRefreshUnsettledPRGoesToItsList(t *testing.T) {
 	d.setPR("example/r1", "11", "OPEN")
 	foreground424Budget(t, "bitbucket.org", 8, statusForgeNow())
 	lists := d.listReads()
-	if row := demand562Row(t, d.refresh(0), "r1", "11"); row.State != "OPEN" || row.Freshness != "live" {
+	if row := demand562Row(t, d.refresh(0), "r1", "11"); row.State != "OPEN" || row.Freshness != "live" || row.StateSource != "open-list" {
 		t.Fatalf("reopened PR row %+v", row)
 	}
 	if views, got := d.reads("view", "r1", "11"), d.listReads()-lists; views != 1 || got != 1 {
