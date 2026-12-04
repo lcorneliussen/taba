@@ -547,10 +547,12 @@ export default {
       // Of the rest, the oldest stays the collection: one added later, even
       // with more repositories, never takes the place of the one holding the
       // work. A collection's age is its earliest session's (createdAt survives
-      // session id rotation); without any, the most used, then the shortest
-      // name, then the name, so the choice never depends on listing order.
+      // session id rotation). A session without either time predates the host
+      // recording them, so it counts as older than any dated one. Equal ages
+      // (all undated) fall back to the most used, then the shortest name, then
+      // the name, so the choice never depends on listing order.
       const bornAt = (n) => Math.min(...children.filter((c) => collectionName(c.entry) === n)
-        .map((c) => c.entry.createdAt ?? c.entry.sessionStartedAt).filter(Number.isFinite));
+        .map((c) => c.entry.createdAt ?? c.entry.sessionStartedAt).map((t) => (Number.isFinite(t) ? t : -Infinity)));
       const madeByWtc = (c, n) => c.entry.projectId ? c.entry.label === `${n} ${c.entry.projectId}` : String(c.entry.label ?? "").startsWith(n + " ");
       const made = names.filter((n) => children.some((c) => collectionName(c.entry) === n && madeByWtc(c, n)));
       const pool = made.length ? made : names;

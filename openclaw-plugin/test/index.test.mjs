@@ -917,8 +917,12 @@ test("a collection added later stays a sub-session, even with more repositories"
   // Where only the session's start is known, it stands in for its creation.
   const started = (list) => list.map((c) => ({ ...c, entry: { ...c.entry, createdAt: undefined, sessionStartedAt: c.entry.createdAt } }));
   assert.deepEqual(await pick(started([...beta, ...alpha])), ["beta-1a2b3c"]);
-  // Hosts without timestamps keep the old rule (the most used)...
   const undated = (list) => list.map((c) => ({ ...c, entry: { ...c.entry, createdAt: undefined } }));
+  // A collection from before the host recorded creation times is the older
+  // one, even when one created later is dated and has more repositories.
+  assert.deepEqual(await pick([...beta, ...undated(alpha)]), ["beta-1a2b3c"]);
+  assert.deepEqual(await pick([...undated(alpha), ...beta]), ["beta-1a2b3c"]);
+  // Hosts without timestamps keep the old rule (the most used)...
   assert.deepEqual(await pick(undated([...alpha, ...beta])), ["alpha"]);
   // ...and a full tie is decided by name, never by listing order.
   const tie = [owner("delta", "repo-1"), owner("gamma", "repo-1")];

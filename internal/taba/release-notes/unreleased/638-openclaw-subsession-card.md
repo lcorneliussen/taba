@@ -13,6 +13,7 @@
   collection, the oldest one stays the collection and the others stay
   sub-sessions. Before, the collection with the most repositories won, so a
   collection added later could take over and hide the commits of the first
-  one. Hosts that don't record when a session was created still pick the
-  collection with the most repositories
+  one. A session with no creation time counts as older than any that has one,
+  and hosts that record no creation times still pick the collection with the
+  most repositories
   ([#638](https://github.com/lcorneliussen/taba/issues/638)).
