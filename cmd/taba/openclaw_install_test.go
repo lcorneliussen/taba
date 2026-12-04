@@ -13,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/Masterminds/semver/v3"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestWriteOpenClawPluginStampsTheVersion(t *testing.T) {
@@ -233,7 +233,7 @@ func TestOpenClawSkillsAreTheOpenClawVariants(t *testing.T) {
 			t.Errorf("%s is not its OpenClaw variant:\n%.400s", name, data)
 		}
 		// The marker tells the variants apart only while the local skill lacks it.
-		if local, _ := wtc.ReadDefault("skills/" + name + "/SKILL.md"); strings.Contains(string(local), marker) {
+		if local, _ := taba.ReadDefault("skills/" + name + "/SKILL.md"); strings.Contains(string(local), marker) {
 			t.Errorf("the local %s has %q too: pick a marker only its OpenClaw variant has", name, marker)
 		}
 	}
@@ -244,7 +244,7 @@ func TestOpenClawSkillsAreTheOpenClawVariants(t *testing.T) {
 	if !strings.Contains(string(catchUp), "wtc docs instructions/openclaw-recovery.md") || !strings.Contains(string(catchUp), "--finish-recovery") {
 		t.Fatal("installed catch-up skill lacks bundled recovery routing")
 	}
-	reference, err := wtc.ReadDefault("instructions/openclaw-recovery.md")
+	reference, err := taba.ReadDefault("instructions/openclaw-recovery.md")
 	if err != nil || !strings.Contains(string(reference), "--expected-head") {
 		t.Fatalf("recovery reference is not embedded: %v", err)
 	}

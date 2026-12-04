@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusTUI562PerForgeListAgeDecidesStaleness(t *testing.T) {
@@ -17,7 +17,7 @@ func TestStatusTUI562PerForgeListAgeDecidesStaleness(t *testing.T) {
 		{"https://github.com/example/widget/pull/7", "stale"},
 	} {
 		url := tc.url
-		row := wtc.StatusPRRow{Repo: "widget", Number: "7", URL: &url, State: "OPEN", Freshness: "live", ObservedAt: observed}
+		row := taba.StatusPRRow{Repo: "widget", Number: "7", URL: &url, State: "OPEN", Freshness: "live", ObservedAt: observed}
 		if got := statusTUIPresentationRow(row, now).Freshness; got != tc.want {
 			t.Errorf("%s observed 120s ago: freshness %q, want %q", tc.url, got, tc.want)
 		}

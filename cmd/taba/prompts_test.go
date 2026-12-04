@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"taba.sh/taba/internal/prompts"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func runPrompts(t *testing.T, harness string, asJSON bool, args ...string) (string, error) {
 	t.Helper()
-	cwd := func() (*wtc.Context, error) { return nil, errors.New("not in a collection") }
+	cwd := func() (*taba.Context, error) { return nil, errors.New("not in a collection") }
 	if harness != "" {
-		cwd = func() (*wtc.Context, error) { return &wtc.Context{Harness: harness}, nil }
+		cwd = func() (*taba.Context, error) { return &taba.Context{Harness: harness}, nil }
 	}
 	cmd := promptsCommand(&asJSON, cwd)
 	cmd.SetArgs(args)

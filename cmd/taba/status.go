@@ -16,7 +16,7 @@ import (
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // statusInteractiveTerminal reports whether stdin and stdout are terminals,
@@ -28,10 +28,10 @@ var statusInteractiveTerminal = func() bool {
 // Explicit previews do not write snapshots that a status pane could mistake
 // for a completed one-shot collection.
 func addStatusCommand(root *cobra.Command, asJSON *bool) {
-	var local, forge, all, md, ansi, reposOnly, cached, noFetch, tui, procs, noClick, click, mouse, noWatch, silent bool
+	var local, forge, all, md, ansi, reposOnly, cached, noFetch, tui, procs, noClick, click, mouse, noWatch, silent, profile bool
 	var watchSeconds, fetchAgeSeconds int
 	cmd := &cobra.Command{Use: "status [collection]", Short: "Inspect worktree collection status",
-		Long: branding.Text("Show repository and PR status for this collection, a named collection, or --all. Bare {{command}} status opens the live view when stdin and stdout are terminals; --no-watch prints one pass. Explicit JSON, Markdown, ANSI, preview, and cached modes remain one-shot. Interactive one-shot runs log collector progress on stderr; --silent suppresses it. --cached reads snapshots without Git or forge calls. In the live view, press l for the refresh log (with --mouse, clicking refreshing also opens it), which also keeps stderr written while the view runs on a terminal; press v to select beyond the visible rows. Captured output prints one pass. In a Git checkout outside every collection, status shows that one repository the same way, without fetching or writing anything in the checkout and without collection steps. Watch defaults can be set in WTC_CONFIG_ROOT/wtc.env with WTC_STATUS_WATCH, WTC_STATUS_WATCH_BG, and WTC_STATUS_NO_CLICK."),
+		Long: branding.Text("Show repository and PR status for this collection, a named collection, or --all. Bare {{command}} status opens the live view when stdin and stdout are terminals; --no-watch prints one pass. Explicit JSON, Markdown, ANSI, preview, and cached modes remain one-shot. Interactive one-shot runs log collector progress on stderr; --silent suppresses it. --cached reads snapshots without Git or forge calls. In the live view, press l for the refresh log (with --mouse, clicking refreshing also opens it), which also keeps stderr written while the view runs on a terminal; press v to select beyond the visible rows. Captured output prints one pass. In a Git checkout outside every collection, status shows that one repository the same way, without fetching or writing anything in the checkout and without collection steps. --profile prints where a one-shot run spent its time (phases, forge calls, budget and waits) on stderr; live one-shot --json output carries the same profile. Watch defaults can be set in WTC_CONFIG_ROOT/wtc.env with WTC_STATUS_WATCH, WTC_STATUS_WATCH_BG, and WTC_STATUS_NO_CLICK."),
 		Args: cobra.MaximumNArgs(1)}
 	cmd.Flags().BoolVar(&local, "local", false, "Preview local Git facts (no forge facts or cache writes)")
 	cmd.Flags().BoolVar(&forge, "forge", false, "Preview local Git and PR facts (no snapshot writes)")
@@ -48,6 +48,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 	cmd.Flags().BoolVar(&mouse, "mouse", false, "Capture the mouse in the TUI for in-app wheel, click targets and hover text; by default drag selection stays with the terminal")
 	cmd.Flags().BoolVar(&noWatch, "no-watch", false, "Print one status pass and exit")
 	cmd.Flags().BoolVar(&silent, "silent", false, "Suppress progress messages during one-shot terminal output")
+	cmd.Flags().BoolVar(&profile, "profile", false, "Print a one-shot run's time per phase, forge calls, budget and waits as a table on stderr")
 	cmd.Flags().IntVar(&fetchAgeSeconds, "fetch-age", 300, "Refresh remote refs older than this many seconds")
 	cmd.Flags().IntVar(&watchSeconds, "watch", 0, "Run the interactive view with this refresh interval in seconds")
 	var subs []string
@@ -59,7 +60,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		}
 		terminal := statusInteractiveTerminal()
 		implicitTUI := terminal && !cmd.Flags().Changed("tui") && !cmd.Flags().Changed("watch") &&
-			!noWatch && !local && !forge && !cached && !md && !ansi && !*asJSON && !silent
+			!noWatch && !local && !forge && !cached && !md && !ansi && !*asJSON && !silent && !profile
 		interactive := !noWatch && (tui || watchSeconds > 0 || implicitTUI) && terminal
 		if watchSeconds < 0 {
 			return fmt.Errorf("--watch must be nonnegative")
@@ -72,6 +73,9 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		}
 		if all && len(args) != 0 {
 			return fmt.Errorf("--all and a named collection cannot be combined")
+		}
+		if err := statusProfileFlagConflict(profile, cached, procs, tui || cmd.Flags().Changed("watch")); err != nil {
+			return err
 		}
 		if procs && (local || forge || cached || all || reposOnly) {
 			return fmt.Errorf("--procs cannot be combined with preview, cached, --all, or --repos")
@@ -89,6 +93,14 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		if (md && *asJSON) || (ansi && (md || *asJSON)) {
 			return fmt.Errorf("--md, --ansi, and --json are mutually exclusive")
 		}
+		// The profile starts before discovery, so its wall time covers
+		// discovery and collection, and a signal during either still writes it.
+		var run *statusProfileRun
+		var profileCtx context.Context
+		if (*asJSON || profile) && !cached && !procs {
+			run, profileCtx = startStatusProfile(context.Background(), *asJSON, profile, os.Stderr)
+			defer run.close()
+		}
 		cwd, err := os.Getwd()
 		if err != nil {
 			return err
@@ -100,10 +112,10 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		// is an error from discovery, returned without starting the live
 		// view: no alternate screen and no terminal queries whose replies
 		// could outlive the process.
-		var c *wtc.Context
-		if wtc.StatusOutsideCollection(cwd) {
+		var c *taba.Context
+		if taba.StatusOutsideCollection(cwd) {
 			if len(args) == 0 && !all && !cached && !procs {
-				c, _, err = wtc.OpenStandaloneContext(context.Background(), cwd)
+				c, _, err = taba.OpenStandaloneContext(context.Background(), cwd)
 				if err != nil {
 					return err
 				}
@@ -120,7 +132,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 				return err
 			}
 		case c == nil:
-			c, err = wtc.Discover(cwd)
+			c, err = taba.Discover(cwd)
 		}
 		if err != nil {
 			return err
@@ -132,7 +144,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 			if err := c.RequireWorkspace("status <collection>"); err != nil {
 				return err
 			}
-			c, err = wtc.OpenCollection(filepath.Join(c.Workspace, args[0]))
+			c, err = taba.OpenCollection(filepath.Join(c.Workspace, args[0]))
 			if err != nil {
 				return err
 			}
@@ -182,7 +194,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 			if *asJSON {
 				return json.NewEncoder(os.Stdout).Encode(processes)
 			}
-			fmt.Print(wtc.StatusProcessesText(processes))
+			fmt.Print(taba.StatusProcessesText(processes))
 			return nil
 		}
 		if cached {
@@ -216,8 +228,11 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 			fmt.Print(text)
 			return nil
 		}
-		var snapshot wtc.StatusSnapshot
-		var fetched wtc.StatusFetchReport
+		if run != nil {
+			c = c.WithStatusContext(profileCtx)
+		}
+		var snapshot taba.StatusSnapshot
+		var fetched taba.StatusFetchReport
 		if forge {
 			snapshot, fetched, err = c.StatusLivePreviewWithFetchAge(noFetch, time.Duration(fetchAgeSeconds)*time.Second)
 		} else if local {
@@ -228,11 +243,19 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		if fetched.Failed > 0 {
 			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: warning: %d status ref refresh(es) failed; showing local refs\n"), fetched.Failed)
 		}
+		var report *taba.StatusProfileReport
+		if run != nil {
+			report = run.finish(err)
+		}
 		if err != nil {
 			return err
 		}
 		table := ansi || (!md && term.IsTerminal(os.Stdout.Fd()))
-		return writeStatusReport(os.Stdout, snapshot, *asJSON, table, reposOnly, statusTerminalWidth())
+		err = writeStatusReportProfile(os.Stdout, snapshot, report, *asJSON, table, reposOnly, statusTerminalWidth())
+		if run != nil {
+			run.printTable(report)
+		}
+		return err
 	}
 	root.AddCommand(cmd)
 }
@@ -240,9 +263,17 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 // writeStatusReport renders a live or local report, then returns its exit. A
 // workspace sweep that could not read every collection is a partial result:
 // the report is written in full, and the exit status says so.
-func writeStatusReport(w io.Writer, snapshot wtc.StatusSnapshot, asJSON, table, reposOnly bool, width int) error {
+func writeStatusReport(w io.Writer, snapshot taba.StatusSnapshot, asJSON, table, reposOnly bool, width int) error {
+	return writeStatusReportProfile(w, snapshot, nil, asJSON, table, reposOnly, width)
+}
+
+// writeStatusReportProfile is writeStatusReport with the run's profile, which
+// JSON output carries as "profile".
+func writeStatusReportProfile(w io.Writer, snapshot taba.StatusSnapshot, profile *taba.StatusProfileReport, asJSON, table, reposOnly bool, width int) error {
 	var err error
 	switch {
+	case asJSON && profile != nil:
+		err = json.NewEncoder(w).Encode(statusProfileJSON{StatusSnapshot: snapshot, Profile: profile})
 	case asJSON:
 		err = json.NewEncoder(w).Encode(snapshot)
 	case table:
@@ -301,7 +332,7 @@ func statusDigits(value string) bool {
 	return true
 }
 
-func statusSetting(c *wtc.Context, name string) string {
+func statusSetting(c *taba.Context, name string) string {
 	if value, ok := envcompat.LookupEnv(name); ok && value != "" {
 		return value
 	}
@@ -310,7 +341,7 @@ func statusSetting(c *wtc.Context, name string) string {
 		// read the working directory.
 		return ""
 	}
-	path, err := wtc.MachineEnvFile(c.ConfigRoot)
+	path, err := taba.MachineEnvFile(c.ConfigRoot)
 	if err != nil {
 		return ""
 	}
@@ -330,7 +361,7 @@ func statusTrue(value string) bool {
 	return false
 }
 
-func statusIntervalSetting(c *wtc.Context, name string, fallback int) int {
+func statusIntervalSetting(c *taba.Context, name string, fallback int) int {
 	raw := statusSetting(c, name)
 	if raw == "" && name == "WTC_STATUS_WATCH" {
 		raw = statusSetting(c, "HARNESS_STATUS_WATCH")

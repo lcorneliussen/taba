@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // bitbucketReceiptFlow drives the native review lifecycle against a fake bb
@@ -35,7 +35,7 @@ func newBitbucketReceiptFlow(t *testing.T, addJSON string) bitbucketReceiptFlow 
 		t.Fatal(err)
 	}
 	head := "1234567890abcdef1234567890abcdef12345678"
-	manifest, _ := json.Marshal(wtc.ReviewManifest{Repo: "app", PR: "7", Public: true, Forge: "bitbucket", Slug: "example/app", URL: "https://bitbucket.org/example/app/pull-requests/7", HeadSHA: head, Round: 1, RepoDir: repo})
+	manifest, _ := json.Marshal(taba.ReviewManifest{Repo: "app", PR: "7", Public: true, Forge: "bitbucket", Slug: "example/app", URL: "https://bitbucket.org/example/app/pull-requests/7", HeadSHA: head, Round: 1, RepoDir: repo})
 	if err := os.WriteFile(filepath.Join(bundle, "manifest.json"), manifest, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestBitbucketNativeReviewReceiptReachesReady(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.bundle, "comment.create-pending")); !os.IsNotExist(err) {
 		t.Fatalf("known create left pending: %v", err)
 	}
-	c, err := wtc.OpenCollection(f.collection)
+	c, err := taba.OpenCollection(f.collection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestBitbucketTopLevelCreateReceiptMatchesStatus(t *testing.T) {
 	if err := f.run(t, "review", "post", f.bundle); err != nil {
 		t.Fatalf("review post: %v", err)
 	}
-	c, err := wtc.OpenCollection(f.collection)
+	c, err := taba.OpenCollection(f.collection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestBitbucketReceiptRejectsOtherOrContradictoryStatusIDs(t *testing.T) {
 			}
 			t.Setenv("FAKE_BB_LIST_ID", env[0])
 			t.Setenv("FAKE_BB_LINK_ID", env[1])
-			c, err := wtc.OpenCollection(f.collection)
+			c, err := taba.OpenCollection(f.collection)
 			if err != nil {
 				t.Fatal(err)
 			}

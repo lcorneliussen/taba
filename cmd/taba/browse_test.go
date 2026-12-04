@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestBrowseSocketMatchesShellContract(t *testing.T) {
@@ -42,7 +42,7 @@ func TestBrowseHereLoadsBundledViewInCollection(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BROWSE_TEST_LOG", log)
-	c := &wtc.Context{Collection: collection, Workspace: root}
+	c := &taba.Context{Collection: collection, Workspace: root}
 	if err := browseHere(c); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestBrowseViewAllowsHarnessOverlay(t *testing.T) {
 	if err := os.WriteFile(path, []byte("vim.g.custom_browse = true\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	body, err := browseView(&wtc.Context{Harness: harness})
+	body, err := browseView(&taba.Context{Harness: harness})
 	if err != nil || string(body) != "vim.g.custom_browse = true\n" {
 		t.Fatalf("harness browse overlay ignored: %q, %v", body, err)
 	}

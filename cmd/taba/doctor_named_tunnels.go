@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"io"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // namedTunnelsCheck reports whether the configured named tunnels resolve. It
 // is advisory: doctor's result does not depend on it. It reads local tunnel
 // policy and task declarations and stats provider inputs, never reading
 // credential contents; see wtc.NamedTunnelDiagnostics.
-func namedTunnelsCheck(c *wtc.Context) (map[string]any, []wtc.NamedTunnelDiagnostic) {
+func namedTunnelsCheck(c *taba.Context) (map[string]any, []taba.NamedTunnelDiagnostic) {
 	diagnostics, err := c.NamedTunnelDiagnostics()
 	if err != nil {
 		return map[string]any{"name": "named-tunnels", "ok": false, "detail": "cannot read tunnel policy: " + err.Error()}, nil
@@ -21,7 +21,7 @@ func namedTunnelsCheck(c *wtc.Context) (map[string]any, []wtc.NamedTunnelDiagnos
 	}
 	problems := 0
 	for _, d := range diagnostics {
-		if d.State == wtc.NamedTunnelStateProblem {
+		if d.State == taba.NamedTunnelStateProblem {
 			problems++
 		}
 	}
@@ -32,7 +32,7 @@ func namedTunnelsCheck(c *wtc.Context) (map[string]any, []wtc.NamedTunnelDiagnos
 	return map[string]any{"name": "named-tunnels", "ok": problems == 0, "detail": detail, "tunnels": diagnostics}, diagnostics
 }
 
-func printNamedTunnelSection(w io.Writer, diagnostics []wtc.NamedTunnelDiagnostic) {
+func printNamedTunnelSection(w io.Writer, diagnostics []taba.NamedTunnelDiagnostic) {
 	if len(diagnostics) == 0 {
 		return
 	}

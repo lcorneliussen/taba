@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // This host adapter reads local gateway configuration. The HTTP service
@@ -36,7 +36,7 @@ func sandboxProjectsCommand() *cobra.Command {
 		result.Projects = projects
 		if result.Collection != "" {
 			if folder := openclaw.CollectionFolder(gatewayStateDir(), result.Collection); folder != "" {
-				result.CollectionProject, _, err = wtc.GatewayHarness(folder)
+				result.CollectionProject, _, err = taba.GatewayHarness(folder)
 				if err != nil || (result.CollectionProject != "" && result.CollectionProject != openclaw.NoHarness && !slices.Contains(allowed, result.CollectionProject)) {
 					return errors.New("gateway collection metadata unavailable")
 				}
@@ -87,7 +87,7 @@ func harnessProjectContext(worktree string) (openclaw.GatewayConfig, map[string]
 			reg.err = errors.New(p.Error)
 		}
 		for _, r := range p.Repos {
-			reg.repos = append(reg.repos, wtc.Repo{Name: r.Name, Aliases: r.Aliases, Remote: r.Remote, Role: r.Role, DefaultRef: r.DefaultRef})
+			reg.repos = append(reg.repos, taba.Repo{Name: r.Name, Aliases: r.Aliases, Remote: r.Remote, Role: r.Role, DefaultRef: r.DefaultRef})
 			reg.registeredRemotes[r.Name] = r.RegisteredRemote
 			reg.originAliases[r.Name] = append([]string{}, r.OriginAliases...)
 			reg.projectIDs[r.Name] = r.ProjectID

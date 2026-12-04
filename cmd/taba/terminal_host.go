@@ -11,7 +11,7 @@ import (
 	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/retry"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // terminalHost is the multiplexer that holds collection workspaces. The
@@ -100,7 +100,7 @@ func newTerminalHost(kind, session string) terminalHost {
 }
 
 // openMultiplexer reads only the environment when c is nil, outside a collection.
-func openMultiplexer(c *wtc.Context) (string, error) {
+func openMultiplexer(c *taba.Context) (string, error) {
 	setting := envcompat.Getenv("WTC_MULTIPLEXER")
 	if c != nil {
 		setting = statusSetting(c, "WTC_MULTIPLEXER")

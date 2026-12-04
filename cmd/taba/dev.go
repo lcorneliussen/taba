@@ -17,7 +17,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // delegatedFrom is the version that handed over to this binary, if any. The
@@ -40,19 +40,19 @@ func restartStatusDev(collection, binary, generation string, presentation status
 	}
 	execute := func(target, currentGeneration string) error {
 		env := append(os.Environ(), devAmbientEnv+"="+devAmbientExecutable, devGenerationEnv+"="+currentGeneration, devStatusStateEnv+"="+string(state))
-		env = wtc.DevBuildHandoverEnv(env)
+		env = taba.DevBuildHandoverEnv(env)
 		return syscall.Exec(target, os.Args, env)
 	}
 	if generation != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		ran, err := wtc.WithDevGeneration(ctx, collection, generation, func(current *wtc.DevBuild) error {
+		ran, err := taba.WithDevGeneration(ctx, collection, generation, func(current *taba.DevBuild) error {
 			return execute(current.Binary, current.Generation)
 		})
 		if ran || err != nil {
 			return err
 		}
-		state, err := wtc.DevFollowConfiguration(collection)
+		state, err := taba.DevFollowConfiguration(collection)
 		if err != nil {
 			return err
 		}
@@ -83,8 +83,8 @@ func takeStatusDevPresentation() *statusTUIPresentation {
 }
 
 func takeDelegatedFrom() {
-	delegatedFrom = os.Getenv(wtc.DevBuildDelegatedEnv)
-	os.Unsetenv(wtc.DevBuildDelegatedEnv)
+	delegatedFrom = os.Getenv(taba.DevBuildDelegatedEnv)
+	os.Unsetenv(taba.DevBuildDelegatedEnv)
 	devAmbientExecutable = os.Getenv(devAmbientEnv)
 	os.Unsetenv(devAmbientEnv)
 	// The immutable executable path, not an inherited claim or mutable current
@@ -119,10 +119,10 @@ func devArtifactExecutable(path string) bool {
 // this executable to continue; an error aborts startup without running stale code.
 func handOverToDevBuild() error {
 	takeDelegatedFrom()
-	if warning := wtc.DevBuildEnvWarning(); warning != "" {
+	if warning := taba.DevBuildEnvWarning(); warning != "" {
 		fmt.Fprintln(os.Stderr, branding.Text("{{command}}:"), warning)
 	}
-	if wtc.DevBuildDisabled() || devControlInvocation(os.Args[1:]) || devValidatedHandover {
+	if taba.DevBuildDisabled() || devControlInvocation(os.Args[1:]) || devValidatedHandover {
 		return nil
 	}
 	if _, err := semver.NewVersion(version); err != nil {
@@ -133,11 +133,11 @@ func handOverToDevBuild() error {
 	if err != nil {
 		return nil
 	}
-	collection := wtc.FindCollectionRoot(dir)
+	collection := taba.FindCollectionRoot(dir)
 	if collection == "" {
 		return nil
 	}
-	follow, err := wtc.DevFollowConfiguration(collection)
+	follow, err := taba.DevFollowConfiguration(collection)
 	if err != nil {
 		return fmt.Errorf("dev mode: %w (use dev mode off or TABA_DEV_BUILD=off to recover)", err)
 	}
@@ -147,7 +147,7 @@ func handOverToDevBuild() error {
 	if follow.Active {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		follow, err = wtc.EnsureDevFollow(ctx, collection)
+		follow, err = taba.EnsureDevFollow(ctx, collection)
 		if err != nil {
 			return fmt.Errorf("dev build is not current: %w", err)
 		}
@@ -165,14 +165,14 @@ func handOverToDevBuild() error {
 	if delegatedFrom != "" {
 		return nil // A legacy version-only hop guards only inactive fallback.
 	}
-	build := wtc.ReadDevBuild(collection)
+	build := taba.ReadDevBuild(collection)
 	if build == nil || isDevBuildBinary(build) {
 		return nil
 	}
 	if build.Generation != "" {
 		return nil // An inactive follow generation is not a one-shot override.
 	}
-	if !wtc.DevBuildTakesOver(version, build) {
+	if !taba.DevBuildTakesOver(version, build) {
 		if term.IsTerminal(os.Stderr.Fd()) {
 			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: dev build %s is older than %s; using %s ({{command}} dev install to rebuild)\n"), build.Version, version, version)
 		}
@@ -216,24 +216,24 @@ func devControlInvocation(args []string) bool {
 	return false
 }
 
-func execDevBuild(build *wtc.DevBuild) error {
+func execDevBuild(build *taba.DevBuild) error {
 	ambient := devAmbientExecutable
 	if ambient == "" {
 		if self, err := os.Executable(); err == nil && !devArtifactExecutable(self) {
 			ambient = self
 		}
 	}
-	env := append(os.Environ(), wtc.DevBuildDelegatedEnv+"="+version, devAmbientEnv+"="+ambient, devGenerationEnv+"="+build.Generation)
-	env = wtc.DevBuildHandoverEnv(env)
+	env := append(os.Environ(), taba.DevBuildDelegatedEnv+"="+version, devAmbientEnv+"="+ambient, devGenerationEnv+"="+build.Generation)
+	env = taba.DevBuildHandoverEnv(env)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	ran, err := wtc.WithDevBuild(ctx, build.Collection, build, func(current *wtc.DevBuild) error {
+	ran, err := taba.WithDevBuild(ctx, build.Collection, build, func(current *taba.DevBuild) error {
 		return syscall.Exec(current.Binary, os.Args, env)
 	})
 	if ran || err != nil {
 		return err
 	}
-	state, err := wtc.DevFollowConfiguration(build.Collection)
+	state, err := taba.DevFollowConfiguration(build.Collection)
 	if err != nil || state.Mode == "off" {
 		return err
 	}
@@ -242,7 +242,7 @@ func execDevBuild(build *wtc.DevBuild) error {
 
 // isDevBuildBinary says whether this process is the dev build itself, by file
 // identity, so symlinked collection paths compare correctly.
-func isDevBuildBinary(build *wtc.DevBuild) bool {
+func isDevBuildBinary(build *taba.DevBuild) bool {
 	self, err := os.Executable()
 	if err != nil {
 		return false
@@ -296,7 +296,7 @@ func moduleVersion(readInfo func() (*debug.BuildInfo, bool)) string {
 // for uncommitted changes, as far as Go recorded them.
 func describeBuild(readInfo func() (*debug.BuildInfo, bool)) string {
 	base := ""
-	if notes, err := wtc.EmbeddedReleaseNotes(); err == nil {
+	if notes, err := taba.EmbeddedReleaseNotes(); err == nil {
 		var newest *semver.Version
 		for _, n := range notes {
 			if v, err := semver.NewVersion(n.Version); err == nil && (newest == nil || v.GreaterThan(newest)) {
@@ -353,7 +353,7 @@ func addDevCommands(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return "", err
 		}
-		root := wtc.FindCollectionRoot(dir)
+		root := taba.FindCollectionRoot(dir)
 		if root == "" {
 			return "", fmt.Errorf("not inside a worktree collection")
 		}
@@ -368,13 +368,13 @@ func addDevCommands(root *cobra.Command, asJSON *bool) {
 			}
 			from := source
 			if from == "" {
-				if from, err = wtc.DevBuildSource(root); err != nil {
+				if from, err = taba.DevBuildSource(root); err != nil {
 					return err
 				}
 			} else if from, err = filepath.Abs(from); err != nil {
 				return err
 			}
-			build, err := wtc.InstallDevBuild(root, from)
+			build, err := taba.InstallDevBuild(root, from)
 			if err != nil {
 				return err
 			}
@@ -387,12 +387,12 @@ func addDevCommands(root *cobra.Command, asJSON *bool) {
 			if err != nil {
 				return err
 			}
-			build := wtc.ReadDevBuild(root)
-			follow, err := wtc.DevFollowConfiguration(root)
+			build := taba.ReadDevBuild(root)
+			follow, err := taba.DevFollowConfiguration(root)
 			if err != nil {
 				return err
 			}
-			data := map[string]any{"running": version, "delegated_from": delegatedFrom, "dev_build": build, "follow": follow, "running_generation": devRunningGeneration, "handover_bypassed": wtc.DevBuildDisabled()}
+			data := map[string]any{"running": version, "delegated_from": delegatedFrom, "dev_build": build, "follow": follow, "running_generation": devRunningGeneration, "handover_bypassed": taba.DevBuildDisabled()}
 			summary := "no dev build in " + root
 			if build != nil {
 				summary = fmt.Sprintf("dev build %s from %s\n%s", build.Version, build.Source, devBuildEffect(build))
@@ -401,7 +401,7 @@ func addDevCommands(root *cobra.Command, asJSON *bool) {
 			if follow.Active {
 				summary += "following " + follow.Source
 			}
-			if wtc.DevBuildDisabled() {
+			if taba.DevBuildDisabled() {
 				summary += "\nlocal handover bypassed for this invocation"
 			}
 			return emit(envelope{OK: true, Data: data, Summary: summary}, *asJSON)
@@ -412,7 +412,7 @@ func addDevCommands(root *cobra.Command, asJSON *bool) {
 			if err != nil {
 				return err
 			}
-			removed, err := wtc.UninstallDevBuild(root)
+			removed, err := taba.UninstallDevBuild(root)
 			if err != nil {
 				return err
 			}
@@ -429,12 +429,12 @@ func addDevCommands(root *cobra.Command, asJSON *bool) {
 			if err != nil {
 				return err
 			}
-			if err := wtc.SetDevMode(root, args[0], modeSource); err != nil {
+			if err := taba.SetDevMode(root, args[0], modeSource); err != nil {
 				return err
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
 			defer cancel()
-			state, err := wtc.EnsureDevFollow(ctx, root)
+			state, err := taba.EnsureDevFollow(ctx, root)
 			if err != nil {
 				return fmt.Errorf("mode saved; build is not current: %w", err)
 			}
@@ -449,12 +449,12 @@ func addDevCommands(root *cobra.Command, asJSON *bool) {
 	root.AddCommand(dev)
 }
 
-func devBuildEffect(build *wtc.DevBuild) string {
-	if wtc.DevBuildDisabled() {
+func devBuildEffect(build *taba.DevBuild) string {
+	if taba.DevBuildDisabled() {
 		return "stored artifact; local handover bypassed for this invocation"
 	}
 	if build.Collection != "" {
-		state, err := wtc.DevFollowConfiguration(build.Collection)
+		state, err := taba.DevFollowConfiguration(build.Collection)
 		if err != nil {
 			return "stored artifact; dev mode needs attention: " + err.Error()
 		}
@@ -477,7 +477,7 @@ func devBuildEffect(build *wtc.DevBuild) string {
 	if version == build.Version {
 		return "in effect: this is the dev build"
 	}
-	if wtc.DevBuildTakesOver(version, build) {
+	if taba.DevBuildTakesOver(version, build) {
 		return branding.Text("in effect: {{command}} ") + version + " hands over to it"
 	}
 	if _, err := os.Stat(build.Binary); err == nil && version == "dev" {

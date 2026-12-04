@@ -15,22 +15,22 @@ import (
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/forgecli"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addReviewCommands(root *cobra.Command, asJSON *bool) {
 	var collection string
 	review := &cobra.Command{Use: "review", Short: "Manage independent local PR reviews"}
 	review.PersistentFlags().StringVar(&collection, "collection", "", "Collection directory (default: current)")
-	context := func() (*wtc.Context, error) {
+	context := func() (*taba.Context, error) {
 		if collection != "" {
-			return wtc.OpenCollection(collection)
+			return taba.OpenCollection(collection)
 		}
 		cwd, err := os.Getwd()
 		if err != nil {
 			return nil, err
 		}
-		return wtc.Discover(cwd)
+		return taba.Discover(cwd)
 	}
 	var base, head, dir string
 	var round int
@@ -50,7 +50,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		return runNew(c, wtc.NewOptions{PR: args[0], Repos: args[1:], Review: true}, startOpen, startNoOpen, *asJSON)
+		return runNew(c, taba.NewOptions{PR: args[0], Repos: args[1:], Review: true}, startOpen, startNoOpen, *asJSON)
 	}
 	review.AddCommand(start)
 	bundle := &cobra.Command{Use: "bundle <repo> [pr-number]", Short: "Build a local review bundle", Args: cobra.RangeArgs(1, 2)}
@@ -71,7 +71,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 		if len(args) == 2 {
 			pr = args[1]
 		}
-		result, err := c.BuildReviewBundle(wtc.ReviewBundleOptions{Repo: args[0], PR: pr, Base: base, Head: head, Dir: dir, Round: round, Public: public, Private: private, NoCatchUp: noCatchUp})
+		result, err := c.BuildReviewBundle(taba.ReviewBundleOptions{Repo: args[0], PR: pr, Base: base, Head: head, Dir: dir, Round: round, Public: public, Private: private, NoCatchUp: noCatchUp})
 		if err != nil {
 			return err
 		}
@@ -147,7 +147,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 		}
 		var progressErr error
 		if postRun {
-			if _, err := c.PostReviewBundle(args[0], wtc.ReviewPostOptions{Mode: "progress"}); err != nil {
+			if _, err := c.PostReviewBundle(args[0], taba.ReviewPostOptions{Mode: "progress"}); err != nil {
 				progressErr = fmt.Errorf("post review progress: %w", err)
 				fmt.Fprintln(os.Stderr, "Review progress could not be confirmed; continuing locally without further posting:", err)
 			}
@@ -157,7 +157,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 		// further signal during that bounded stop is absorbed; once the run
 		// has returned, signals take their default action again.
 		runCtx, stopSignals := reviewRunSignalContext(cmd.Context())
-		result, runErr := c.RunReviewBundleContext(runCtx, args[0], wtc.ReviewRunOptions{Strong: strong, Standard: standard, Fast: fast, Lead: lead, Parallel: parallel, Timeout: time.Duration(timeout) * time.Second, Only: ids})
+		result, runErr := c.RunReviewBundleContext(runCtx, args[0], taba.ReviewRunOptions{Strong: strong, Standard: standard, Fast: fast, Lead: lead, Parallel: parallel, Timeout: time.Duration(timeout) * time.Second, Only: ids})
 		stopSignals()
 		var finalPostErr error
 		// A failed progress write may have succeeded remotely without returning an
@@ -167,7 +167,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 			if runErr != nil {
 				mode, reason = "failed", runErr.Error()
 			}
-			if _, err := c.PostReviewBundle(args[0], wtc.ReviewPostOptions{Mode: mode, Reason: reason}); err != nil {
+			if _, err := c.PostReviewBundle(args[0], taba.ReviewPostOptions{Mode: mode, Reason: reason}); err != nil {
 				finalPostErr = fmt.Errorf("post review %s: %w", mode, err)
 			}
 		}
@@ -206,7 +206,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 		} else if failed {
 			mode = "failed"
 		}
-		result, err := c.PostReviewBundle(args[0], wtc.ReviewPostOptions{Mode: mode, Body: postBody, Reason: reason, Force: force})
+		result, err := c.PostReviewBundle(args[0], taba.ReviewPostOptions{Mode: mode, Body: postBody, Reason: reason, Force: force})
 		if err != nil {
 			return err
 		}
@@ -236,7 +236,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		result, err := c.ResolveReviewBundle(args[0], wtc.ReviewResolveOptions{Reply: reply, File: file, Line: line, Concern: concern, Key: key})
+		result, err := c.ResolveReviewBundle(args[0], taba.ReviewResolveOptions{Reply: reply, File: file, Line: line, Concern: concern, Key: key})
 		if err != nil {
 			return err
 		}
@@ -299,7 +299,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 			}
 			name = filepath.Base(strings.TrimSpace(string(top)))
 		}
-		if err := wtc.ValidatePRIdentity(name, args[0]); err != nil {
+		if err := taba.ValidatePRIdentity(name, args[0]); err != nil {
 			return err
 		}
 		worktree, slug, forge, err := c.ReviewRepo(name)
@@ -316,7 +316,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 			}
 		}
 		if forge != "github" {
-			if err := wtc.BitbucketMarkReady(c.ConfigRoot, worktree, slug, args[0], state.PRHead); err != nil {
+			if err := taba.BitbucketMarkReady(c.ConfigRoot, worktree, slug, args[0], state.PRHead); err != nil {
 				return err
 			}
 			if *asJSON {
@@ -361,7 +361,7 @@ func reviewRunSignalContext(parent context.Context) (context.Context, context.Ca
 	return signal.NotifyContext(parent, watched...)
 }
 
-func reviewReadyAllowed(state wtc.ReviewStatus) bool {
+func reviewReadyAllowed(state taba.ReviewStatus) bool {
 	return state.State == "current" && state.Blockers != nil && *state.Blockers == 0 &&
 		(state.Verdict == "pass" || state.Verdict == "pass-with-notes")
 }

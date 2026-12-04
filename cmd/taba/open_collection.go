@@ -10,17 +10,16 @@ import (
 	"strings"
 	"time"
 
-	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/retry"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
-func openCollection(source *wtc.Context, name string, opt openOptions, desired string, running, last bool) openItem {
+func openCollection(source *taba.Context, name string, opt openOptions, desired string, running, last bool) openItem {
 	item := openItem{Collection: name, Layout: desired, Actions: []string{}}
 	host := openHostFor(opt)
 	targetDir := filepath.Join(source.Workspace, name)
-	target, err := wtc.OpenCollection(targetDir)
+	target, err := taba.OpenCollection(targetDir)
 	if err != nil {
 		item.Error = err.Error()
 		return item
@@ -194,7 +193,7 @@ func openReadEnvironment(path string) ([]string, error) {
 	return settings, nil
 }
 
-func openCreateWorkspace(target *wtc.Context, host terminalHost, name string) error {
+func openCreateWorkspace(target *taba.Context, host terminalHost, name string) error {
 	env, err := openWorkspaceEnvironment(target, host.Session(), name)
 	if err != nil {
 		return err
@@ -203,7 +202,7 @@ func openCreateWorkspace(target *wtc.Context, host terminalHost, name string) er
 	return err
 }
 
-func openWorkspaceEnvironment(target *wtc.Context, session, name string) ([]string, error) {
+func openWorkspaceEnvironment(target *taba.Context, session, name string) ([]string, error) {
 	scope, err := target.ValidateControlRoot()
 	if err != nil {
 		return nil, err
@@ -221,17 +220,17 @@ func openWorkspaceEnvironment(target *wtc.Context, session, name string) ([]stri
 			env = append(env, setting)
 		}
 	}
-	env = append(env, envcompat.Both("WTC_CONFIG_ROOT", "'"+scope.Root+"'")...)
+	env = append(env, target.BothNames("WTC_CONFIG_ROOT", "'"+scope.Root+"'")...)
 	path, err := target.AgentToolchainPath(true)
 	if err == nil && path != "" {
-		env = append(env, envcompat.Both("WTC_TOOLCHAIN_PATH", path)...)
+		env = append(env, target.BothNames("WTC_TOOLCHAIN_PATH", path)...)
 	}
-	env = append(env, envcompat.Both("WTC_AGENT_NAME", openAgentName(session, name))...)
+	env = append(env, target.BothNames("WTC_AGENT_NAME", openAgentName(session, name))...)
 	return env, nil
 }
 
 func openAgentName(session, collection string) string {
-	return wtc.AgentName(session, collection)
+	return taba.AgentName(session, collection)
 }
 
 func openPaneState(host terminalHost, pane openPaneInfo) (string, error) {
@@ -294,7 +293,7 @@ func openPlanPanes(item *openItem, panes []openPaneInfo, opt openOptions) error 
 	return errors.Join(failures...)
 }
 
-func openStartPanes(item *openItem, target *wtc.Context, panes []openPaneInfo, opt openOptions) error {
+func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, opt openOptions) error {
 	host := openHostFor(opt)
 	var failures []error
 	for _, label := range []string{"agent", "browse", "shell", "review", "status"} {
@@ -399,7 +398,7 @@ func openWants(opt openOptions, kind string) bool {
 	return false
 }
 
-func openStartAgent(target *wtc.Context, opt openOptions, pane string) error {
+func openStartAgent(target *taba.Context, opt openOptions, pane string) error {
 	kind := opt.Agent
 	if kind == "" {
 		kind = statusSetting(target, "WTC_AGENT_KIND")
@@ -493,7 +492,7 @@ func (e *openAgentStartedError) Error() string {
 	return "agent started; " + e.State + "; inspect the agent pane, finish startup manually, and submit the initial task when ready (no first prompt sent)"
 }
 
-func openReconcileStartedAgent(target *wtc.Context, host agentRegistry, name, kind, pane string, startErr error) error {
+func openReconcileStartedAgent(target *taba.Context, host agentRegistry, name, kind, pane string, startErr error) error {
 	a, b, err := host.AgentIdentity(name, pane)
 	if err != nil {
 		return fmt.Errorf("%w; %v", startErr, err)
@@ -573,7 +572,7 @@ func firstAgentPrompt(ctx prompts.Context, collection, kind string) (prompts.Tex
 	if err != nil {
 		return prompt, err
 	}
-	if _, ok := wtc.ReadReviewMode(collection); ok {
+	if _, ok := taba.ReadReviewMode(collection); ok {
 		return prompts.Render(ctx, "launch.first-agent-review", map[string]string{"start": prompt.String()})
 	}
 	return prompt, nil

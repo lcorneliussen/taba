@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func status473Run(t *testing.T, view *statusSelectionView, input string) string {
@@ -56,9 +56,9 @@ func TestStatus473SelectionViewWritesFullOutputWithoutCapture(t *testing.T) {
 
 func TestStatus473SelectionViewNoColorDumbAndWideText(t *testing.T) {
 	names := []string{"仕様-レビュー", "café-e\u0301", "👩‍💻-team", "🇳🇴-flag"}
-	m := statusTUIModel{width: 24, height: 6, snapshot: wtc.StatusSnapshot{Collection: "wide"}}
+	m := statusTUIModel{width: 24, height: 6, snapshot: taba.StatusSnapshot{Collection: "wide"}}
 	for _, name := range names {
-		m.snapshot.Repos = append(m.snapshot.Repos, wtc.StatusRepo{Collection: "wide", Repo: name, Dir: name, BranchDisplay: "main"})
+		m.snapshot.Repos = append(m.snapshot.Repos, taba.StatusRepo{Collection: "wide", Repo: name, Dir: name, BranchDisplay: "main"})
 	}
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "1")
@@ -133,15 +133,15 @@ func btoi(value bool) int {
 
 func TestStatus473RefreshDuringSelectionKeepsCaptureAndObservations(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
-	m := statusTUIModel{width: 80, height: 20, snapshot: wtc.StatusSnapshot{Collection: "fixture",
-		Repos: []wtc.StatusRepo{{Collection: "fixture", Repo: "before", Dir: "before", BranchDisplay: "main"}}}}
+	m := statusTUIModel{width: 80, height: 20, snapshot: taba.StatusSnapshot{Collection: "fixture",
+		Repos: []taba.StatusRepo{{Collection: "fixture", Repo: "before", Dir: "before", BranchDisplay: "main"}}}}
 	m.startRefresh()
 	view := m.selectionView(time.Now())
 	updated, _ := m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
 	m = updated.(statusTUIModel)
 	observed := time.Now().Add(-90 * time.Second)
-	updated, _ = m.Update(statusLoadedMsg{snapshot: wtc.StatusSnapshot{Collection: "fixture", GeneratedAt: observed.Format(time.RFC3339Nano),
-		Repos: []wtc.StatusRepo{{Collection: "fixture", Repo: "after", Dir: "after", BranchDisplay: "main"}}}, at: time.Now()})
+	updated, _ = m.Update(statusLoadedMsg{snapshot: taba.StatusSnapshot{Collection: "fixture", GeneratedAt: observed.Format(time.RFC3339Nano),
+		Repos: []taba.StatusRepo{{Collection: "fixture", Repo: "after", Dir: "after", BranchDisplay: "main"}}}, at: time.Now()})
 	m = updated.(statusTUIModel)
 	out := ansi.Strip(status473Run(t, view, "\r"))
 	if !strings.Contains(out, "before") || strings.Contains(out, "after") {
@@ -156,7 +156,7 @@ func TestStatus473RefreshDuringSelectionKeepsCaptureAndObservations(t *testing.T
 
 func TestStatus473MouseCaptureFlagsStayBounded(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
-	short := statusTUIModel{width: 100, height: 40, snapshot: wtc.StatusSnapshot{Collection: "plain"}}
+	short := statusTUIModel{width: 100, height: 40, snapshot: taba.StatusSnapshot{Collection: "plain"}}
 	short.mouseCapture = true
 	if mode := short.View().MouseMode; mode != tea.MouseModeNone {
 		t.Fatalf("--mouse view without links, overflow or hover captures the mouse: %v", mode)
@@ -171,8 +171,8 @@ func TestStatus473MouseCaptureFlagsStayBounded(t *testing.T) {
 func TestStatus473RedrawUnderHeldPressNeverOpensAnotherRow(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	shared := "https://example.test/pull/shared"
-	rows := func(first, second string) wtc.StatusSnapshot {
-		return wtc.StatusSnapshot{Collection: "fixture", PRs: []wtc.StatusPRRow{
+	rows := func(first, second string) taba.StatusSnapshot {
+		return taba.StatusSnapshot{Collection: "fixture", PRs: []taba.StatusPRRow{
 			{Repo: "widget", Number: first, Title: "Synthetic " + first, URL: &shared},
 			{Repo: "widget", Number: second, Title: "Synthetic " + second, URL: &shared}}}
 	}

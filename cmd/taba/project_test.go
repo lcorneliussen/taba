@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // projectCLI runs the project, projects and svc command groups in-process
@@ -191,11 +191,11 @@ func projectWorkspace(t *testing.T) (root, collection string) {
 	}
 	main := filepath.Join(root, "main")
 	git("--git-dir="+filepath.Join(root, ".bare", "agent-harness.git"), "worktree", "add", "-q", "--detach", filepath.Join(main, "harness"), "origin/main")
-	owner, err := wtc.OpenCollection(main)
+	owner, err := taba.OpenCollection(main)
 	if err != nil {
 		t.Fatal(err)
 	}
-	made, err := owner.NewCollection(wtc.NewOptions{Slug: "alpha", Repos: []string{"widget"}})
+	made, err := owner.NewCollection(taba.NewOptions{Slug: "alpha", Repos: []string{"widget"}})
 	if err != nil {
 		t.Fatal(err)
 	}

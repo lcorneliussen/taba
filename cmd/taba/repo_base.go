@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/spf13/cobra"
 	"os"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addRepoBaseCommands(root *cobra.Command, asJSON *bool) {
@@ -13,15 +13,15 @@ func addRepoBaseCommands(root *cobra.Command, asJSON *bool) {
 	repo := &cobra.Command{Use: "repo", Short: "Inspect collection repository settings"}
 	base := &cobra.Command{Use: "base", Short: "Set, show or clear a receiving-local development base"}
 	base.PersistentFlags().StringVar(&collection, "collection", "", "Receiving collection directory (default: current)")
-	context := func() (*wtc.Context, error) {
+	context := func() (*taba.Context, error) {
 		if collection != "" {
-			return wtc.OpenCollection(collection)
+			return taba.OpenCollection(collection)
 		}
 		cwd, err := os.Getwd()
 		if err != nil {
 			return nil, err
 		}
-		return wtc.Discover(cwd)
+		return taba.Discover(cwd)
 	}
 	for _, action := range []string{"set", "show", "clear"} {
 		action := action
@@ -46,7 +46,7 @@ func addRepoBaseCommands(root *cobra.Command, asJSON *bool) {
 			if err != nil {
 				return err
 			}
-			var result wtc.RepositoryBase
+			var result taba.RepositoryBase
 			switch action {
 			case "show":
 				result, err = c.RepositoryBase(args[0], unmanaged)

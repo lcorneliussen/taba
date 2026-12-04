@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 	"testing"
 	"time"
 )
@@ -13,9 +13,9 @@ import (
 func TestStatusRuntimeRowsPreservePRClicksAndWidth(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	url := "https://github.com/example/widget/pull/7"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", Runtime: "2 ready", BranchDisplay: "feature", Tree: "clean"}},
-		Runtime: []wtc.RuntimeItem{{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: "ready"}, {Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/tunnel", Group: "widget/web", Kind: "endpoint", State: "ready", URL: "https://widget.example.test", Exposure: wtc.ExposureProtected, ExposureBasis: wtc.ExposureDeclared}},
-		PRs:     []wtc.StatusPRRow{{Repo: "widget", Number: "7", Title: "Change widget", URL: &url}}}
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", Runtime: "2 ready", BranchDisplay: "feature", Tree: "clean"}},
+		Runtime: []taba.RuntimeItem{{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: "ready"}, {Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/tunnel", Group: "widget/web", Kind: "endpoint", State: "ready", URL: "https://widget.example.test", Exposure: taba.ExposureProtected, ExposureBasis: taba.ExposureDeclared}},
+		PRs:     []taba.StatusPRRow{{Repo: "widget", Number: "7", Title: "Change widget", URL: &url}}}
 	for _, width := range []int{40, 80, 120} {
 		model := statusTUIModel{width: width, height: 60, snapshot: snapshot}
 		lines := model.contentLines()
@@ -121,44 +121,44 @@ func TestStatusRuntimeTunnelExposureLabelsAndHealthTone(t *testing.T) {
 		name, exposure, state, answering, login, label, tone string
 		noURL                                                bool
 	}{
-		{name: "healthy public", exposure: wtc.ExposurePublic, state: "ready", label: "cloudflare [public]", tone: statusToneSuccess},
-		{name: "public starting", exposure: wtc.ExposurePublic, state: "starting", label: "cloudflare [public]", tone: statusToneWarning},
-		{name: "public failed", exposure: wtc.ExposurePublic, state: "failed", label: "cloudflare [public]", tone: statusToneFailure},
-		{name: "public unreachable", exposure: wtc.ExposurePublic, state: "ready", answering: "no", label: "cloudflare [public]", tone: statusToneFailure},
-		{name: "public needs login", exposure: wtc.ExposurePublic, state: "ready", login: "login expired", label: "cloudflare [public]", tone: statusToneFailure},
+		{name: "healthy public", exposure: taba.ExposurePublic, state: "ready", label: "cloudflare [public]", tone: statusToneSuccess},
+		{name: "public starting", exposure: taba.ExposurePublic, state: "starting", label: "cloudflare [public]", tone: statusToneWarning},
+		{name: "public failed", exposure: taba.ExposurePublic, state: "failed", label: "cloudflare [public]", tone: statusToneFailure},
+		{name: "public unreachable", exposure: taba.ExposurePublic, state: "ready", answering: "no", label: "cloudflare [public]", tone: statusToneFailure},
+		{name: "public needs login", exposure: taba.ExposurePublic, state: "ready", login: "login expired", label: "cloudflare [public]", tone: statusToneFailure},
 		{name: "unknown exposure", state: "ready", label: "cloudflare [public?]", tone: statusToneWarning},
-		{name: "protected", exposure: wtc.ExposureProtected, state: "ready", label: "cloudflare", tone: statusToneSuccess},
-		{name: "public stopped", exposure: wtc.ExposurePublic, state: "idle", label: "cloudflare [public]", tone: statusToneDim, noURL: true},
+		{name: "protected", exposure: taba.ExposureProtected, state: "ready", label: "cloudflare", tone: statusToneSuccess},
+		{name: "public stopped", exposure: taba.ExposurePublic, state: "idle", label: "cloudflare [public]", tone: statusToneDim, noURL: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			item := wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", Provider: "cloudflare", URL: "https://preview.trycloudflare.com", State: tc.state, Exposure: tc.exposure, Answering: tc.answering, Login: tc.login}
+			item := taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", Provider: "cloudflare", URL: "https://preview.trycloudflare.com", State: tc.state, Exposure: tc.exposure, Answering: tc.answering, Login: tc.login}
 			if tc.noURL {
 				item.URL, item.Autostart = "", true
 			}
-			lines := statusTUIRuntimeLines(wtc.StatusSnapshot{Runtime: []wtc.RuntimeItem{item}}, 120, true)
+			lines := statusTUIRuntimeLines(taba.StatusSnapshot{Runtime: []taba.RuntimeItem{item}}, 120, true)
 			text := strings.Join(lines, "\n")
 			if !strings.Contains(ansi.Strip(text), tc.label) || !strings.Contains(text, "\x1b["+tc.tone+"m"+tc.label) {
 				t.Fatalf("expected %q with tone %s: %q", tc.label, tc.tone, text)
 			}
-			if tc.exposure != wtc.ExposurePublic && strings.Contains(ansi.Strip(text), "[public]") {
+			if tc.exposure != taba.ExposurePublic && strings.Contains(ansi.Strip(text), "[public]") {
 				t.Fatal("unconfirmed exposure labeled public")
 			}
 		})
 	}
 	t.Setenv("NO_COLOR", "1")
-	item := wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", State: "ready", URL: "https://preview.trycloudflare.com", Exposure: wtc.ExposurePublic}
-	text := strings.Join(statusTUIRuntimeLines(wtc.StatusSnapshot{Runtime: []wtc.RuntimeItem{item}}, 120, true), "\n")
+	item := taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", State: "ready", URL: "https://preview.trycloudflare.com", Exposure: taba.ExposurePublic}
+	text := strings.Join(statusTUIRuntimeLines(taba.StatusSnapshot{Runtime: []taba.RuntimeItem{item}}, 120, true), "\n")
 	if !strings.Contains(ansi.Strip(text), "cloudflare [public]") || strings.Contains(text, "\x1b[32m") {
 		t.Fatalf("exposure should remain visible without color: %q", text)
 	}
 }
 
 func TestStatusRuntimeMarkDefaultsAndOverride(t *testing.T) {
-	for want, item := range map[string]wtc.RuntimeItem{
+	for want, item := range map[string]taba.RuntimeItem{
 		"w": {Path: "app/web/server", Group: "app/web", Kind: "service"},
 		"d": {Path: "app/database", Group: "app/database", Kind: "service"},
-		"t": {Path: "app/web/tunnel", Group: "app/web", Kind: "endpoint", Exposure: wtc.ExposureTailnet},
-		"T": {Path: "app/web/tunnel", Group: "app/web", Kind: "endpoint", Exposure: wtc.ExposurePublic},
+		"t": {Path: "app/web/tunnel", Group: "app/web", Kind: "endpoint", Exposure: taba.ExposureTailnet},
+		"T": {Path: "app/web/tunnel", Group: "app/web", Kind: "endpoint", Exposure: taba.ExposurePublic},
 		"r": {Path: "app/@resources", Group: "app/resources", Kind: "resources"},
 		"x": {Path: "app/web/server", Group: "app/web", Kind: "service", Mark: "x"},
 	} {
@@ -169,10 +169,10 @@ func TestStatusRuntimeMarkDefaultsAndOverride(t *testing.T) {
 }
 
 func TestStatusRuntimeCellSeparatesServices(t *testing.T) {
-	items := []wtc.RuntimeItem{
+	items := []taba.RuntimeItem{
 		{Collection: "c", Group: "widget/web", Path: "widget/web/server", Kind: "service", State: "ready"},
 		{Collection: "c", Group: "widget/resources", Path: "widget/resources", Kind: "resources", State: "provision-hook-completed"},
-		{Collection: "c", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", State: "ready", Exposure: wtc.ExposureTailnet},
+		{Collection: "c", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", State: "ready", Exposure: taba.ExposureTailnet},
 	}
 	if got := statusRuntimeCell(items, 6, false); got != "w/t r " {
 		t.Fatalf("cell = %q, want a service joined to its tunnel and apart from resources", got)
@@ -180,7 +180,7 @@ func TestStatusRuntimeCellSeparatesServices(t *testing.T) {
 }
 
 func TestStatusRuntimeTreatsUnknownExposureAsPublic(t *testing.T) {
-	item := wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/tunnel", Group: "widget/web", Kind: "endpoint", State: "ready", URL: "https://preview.example.test"}
+	item := taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/tunnel", Group: "widget/web", Kind: "endpoint", State: "ready", URL: "https://preview.example.test"}
 	if !statusRuntimeExposed(item) {
 		t.Fatal("undeclared tunnel not treated as public")
 	}
@@ -190,21 +190,21 @@ func TestStatusRuntimeTreatsUnknownExposureAsPublic(t *testing.T) {
 	if hover := statusRuntimeHover(item); !strings.Contains(hover, "exposure unknown") {
 		t.Fatalf("hover does not say unknown: %q", hover)
 	}
-	item.Provider, item.Exposure, item.ExposureBasis = "tailscale", wtc.ExposureTailnet, wtc.ExposureVerified
+	item.Provider, item.Exposure, item.ExposureBasis = "tailscale", taba.ExposureTailnet, taba.ExposureVerified
 	if hover := statusRuntimeHover(item); !strings.Contains(hover, "tailscale tunnel, tailnet only (checked with the provider)") {
 		t.Fatalf("hover = %q", hover)
 	}
 }
 
 func TestStatusTUIRuntimeMessageReplacesEnlistedStates(t *testing.T) {
-	enlisted := wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: "checking"}
-	model := statusTUIModel{width: 100, height: 30, snapshot: wtc.StatusSnapshot{Collection: "fixture", Runtime: []wtc.RuntimeItem{enlisted}}}
+	enlisted := taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: "checking"}
+	model := statusTUIModel{width: 100, height: 30, snapshot: taba.StatusSnapshot{Collection: "fixture", Runtime: []taba.RuntimeItem{enlisted}}}
 	if plain := ansi.Strip(strings.Join(model.contentLines(), "\n")); !strings.Contains(plain, "checking") {
 		t.Fatalf("enlisted service not shown before its state: %s", plain)
 	}
 	ready := enlisted
 	ready.State, ready.URL = "ready", "http://127.0.0.1:3000"
-	next, _ := model.Update(statusRuntimeMsg{items: []wtc.RuntimeItem{ready}})
+	next, _ := model.Update(statusRuntimeMsg{items: []taba.RuntimeItem{ready}})
 	if plain := ansi.Strip(strings.Join(next.(statusTUIModel).contentLines(), "\n")); !strings.Contains(plain, "ready") || !strings.Contains(plain, ":3000") {
 		t.Fatalf("runtime state not applied: %s", plain)
 	}
@@ -213,8 +213,8 @@ func TestStatusTUIRuntimeMessageReplacesEnlistedStates(t *testing.T) {
 func TestStatusRuntimePortColourFollowsState(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	for state, want := range map[string]string{"ready": "\x1b[32m", "starting": "\x1b[33m", "absent": "\x1b[2m", "exited": "\x1b[31m"} {
-		item := wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: state, URL: "http://127.0.0.1:3000"}
-		model := statusTUIModel{width: 100, height: 30, snapshot: wtc.StatusSnapshot{Collection: "fixture", Runtime: []wtc.RuntimeItem{item}}}
+		item := taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: state, URL: "http://127.0.0.1:3000"}
+		model := statusTUIModel{width: 100, height: 30, snapshot: taba.StatusSnapshot{Collection: "fixture", Runtime: []taba.RuntimeItem{item}}}
 		lines := strings.Join(model.contentLines(), "\n")
 		if !strings.Contains(lines, want+":3000") {
 			t.Errorf("%s: port not toned %q: %q", state, want, lines)
@@ -223,20 +223,20 @@ func TestStatusRuntimePortColourFollowsState(t *testing.T) {
 			t.Errorf("%s: port linked = %v", state, linked)
 		}
 	}
-	if got := statusRuntimeState(wtc.RuntimeItem{State: "absent"}); got != "stopped" {
+	if got := statusRuntimeState(taba.RuntimeItem{State: "absent"}); got != "stopped" {
 		t.Errorf("absent reads %q", got)
 	}
-	if _, tone := statusRuntimeMark(wtc.RuntimeItem{Kind: "resources", Group: "w/database", State: "provision-hook-completed"}); tone == statusToneSuccess {
+	if _, tone := statusRuntimeMark(taba.RuntimeItem{Kind: "resources", Group: "w/database", State: "provision-hook-completed"}); tone == statusToneSuccess {
 		t.Error("a provisioned resource looks like a running one")
 	}
 }
 
 func TestStatusTUIServiceStatesRefreshOnTheirOwnCycle(t *testing.T) {
-	running := wtc.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: "ready"}
+	running := taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: "ready"}
 	stopped := running
 	stopped.State = "absent"
-	model := statusTUIModel{width: 100, height: 30, context: &wtc.Context{}, focused: true, snapshot: wtc.StatusSnapshot{Collection: "fixture"}}
-	next, cmd := model.Update(statusRuntimeMsg{items: []wtc.RuntimeItem{running}})
+	model := statusTUIModel{width: 100, height: 30, context: &taba.Context{}, focused: true, snapshot: taba.StatusSnapshot{Collection: "fixture"}}
+	next, cmd := model.Update(statusRuntimeMsg{items: []taba.RuntimeItem{running}})
 	if cmd == nil {
 		t.Fatal("no next service refresh scheduled")
 	}
@@ -244,8 +244,8 @@ func TestStatusTUIServiceStatesRefreshOnTheirOwnCycle(t *testing.T) {
 		t.Fatal("the next service refresh is not a tick")
 	}
 	// A full refresh that read the states earlier does not undo newer ones.
-	next, _ = next.(statusTUIModel).Update(statusRuntimeMsg{items: []wtc.RuntimeItem{stopped}})
-	next, _ = next.(statusTUIModel).Update(statusLoadedMsg{snapshot: wtc.StatusSnapshot{Collection: "fixture", Runtime: []wtc.RuntimeItem{running}}, at: time.Now()})
+	next, _ = next.(statusTUIModel).Update(statusRuntimeMsg{items: []taba.RuntimeItem{stopped}})
+	next, _ = next.(statusTUIModel).Update(statusLoadedMsg{snapshot: taba.StatusSnapshot{Collection: "fixture", Runtime: []taba.RuntimeItem{running}}, at: time.Now()})
 	if got := next.(statusTUIModel).snapshot.Runtime[0].State; got != "absent" {
 		t.Fatalf("full refresh replaced a newer service state with %q", got)
 	}
@@ -253,7 +253,7 @@ func TestStatusTUIServiceStatesRefreshOnTheirOwnCycle(t *testing.T) {
 
 func TestStatusTUIReadsServicesWhenSignalledOrDue(t *testing.T) {
 	collection := t.TempDir()
-	c := &wtc.Context{Collection: collection}
+	c := &taba.Context{Collection: collection}
 	if err := os.MkdirAll(filepath.Join(collection, ".wtc", "runtime"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -285,16 +285,16 @@ func TestStatusTUIReadsServicesWhenSignalledOrDue(t *testing.T) {
 // Ready is only a startup probe: a live task that doesn't answer now, or a
 // live tunnel whose provider can't serve, is red, and its hover says why.
 func TestStatusRuntimeShowsTroubleNow(t *testing.T) {
-	ok := wtc.RuntimeItem{Path: "app/web/server", Group: "app/web", Kind: "service", State: "ready", URL: "http://127.0.0.1:1", Answering: "yes"}
+	ok := taba.RuntimeItem{Path: "app/web/server", Group: "app/web", Kind: "service", State: "ready", URL: "http://127.0.0.1:1", Answering: "yes"}
 	silent := ok
 	silent.Answering, silent.AnswerDetail = "no", "HTTP 502"
-	login := wtc.RuntimeItem{Path: "app/web/tailscale", Group: "app/web", Kind: "endpoint", State: "ready", Login: "Tailscale needs a login: tailscale up"}
+	login := taba.RuntimeItem{Path: "app/web/tailscale", Group: "app/web", Kind: "endpoint", State: "ready", Login: "Tailscale needs a login: tailscale up"}
 	closed := login
 	closed.State = "idle"
 	starting := login
 	starting.State = "running"
 	for _, tc := range []struct {
-		item        wtc.RuntimeItem
+		item        taba.RuntimeItem
 		state, tone string
 	}{
 		{ok, "ready", statusToneSuccess},
@@ -317,7 +317,7 @@ func TestStatusRuntimeShowsTroubleNow(t *testing.T) {
 }
 
 func TestRuntimeMissingIntendedTunnelIsVisible(t *testing.T) {
-	item := wtc.RuntimeItem{Collection: "sample", Dir: "widget", Repo: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", State: "idle", TunnelIntent: "on", Lifecycle: "tunnel intended on but not running", Login: "synthetic login expired", Exposure: wtc.ExposureProtected}
+	item := taba.RuntimeItem{Collection: "sample", Dir: "widget", Repo: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", State: "idle", TunnelIntent: "on", Lifecycle: "tunnel intended on but not running", Login: "synthetic login expired", Exposure: taba.ExposureProtected}
 	if !statusRuntimeTunnelShown(item) {
 		t.Fatal("missing intended tunnel hidden")
 	}
