@@ -223,6 +223,17 @@ func TestStatusCommandProfilesAOneShotRun(t *testing.T) {
 		}
 	}
 	t.Chdir(repo)
+	// A slow git puts measurable time into the git phase, which only a
+	// collector wired into the run can record; unwired, it would be other.
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := t.TempDir()
+	if err := os.WriteFile(filepath.Join(slow, "git"), []byte("#!/bin/sh\nsleep 0.05\nexec '"+realGit+"' \"$@\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", slow+string(os.PathListSeparator)+os.Getenv("PATH"))
 	oldTerminal := statusInteractiveTerminal
 	t.Cleanup(func() { statusInteractiveTerminal = oldTerminal })
 	statusInteractiveTerminal = func() bool { return true }
@@ -237,6 +248,9 @@ func TestStatusCommandProfilesAOneShotRun(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(stdout), &document); err != nil || !document.Standalone || document.Profile == nil || document.Profile.Outcome != "complete" {
 		t.Fatalf("document = %+v %v\n%s", document, err, stdout)
+	}
+	if phases := document.Profile.Phases; phases.GitMS < 50 || phases.OtherMS >= phases.GitMS {
+		t.Fatalf("the run's git time was not attributed to its phase: %+v", phases)
 	}
 	if !strings.Contains(stderr, "status profile: complete in ") || strings.Contains(stdout, "status profile:") {
 		t.Fatalf("table belongs on stderr only:\nstdout %s\nstderr %s", stdout, stderr)

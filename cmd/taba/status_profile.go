@@ -36,8 +36,8 @@ type statusProfileRun struct {
 	exited  sync.Once
 	done    chan struct{}
 	stop    func()
+	mu      sync.Mutex
 	// received is the signal that interrupted the run, once one has.
-	mu       sync.Mutex
 	received os.Signal
 }
 
