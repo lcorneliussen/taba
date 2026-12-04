@@ -46,7 +46,9 @@ func RepairGeneratedEnvironment(start string, dryRun bool) (GeneratedEnvRepair, 
 	}
 	var out bytes.Buffer
 	// Repair opens no Context, so it keeps the file's shape: the old spelling
-	// is written again only if the generated file had it.
+	// is written again only if the generated file had it. Port variables of
+	// renamed repositories keep their alias names either way, so only the
+	// generated collection settings count.
 	legacy := false
 	for _, line := range strings.Split(strings.TrimSuffix(string(old), "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -58,7 +60,7 @@ func RepairGeneratedEnvironment(start string, dryRun bool) (GeneratedEnvRepair, 
 		if match == nil {
 			return result, fmt.Errorf("generated-root repair refuses nonliteral shell configuration; no files changed")
 		}
-		if strings.HasPrefix(match[1], "WTC_") { // taba:allow-wtc: compat switch, goes in 0.3
+		if match[1] == "WTC_CONFIG_ROOT" || match[1] == "WTC_COLLECTION" { // taba:allow-wtc: compat switch, goes in 0.3
 			legacy = true
 		}
 		switch match[1] {
