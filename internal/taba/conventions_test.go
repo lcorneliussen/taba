@@ -336,3 +336,18 @@ func TestRepoReferenceFindingsSkipSymlinksAndReportReadErrors(t *testing.T) {
 	}
 	t.Fatalf("no not-checked finding for the repository: %+v", got)
 }
+
+func TestHarnessReferencesSkipVariablesWithoutTabaForm(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review.md")
+	body := "WTC_REVIEW_STATS_FILE WTC_RETIRE_SESSION WTC_DEV_SOURCE WTC_GATEWAY_GIT WTC_AGENT_ENV\nWTC_DEV_BUILD WTC_COLLECTION\n" // taba:allow-wtc: names the old variables doctor looks for
+	if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := countAllReferences(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.vars != 2 || len(r.lines) != 1 || r.lines[0] != 2 {
+		t.Fatalf("variables without a TABA_ form were counted: %+v", r)
+	}
+}

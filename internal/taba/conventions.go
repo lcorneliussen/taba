@@ -421,6 +421,33 @@ func countMentions(line string) int {
 	return n
 }
 
+// countMigratableVariables counts the WTC_ variables on a line that have a // taba:allow-wtc: names the old variables doctor looks for
+// TABA_ form. The ones without one stay as they are until taba gives them
+// one, so doctor does not ask for them to be migrated.
+func countMigratableVariables(line string) int {
+	n := 0
+	for _, name := range wtcVariable.FindAllString(line, -1) {
+		if !variableWithoutTabaForm(name) {
+			n++
+		}
+	}
+	return n
+}
+
+// variableWithoutTabaForm lists the variables the harness-references
+// convention names as having no TABA_ form yet.
+func variableWithoutTabaForm(name string) bool {
+	switch {
+	case name == "WTC_GATEWAY_GIT", name == "WTC_REVIEW_STATS_FILE", name == "WTC_AGENT_ENV": // taba:allow-wtc: names the old variables doctor looks for
+		return true
+	case strings.HasPrefix(name, "WTC_RETIRE_"): // taba:allow-wtc: names the old variables doctor looks for
+		return true
+	case strings.HasPrefix(name, "WTC_DEV_"): // taba:allow-wtc: names the old variables doctor looks for
+		return name != "WTC_DEV_BUILD" // taba:allow-wtc: names the old variables doctor looks for
+	}
+	return false
+}
+
 func countAllReferences(path string) (references, error) {
 	var r references
 	f, err := os.Open(path)
@@ -439,7 +466,7 @@ func countAllReferences(path string) (references, error) {
 		if strings.IndexByte(line, 0) >= 0 {
 			return references{}, nil
 		}
-		vars := len(wtcVariable.FindAllString(line, -1))
+		vars := countMigratableVariables(line)
 		cmds := len(wtcCommand.FindAllString(line, -1))
 		skills := countOldSkillNames(line)
 		// Every command and old skill name also contains the word.
