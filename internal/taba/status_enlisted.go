@@ -451,7 +451,8 @@ func statusUnlistedContext(ctx context.Context, intent StatusRefreshIntent, reco
 		return notCurrent(statusUnknownDetail(record))
 	}
 	// A current, complete list lacks the PR: one read of it ends its cost,
-	// so it takes a reserved token (statusSettlingContext).
+	// so it is a settling read (statusSettlingContext): it may take the
+	// reserve, or wait up to one refill.
 	return statusReadUnlistedContext(statusSettlingContext(ctx), intent, record, slug, forge, list.started)
 }
 

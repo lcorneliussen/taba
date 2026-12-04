@@ -45,7 +45,7 @@ func statusMergedCacheAge() time.Duration {
 
 // statusIdleBuildAge is how long a build read serves a repository that sits
 // on its base branch with no working branch and no PR: the slow cadence. An
-// explicit TABA_FORGE_CACHE_AGE applies here too.
+// explicit TABA_FORGE_CACHE_AGE replaces the 15 minutes with that age.
 func statusIdleBuildAge() time.Duration {
 	if envcompat.Getenv("TABA_FORGE_CACHE_AGE") != "" {
 		return statusForgeCacheAge()
