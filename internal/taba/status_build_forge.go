@@ -223,7 +223,8 @@ func statusBBBuildContext(ctx context.Context, slug, branch string) (*StatusBuil
 
 // statusBBCachedBuild is the newest build of branch the cache holds at any
 // age, from the shared recent-pipelines page or the branch's own page,
-// whichever was read later.
+// whichever was read later. When the later recent page does not list the
+// branch, the branch's own page serves, however old.
 func statusBBCachedBuild(ctx context.Context, slug, branch string) (*StatusBuild, bool) {
 	var newest []byte
 	if raw, ok := statusReadForgeEntryAnyContext(ctx, "pipelines", "bitbucket.org", slug, "recent"); ok {

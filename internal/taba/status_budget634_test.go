@@ -531,3 +531,22 @@ func TestStatusBudget634ExplicitRefreshKeepsAReopenedPRLive(t *testing.T) {
 		})
 	}
 }
+
+// A settle-first read under `r` that fails sends the PR on to its list, which
+// shows it live.
+func TestStatusBudget634ExplicitRefreshFailedSettleReadGoesToItsList(t *testing.T) {
+	d, _ := budget634Unlisted(t)
+	d.setPR("example/r1", "11", "OPEN")
+	if err := os.Remove(filepath.Join(d.dir, "r1-11.json")); err != nil {
+		t.Fatal(err)
+	}
+	foreground424Budget(t, "bitbucket.org", 8, statusForgeNow())
+	lists := d.listReads()
+	row := demand562Row(t, d.refresh(0), "r1", "11")
+	if row.State != "OPEN" || row.Freshness != "live" || row.StateSource != "open-list" {
+		t.Fatalf("PR after a failed settle-first read: %+v", row)
+	}
+	if views, got := d.reads("view", "r1", "11"), d.listReads()-lists; views != 1 || got != 1 {
+		t.Fatalf("%d PR reads and %d list reads, want one each", views, got)
+	}
+}
