@@ -2397,7 +2397,7 @@ function collectionTables(v) {
             css(el("span", {}, below), "display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px")),
           `${align(c)}min-width:0;display:grid;gap:1px`);
         }
-        // Absolute icon rails keep their full hit area; text cells still clip.
+        // Icon rails and columns that set `overflow` keep their full hit area; other text cells clip.
         const overflow = c.overflow || value?.className === "wtc-lead-slot";
         const cell = css(el("span", {}, blank ? baselineStrut() : null, value), `${align(c)}${blank ? `width:100%;box-sizing:border-box;min-height:calc(var(--wtc-control-height,20px) + 2px);display:flex;align-items:baseline;align-self:stretch;z-index:1;grid-row:${rowIndex+1};grid-column:${i+1};${c.align === "end" ? "justify-content:flex-end;" : ""}` : ""}min-width:${c.minWidth ?? 0};overflow:${overflow ? "visible" : "hidden"};text-overflow:ellipsis;white-space:nowrap`); // taba:allow-wtc: existing control-UI class names
         if (row.sessionKey) cell.setAttribute("data-repo-session", row.sessionKey);

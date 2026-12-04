@@ -18,14 +18,17 @@ const scenarios = {
   idle: names.map(name => ({ repo: name, owner: "example-org", forge: "bitbucket", sessionKey: `demo:${name}`, branch: "main", base: "origin/main", ahead: 0, behind: 0 })),
   facts: names.map((name, i) => ({ repo: name, owner: "example-org", forge: "bitbucket", sessionKey: `demo:${name}`, branch: "feature/improve-search", base: "origin/main", ahead: 2, unpublished: 2, behind: i + 1, dirty: i + 1 })),
   catchup: names.map((name, i) => ({ repo: name, owner: "example-org", forge: "bitbucket", sessionKey: `demo:${name}`, branch: "feature/improve-search", base: "origin/main", ahead: 0, behind: i + 1 })),
+  subsession: names.map(name => ({ repo: name, owner: "example-org", forge: "bitbucket", sessionKey: `demo:${name}`, branch: "main", base: "origin/main", ahead: 0, behind: 0 })),
   extreme: [{ repo: `component-${"x".repeat(70)}`, owner: "example-org", forge: "bitbucket", sessionKey: "demo:long", branch: "feature/improve-search", base: "origin/main", ahead: 0, behind: 0 }],
 };
+// A sub-session row shows its own name, clipped to the Repository cell with its discard button kept in view.
+const subSession = { name: `retained-task-${"y".repeat(60)}`, collection: "retained-task", repos: [{ repo: names[0], owner: "example-org", forge: "bitbucket", sessionKey: "demo:sub", branch: "retained-task", base: "origin/main", ahead: 0, behind: 0, toMerge: 1 }] };
 const browser = await chromium.launch({ headless: true });
 const results = [];
 try {
   for (const [scenario, repos] of Object.entries(scenarios)) for (const view of ["card", "panel"]) for (const width of [320, 390, 760, 1037, 1440]) {
     const html = template.replace(/ repos:\[.*\],/, ` repos:${JSON.stringify(repos)},`)
-      .replace(/ services:\[.*\]/, " services:[]")
+      .replace(/ services:\[.*\]/, scenario === "subsession" ? ` services:[],subSessions:${JSON.stringify([subSession])}` : " services:[]")
       .replace("</style>", ":root{--bg:#0e1015;--card:#161920;--text:#bcbcc0;--text-strong:#f4f4f5;--muted:#8b8b94;--border:#252830}body{padding:16px;font:14px/1.55 system-ui,sans-serif}#stage>h1,#stage>p,#stage>footer,.composer{display:none}#panel{min-height:0}</style>");
     const page = await browser.newPage({ viewport: { width, height: 1000 }, deviceScaleFactor: 2 });
     const errors = [];
@@ -75,6 +78,15 @@ try {
       assert.deepEqual(await label.boundingBox(), before, "hover must not change layout");
       await label.focus();
       assert.deepEqual(await label.boundingBox(), before, "focus must not change layout");
+    }
+    if (scenario === "subsession") {
+      const sub = await root.locator(`[title^="Sub-session ${subSession.name}:"]`).evaluate(node => {
+        const cell = node.parentElement.getBoundingClientRect(), name = node.children[1], discard = node.querySelector("button");
+        return { cell: cell.right, wrapper: node.getBoundingClientRect().right, discard: discard?.getBoundingClientRect().right, clipped: name.scrollWidth > name.clientWidth };
+      });
+      assert(sub.wrapper <= sub.cell + 1, `${scenario}/${view}/${width}: sub-session name leaves its cell (${sub.wrapper} > ${sub.cell})`);
+      assert(sub.discard !== undefined && sub.discard <= sub.cell + 1, `${scenario}/${view}/${width}: sub-session discard button is pushed out of its cell`);
+      assert(sub.clipped, `${scenario}/${view}/${width}: a 74-character sub-session name is clipped, not laid out in full`);
     }
     assert.equal(await root.evaluate(node => node.scrollWidth > node.clientWidth + 1), false, `${scenario}/${view}/${width}: view overflow`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
