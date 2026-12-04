@@ -2599,7 +2599,9 @@ function collectionTables(v) {
 
   // Collapsed, the same facts summed, in the same order: ± ↑ ↓, the pull
   // requests, the services. ↑ pushes and ↓ catches up eligible repositories.
-  function totals(repos, groups) {
+  // Sub-session commits the collection lacks are summed too (⑂): they wait
+  // to be merged in, not pushed, and only the open card's sub-rows merge them.
+  function totals(repos, groups, workers = []) {
     // An action says what it is (↑ 3), a fact has its head before it (± 1).
     const slot = (head, value, title) => css(el("span", { title: title ?? "" }, value?.tagName === "BUTTON" ? null : muted(head), value ?? DOT()),
       "display:inline-flex;align-items:center;gap:4px;min-height:var(--wtc-control-height,20px);white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums");
@@ -2610,12 +2612,22 @@ function collectionTables(v) {
     const prs = repos.filter((r) => r.pullRequest?.state === "open");
     const worst = prs.filter((r) => !r.pullRequestUnknown).map((r) => r.pullRequest).sort((a, b) => [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(a)) - [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(b)))[0];
     const archivedCount = repos.reduce((n, r) => n + otherPRs(r).filter((pr) => pr.state === "merged" || pr.state === "closed").length, 0);
+    const subChecks = (workers ?? []).flatMap((w) => w.repos.map((r) => ({ w, r })));
+    const toMerge = subChecks.filter(({ r }) => r.toMerge > 0 && !r.mergeError);
+    const mergeUnknown = subChecks.filter(({ r }) => r.mergeError);
+    const unmerged = toMerge.reduce((n, { r }) => n + r.toMerge, 0);
+    const subLine = ({ w, r }) => `${w.name} (${nameOf(r)} ${r.branch}): ${r.mergeError ? `unknown, ${r.mergeError}` : plural(r.toMerge, "commit")}`;
+    const subTitle = [unmerged ? `${plural(unmerged, "commit")} of sub-sessions not merged into the collection yet` : "Whether sub-session commits are merged into the collection is not known",
+      ...[...toMerge, ...mergeUnknown].map(subLine),
+      "Open the card and merge each with its ↑ (taba catch-up --from <branch>). Sub-session work merges into the collection, never straight to the forge"].join("\n");
     const out = [
       slot("±", files ? toned(String(files), TONE.pending) : null, "Changed files not committed yet"),
       slot("↑", ready.some((r) => busy.has(r.sessionKey) || sharedPushBusy(r)) ? working() : ready.length
         ? count(commits ? `↑ ${commits}` : "↑", `Push ${ready.map(nameOf).join(", ")}, each to its pull request or a new draft one`, TONE.pending, () => pushAll(ready)) : null),
       slot("↓", behind.some((r) => catchUpRunning(r)) ? working() : behind.length
         ? count(behind.some((r) => r.behind) ? `↓ ${behind.reduce((n, r) => n + (r.behind ?? 0), 0)}` : "↓", `Catch up ${behind.map((r) => `${nameOf(r)} (${r.behind || `#${r.pullRequest.number} merged`})`).join(", ")}: merge locally into live branches and return completed branches to the tip, without rebasing. For an open PR, Push publishes the updated branch afterward`, TONE.pending, () => catchUp(behind)) : null),
+      // Only when a sub-session has something to merge, or nobody knows.
+      ...(unmerged || mergeUnknown.length ? [slot("⑂", toned(unmerged ? String(unmerged) : "?", unmerged ? TONE.pending : TONE.failure), subTitle)] : []),
       slot("PR", css(el("span", {}, prs.length ? toned(`${prs.length}${worst && prTone(worst) === TONE.failure ? " ✗" : worst && prTone(worst) === TONE.success ? " ✓" : ""}`, worst ? prTone(worst) : TONE.pending,
         prs.map((r) => `${nameOf(r)} #${r.pullRequest.number}: ${[r.pullRequest.title, ...(r.pullRequestUnknown ? ["state unknown"] : prState(r.pullRequest))].filter(Boolean).join(", ")}`).join("\n")) : archivedCount ? null : DOT(),
         archivedCount ? nextButton(plural(archivedCount, "archived PR"), "Open completed pull requests in the collection's taba sidebar", openPRHistory) : null), "display:inline-flex;align-items:center;gap:4px")),
@@ -3042,7 +3054,7 @@ function mountComposer(container, context) {
     const groups = serviceGroups(entry.data.services ?? []);
     summary.style.display = "flex";
     summary.style.columnGap = "8px";
-    const facts = css(el("span", { className: "wtc-summary-facts" }, ...(card.open || note ? [] : tables.totals(repos, groups))), "flex:1;min-width:0;height:var(--wtc-control-height,20px);line-height:var(--wtc-control-height,20px);overflow:hidden;display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;column-gap:8px;row-gap:8px");
+    const facts = css(el("span", { className: "wtc-summary-facts" }, ...(card.open || note ? [] : tables.totals(repos, groups, entry.data.subSessions))), "flex:1;min-width:0;height:var(--wtc-control-height,20px);line-height:var(--wtc-control-height,20px);overflow:hidden;display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;column-gap:8px;row-gap:8px");
     const headerNote = entry.error ? `Refresh failed: ${entry.error}` : note;
     const headerFailed = !!entry.error || noteFailed;
     const latestFeedback = feedbackStore.get(entry.data.collection?.sessionKey ?? key);
