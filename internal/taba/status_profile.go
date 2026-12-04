@@ -470,8 +470,8 @@ func statusProfileMS(d time.Duration) int64 {
 	return d.Milliseconds()
 }
 
-// Table renders the report for a terminal: a summary line, then the phases
-// that took time, the forge calls and the budget and wait counters.
+// Table renders the report for a terminal: a summary line, then every phase
+// with its time, the forge calls and the budget and wait counters.
 func (r StatusProfileReport) Table() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "status profile: %s in %s", strings.ReplaceAll(r.Outcome, "_", " "), statusProfileSeconds(r.WallMS))

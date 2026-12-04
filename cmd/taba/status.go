@@ -93,8 +93,8 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		if (md && *asJSON) || (ansi && (md || *asJSON)) {
 			return fmt.Errorf("--md, --ansi, and --json are mutually exclusive")
 		}
-		// The profile starts before discovery, so its wall time is the whole
-		// run and a signal at any point still writes it.
+		// The profile starts before discovery, so its wall time covers
+		// discovery and collection, and a signal during either still writes it.
 		var run *statusProfileRun
 		var profileCtx context.Context
 		if (*asJSON || profile) && !cached && !procs {
