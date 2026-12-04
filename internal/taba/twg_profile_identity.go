@@ -258,7 +258,9 @@ func probeTWGProfileIdentity(ctx context.Context, timeout time.Duration, configD
 	cmd.WaitDelay = 200 * time.Millisecond
 	cmd.Env = append(os.Environ(), twgChildEnv()...)
 	cmd.Stderr = &boundedBuffer{limit: 0}
+	done := statusProfileForgeCall(statusProfileKind(ctx, statusCallAuth), "twg")
 	out, err := cmd.Output()
+	done(err)
 	switch {
 	case ctx.Err() != nil:
 		return twgProfileIdentity{}, &twgProfileError{reason: twgProfileProbeFailed, transient: true}

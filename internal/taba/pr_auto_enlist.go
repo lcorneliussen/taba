@@ -66,7 +66,7 @@ func (c *Context) autoEnlistBranchPR(ctx context.Context, repoName, dir, branch,
 	var head prForgeHead
 	_, _, refused, err := statusWithForgeAdmissionContext(ctx, StatusRefreshBackground, forge, nil, func() ([]byte, error) {
 		var lookupErr error
-		head, lookupErr = enlistForgeLookup(ctx, forge, slug, number)
+		head, lookupErr = enlistForgeLookup(statusProfileKind(ctx, statusCallPR), forge, slug, number)
 		return nil, lookupErr
 	})
 	if err != nil && refused.reason != "" {

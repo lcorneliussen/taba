@@ -13,6 +13,7 @@ func (c *Context) statusRuntime(snapshot *StatusSnapshot, all bool) {
 	if c.statusSweep {
 		return
 	}
+	defer statusProfilePhase(c.resourceContext(), statusPhaseServices)()
 	if !all {
 		snapshot.Runtime, snapshot.RuntimeObservedAt = c.RuntimeStatusObserved()
 	} else {

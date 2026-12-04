@@ -431,6 +431,7 @@ taba status --no-watch      # one pass
 taba status --json          # raw observations and provenance
 taba status --cached --json # completed snapshot; no Git or forge calls
 taba status --local --json  # local preview; no forge calls
+taba status --profile       # one pass, then where its time went (stderr)
 ```
 
 `taba status --all` sweeps every collection in the workspace. A collection whose
@@ -450,6 +451,68 @@ does not record merges, repair PR references or move any worktree; with
 runs a selected next step uses the same preview.
 `--cached` preserves the snapshot producer version and age; the live TUI shows
 its own process version. See [version display](status-version.md).
+
+### Where a run spends its time
+
+`taba status --json` adds a `profile` object to the output of a live one-shot
+run, and `--profile` prints the same profile as a table on stderr after the
+output. Stdout keeps its format, so `--profile` combines with `--json`, `--md`,
+`--ansi`, `--local`, `--forge`, `--no-fetch` and `--all`. A bare
+`taba status --profile` in a terminal prints one pass instead of opening the
+live view. `--profile` refuses `--tui`, `--watch`, `--cached` and `--procs`,
+which have no one-shot run to profile. The saved snapshot, and so `--cached`
+output, carries no profile.
+
+The profile holds counts and durations only. It never contains command
+arguments, repository or branch names, PR numbers, URLs, paths or credentials.
+
+- `wall_ms` and `phases`: wall time from the start of the command, split into
+  `fetch` (refreshing remote refs), `git` (reading worktrees and next steps),
+  `forge` (pull request reads), `builds` (TEST and PROD providers), `services`,
+  `publish` (writing the snapshot) and `other`. A phase nested in another
+  pauses it, so the phases add up to the wall time.
+- `forge_calls`: one entry per kind of read (`pr`, `open-prs`, `branch`,
+  `activity`, `checks`, `build`, `auth`, `other`) and client (`gh`, `twg`,
+  `bb`, `rest`, `other`), with `count`, `failed`, `total_ms` and `max_ms` (the
+  slowest single call), the most expensive first.
+- `budget`: the shared forge budget's decisions. `admitted` calls took a token,
+  `deferred` ones found the budget spent, `skipped` ones found the forge
+  cooling down after a rate limit, `rate_limited` calls were answered with one,
+  and `cached` reads used a current shared observation without a call.
+- `waits`: time an explicit refresh waited for the budget to refill
+  (`admissions`, `admission_ms`), and time spent waiting for a cache lock held
+  by another pane or process (`locks`, `lock_ms`).
+
+`outcome` is `complete` for a run that finished. A run whose collection fails,
+is cancelled or times out still explains itself: with `--json` it writes its
+partial profile to stderr as one line, `{"profile":{...}}`, with `outcome` set
+to `failed`, `canceled` or `timed_out`; with `--profile` it prints the table.
+When a run is cancelled or signalled, `active_phase` names the phase that was
+running when it was stopped. On SIGINT or SIGTERM, a run with `--json` or
+`--profile` cancels its reads, writes its partial profile once it has unwound
+(or after two seconds at the latest) and exits with 128 plus the signal
+number. Calls still running then count with their time so far, and
+`in_flight` says how many there were.
+
+```text
+status profile: complete in 2.5s
+
+PHASE     TIME
+fetch     0.1s
+git       0.3s
+forge     1.2s
+builds    0.7s
+services  0.1s
+publish   0.1s
+other     0.0s
+
+FORGE CALLS  CLIENT  COUNT  FAILED  TOTAL     MAX
+open-prs     gh      1      0       1.0s      1.0s
+build        gh      2      0       0.9s      0.5s
+
+budget: 3 admitted, 0 deferred, 0 skipped (cooling), 0 rate limited, 0 cached
+waits: admission 0.0s (0), lock 0.0s (1)
+```
 
 Normal status refreshes can fetch eligible remote refs, record final merged-PR
 facts, and return eligible clean merged worktrees to the development tip under

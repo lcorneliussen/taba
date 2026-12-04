@@ -46,6 +46,7 @@ func (c *Context) StatusRefreshRefsWithAge(all bool, maxAge time.Duration) (Stat
 		// A standalone checkout is read as it is: its refs are the user's.
 		return report, nil
 	}
+	defer statusProfilePhase(c.resourceContext(), statusPhaseFetch)()
 	inventory, targets, err := c.CatchUpInventory(CatchUpOptions{All: all, DryRun: true})
 	if err != nil {
 		return report, err

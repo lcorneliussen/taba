@@ -218,6 +218,7 @@ func statusHeadInBuild(worktree, head, sha string) *bool {
 }
 
 func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
+	defer statusProfilePhase(c.resourceContext(), statusPhaseBuilds)()
 	hook, err := c.statusBuildHookPath()
 	if err != nil {
 		return err

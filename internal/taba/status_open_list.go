@@ -105,6 +105,7 @@ func statusOpenListReadContext(ctx context.Context, intent StatusRefreshIntent, 
 // statusFetchOpenListContext reads a list; a Bitbucket list's later pages
 // are admitted with the same intent as its first.
 func statusFetchOpenListContext(ctx context.Context, intent StatusRefreshIntent, forge, slug string) ([]byte, error) {
+	ctx = statusProfileKind(ctx, statusCallOpenPRs)
 	switch forge {
 	case "github.com":
 		return statusFetchGHOpenListContext(ctx, slug)
@@ -406,6 +407,7 @@ func statusFetchBBOpenListContext(ctx context.Context, intent StatusRefreshInten
 }
 
 func statusFetchBBBranchContext(ctx context.Context, slug, branch string) ([]byte, error) {
+	ctx = statusProfileKind(ctx, statusCallBranch)
 	user, pass, err := bitbucketRESTCredentials(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -459,8 +461,18 @@ func statusBBGETContext(parent context.Context, intent StatusRefreshIntent, endp
 	return statusBBGETWithOptionsContext(parent, intent, endpoint, user, pass, false)
 }
 
-// empty404 maps a 404 response to an empty values page.
+// statusBBGETWithOptionsContext is one request, redirects included, and so
+// one REST call in the status profile.
 func statusBBGETWithOptionsContext(parent context.Context, intent StatusRefreshIntent, endpoint, user, pass string, empty404 bool) ([]byte, error) {
+	done := statusProfileForgeCall(parent, statusClientREST)
+	raw, err := statusBBGETRequestContext(parent, intent, endpoint, user, pass, empty404)
+	done(err)
+	return raw, err
+}
+
+// statusBBGETRequestContext reads one endpoint; empty404 maps a 404 response
+// to an empty values page.
+func statusBBGETRequestContext(parent context.Context, intent StatusRefreshIntent, endpoint, user, pass string, empty404 bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

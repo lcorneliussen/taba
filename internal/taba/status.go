@@ -383,6 +383,7 @@ func (c *Context) StatusLocalSnapshot(all bool) (StatusSnapshot, error) {
 }
 
 func (c *Context) statusLocalSnapshot(all, includeChoices bool) (StatusSnapshot, error) {
+	defer statusProfilePhase(c.resourceContext(), statusPhaseGit)()
 	snapshot := StatusSnapshot{Schema: 1,
 		CLIVersion:           RunningCLIVersion(),
 		GeneratedAt:          time.Now().UTC().Format("2006-01-02T15:04:05Z"),

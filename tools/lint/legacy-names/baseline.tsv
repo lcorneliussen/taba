@@ -107,7 +107,7 @@
 5	cmd/taba/upgrade_doctor450_test.go
 4	cmd/taba/workspace_sweep531_test.go
 1	docs/catch-up-diagnostics.md
-114	docs/commands.md
+112	docs/commands.md
 1	docs/configuration-requirements.md
 12	docs/demos/README.md
 2	docs/demos/cleanup.cast
