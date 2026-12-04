@@ -16,7 +16,7 @@ import (
 func newSiblingFixture(t *testing.T) (source *taba.Context, sibling string) {
 	t.Helper()
 	_, _, _, _, _ = openTestFixture(t)
-	t.Setenv("WTC_DATA_HOME", filepath.Join(t.TempDir(), "data"))
+	t.Setenv("TABA_DATA_HOME", filepath.Join(t.TempDir(), "data"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	workspace, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -83,7 +83,7 @@ func TestNewStillRefusesForeignControlRootForSibling(t *testing.T) {
 	loadGeneratedEnv(t, source.Collection)
 	foreign := t.TempDir()
 	t.Setenv("TABA_CONFIG_ROOT", foreign)
-	t.Setenv("WTC_CONFIG_ROOT", foreign)
+	t.Setenv("WTC_CONFIG_ROOT", foreign) // taba:allow-wtc: the legacy root alias is policed too
 	err := openAfterNew(source, sibling, true, false)
 	if err == nil {
 		t.Fatal("a foreign control root was accepted for the sibling")

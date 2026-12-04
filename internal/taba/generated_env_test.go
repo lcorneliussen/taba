@@ -32,9 +32,9 @@ func TestGeneratedEnvironmentNamesOnlyTheCollectionsOwnValues(t *testing.T) {
 	// A value set elsewhere is not the collection's, whatever its name.
 	t.Setenv("TABA_COLLECTION", "elsewhere")
 	t.Setenv("TABA_CONFIG_ROOT", t.TempDir())
-	t.Setenv("WTC_CONFIG_ROOT", "")
+	t.Setenv("WTC_CONFIG_ROOT", "") // taba:allow-wtc: clear the legacy root alias
 	names, err = c.GeneratedEnvironment()
-	if err != nil || slices.Contains(names, "TABA_COLLECTION") || slices.Contains(names, "TABA_CONFIG_ROOT") || slices.Contains(names, "WTC_CONFIG_ROOT") {
+	if err != nil || slices.Contains(names, "TABA_COLLECTION") || slices.Contains(names, "TABA_CONFIG_ROOT") || slices.Contains(names, "WTC_CONFIG_ROOT") { // taba:allow-wtc: the legacy root alias
 		t.Fatalf("a value from elsewhere was named: %v %v", names, err)
 	}
 
