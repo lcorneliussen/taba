@@ -350,9 +350,10 @@ it. A finished (passed, failed or errored) build of the commit the fetched
 `origin/<branch>` ref points at is kept, and background refresh reads that
 branch again only once a fetch moves the ref; `r` reads it again after the
 90-second cache age, so a rerun shows. Build reads stay routine reads under
-`r` and leave the reserve. A repository on its base branch, or detached, with no working
-branch and no PR row that is not archived, has its builds read at most every 15
-minutes in the background (`TABA_FORGE_CACHE_AGE`, when set, applies instead).
+`r` and leave the reserve. A repository on its base branch, or detached, with
+no working branch and no PR row that is not archived, has its builds read at
+most every 15 minutes in the background (`TABA_FORGE_CACHE_AGE`, when set,
+applies instead).
 
 Active PR state observations expire on screen using their original observation
 time and the open-list age of their forge, even between background refreshes.
