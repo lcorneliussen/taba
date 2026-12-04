@@ -462,6 +462,8 @@ output. Stdout keeps its format, so `--profile` combines with `--json`, `--md`,
 live view. `--profile` refuses `--tui`, `--watch`, `--cached` and `--procs`,
 which have no one-shot run to profile. The saved snapshot, and so `--cached`
 output, carries no profile.
+Under OpenClaw, `taba status <name> --json` carries the same shape per
+collection; see [OpenClaw](openclaw.md#the-collection-in-the-control-ui).
 
 The profile holds counts and durations only. It never contains command
 arguments, repository or branch names, PR numbers, URLs, paths or credentials.
