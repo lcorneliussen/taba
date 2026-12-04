@@ -1129,7 +1129,7 @@ const actionFeedback = () => el("style", { textContent: `
 .wtc-repo-label>span { border-radius:3px; }
 .wtc-repo-identity .wtc-repo-label { min-width:0 !important; }
 .wtc-repo-label:is(:hover,:focus-visible) { overflow:visible !important;text-overflow:clip !important;position:relative;z-index:3; }
-.wtc-repo-label:is(:hover,:focus-visible)>span { display:inline-block;vertical-align:top;max-width:var(--wtc-reveal-max,none);overflow:hidden;text-overflow:ellipsis;background:var(--card,var(--bg,#161920));box-shadow:0 0 0 3px var(--card,var(--bg,#161920)); }
+.wtc-repo-label:is(:hover,:focus-visible)>span { pointer-events:none;display:inline-block;vertical-align:top;max-width:var(--wtc-reveal-max,none);overflow:hidden;text-overflow:ellipsis;background:var(--card,var(--bg,#161920));box-shadow:0 0 0 3px var(--card,var(--bg,#161920)); }
 .wtc-table>span:has(.wtc-repo-label:is(:hover,:focus-visible)) { z-index:4 !important; }
 @container wtc-panel (max-width:326px) { .wtc-brand-suffix { display:none; } }
 @container wtc-panel (max-width:400px) { .wtc-brand-version { max-width:48px !important; } }
@@ -2420,6 +2420,7 @@ function collectionTables(v) {
       `color:var(--text-strong, inherit);font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;min-width:${repoNameMinChars(r)}ch`);
     if (href) Object.assign(label, { href, target: "_blank", rel: "noopener noreferrer" });
     // The revealed name stops at the table's edge rather than widening the view.
+    // It is display only: past the label's own cell, clicks reach the row's controls.
     const reveal = () => { const table = label.closest?.(".wtc-table"); if (table) label.style.setProperty("--wtc-reveal-max", `${Math.max(0, Math.floor(table.getBoundingClientRect().right - label.getBoundingClientRect().left))}px`); };
     label.addEventListener?.("pointerenter", reveal); label.addEventListener?.("focus", reveal);
     const check = choosing ? el("input", { type: "checkbox", checked: selection.has(r.sessionKey), disabled: batchIsRunning() || reserved(r) || !r.next || !choicesOf(r).some(a => a.available), title: r.next ? "Select this repository’s action" : "No selectable next step", ariaLabel: `Select ${nameOf(r)}` }) : null;

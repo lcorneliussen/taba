@@ -62,6 +62,15 @@ try {
       // The revealed name stops at the table's edge rather than widening the view.
       const reveal = await label.evaluate(node => ({ right: node.firstElementChild.getBoundingClientRect().right, edge: node.closest(".wtc-table").getBoundingClientRect().right }));
       assert(reveal.right <= reveal.edge + 1, `${scenario}/${view}/${width}: hover reveal passes the table edge (${reveal.right} > ${reveal.edge})`);
+      // The reveal only paints: the label's own box opens the repository, the rest reaches the controls beneath.
+      const hits = await label.evaluate(node => {
+        const own = node.getBoundingClientRect(), shown = node.firstElementChild.getBoundingClientRect(), y = own.top + own.height / 2;
+        const inside = document.elementFromPoint(own.left + Math.min(4, own.width / 2), y);
+        const past = shown.right > own.right + 6 ? document.elementFromPoint(own.right + 4, y) : null;
+        return { inside: node.contains(inside), past: past ? node.contains(past) : null };
+      });
+      assert(hits.inside, `${scenario}/${view}/${width}: the label itself stays clickable`);
+      assert.notEqual(hits.past, true, `${scenario}/${view}/${width}: hover reveal swallows clicks meant for the row`);
       assert.equal(await label.getAttribute("title"), `example-org/${repos[i].repo}`);
       assert.deepEqual(await label.boundingBox(), before, "hover must not change layout");
       await label.focus();
