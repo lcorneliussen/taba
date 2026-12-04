@@ -78,6 +78,9 @@ func statusJSONContext(parent context.Context, args ...string) ([]byte, error) {
 	defer cancel()
 	cmd := forgecli.CommandContext(ctx, args[0], args[1:]...)
 	cmd.WaitDelay = 200 * time.Millisecond
+	done := statusProfileForgeCall(parent, args[0])
 	out, err := cmd.Output()
-	return statusOutcome(parent, ctx, timeout, args[0], args[1:], out, err)
+	out, err = statusOutcome(parent, ctx, timeout, args[0], args[1:], out, err)
+	done(err)
+	return out, err
 }

@@ -26,6 +26,7 @@ func statusGHBuild(slug, branch string) (*StatusBuild, error) {
 }
 
 func statusGHBuildContext(ctx context.Context, slug, branch string) (*StatusBuild, error) {
+	ctx = statusProfileKind(ctx, statusCallBuild)
 	parts := strings.SplitN(slug, "/", 2)
 	if len(parts) != 2 {
 		return nil, fmt.Errorf("invalid GitHub repository slug")
@@ -160,7 +161,7 @@ func statusBBBuild(slug, branch string) (*StatusBuild, error) {
 }
 
 func statusBBBuildContext(ctx context.Context, slug, branch string) (*StatusBuild, error) {
-	ctx = statusAuthOperation(ctx)
+	ctx = statusProfileKind(statusAuthOperation(ctx), statusCallBuild)
 	parts := strings.SplitN(slug, "/", 2)
 	if len(parts) != 2 {
 		return nil, fmt.Errorf("invalid Bitbucket repository slug")

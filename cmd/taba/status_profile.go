@@ -1,0 +1,149 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"taba.sh/taba/internal/wtc"
+)
+
+// statusProfileGrace is how long a signalled one-shot run may take to unwind
+// before its partial profile is written and the process exits.
+var statusProfileGrace = 2 * time.Second
+
+// statusProfileExit ends the process after a signal; tests replace it.
+var statusProfileExit = os.Exit
+
+// statusProfileRun owns the profile of one one-shot status run. With --json
+// the report goes into the JSON document, or for a run that did not finish,
+// as one {"profile": ...} line on stderr; with --profile it is also printed as
+// a table on stderr. Stdout keeps its format either way.
+type statusProfileRun struct {
+	profile *wtc.StatusProfile
+	asJSON  bool
+	table   bool
+	stderr  io.Writer
+	once    sync.Once
+	closed  sync.Once
+	done    chan struct{}
+	stop    func()
+}
+
+// startStatusProfile starts a profile and a context that a SIGINT or SIGTERM
+// cancels. If the run has not returned within statusProfileGrace of the
+// signal, the partial profile is written and the process exits with 128 plus
+// the signal number.
+func startStatusProfile(parent context.Context, asJSON, table bool, stderr io.Writer) (*statusProfileRun, context.Context) {
+	run := &statusProfileRun{profile: wtc.NewStatusProfile(), asJSON: asJSON, table: table, stderr: stderr, done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(parent)
+	ctx = wtc.WithStatusProfile(ctx, run.profile)
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go run.watch(signals, cancel)
+	run.stop = func() {
+		signal.Stop(signals)
+		cancel()
+	}
+	return run, ctx
+}
+
+func (r *statusProfileRun) watch(signals <-chan os.Signal, cancel context.CancelFunc) {
+	var received os.Signal
+	select {
+	case <-r.done:
+		return
+	case received = <-signals:
+	}
+	cancel()
+	timer := time.NewTimer(statusProfileGrace) //nolint:forbidigo // One bound on unwinding after a signal; repeats nothing.
+	defer timer.Stop()
+	select {
+	case <-r.done:
+		return
+	case <-timer.C:
+	case <-signals:
+	}
+	r.write(nil, context.Canceled)
+	code := 1
+	if number, ok := received.(syscall.Signal); ok {
+		code = 128 + int(number)
+	}
+	statusProfileExit(code)
+}
+
+// finish ends the run: with no error the report belongs to the output and is
+// returned for it; otherwise the partial profile is written to stderr.
+func (r *statusProfileRun) finish(err error) *wtc.StatusProfileReport {
+	r.close()
+	report := r.profile.Report(err)
+	if err != nil {
+		r.write(&report, err)
+		return nil
+	}
+	return &report
+}
+
+// close stops the signal watcher; it may be called more than once.
+func (r *statusProfileRun) close() {
+	r.closed.Do(func() {
+		close(r.done)
+		r.stop()
+	})
+}
+
+// write writes a report to stderr at most once per run: the run's own end
+// and the signal watcher may race.
+func (r *statusProfileRun) write(report *wtc.StatusProfileReport, err error) {
+	r.once.Do(func() {
+		if report == nil {
+			partial := r.profile.Report(err)
+			report = &partial
+		}
+		if r.asJSON {
+			if line, encodeErr := json.Marshal(struct {
+				Profile wtc.StatusProfileReport `json:"profile"`
+			}{*report}); encodeErr == nil {
+				fmt.Fprintf(r.stderr, "%s\n", line)
+			}
+		}
+		if r.table {
+			fmt.Fprint(r.stderr, report.Table())
+		}
+	})
+}
+
+// printTable writes the table of a completed run.
+func (r *statusProfileRun) printTable(report *wtc.StatusProfileReport) {
+	if r.table && report != nil {
+		r.once.Do(func() { fmt.Fprint(r.stderr, report.Table()) })
+	}
+}
+
+// statusProfileJSON is a status snapshot with the profile of the run that
+// produced it.
+type statusProfileJSON struct {
+	wtc.StatusSnapshot
+	Profile *wtc.StatusProfileReport `json:"profile,omitempty"`
+}
+
+// statusProfileFlagConflict refuses --profile where there is no one-shot run
+// to profile: a cached read, the process list, or the live view.
+func statusProfileFlagConflict(profile, cached, procs, live bool) error {
+	switch {
+	case !profile:
+		return nil
+	case cached || procs:
+		return errors.New("--profile profiles a live status run and cannot be combined with --cached or --procs")
+	case live:
+		return errors.New("--profile is for one-shot runs and cannot be combined with --tui or --watch")
+	}
+	return nil
+}

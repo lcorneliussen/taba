@@ -131,8 +131,15 @@ func statusForgeCoolContext(ctx context.Context, forge string, retry time.Durati
 // statusTakeForgeToken debits one token from forge's shared bucket. It
 // returns nil when admitted and a *statusAdmissionError, with the retry time,
 // while the forge cools down or the bucket is empty. A cancelled context or a
-// failed lock admits nothing and is returned as is.
+// failed lock admits nothing and is returned as is. The status profile counts
+// the decision.
 func statusTakeForgeToken(ctx context.Context, forge string) error {
+	err := statusTakeForgeTokenOnce(ctx, forge)
+	statusProfileFrom(ctx).admission(err)
+	return err
+}
+
+func statusTakeForgeTokenOnce(ctx context.Context, forge string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -169,24 +176,39 @@ func statusTakeForegroundToken(ctx context.Context, forge string) error {
 	if forge != "github.com" && forge != "bitbucket.org" {
 		return errors.New("unsupported forge")
 	}
+	profile := statusProfileFrom(ctx)
+	waited, err := statusTakeForegroundTokenWaiting(ctx, forge)
+	profile.admission(err)
+	if waited > 0 {
+		profile.waitedAdmission(waited)
+	}
+	return err
+}
+
+// statusTakeForegroundTokenWaiting also returns how long it waited for refills.
+func statusTakeForegroundTokenWaiting(ctx context.Context, forge string) (time.Duration, error) {
 	limit := statusGitHubEvery
 	if forge == "bitbucket.org" {
 		limit = statusBitbucketEvery
 	}
+	var waited time.Duration
 	for {
-		err := statusTakeForgeToken(ctx, forge)
+		err := statusTakeForgeTokenOnce(ctx, forge)
 		var refused *statusAdmissionError
 		if !errors.Is(err, errForgeBudget) || !errors.As(err, &refused) {
-			return err
+			return waited, err
 		}
 		// A custom interval longer than a provider refill defers honestly
 		// instead of waiting minutes.
 		delay := refused.retry.Sub(statusForgeNow())
 		if delay > limit {
-			return err
+			return waited, err
 		}
-		if err := statusWaitRefresh(ctx, max(0, delay)); err != nil {
-			return err
+		started := time.Now()
+		err = statusWaitRefresh(ctx, max(0, delay))
+		waited += time.Since(started)
+		if err != nil {
+			return waited, err
 		}
 	}
 }
@@ -204,10 +226,20 @@ func statusWaitRefresh(ctx context.Context, delay time.Duration) error {
 
 // Context-aware acquisition keeps cancellation finite while another process
 // holds the lock. A failed lock is never permission for an unaccounted
-// foreground request.
+// foreground request. The status profile records the time a contended lock
+// was waited for.
 func statusLockCacheContext(ctx context.Context, path string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	var contended time.Time
+	if profile := statusProfileFrom(ctx); profile != nil {
+		defer func() {
+			if !contended.IsZero() {
+				profile.waitedLock(time.Since(contended))
+			}
+		}()
+		ctx = context.WithValue(ctx, statusLockContendedKey{}, &contended)
 	}
 	if unlock, handled, err := statusAuthMemoryLock(ctx, path); handled {
 		return unlock, err
@@ -234,6 +266,7 @@ func statusLockCacheContext(ctx context.Context, path string) (func(), error) {
 			file.Close()
 			return nil, err
 		}
+		statusLockContended(ctx)
 		if err := statusWaitRefresh(ctx, 25*time.Millisecond); err != nil {
 			file.Close()
 			return nil, err
@@ -269,6 +302,16 @@ func statusReadForgeBudget(path string, burst int, every time.Duration, now time
 		updated = now
 	}
 	return tokens, updated
+}
+
+type statusLockContendedKey struct{}
+
+// statusLockContended marks, once, when a profiled lock acquisition found the
+// lock held.
+func statusLockContended(ctx context.Context) {
+	if since, ok := ctx.Value(statusLockContendedKey{}).(*time.Time); ok && since.IsZero() {
+		*since = time.Now()
+	}
 }
 
 func statusLockCache(path string) (func(), error) {
@@ -358,6 +401,7 @@ func statusWithForgeAdmissionContext(ctx context.Context, intent StatusRefreshIn
 	}
 	if err != nil {
 		if statusRateLimited(err) {
+			statusProfileFrom(ctx).rateLimited()
 			until, _ := statusForgeCoolContext(ctx, forge, statusRetryAfter(err))
 			refused = statusRefusal{reason: "provider-cooldown", retry: until}
 			if len(stale) > 0 {
@@ -398,6 +442,7 @@ func statusFetchSharedAdmissionContext(ctx context.Context, kind, forge, slug, k
 		return nil, false, statusRefusalFor(err), err
 	}
 	if data, ok := statusReadForgeEntryContext(ctx, kind, forge, slug, key); ok {
+		statusProfileFrom(ctx).cached()
 		return data, false, statusRefusal{}, nil
 	}
 	stale, _ := statusReadForgeEntryAnyContext(ctx, kind, forge, slug, key)
@@ -411,6 +456,7 @@ func statusFetchSharedAdmissionContext(ctx context.Context, kind, forge, slug, k
 	}
 	defer unlock()
 	if data, ok := statusReadForgeEntryContext(ctx, kind, forge, slug, key); ok {
+		statusProfileFrom(ctx).cached()
 		return data, false, statusRefusal{}, nil
 	}
 	started := time.Now()
@@ -423,6 +469,7 @@ func statusFetchSharedAdmissionContext(ctx context.Context, kind, forge, slug, k
 			return nil, false, statusRefusalFor(err), err
 		}
 		if winner, ok := statusReadForgeEntryAnyContext(ctx, kind, forge, slug, key); ok {
+			statusProfileFrom(ctx).cached()
 			return winner, false, statusRefusal{}, nil
 		}
 		return nil, false, statusRefusal{}, errors.New("superseding forge observation is unavailable")

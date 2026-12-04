@@ -128,6 +128,7 @@ func statusBBHeadChecks(slug, head string, fresh bool) headCheckEvidence {
 // Foreground checks share the metadata phase deadline and per-hop allowance.
 // Background/review wrappers retain their existing cache and admission policy.
 func statusBBHeadChecksContext(ctx context.Context, intent StatusRefreshIntent, slug, head string, fresh bool) (headCheckEvidence, error) {
+	ctx = statusProfileKind(ctx, statusCallChecks)
 	ctx = statusAuthOperation(ctx)
 	if intent == StatusRefreshForeground {
 		var cancel context.CancelFunc
@@ -430,6 +431,7 @@ func validCheckHeadPrefix(head string) bool {
 }
 
 func resolveBBCheckHeadContext(ctx context.Context, intent StatusRefreshIntent, slug, prefix, user, pass string) (string, error) {
+	ctx = statusProfileKind(ctx, statusCallChecks)
 	ctx = statusAuthOperation(ctx)
 	parts := strings.Split(slug, "/")
 	endpoint := statusBBAPI + "/repositories/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/commit/" + prefix

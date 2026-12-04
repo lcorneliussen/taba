@@ -127,7 +127,7 @@ func statusBBCompleteMergeTimeContext(ctx context.Context, detail statusPRDetail
 	}
 	read := func() ([]byte, error) {
 		return statusSingleFlightContext(ctx, "activity", "bitbucket.org", slug, key, func() ([]byte, error) {
-			return bitbucketReadPRActivity(ctx, slug, detail.Number)
+			return bitbucketReadPRActivity(statusProfileKind(ctx, statusCallActivity), slug, detail.Number)
 		})
 	}
 	var raw []byte
@@ -524,6 +524,7 @@ func statusEnrichListedContext(ctx context.Context, record PRRecord, slug, forge
 
 // statusFetchPRContext reads one PR from the provider. The caller admits it.
 func statusFetchPRContext(ctx context.Context, record PRRecord, slug, forge string) ([]byte, error) {
+	ctx = statusProfileKind(ctx, statusCallPR)
 	switch forge {
 	case "github.com":
 		return statusJSONContext(ctx, "gh", "pr", "view", record.Number, "--repo", slug, "--json", "number,state,title,isDraft,statusCheckRollup,reviewDecision,mergeStateStatus,mergeable,reviewRequests,latestReviews,mergedAt,closedAt,baseRefName,mergeCommit,headRefOid")
@@ -745,6 +746,8 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 	if err != nil {
 		return snapshot, err
 	}
+	endForge := statusProfilePhase(ctx, statusPhaseForge)
+	defer endForge()
 	records, err := c.ListPRs()
 	if err != nil {
 		return snapshot, err
@@ -804,7 +807,9 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 		} else if recorded != 0 || cleared != 0 {
 			c.statusProgress(fmt.Sprintf("Recorded %d declines, cleared %d reopened", recorded, cleared))
 		}
+		endReturn := statusProfilePhase(ctx, statusPhaseGit)
 		c.statusReturnMerged(&snapshot, originalRecords, details)
+		endReturn()
 	}
 	repos := c.prRepositories()
 	inventoried := map[string]bool{}
@@ -933,6 +938,7 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 			}
 		}
 	}
+	endForge()
 	if err := ctx.Err(); err != nil {
 		return snapshot, err
 	}
@@ -950,7 +956,10 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 	}
 	snapshot.authContext = statusSnapshotAuthStamp(ctx, snapshot)
 	// The pull requests change what comes next.
-	if err := finalize(ctx, &snapshot); err != nil {
+	endFinalize := statusProfilePhase(ctx, statusPhaseGit)
+	err = finalize(ctx, &snapshot)
+	endFinalize()
+	if err != nil {
 		return snapshot, err
 	}
 	if err := ctx.Err(); err != nil {

@@ -108,6 +108,7 @@ func (c *Context) statusFinalizePublication(ctx context.Context, snapshot *Statu
 		return err
 	}
 	c.statusProgress("Writing status snapshot")
+	defer statusProfilePhase(ctx, statusPhasePublish)()
 	return c.writeStatusSnapshotContext(ctx, *snapshot, func(row StatusRepo) (string, error) {
 		key := statusPublicationKey(row)
 		if !associations[key] {

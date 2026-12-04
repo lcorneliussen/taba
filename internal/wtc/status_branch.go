@@ -78,7 +78,7 @@ func statusDiscoverBranchContext(ctx context.Context, forge, slug, branch string
 }
 
 func statusDiscoverGitHubBranchContext(ctx context.Context, slug, branch string) (string, error) {
-	ctx = statusAuthOperation(ctx)
+	ctx = statusProfileKind(statusAuthOperation(ctx), statusCallBranch)
 	raw, err := statusSingleFlightContext(ctx, "branch", "github.com", slug, branch, func() ([]byte, error) {
 		return statusJSONContext(ctx, "gh", "pr", "list", "--repo", slug, "--head", branch, "--state", "open", "--limit", "20", "--json", "number,headRefName")
 	})

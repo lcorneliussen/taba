@@ -393,7 +393,9 @@ func bitbucketReadRun(ctx context.Context, env []string, operation string, args 
 	}
 	stderr := &boundedBuffer{limit: 8192}
 	cmd.Stderr = stderr
+	done := statusProfileForgeCall(ctx, args[0])
 	out, err := cmd.Output()
+	done(err)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

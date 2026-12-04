@@ -403,6 +403,16 @@ func statusAuthMemoryLock(ctx context.Context, path string) (func(), bool, error
 		return nil, false, nil
 	}
 	select {
+	case <-gate:
+		if err := ctx.Err(); err != nil {
+			gate <- struct{}{}
+			return nil, true, err
+		}
+		return func() { gate <- struct{}{} }, true, nil
+	default:
+		statusLockContended(ctx)
+	}
+	select {
 	case <-ctx.Done():
 		return nil, true, ctx.Err()
 	case <-gate:
