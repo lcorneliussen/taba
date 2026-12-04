@@ -3920,12 +3920,12 @@ test("offered provider setup and named/declared controls reach the scoped gatewa
    const mounted=await mount("panel",collection([repo("api")],[web,named]),undefined,sessionKey);
    try{await [...mounted.host.all()].find(n=>n.tagName==="BUTTON"&&n.textContent===label).onclick(click());const call=commands.at(-1);assert.equal(call.options.cwd,folder);
     const starting=["start","register"].includes(action);
-    assert.deepEqual(call.argv,["wtc","svc","tunnel","api/web","ngrok","--name","preview","--action",action,"--expected-definition",starting?desired:retained,...(starting?["--public"]:[])]);
+    assert.deepEqual(call.argv,["taba","svc","tunnel","api/web","ngrok","--name","preview","--action",action,"--expected-definition",starting?desired:retained,...(starting?["--public"]:[])]);
    }finally{mounted.view.dispose()}
   }
   const legacy={group:"api/web",path:"api/web/temporary",repo:"api",kind:"endpoint",provider:"cloudflare",state:"idle"};
   const mounted=await mount("panel",collection([repo("api")],[web,legacy]),undefined,sessionKey);
-  try{await titled(mounted.host,"Open the cloudflare tunnel again: anyone with the link can use it (idle)").onclick(click());assert.deepEqual(commands.at(-1).argv,["wtc","svc","tunnel","api/web","cloudflare","--declared","--action","start","--expected-definition","c".repeat(64),"--public"])}finally{mounted.view.dispose()}
+  try{await titled(mounted.host,"Open the cloudflare tunnel again: anyone with the link can use it (idle)").onclick(click());assert.deepEqual(commands.at(-1).argv,["taba","svc","tunnel","api/web","cloudflare","--declared","--action","start","--expected-definition","c".repeat(64),"--public"])}finally{mounted.view.dispose()}
 
   const count=commands.length;
   const unnamed=await actions.get("svc").handler({sessionKey,agentId:"main",payload:{op:"tunnel",group:"api/web",provider:"ngrok",public:true}});
