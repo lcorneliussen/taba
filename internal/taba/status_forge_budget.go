@@ -160,8 +160,8 @@ func statusForgeCoolContext(ctx context.Context, forge string, retry time.Durati
 
 // statusTakeForgeToken debits one token from forge's shared bucket. It
 // returns nil when admitted and a *statusAdmissionError, with the retry time,
-// while the forge cools down or the bucket is empty. A routine read leaves the
-// reserve (statusForgeReserve) in the bucket; a settling read
+// while the forge cools down or the bucket holds no token this read may take.
+// A routine read leaves the reserve (statusForgeReserve) in the bucket; a settling read
 // (statusSettlingContext) may take it, and waits up to one refill when the
 // bucket is empty. A cancelled context or a failed lock admits nothing and is
 // returned as is. The status profile counts the decision.

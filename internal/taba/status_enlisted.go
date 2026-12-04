@@ -660,7 +660,8 @@ func statusSettleFirstCandidate(ctx context.Context, record PRRecord, slug, forg
 
 // statusSettleFirstContext is an explicit refresh's settling read of a PR
 // its last complete open list lacked. It reports false, and the PR goes on
-// to its list, when the read is refused or shows the PR open again.
+// to its list, unless the read gave a current observation of a state other
+// than open or draft: a refused, failed or unknown read goes to the list too.
 func statusSettleFirstContext(ctx context.Context, record PRRecord, slug, forge string) (statusPRDetail, bool) {
 	ctx = statusAuthOperation(ctx)
 	if ctx.Err() != nil {

@@ -155,8 +155,9 @@ func (c *Context) statusBuildPRRepo(pr StatusPRRow, harnessName string) string {
 
 // statusActiveBuildRepos names the repositories whose builds a background
 // pass reads at the ordinary cache age: one with a PR row that is not
-// archived, or with a worktree on a working branch. The rest sit on a base
-// branch (or detached) with no PR, and are read at the slow cadence.
+// archived, a worktree carrying open PR facts, or a worktree on a working
+// branch. The rest sit on a base branch (or detached) with no PR, and are read
+// at the slow cadence.
 func (c *Context) statusActiveBuildRepos(snapshot *StatusSnapshot, harnessName string) map[string]bool {
 	active := map[string]bool{}
 	for _, pr := range snapshot.PRs {
@@ -273,8 +274,8 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 }
 
 // statusBuildFactsWithIntent reads the build tiers of every repository. A
-// background pass reuses a finished build of the commit a tier's branch
-// points at locally (statusBuildRead), and reads the builds of an idle
+// background pass reuses a finished build of the commit the fetched
+// origin/<branch> ref of a tier points at (statusBuildRead), and reads the builds of an idle
 // repository, one on its base branch with no working branch and no PR, at the
 // slow cadence (statusIdleBuildAge). An explicit refresh reads them at the
 // ordinary cache age.

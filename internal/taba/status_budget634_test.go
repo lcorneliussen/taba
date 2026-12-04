@@ -129,7 +129,8 @@ func budget634Unlisted(t *testing.T) (*demand562, func(time.Duration)) {
 	return d, advance
 }
 
-// Hundreds of routine pollers take every refill as it comes. The read that
+// Routine pollers in other panes take every refill above the reserve as it
+// comes; a greedy loop of routine admissions stands in for them. The read that
 // would settle a merged PR off a fresh, complete open list still gets a
 // token, and the merge is recorded on the first pass.
 func TestStatusBudget634UnlistedMergeSettlesUnderContention(t *testing.T) {
@@ -353,4 +354,98 @@ func TestStatusBudget634ExplicitRefreshFindsANewPROnItsList(t *testing.T) {
 	if got := d.reads("view", "r1", "16"); got != 0 {
 		t.Fatalf("new PR read %d times on its own, want it from the list", got)
 	}
+}
+
+// A settling read whose awaited refill goes to another reader is deferred at
+// once: it waits for one refill and does not chase the next. The frozen clock
+// makes the refill never reach it, as if taken first.
+func TestStatusBudget634SettlingReadDoesNotChaseALostRefill(t *testing.T) {
+	foreground424Fixture(t, "exit 0\n")
+	const forge = "bitbucket.org"
+	_, every := statusForgeAllowance(forge)
+	budget634Clock(t)
+	foreground424Budget(t, forge, 0, statusForgeNow().Add(-every+200*time.Millisecond))
+	start := time.Now()
+	err := statusTakeForgeToken(statusSettlingContext(context.Background()), forge)
+	if !errors.Is(err, errForgeBudget) {
+		t.Fatalf("settling read after a lost refill: %v", err)
+	}
+	if waited := time.Since(start); waited < 150*time.Millisecond || waited > every/2 {
+		t.Fatalf("settling read waited %s, want one wait for the refill", waited)
+	}
+}
+
+// A finished GitHub branch build of the head is reused at any age as well.
+func TestStatusBudget634SettledGitHubBuildOfTheHeadIsKept(t *testing.T) {
+	head := strings.Repeat("3", 40)
+	calls := foreground424Fixture(t, fmt.Sprintf(`printf '{"data":{"repository":{"ref":{"target":{"oid":"%s","statusCheckRollup":{"state":"SUCCESS","contexts":{"nodes":[]}}}}}}}'
+`, head))
+	t.Setenv("TABA_FORGE_CACHE_AGE", "")
+	ctx := statusWithBuildRead(context.Background(), statusBuildRead{head: head})
+	for i := range 3 {
+		build, err := statusGHBuildContext(ctx, "example/widget", "main")
+		if err != nil || build == nil || build.Checks == nil || *build.Checks != "SUCCESS" {
+			t.Fatalf("build %d = %+v, %v", i, build, err)
+		}
+		budget634Age(t, 24*time.Hour)
+	}
+	if got := foreground424Count(calls); got != 1 {
+		t.Fatalf("settled GitHub build read %d times, want once", got)
+	}
+	if _, err := statusGHBuildContext(statusWithBuildRead(context.Background(), statusBuildRead{head: strings.Repeat("4", 40)}), "example/widget", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if got := foreground424Count(calls); got != 2 {
+		t.Fatalf("build of a moved branch not read: %d calls", got)
+	}
+}
+
+// One pass over a Bitbucket repository detached at its tip wires the local
+// head, the idle cadence and the intent into the build reads.
+func TestStatusBudget634BuildFactsPass(t *testing.T) {
+	reads, set := budget634Pipelines(t)
+	c := newWorkspaceFixture(t)
+	owner := filepath.Join(c.Workspace, ".bare", "widget.git")
+	worktree := filepath.Join(c.Collection, "widget")
+	fixtureGit(t, "--git-dir="+owner, "worktree", "add", "-q", "--detach", worktree, "origin/main")
+	head := fixtureGit(t, "-C", worktree, "rev-parse", "origin/main")
+	registry := filepath.Join(c.Harness, ".harness-repos.yml")
+	raw, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(c.Workspace, "source-widget")
+	fixtureFile(t, registry, strings.Replace(string(raw), "remote: "+source, "remote: https://bitbucket.org/example/widget.git", 1), 0644)
+	if c, err = OpenCollection(c.Collection); err != nil {
+		t.Fatal(err)
+	}
+	pass := func(intent StatusRefreshIntent, prs ...StatusPRRow) *StatusBuild {
+		t.Helper()
+		snapshot := StatusSnapshot{Repos: []StatusRepo{{Repo: "widget", Worktree: worktree, BranchKind: "detached"}}, PRs: prs}
+		if err := c.statusBuildFactsWithIntent(&snapshot, intent); err != nil {
+			t.Fatal(err)
+		}
+		return snapshot.Repos[0].Prod
+	}
+	want := func(step string, build *StatusBuild, checks string, n int32) {
+		t.Helper()
+		if build == nil || build.Checks == nil || *build.Checks != checks || reads.Load() != n {
+			t.Fatalf("%s: build %+v after %d reads, want %s after %d", step, build, reads.Load(), checks, n)
+		}
+	}
+	set(head, "COMPLETED", "SUCCESSFUL")
+	want("first pass", pass(StatusRefreshBackground), "SUCCESS", 1)
+	budget634Age(t, time.Hour)
+	want("settled head", pass(StatusRefreshBackground), "SUCCESS", 1)
+	want("explicit refresh", pass(StatusRefreshForeground), "SUCCESS", 2)
+
+	// A newer commit runs on the branch; the local ref has not moved.
+	set(strings.Repeat("9", 40), "IN_PROGRESS", "")
+	budget634Age(t, 2*time.Minute)
+	want("explicit refresh of a new run", pass(StatusRefreshForeground), "PENDING", 3)
+	budget634Age(t, 5*time.Minute)
+	want("idle within the slow cadence", pass(StatusRefreshBackground), "PENDING", 3)
+	want("active with a PR", pass(StatusRefreshBackground, StatusPRRow{Repo: "widget", State: "OPEN"}), "PENDING", 4)
+	budget634Age(t, statusIdleBuildAge()+time.Second)
+	want("idle past the slow cadence", pass(StatusRefreshBackground), "PENDING", 5)
 }

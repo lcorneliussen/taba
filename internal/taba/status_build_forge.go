@@ -20,9 +20,9 @@ import (
 // did it build. They are the default; a harness hook replaces them entirely.
 
 // statusBuildRead is how a background status pass reads one build tier.
-// head is the commit the branch points at locally, when known: a finished
-// build of that commit is reused at any age, since it changes only by a
-// rerun, which an explicit refresh reads. age, when longer than the cache
+// head is the commit the fetched origin/<branch> ref points at, when known: a
+// finished build of that commit is reused at any age, since it changes only
+// by a rerun, which an explicit refresh reads. age, when longer than the cache
 // age, is the slow cadence of an idle repository (statusIdleBuildAge).
 type statusBuildRead struct {
 	head string
