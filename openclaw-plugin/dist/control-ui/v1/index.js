@@ -1124,13 +1124,13 @@ const actionFeedback = () => el("style", { textContent: `
 .wtc-local-change .wtc-count-value { width:24px;justify-self:start; }
 .wtc-column-commit { justify-self:start;text-align:left; }
 
-.wtc-count-value { min-width:0;text-align:left;padding-left:3px;font-size:11px;overflow:hidden;text-overflow:ellipsis; }
-.wtc-local-change .wtc-count-value { padding-left:0; }
-.wtc-repo-label>span { border-radius:3px; }
-.wtc-repo-identity .wtc-repo-label { min-width:0 !important; }
-.wtc-repo-label:is(:hover,:focus-visible) { overflow:visible !important;text-overflow:clip !important;position:relative;z-index:3; }
-.wtc-repo-label:is(:hover,:focus-visible)>span { pointer-events:none;display:inline-block;vertical-align:top;max-width:var(--wtc-reveal-max,none);overflow:hidden;text-overflow:ellipsis;background:var(--card,var(--bg,#161920));box-shadow:0 0 0 3px var(--card,var(--bg,#161920)); }
-.wtc-table>span:has(.wtc-repo-label:is(:hover,:focus-visible)) { z-index:4 !important; }
+.wtc-count-value { min-width:0;text-align:left;padding-left:3px;font-size:11px;overflow:hidden;text-overflow:ellipsis; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-local-change .wtc-count-value { padding-left:0; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-repo-label>span { border-radius:3px; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-repo-identity .wtc-repo-label { min-width:0 !important; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-repo-label:is(:hover,:focus-visible) { overflow:visible !important;text-overflow:clip !important;position:relative;z-index:3; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-repo-label:is(:hover,:focus-visible)>span { pointer-events:none;display:inline-block;vertical-align:top;max-width:var(--taba-reveal-max,none);overflow:hidden;text-overflow:ellipsis;background:var(--card,var(--bg,#161920));box-shadow:0 0 0 3px var(--card,var(--bg,#161920)); } /* taba:allow-wtc: existing control-UI class names */
+.wtc-table>span:has(.wtc-repo-label:is(:hover,:focus-visible)) { z-index:4 !important; } /* taba:allow-wtc: existing control-UI class names */
 @container wtc-panel (max-width:326px) { .wtc-brand-suffix { display:none; } }
 @container wtc-panel (max-width:400px) { .wtc-brand-version { max-width:48px !important; } }
 .wtc-collection>header>div:first-child { flex-wrap:nowrap !important; }
@@ -2228,7 +2228,7 @@ function collectionTables(v) {
     const parts = String(text).match(/^([±↑↓])(?: (\d+))?$/);
     if (parts) {
       b.className += " wtc-count-control";
-      b.replaceChildren(el("span", { className: "wtc-count-icon", textContent: parts[2] ? parts[1] + " " : parts[1] }), el("span", { className: "wtc-count-value", textContent: parts[2] ?? "" }));
+      b.replaceChildren(el("span", { className: "wtc-count-icon", textContent: parts[2] ? parts[1] + " " : parts[1] }), el("span", { className: "wtc-count-value", textContent: parts[2] ?? "" })); // taba:allow-wtc: existing control-UI class names
     }
     b.onclick = async (e) => {
       if (b.disabled) return;
@@ -2399,7 +2399,7 @@ function collectionTables(v) {
         }
         // Absolute icon rails keep their full hit area; text cells still clip.
         const overflow = c.overflow || value?.className === "wtc-lead-slot";
-        const cell = css(el("span", {}, blank ? baselineStrut() : null, value), `${align(c)}${blank ? `width:100%;box-sizing:border-box;min-height:calc(var(--wtc-control-height,20px) + 2px);display:flex;align-items:baseline;align-self:stretch;z-index:1;grid-row:${rowIndex+1};grid-column:${i+1};${c.align === "end" ? "justify-content:flex-end;" : ""}` : ""}min-width:${c.minWidth ?? 0};overflow:${overflow ? "visible" : "hidden"};text-overflow:ellipsis;white-space:nowrap`);
+        const cell = css(el("span", {}, blank ? baselineStrut() : null, value), `${align(c)}${blank ? `width:100%;box-sizing:border-box;min-height:calc(var(--wtc-control-height,20px) + 2px);display:flex;align-items:baseline;align-self:stretch;z-index:1;grid-row:${rowIndex+1};grid-column:${i+1};${c.align === "end" ? "justify-content:flex-end;" : ""}` : ""}min-width:${c.minWidth ?? 0};overflow:${overflow ? "visible" : "hidden"};text-overflow:ellipsis;white-space:nowrap`); // taba:allow-wtc: existing control-UI class names
         if (row.sessionKey) cell.setAttribute("data-repo-session", row.sessionKey);
         return cell;
       }));
@@ -2416,12 +2416,12 @@ function collectionTables(v) {
     const href = webUrlOf(r);
     // The name keeps room for its first REPO_NAME_MIN_CHARS characters; a
     // longer one is cut, and hover or focus shows all of it in place.
-    const label = css(el(href ? "a" : "span", { className: "wtc-repo-label", title: [r.owner ? `${r.owner}/${nameOf(r)}` : nameOf(r), r.path].filter(Boolean).join("\n") }, el("span", { textContent: nameOf(r) ?? "?" })),
+    const label = css(el(href ? "a" : "span", { className: "wtc-repo-label", title: [r.owner ? `${r.owner}/${nameOf(r)}` : nameOf(r), r.path].filter(Boolean).join("\n") }, el("span", { textContent: nameOf(r) ?? "?" })), // taba:allow-wtc: existing control-UI class names
       `color:var(--text-strong, inherit);font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;min-width:${repoNameMinChars(r)}ch`);
     if (href) Object.assign(label, { href, target: "_blank", rel: "noopener noreferrer" });
     // The revealed name stops at the table's edge rather than widening the view.
     // It is display only: past the label's own cell, clicks reach the row's controls.
-    const reveal = () => { const table = label.closest?.(".wtc-table"); if (table) label.style.setProperty("--wtc-reveal-max", `${Math.max(0, Math.floor(table.getBoundingClientRect().right - label.getBoundingClientRect().left))}px`); };
+    const reveal = () => { const table = label.closest?.(".wtc-table"); if (table) label.style.setProperty("--taba-reveal-max", `${Math.max(0, Math.floor(table.getBoundingClientRect().right - label.getBoundingClientRect().left))}px`); }; // taba:allow-wtc: existing control-UI class names
     label.addEventListener?.("pointerenter", reveal); label.addEventListener?.("focus", reveal);
     const check = choosing ? el("input", { type: "checkbox", checked: selection.has(r.sessionKey), disabled: batchIsRunning() || reserved(r) || !r.next || !choicesOf(r).some(a => a.available), title: r.next ? "Select this repository’s action" : "No selectable next step", ariaLabel: `Select ${nameOf(r)}` }) : null;
     if (check) {

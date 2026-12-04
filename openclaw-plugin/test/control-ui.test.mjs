@@ -1170,8 +1170,8 @@ test("composer: after a merge, ↓ leaves the finished branch even at the tip", 
   const downs = [...card.all()].filter((n) => n.tagName === "BUTTON" && n.textContent === "↓");
   // A bare glyph takes the same icon/value cell as a counted one, so it lines up.
   const bare = downs.find((n) => n.title.startsWith("#2 was merged."));
-  assert.ok(bare.className.includes("wtc-count-control"));
-  assert.deepEqual(bare.children.map((n) => [n.className, n.textContent]), [["wtc-count-icon", "↓"], ["wtc-count-value", ""]]);
+  assert.ok(bare.className.includes("wtc-count-control")); // taba:allow-wtc: existing control-UI class names
+  assert.deepEqual(bare.children.map((n) => [n.className, n.textContent]), [["wtc-count-icon", "↓"], ["wtc-count-value", ""]]); // taba:allow-wtc: existing control-UI class names
   assert.ok(downs.some((n) => n.title === "#2 was merged. Return to main's tip, detached; keep it in the pull request list. The next change starts a new branch"));
   // Collapsed, both completed branches still need to be left.
   assert.ok(downs.some((n) => n.title.startsWith("Catch up site (#2 merged)")));

@@ -60,7 +60,7 @@ try {
       const before = await label.boundingBox();
       await label.hover();
       // The revealed name stops at the table's edge rather than widening the view.
-      const reveal = await label.evaluate(node => ({ right: node.firstElementChild.getBoundingClientRect().right, edge: node.closest(".wtc-table").getBoundingClientRect().right }));
+      const reveal = await label.evaluate(node => ({ right: node.firstElementChild.getBoundingClientRect().right, edge: node.closest(".wtc-table").getBoundingClientRect().right })); // taba:allow-wtc: existing control-UI class names
       assert(reveal.right <= reveal.edge + 1, `${scenario}/${view}/${width}: hover reveal passes the table edge (${reveal.right} > ${reveal.edge})`);
       // The reveal only paints: the label's own box opens the repository, the rest reaches the controls beneath.
       const hits = await label.evaluate(node => {
