@@ -446,3 +446,95 @@ func TestStatusProfileOfAWorkspaceSweep(t *testing.T) {
 		t.Fatalf("sweep profile = %+v", profile)
 	}
 }
+
+// Every phase of a scoped run is entered, whether or not it finds work.
+func TestStatusProfileEntersEveryPhaseOfACollectionRun(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	p := NewStatusProfile()
+	run := c.WithStatusContext(WithStatusProfile(context.Background(), p))
+	if _, _, err := run.StatusLiveSnapshotWithFetchAge(false, false, 0); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for phase := statusPhaseFetch; phase < statusPhaseOther; phase++ {
+		if p.phases[phase] <= 0 {
+			t.Fatalf("phase %s was never entered: %v", statusPhaseNames[phase], p.phases)
+		}
+	}
+}
+
+// The real read functions label their calls, and each client is named.
+func TestStatusProfileLabelsTheReadFunctionsAndClients(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	bin := t.TempDir()
+	for _, name := range []string{"gh", "twg", "bb"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho '{}'\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	p := NewStatusProfile()
+	ctx := WithStatusProfile(context.Background(), p)
+	_, _ = statusFetchPRContext(ctx, PRRecord{Repo: "widget", Number: "7"}, "example/widget", "github.com")
+	_, _ = statusFetchOpenListContext(ctx, StatusRefreshBackground, "github.com", "example/widget")
+	_, _ = statusDiscoverGitHubBranchContext(ctx, "example/widget", "topic")
+	_, _ = statusGHBuildContext(ctx, "example/widget", "main")
+	_, _ = bitbucketReadRun(statusProfileKind(ctx, statusCallActivity), nil, "twg read", "twg", "bitbucket")
+	_, _ = bitbucketReadRun(statusProfileKind(ctx, statusCallActivity), nil, "bb read", "bb", "pr", "view")
+	got := map[string]int{}
+	for _, calls := range p.Report(nil).ForgeCalls {
+		got[calls.Kind+"/"+calls.Client] += calls.Count
+	}
+	for _, want := range []string{"pr/gh", "open-prs/gh", "branch/gh", "build/gh", "activity/twg", "activity/bb"} {
+		if got[want] == 0 {
+			t.Fatalf("no %s call recorded: %v", want, got)
+		}
+	}
+}
+
+func TestStatusProfileCountsARateLimitedRead(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	p := NewStatusProfile()
+	ctx := WithStatusProfile(context.Background(), p)
+	_, _, _, err := statusWithForgeAdmissionContext(ctx, StatusRefreshBackground, "github.com", nil, func() ([]byte, error) {
+		return nil, errors.New("gh api: HTTP 429: You have exceeded a secondary rate limit. Retry-After: 30")
+	})
+	if err == nil {
+		t.Fatal("a rate-limited read succeeded")
+	}
+	if budget := p.Report(nil).Budget; budget.Admitted != 1 || budget.RateLimited != 1 {
+		t.Fatalf("budget = %+v", budget)
+	}
+}
+
+func TestStatusProfileRecordsAContendedOperationGate(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	p := NewStatusProfile()
+	ctx := statusAuthOperation(WithStatusProfile(context.Background(), p))
+	path := filepath.Join(t.TempDir(), "entry")
+	statusAuthMemoryPath(ctx, path)
+	unlock, err := statusLockCacheContext(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waits := p.Report(nil).Waits; waits.Locks != 0 {
+		t.Fatalf("a free gate counted as a wait: %+v", waits)
+	}
+	acquired := make(chan error, 1)
+	go func() {
+		second, err := statusLockCacheContext(ctx, path)
+		if err == nil {
+			second()
+		}
+		acquired <- err
+	}()
+	time.Sleep(120 * time.Millisecond)
+	unlock()
+	if err := <-acquired; err != nil {
+		t.Fatal(err)
+	}
+	if waits := p.Report(nil).Waits; waits.Locks != 1 || waits.LockMS < 50 {
+		t.Fatalf("gate waits = %+v", waits)
+	}
+}

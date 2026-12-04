@@ -33,14 +33,18 @@ type statusProfileRun struct {
 	stderr  io.Writer
 	once    sync.Once
 	closed  sync.Once
+	exited  sync.Once
 	done    chan struct{}
 	stop    func()
+	// received is the signal that interrupted the run, once one has.
+	mu       sync.Mutex
+	received os.Signal
 }
 
 // startStatusProfile starts a profile and a context that a SIGINT or SIGTERM
-// cancels. If the run has not returned within statusProfileGrace of the
-// signal, the partial profile is written and the process exits with 128 plus
-// the signal number.
+// cancels. A signalled run writes its partial profile and exits with 128 plus
+// the signal number: when it has unwound, or at the latest
+// statusProfileGrace after the signal.
 func startStatusProfile(parent context.Context, asJSON, table bool, stderr io.Writer) (*statusProfileRun, context.Context) {
 	run := &statusProfileRun{profile: taba.NewStatusProfile(), asJSON: asJSON, table: table, stderr: stderr, done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(parent)
@@ -56,11 +60,13 @@ func startStatusProfile(parent context.Context, asJSON, table bool, stderr io.Wr
 }
 
 func (r *statusProfileRun) watch(signals <-chan os.Signal, cancel context.CancelFunc) {
-	var received os.Signal
 	select {
 	case <-r.done:
 		return
-	case received = <-signals:
+	case received := <-signals:
+		r.mu.Lock()
+		r.received = received
+		r.mu.Unlock()
 	}
 	cancel()
 	timer := time.NewTimer(statusProfileGrace) //nolint:forbidigo // One bound on unwinding after a signal; repeats nothing.
@@ -71,12 +77,26 @@ func (r *statusProfileRun) watch(signals <-chan os.Signal, cancel context.Cancel
 	case <-timer.C:
 	case <-signals:
 	}
-	r.write(nil, context.Canceled)
-	code := 1
-	if number, ok := received.(syscall.Signal); ok {
-		code = 128 + int(number)
+	r.exitSignalled()
+}
+
+// exitSignalled writes the partial profile of a signalled run and exits with
+// 128 plus the signal number. Without a signal it does nothing.
+func (r *statusProfileRun) exitSignalled() {
+	r.mu.Lock()
+	received := r.received
+	r.mu.Unlock()
+	if received == nil {
+		return
 	}
-	statusProfileExit(code)
+	r.exited.Do(func() {
+		r.write(nil, context.Canceled)
+		code := 1
+		if number, ok := received.(syscall.Signal); ok {
+			code = 128 + int(number)
+		}
+		statusProfileExit(code)
+	})
 }
 
 // finish ends the run: with no error the report belongs to the output and is
@@ -91,12 +111,14 @@ func (r *statusProfileRun) finish(err error) *taba.StatusProfileReport {
 	return &report
 }
 
-// close stops the signal watcher; it may be called more than once.
+// close stops the signal watcher; it may be called more than once. A run
+// that was signalled ends here, as the signal would have ended it.
 func (r *statusProfileRun) close() {
 	r.closed.Do(func() {
 		close(r.done)
 		r.stop()
 	})
+	r.exitSignalled()
 }
 
 // write writes a report to stderr at most once per run: the run's own end

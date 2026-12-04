@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -151,8 +153,8 @@ func TestStatusProfileSignalCancelsTheRunAndWritesThePartialProfile(t *testing.T
 		t.Fatalf("partial profile = %q", stderr.String())
 	}
 
-	// A run that unwinds in time writes its own partial profile and is not
-	// ended by the watcher.
+	// A run that unwinds in time writes its own partial profile, then exits
+	// as the signal would have ended it.
 	statusProfileGrace = 5 * time.Second
 	stderr.Reset()
 	run = &statusProfileRun{profile: taba.NewStatusProfile(), table: true, stderr: &stderr, done: make(chan struct{}), stop: func() {}}
@@ -169,10 +171,79 @@ func TestStatusProfileSignalCancelsTheRunAndWritesThePartialProfile(t *testing.T
 	<-watched
 	select {
 	case code := <-exited:
-		t.Fatalf("a run that unwound in time was ended with %d", code)
+		if code != 128+int(syscall.SIGINT) {
+			t.Fatalf("exit code = %d", code)
+		}
+	default:
+		t.Fatal("a signalled run that unwound did not exit by its signal")
+	}
+	run.close() // the run's deferred close: no second exit
+	select {
+	case code := <-exited:
+		t.Fatalf("exited twice, again with %d", code)
 	default:
 	}
 	if strings.Count(stderr.String(), "status profile: canceled in ") != 1 {
 		t.Fatalf("table:\n%s", stderr.String())
+	}
+}
+
+// statusCapture runs the CLI with stdout and stderr captured in files.
+func statusCapture(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	dir := t.TempDir()
+	outFile, e := os.Create(filepath.Join(dir, "stdout"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	errFile, e := os.Create(filepath.Join(dir, "stderr"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	oldOut, oldErr, oldArgs := os.Stdout, os.Stderr, os.Args
+	os.Stdout, os.Stderr, os.Args = outFile, errFile, append([]string{"taba"}, args...)
+	err = run()
+	os.Stdout, os.Stderr, os.Args = oldOut, oldErr, oldArgs
+	outFile.Close()
+	errFile.Close()
+	out, _ := os.ReadFile(outFile.Name())
+	diag, _ := os.ReadFile(errFile.Name())
+	return string(out), string(diag), err
+}
+
+// A one-shot run of a checkout outside every collection carries its profile:
+// in the JSON document with --json, as a table on stderr with --profile, and
+// --profile keeps even a terminal run out of the live view.
+func TestStatusCommandProfilesAOneShotRun(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "widget")
+	for _, args := range [][]string{{"init", "-q", "-b", "main", repo},
+		{"-C", repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	t.Chdir(repo)
+	oldTerminal := statusInteractiveTerminal
+	t.Cleanup(func() { statusInteractiveTerminal = oldTerminal })
+	statusInteractiveTerminal = func() bool { return true }
+
+	stdout, stderr, err := statusCapture(t, "status", "--json", "--profile")
+	if err != nil {
+		t.Fatalf("status --json --profile: %v\n%s", err, stderr)
+	}
+	var document struct {
+		Standalone bool                      `json:"standalone"`
+		Profile    *taba.StatusProfileReport `json:"profile"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &document); err != nil || !document.Standalone || document.Profile == nil || document.Profile.Outcome != "complete" {
+		t.Fatalf("document = %+v %v\n%s", document, err, stdout)
+	}
+	if !strings.Contains(stderr, "status profile: complete in ") || strings.Contains(stdout, "status profile:") {
+		t.Fatalf("table belongs on stderr only:\nstdout %s\nstderr %s", stdout, stderr)
+	}
+
+	stdout, stderr, err = statusCapture(t, "status", "--profile")
+	if err != nil || strings.Contains(stdout, "profile") || !strings.Contains(stderr, "status profile: complete in ") {
+		t.Fatalf("terminal --profile: %v\nstdout %s\nstderr %s", err, stdout, stderr)
 	}
 }

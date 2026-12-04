@@ -485,13 +485,14 @@ arguments, repository or branch names, PR numbers, URLs, paths or credentials.
 
 `outcome` is `complete` for a run that finished. A run whose collection fails,
 is cancelled or times out still explains itself: with `--json` it writes its
-partial profile to stderr as one line, `{"profile":{...}}`, with `outcome` set to `failed`,
-`canceled` or `timed_out` and `active_phase` naming the phase it stopped in;
-with `--profile` it prints the table. On SIGINT or SIGTERM, a run with
-`--json` or `--profile` cancels its reads; if it has not finished two seconds
-later it writes its partial profile and exits with 128 plus the signal number.
-Calls still running then count with their time so far, and `in_flight` says
-how many there were.
+partial profile to stderr as one line, `{"profile":{...}}`, with `outcome` set
+to `failed`, `canceled` or `timed_out`; with `--profile` it prints the table.
+For a cancelled or timed-out run, `active_phase` names the phase that was
+running when it was stopped. On SIGINT or SIGTERM, a run with `--json` or
+`--profile` cancels its reads, writes its partial profile once it has unwound
+(or after two seconds at the latest) and exits with 128 plus the signal
+number. Calls still running then count with their time so far, and
+`in_flight` says how many there were.
 
 ```text
 status profile: complete in 2.5s
