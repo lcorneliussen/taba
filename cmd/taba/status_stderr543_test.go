@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func status543Capture() *statusStderrCapture {
@@ -132,13 +132,13 @@ func TestStatus543StartupHandsKeptLinesToTheLiveView(t *testing.T) {
 	t.Setenv("WTC_CONFIG_ROOT", "")
 	t.Setenv("TABA_CONFIG_ROOT", "")
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, wtc.AdHocConfigDir), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, taba.AdHocConfigDir), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, wtc.AdHocConfigDir, "repos.yml"), []byte("repos:\n  - name: widget\n    remote: https://example.com/widget.git\n    default_ref: origin/main\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, taba.AdHocConfigDir, "repos.yml"), []byte("repos:\n  - name: widget\n    remote: https://example.com/widget.git\n    default_ref: origin/main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := wtc.OpenCollection(root)
+	c, err := taba.OpenCollection(root)
 	if err != nil {
 		t.Fatal(err)
 	}

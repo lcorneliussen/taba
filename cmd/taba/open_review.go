@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"taba.sh/taba/internal/forgecli"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 var openReviewSHA = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -67,7 +67,7 @@ func openReviewPinned(repo, dir, base, head, source string) (openReviewRange, er
 }
 
 // Resolve only checked-out siblings. Manifest repo_dir is never a source path.
-func openReviewRepo(c *wtc.Context, name string) (dir, slug, forge string, err error) {
+func openReviewRepo(c *taba.Context, name string) (dir, slug, forge string, err error) {
 	if name != "" && name == c.Config.Harness.Name {
 		name = "harness"
 	}
@@ -83,14 +83,14 @@ func openReviewRepo(c *wtc.Context, name string) (dir, slug, forge string, err e
 	return
 }
 
-func openReviewBundleRange(c *wtc.Context) (openReviewRange, bool, error) {
+func openReviewBundleRange(c *taba.Context) (openReviewRange, bool, error) {
 	type candidate struct {
-		m         wtc.ReviewManifest
+		m         taba.ReviewManifest
 		modified  time.Time
 		dir, name string
 	}
 	latest := map[string]candidate{}
-	for _, root := range wtc.ReviewBundleRoots(c.Collection) {
+	for _, root := range taba.ReviewBundleRoots(c.Collection) {
 		if info, err := os.Lstat(root); err == nil && !info.IsDir() {
 			return openReviewRange{}, false, errors.New("review bundle root must be a local directory")
 		}
@@ -111,7 +111,7 @@ func openReviewBundleRange(c *wtc.Context) (openReviewRange, bool, error) {
 				continue
 			}
 			data, err := os.ReadFile(path)
-			var m wtc.ReviewManifest
+			var m taba.ReviewManifest
 			if err != nil || json.Unmarshal(data, &m) != nil || m.Collection != filepath.Base(c.Collection) {
 				continue
 			}
@@ -164,7 +164,7 @@ type openReviewBBEndpoint struct {
 	} `json:"repository"`
 }
 
-func openReviewPRRange(c *wtc.Context) (openReviewRange, error) {
+func openReviewPRRange(c *taba.Context) (openReviewRange, error) {
 	rows, err := c.ListPRs()
 	if err != nil {
 		return openReviewRange{}, err
@@ -195,7 +195,7 @@ func openReviewPRRange(c *wtc.Context) (openReviewRange, error) {
 				rowRepo = "harness"
 			}
 			if rowRepo == repo && row.Branch == branch && row.MergedOn == "" {
-				if wtc.ValidatePRIdentity(repo, row.Number) != nil {
+				if taba.ValidatePRIdentity(repo, row.Number) != nil {
 					return openReviewRange{}, errors.New("invalid enlisted PR identity")
 				}
 				numbers = append(numbers, row.Number)
@@ -212,9 +212,9 @@ func openReviewPRRange(c *wtc.Context) (openReviewRange, error) {
 		var data []byte
 		switch {
 		case forge == "bitbucket" && len(numbers) == 1:
-			data, err = wtc.BitbucketReadPR(c.ConfigRoot, slug, numbers[0])
+			data, err = taba.BitbucketReadPR(c.ConfigRoot, slug, numbers[0])
 		case forge == "bitbucket":
-			data, err = wtc.BitbucketReadOpenPRs(c.ConfigRoot, slug, branch, 100)
+			data, err = taba.BitbucketReadOpenPRs(c.ConfigRoot, slug, branch, 100)
 		default:
 			data, err = openReviewForge(dir, args...)
 		}
@@ -282,7 +282,7 @@ func openReviewPRRange(c *wtc.Context) (openReviewRange, error) {
 	return matches[0], nil
 }
 
-func openReviewCommand(c *wtc.Context) (command, detail string, err error) {
+func openReviewCommand(c *taba.Context) (command, detail string, err error) {
 	r, found, err := openReviewBundleRange(c)
 	if err != nil {
 		return "", "", err
@@ -296,7 +296,7 @@ func openReviewCommand(c *wtc.Context) (command, detail string, err error) {
 	return openReviewViewer(c, r)
 }
 
-func openReviewViewer(c *wtc.Context, r openReviewRange) (command, detail string, err error) {
+func openReviewViewer(c *taba.Context, r openReviewRange) (command, detail string, err error) {
 	// Use a relative sibling path so pane commands can be rerun in a collection.
 	rel, err := filepath.Rel(c.Collection, r.dir)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 const statusDetails477LongError = "synthetic upstream refused the connection while negotiating the session; the provider returned a long explanation that does not fit any table cell and keeps going for a while"
@@ -23,24 +23,24 @@ const statusDetails477LongError = "synthetic upstream refused the connection whi
 // the code status uses, diagnoses every item except the three runner-starting
 // ones: their diagnosis is written here as the runner read records it (and
 // JSON carries it), since that flag is internal to the read.
-func statusDetails477Fixture() []wtc.RuntimeItem {
-	starting := func(path, group, kind string) wtc.RuntimeItem {
-		return wtc.RuntimeItem{Collection: "task", Repo: "widget", Dir: "widget", Path: path, Group: group, Kind: kind, State: "checking",
+func statusDetails477Fixture() []taba.RuntimeItem {
+	starting := func(path, group, kind string) taba.RuntimeItem {
+		return taba.RuntimeItem{Collection: "task", Repo: "widget", Dir: "widget", Path: path, Group: group, Kind: kind, State: "checking",
 			Reason:    "runner reports starting; task state is unavailable",
-			Diagnosis: &wtc.RuntimeDiagnosis{Cause: wtc.DiagnosisRunnerStarting, Scope: wtc.DiagnosisScopeRunner, Detail: "runner reports starting; task state is unavailable", Next: wtc.DiagnosisNextInspect, Target: "task"}}
+			Diagnosis: &taba.RuntimeDiagnosis{Cause: taba.DiagnosisRunnerStarting, Scope: taba.DiagnosisScopeRunner, Detail: "runner reports starting; task state is unavailable", Next: taba.DiagnosisNextInspect, Target: "task"}}
 	}
-	item := func(item wtc.RuntimeItem) wtc.RuntimeItem {
+	item := func(item taba.RuntimeItem) taba.RuntimeItem {
 		item.Collection, item.Repo, item.Dir = "task", "widget", "widget"
 		return item
 	}
-	return wtc.RuntimeDiagnose([]wtc.RuntimeItem{
+	return taba.RuntimeDiagnose([]taba.RuntimeItem{
 		starting("widget/web/server", "widget/web", "service"),
 		starting("widget/web/tunnel-preview", "widget/web", "endpoint"),
 		starting("widget/docs/server", "widget/docs", "service"),
-		item(wtc.RuntimeItem{Path: "widget/api/server", Group: "widget/api", Kind: "service", State: "ready", URL: "http://127.0.0.1:3100", Answering: "no", AnswerDetail: "HTTP 502"}),
-		item(wtc.RuntimeItem{Path: "widget/api/tunnel-share", Group: "widget/api", Kind: "endpoint", Provider: "tailscale", Exposure: wtc.ExposureTailnet, State: "ready", URL: "https://node.synthetic.ts.net", Login: "synthetic key expired; run the provider's login"}),
-		item(wtc.RuntimeItem{Path: "widget/admin/tunnel-public", Group: "widget/admin", Kind: "endpoint", Provider: "cloudflare", Exposure: wtc.ExposurePublic, State: "failed", Error: statusDetails477LongError}),
-		item(wtc.RuntimeItem{Path: "widget/admin/server", Group: "widget/admin", Kind: "service", State: "ready", URL: "http://127.0.0.1:3200", Answering: "yes"}),
+		item(taba.RuntimeItem{Path: "widget/api/server", Group: "widget/api", Kind: "service", State: "ready", URL: "http://127.0.0.1:3100", Answering: "no", AnswerDetail: "HTTP 502"}),
+		item(taba.RuntimeItem{Path: "widget/api/tunnel-share", Group: "widget/api", Kind: "endpoint", Provider: "tailscale", Exposure: taba.ExposureTailnet, State: "ready", URL: "https://node.synthetic.ts.net", Login: "synthetic key expired; run the provider's login"}),
+		item(taba.RuntimeItem{Path: "widget/admin/tunnel-public", Group: "widget/admin", Kind: "endpoint", Provider: "cloudflare", Exposure: taba.ExposurePublic, State: "failed", Error: statusDetails477LongError}),
+		item(taba.RuntimeItem{Path: "widget/admin/server", Group: "widget/admin", Kind: "service", State: "ready", URL: "http://127.0.0.1:3200", Answering: "yes"}),
 		// A repository's refused declarations, as discovery reports them.
 		{Collection: "task", Dir: "widget", Path: "widget/@declarations", Group: "widget", Kind: "configuration", State: "unknown", Error: "unsupported desired tunnel access"},
 	})
@@ -68,7 +68,7 @@ func statusDetails477Services(t *testing.T, lines []string) []string {
 // Rows stay one line per service at narrow and wide widths: short states,
 // no evidence prose, distinct tunnel identity and access.
 func TestStatusRuntimeRowsStayCompact477(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Collection: "task", Runtime: statusDetails477Fixture()}
+	snapshot := taba.StatusSnapshot{Collection: "task", Runtime: statusDetails477Fixture()}
 	for _, width := range []int{48, 80, 160, 240} {
 		lines := statusTUIRuntimeLines(snapshot, width, true)
 		rows := statusDetails477Services(t, lines)
@@ -129,7 +129,7 @@ func TestStatusRuntimeDetailsDeduplicateAndRecommend477(t *testing.T) {
 	if len(problems) != 5 {
 		t.Fatalf("problems: %d", len(problems))
 	}
-	if p := problems[0]; p.diagnosis.Cause != wtc.DiagnosisRunnerStarting || len(p.items) != 3 {
+	if p := problems[0]; p.diagnosis.Cause != taba.DiagnosisRunnerStarting || len(p.items) != 3 {
 		t.Fatalf("runner problem not shared: %+v", p)
 	}
 	observed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local)
@@ -166,7 +166,7 @@ func TestStatusRuntimeDetailsDeduplicateAndRecommend477(t *testing.T) {
 			}
 		}
 	}
-	plain := statusTable(wtc.StatusSnapshot{Collection: "task", Runtime: runtime}, true, 100)
+	plain := statusTable(taba.StatusSnapshot{Collection: "task", Runtime: runtime}, true, 100)
 	if !strings.Contains(plain, "SERVICE PROBLEMS (5)") || !strings.Contains(plain, "ask collection task's agent") || strings.Contains(plain, "Enter asks") {
 		t.Errorf("plain table lacks problem note:\n%s", plain)
 	}
@@ -191,7 +191,7 @@ func statusDetails477Key(t *testing.T, m statusTUIModel, key string) (statusTUIM
 // with its problem selected. Enter only proposes steps status does not run,
 // and an investigation already handed off is not repeated.
 func TestStatusRuntimeDetailsKeyboardAndPointer477(t *testing.T) {
-	m := statusTUIModel{width: 100, height: 60, snapshot: wtc.StatusSnapshot{Collection: "task", Runtime: statusDetails477Fixture()}, paintAt: time.Now()}
+	m := statusTUIModel{width: 100, height: 60, snapshot: taba.StatusSnapshot{Collection: "task", Runtime: statusDetails477Fixture()}, paintAt: time.Now()}
 	main := ansi.Strip(strings.Join(m.contentLines(), "\n"))
 	if !strings.Contains(main, "[d] Details · 5 service problems") || !strings.Contains(ansi.Strip(m.View().Content), "d details") {
 		t.Fatalf("details not discoverable:\n%s", main)
@@ -218,7 +218,7 @@ func TestStatusRuntimeDetailsKeyboardAndPointer477(t *testing.T) {
 	for range 3 {
 		m, _ = statusDetails477Key(t, m, "down")
 	}
-	if p := statusRuntimeProblems(m.snapshot.Runtime)[m.selectedDetail]; p.diagnosis.Cause != wtc.DiagnosisFailed {
+	if p := statusRuntimeProblems(m.snapshot.Runtime)[m.selectedDetail]; p.diagnosis.Cause != taba.DiagnosisFailed {
 		t.Fatalf("selected %+v", p.diagnosis)
 	}
 	m.detailPending = map[string]bool{statusRuntimeProblems(m.snapshot.Runtime)[m.selectedDetail].identity(): true}
@@ -269,14 +269,14 @@ func TestStatusRuntimeInvestigateRevalidates477(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(collection, "harness", ".harness-repos.yml"), []byte("repos:\n  - name: widget\n    remote: https://github.com/example/widget.git\n    default_ref: origin/main\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	c, err := wtc.OpenCollection(collection)
+	c, err := taba.OpenCollection(collection)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runtime := statusDetails477Fixture()
 	var failed statusRuntimeProblem
 	for _, p := range statusRuntimeProblems(runtime) {
-		if p.diagnosis.Cause == wtc.DiagnosisFailed {
+		if p.diagnosis.Cause == taba.DiagnosisFailed {
 			failed = p
 		}
 	}
@@ -297,23 +297,23 @@ func TestStatusRuntimeInvestigateRevalidates477(t *testing.T) {
 	}}}
 
 	// Cleared: the tunnel task runs again.
-	run.read = func(*wtc.Context) []wtc.RuntimeItem { return runtime[:3] }
+	run.read = func(*taba.Context) []taba.RuntimeItem { return runtime[:3] }
 	if done := statusRuntimeInvestigate(context.Background(), c, failed, run)().(statusDetailsDoneMsg); done.err == nil || prompt != "" || done.pending != "" {
 		t.Fatalf("cleared problem sent: %+v %q", done, prompt)
 	}
 	// Changed: the same task now has a different cause.
-	changed := append([]wtc.RuntimeItem(nil), runtime...)
-	changed[5].Diagnosis = &wtc.RuntimeDiagnosis{Cause: wtc.DiagnosisNoAnswer, Scope: wtc.DiagnosisScopeTask, Next: wtc.DiagnosisNextInspect, Target: changed[5].Path}
-	run.read = func(*wtc.Context) []wtc.RuntimeItem { return changed }
+	changed := append([]taba.RuntimeItem(nil), runtime...)
+	changed[5].Diagnosis = &taba.RuntimeDiagnosis{Cause: taba.DiagnosisNoAnswer, Scope: taba.DiagnosisScopeTask, Next: taba.DiagnosisNextInspect, Target: changed[5].Path}
+	run.read = func(*taba.Context) []taba.RuntimeItem { return changed }
 	if done := statusRuntimeInvestigate(context.Background(), c, failed, run)().(statusDetailsDoneMsg); done.err == nil || prompt != "" {
 		t.Fatalf("changed problem sent: %+v", done)
 	}
 	// Current, with newer evidence: sent once with the fresh evidence.
-	fresh := append([]wtc.RuntimeItem(nil), runtime...)
+	fresh := append([]taba.RuntimeItem(nil), runtime...)
 	d := *fresh[5].Diagnosis
 	d.Detail = "synthetic newer evidence"
 	fresh[5].Diagnosis = &d
-	run.read = func(*wtc.Context) []wtc.RuntimeItem { return fresh }
+	run.read = func(*taba.Context) []taba.RuntimeItem { return fresh }
 	// Cancelled, as quitting does: nothing is sent.
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -349,7 +349,7 @@ func TestStatusRuntimeInvestigateRevalidates477(t *testing.T) {
 		t.Fatalf("login step dispatched: %+v", done)
 	}
 	// A pending handoff is forgotten once its problem is gone.
-	m := statusTUIModel{snapshot: wtc.StatusSnapshot{Runtime: runtime}, detailPending: map[string]bool{failed.identity(): true}}
+	m := statusTUIModel{snapshot: taba.StatusSnapshot{Runtime: runtime}, detailPending: map[string]bool{failed.identity(): true}}
 	next, _ := m.Update(statusRuntimeMsg{items: runtime[:3], at: time.Now()})
 	if len(next.(statusTUIModel).detailPending) != 0 {
 		t.Fatal("pending handoff kept after the problem cleared")
@@ -360,7 +360,7 @@ func TestStatusRuntimeInvestigateRevalidates477(t *testing.T) {
 // selected.
 func statusDetails477Open(t *testing.T, height, i int) statusTUIModel {
 	t.Helper()
-	m := statusTUIModel{width: 100, height: height, snapshot: wtc.StatusSnapshot{Collection: "task", Runtime: statusDetails477Fixture()}, paintAt: time.Now()}
+	m := statusTUIModel{width: 100, height: height, snapshot: taba.StatusSnapshot{Collection: "task", Runtime: statusDetails477Fixture()}, paintAt: time.Now()}
 	m, _ = statusDetails477Key(t, m, "d")
 	for range i {
 		m, _ = statusDetails477Key(t, m, "down")
@@ -399,18 +399,18 @@ func TestStatusRuntimeDetailsSelectionFollowsRefresh477(t *testing.T) {
 		return problems[m.selectedDetail]
 	}
 	failed := selected(m)
-	if failed.diagnosis.Cause != wtc.DiagnosisFailed {
+	if failed.diagnosis.Cause != taba.DiagnosisFailed {
 		t.Fatalf("selected %+v", failed.diagnosis)
 	}
-	refresh := func(m statusTUIModel, items []wtc.RuntimeItem) statusTUIModel {
+	refresh := func(m statusTUIModel, items []taba.RuntimeItem) statusTUIModel {
 		t.Helper()
 		next, _ := m.Update(statusRuntimeMsg{items: items, at: time.Now()})
 		return next.(statusTUIModel)
 	}
 	// A new problem listed first shifts every index.
-	earlier := wtc.RuntimeItem{Collection: "task", Repo: "widget", Dir: "widget", Path: "widget/aaa/server", Group: "widget/aaa", Kind: "service", State: "missing",
-		Diagnosis: &wtc.RuntimeDiagnosis{Cause: wtc.DiagnosisTaskMissing, Scope: wtc.DiagnosisScopeTask, Next: wtc.DiagnosisNextInspect, Target: "widget/aaa/server"}}
-	m = refresh(m, append([]wtc.RuntimeItem{earlier}, statusDetails477Fixture()...))
+	earlier := taba.RuntimeItem{Collection: "task", Repo: "widget", Dir: "widget", Path: "widget/aaa/server", Group: "widget/aaa", Kind: "service", State: "missing",
+		Diagnosis: &taba.RuntimeDiagnosis{Cause: taba.DiagnosisTaskMissing, Scope: taba.DiagnosisScopeTask, Next: taba.DiagnosisNextInspect, Target: "widget/aaa/server"}}
+	m = refresh(m, append([]taba.RuntimeItem{earlier}, statusDetails477Fixture()...))
 	if p := selected(m); p.identity() != failed.identity() || m.selectedDetail != 4 {
 		t.Fatalf("selection drifted to %d %+v", m.selectedDetail, p.diagnosis)
 	}
@@ -464,7 +464,7 @@ func TestStatusRuntimeDetailsNoticeVisible477(t *testing.T) {
 		marked := statusRuntimeProblems(m.snapshot.Runtime)[i]
 		m, _ = statusDetails477Key(t, m, "enter")
 		visible(m, "Status does not run this step")
-		if marked.diagnosis.Next == wtc.DiagnosisNextEdit {
+		if marked.diagnosis.Next == taba.DiagnosisNextEdit {
 			visible(m, "› [configuration]")
 		}
 	}
@@ -520,15 +520,15 @@ func TestStatusRuntimeDetailsNoticeFollowsProblem477(t *testing.T) {
 // and a file only when the reader knew it.
 func TestStatusRuntimeDeclarationRecommendation477(t *testing.T) {
 	for _, tc := range []struct {
-		item wtc.RuntimeItem
+		item taba.RuntimeItem
 		want string
 	}{
-		{wtc.RuntimeItem{Collection: "task", Dir: "widget", Path: "widget/@declarations", Kind: "configuration", State: "unknown", Error: "synthetic refusal"}, "fix repo widget's service declarations"},
-		{wtc.RuntimeItem{Collection: "task", Dir: "runtime", Path: "runtime/@declarations", Kind: "configuration", State: "unknown", Error: "synthetic refusal",
-			Diagnosis: &wtc.RuntimeDiagnosis{Cause: wtc.DiagnosisDeclaration, Scope: wtc.DiagnosisScopeConfiguration, Next: wtc.DiagnosisNextEdit, Target: "task", Detail: "synthetic refusal"}}, "fix collection task's runtime configuration"},
-		{wtc.RuntimeItem{Collection: "task", Dir: "widget", Path: "widget/@declarations", Kind: "configuration", State: "unknown", Error: "synthetic refusal", Source: "widget/tasks.yaml"}, "edit widget/tasks.yaml, then refresh"},
+		{taba.RuntimeItem{Collection: "task", Dir: "widget", Path: "widget/@declarations", Kind: "configuration", State: "unknown", Error: "synthetic refusal"}, "fix repo widget's service declarations"},
+		{taba.RuntimeItem{Collection: "task", Dir: "runtime", Path: "runtime/@declarations", Kind: "configuration", State: "unknown", Error: "synthetic refusal",
+			Diagnosis: &taba.RuntimeDiagnosis{Cause: taba.DiagnosisDeclaration, Scope: taba.DiagnosisScopeConfiguration, Next: taba.DiagnosisNextEdit, Target: "task", Detail: "synthetic refusal"}}, "fix collection task's runtime configuration"},
+		{taba.RuntimeItem{Collection: "task", Dir: "widget", Path: "widget/@declarations", Kind: "configuration", State: "unknown", Error: "synthetic refusal", Source: "widget/tasks.yaml"}, "edit widget/tasks.yaml, then refresh"},
 	} {
-		problems := statusRuntimeProblems(wtc.RuntimeDiagnose([]wtc.RuntimeItem{tc.item}))
+		problems := statusRuntimeProblems(taba.RuntimeDiagnose([]taba.RuntimeItem{tc.item}))
 		if len(problems) != 1 || !strings.Contains(statusRuntimeRecommendation(problems[0]), tc.want) {
 			t.Errorf("%s: %+v", tc.want, problems)
 		}
@@ -538,7 +538,7 @@ func TestStatusRuntimeDeclarationRecommendation477(t *testing.T) {
 // A running session that serves more than the policy now declares says so,
 // instead of crediting the narrower declaration.
 func TestStatusRuntimeRecordedExposureLabel477(t *testing.T) {
-	item := wtc.RuntimeItem{Kind: "endpoint", ManagedTunnel: true, Provider: "cloudflare", Exposure: wtc.ExposurePublic, ExposureBasis: wtc.ExposureRecorded}
+	item := taba.RuntimeItem{Kind: "endpoint", ManagedTunnel: true, Provider: "cloudflare", Exposure: taba.ExposurePublic, ExposureBasis: taba.ExposureRecorded}
 	if got := statusRuntimeExposure(item); !strings.Contains(got, "public, reachable from the internet (as the running session was started; the policy now declares less)") {
 		t.Fatalf("recorded exposure: %q", got)
 	}

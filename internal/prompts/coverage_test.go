@@ -16,7 +16,7 @@ import (
 // Producers that hand text to an agent. Each dispatch must sit in a function
 // that receives prompts.Text and send that value's String(), so the payload
 // can only come from Render.
-var producerDirs = []string{"../../cmd/taba", "../wtc"}
+var producerDirs = []string{"../../cmd/taba", "../taba"}
 
 // Assembly helpers that must take their instruction text as prompts.Text.
 var textHelpers = map[string]bool{"reviewCheckPrompt": true}
@@ -161,7 +161,7 @@ func TestAgentDispatchUsesRenderedPrompts(t *testing.T) {
 
 func TestEveryEmbeddedPromptIsRenderedAndEveryRenderIsEmbedded(t *testing.T) {
 	embedded := map[string]bool{}
-	root := "../wtc/defaults/prompts"
+	root := "../taba/defaults/prompts"
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err

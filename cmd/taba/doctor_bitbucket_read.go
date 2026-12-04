@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // doctorBitbucketReadProbe is doctor --bitbucket-read-probe: one bounded read
@@ -14,14 +14,14 @@ import (
 // never contacts Bitbucket or a credential helper without it (#471).
 var doctorBitbucketReadProbe bool
 
-func bitbucketReadRow(d wtc.BitbucketReadDiagnosis) map[string]any {
+func bitbucketReadRow(d taba.BitbucketReadDiagnosis) map[string]any {
 	return map[string]any{"name": "bitbucket-read " + d.Repo, "ok": d.OK,
 		"detail": d.Slug + ": " + d.Client + ", " + d.Credential + "; " + d.Detail, "probed": d.Probed}
 }
 
 // bitbucketReadChecks are the collection's rows: one per checked-out
 // Bitbucket repository. Advisory: doctor's result does not depend on them.
-func bitbucketReadChecks(c *wtc.Context) []map[string]any {
+func bitbucketReadChecks(c *taba.Context) []map[string]any {
 	var rows []map[string]any
 	seen := map[string]bool{}
 	for _, r := range c.Registry.Repos {
@@ -33,7 +33,7 @@ func bitbucketReadChecks(c *wtc.Context) []map[string]any {
 		if err != nil || forge != "bitbucket" {
 			continue
 		}
-		rows = append(rows, bitbucketReadRow(wtc.BitbucketReadDiagnose(c.ConfigRoot, r.Name, slug, doctorBitbucketReadProbe)))
+		rows = append(rows, bitbucketReadRow(taba.BitbucketReadDiagnose(c.ConfigRoot, r.Name, slug, doctorBitbucketReadProbe)))
 	}
 	return rows
 }
@@ -65,7 +65,7 @@ func gatewayBitbucketReadChecks() []doctorCheck {
 	sort.Strings(keys)
 	var checks []doctorCheck
 	for _, slug := range keys {
-		d := wtc.BitbucketReadDiagnose("", slugs[slug], slug, doctorBitbucketReadProbe)
+		d := taba.BitbucketReadDiagnose("", slugs[slug], slug, doctorBitbucketReadProbe)
 		row := bitbucketReadRow(d)
 		checks = append(checks, doctorCheck{Name: row["name"].(string), OK: d.OK, Detail: row["detail"].(string)})
 	}

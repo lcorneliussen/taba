@@ -1,17 +1,17 @@
 ---
 name: verify-forge-cache-order
-description: "Model-check the write ordering of the status forge cache (pr and build entries in internal/wtc) with TLA+ and TLC. Use when a change touches statusWriteForgeEntrySinceObservedContext, the since receipt, the cache entry lock, the retained-merge rules, or any writer of a pr or build cache entry, and before you add a new writer."
+description: "Model-check the write ordering of the status forge cache (pr and build entries in internal/taba) with TLA+ and TLC. Use when a change touches statusWriteForgeEntrySinceObservedContext, the since receipt, the cache entry lock, the retained-merge rules, or any writer of a pr or build cache entry, and before you add a new writer."
 ---
 
 # Verify the forge cache write ordering
 
 `tools/formal/forge-cache-order/ForgeCacheOrder.tla` is a TLA+ model of one
-forge cache entry in `internal/wtc` and the writers that publish it. TLC checks
+forge cache entry in `internal/taba` and the writers that publish it. TLC checks
 every order of their steps up to a bound. A model checker fits because the
 bugs in this area are orders of steps that tests did not think to write.
 
 This skill lives in `docs/formal/` because the repository has no directory for
-contributor skills. `internal/wtc/defaults/skills/` ships to every harness.
+contributor skills. `internal/taba/defaults/skills/` ships to every harness.
 
 ## The property
 
@@ -32,18 +32,18 @@ differ from it, committed or not:
 
 ```sh
 git diff --stat 82c18ebf49b1685bbf3f21a66cef394ae054a511 -- \
-	internal/wtc/status_cache.go internal/wtc/status_forge_budget.go \
-	internal/wtc/status_open_list.go internal/wtc/status_enlisted.go \
-	internal/wtc/status_build_forge.go \
-	internal/wtc/status_freshness.go internal/wtc/status_resource_provider.go \
-	internal/wtc/pr_identity_schedule.go
+	internal/taba/status_cache.go internal/taba/status_forge_budget.go \
+	internal/taba/status_open_list.go internal/taba/status_enlisted.go \
+	internal/taba/status_build_forge.go \
+	internal/taba/status_freshness.go internal/taba/status_resource_provider.go \
+	internal/taba/pr_identity_schedule.go
 ```
 
 List every production writer of a guarded entry, and of a pr, build or since
 entry without the guard:
 
 ```sh
-rg -n 'statusWriteForgeEntrySince(Observed)?(Context)?\(|statusResourceWriteSince\(|statusWriteForgeCache\(|statusWriteForgeEntry(Observed)?(Context)?\((ctx, )?"(pr|build|since)"|statusResourceWriteEntry\(ctx, "(pr|build|since)"' internal/wtc --glob '!*_test.go'
+rg -n 'statusWriteForgeEntrySince(Observed)?(Context)?\(|statusResourceWriteSince\(|statusWriteForgeCache\(|statusWriteForgeEntry(Observed)?(Context)?\((ctx, )?"(pr|build|since)"|statusResourceWriteEntry\(ctx, "(pr|build|since)"' internal/taba --glob '!*_test.go'
 ```
 
 Every hit for a pr or build entry must map to a row of the coverage record.
@@ -101,7 +101,7 @@ guide needs one.
 Do these steps when `main.cfg` fails or a replay config holds.
 
 1. Map each step of the path to code with the coverage record.
-2. Replay the path against the real code as a Go test in `internal/wtc`, with
+2. Replay the path against the real code as a Go test in `internal/taba`, with
    one call per step. `TestStatusOlderListDoesNotReplaceANewerPullRequest` and
    `TestStatusOlderPipelinePageDoesNotReplaceANewerBuild` in
    `status_cache_order_test.go` replay the 9274035 path, and
@@ -137,7 +137,7 @@ the replay tests. Fix the model.
 Sync commit: `82c18ebf49b1685bbf3f21a66cef394ae054a511` (2026-11-27). Line
 numbers are at that commit.
 
-| Model action | Code in `internal/wtc` |
+| Model action | Code in `internal/taba` |
 | --- | --- |
 | `ListFetch` | `statusFetchGHOpenListContext`, `statusFetchBBOpenListContext` (`status_open_list.go`, `item.Started`). The recent pipelines page in `statusBBBuildContext` (`status_build_forge.go`). |
 | `Lock`, `Unlock` | `statusLockCacheContext` (`status_forge_budget.go`) on the entry path, with a deferred unlock, in every writer below. |

@@ -15,7 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusDevRestartWaitsForEveryOwnedOperation(t *testing.T) {
@@ -26,7 +26,7 @@ func TestStatusDevRestartWaitsForEveryOwnedOperation(t *testing.T) {
 		t.Run(busy, func(t *testing.T) {
 			m := statusTUIModel{width: 100, height: 20, devAllowed: true}
 			m.nextRunning, m.refreshing, m.runtimeReading = busy == "action", busy == "refresh", busy == "runtime"
-			updated, command := m.Update(statusDevMsg{state: wtc.DevFollowState{Active: true, Build: &wtc.DevBuild{Generation: "new", Binary: "/fixture/immutable-generation/wtc"}}})
+			updated, command := m.Update(statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "new", Binary: "/fixture/immutable-generation/wtc"}}})
 			m = updated.(statusTUIModel)
 			if command != nil || m.devRestart == nil || m.devRestartCommand() != nil {
 				t.Fatal("restart interrupted owned work")
@@ -37,7 +37,7 @@ func TestStatusDevRestartWaitsForEveryOwnedOperation(t *testing.T) {
 			if command == nil || !m.devChecking || m.devAutoExit {
 				t.Fatal("idle queued restart did not revalidate before terminal shutdown")
 			}
-			updated, command = m.Update(statusDevMsg{state: wtc.DevFollowState{Active: true, Build: &wtc.DevBuild{Generation: "new", Binary: "/fixture/immutable-generation/wtc"}}})
+			updated, command = m.Update(statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "new", Binary: "/fixture/immutable-generation/wtc"}}})
 			if command == nil {
 				t.Fatal("fresh idle restart did not quit the terminal cleanly")
 			}
@@ -52,7 +52,7 @@ func TestStatusDevRestartWaitsForEveryOwnedOperation(t *testing.T) {
 }
 
 func TestStatusDevErrorBlocksActionsAndKeepsNavigation(t *testing.T) {
-	var snapshot wtc.StatusSnapshot
+	var snapshot taba.StatusSnapshot
 	if err := json.Unmarshal([]byte(`{"repos":[{"dir":"widget","next":{"step":"push","by":"wtc","key":"fixture"}}]}`), &snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -128,10 +128,10 @@ func TestStatusDevQueuedRestartRevalidatesOff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := wtc.SetDevMode(root, "on", source); err != nil {
+	if err := taba.SetDevMode(root, "on", source); err != nil {
 		t.Fatal(err)
 	}
-	build := &wtc.DevBuild{Collection: root, Source: source, Binary: artifact, Version: "0.1.0", Generation: generation, FollowProtocol: 1}
+	build := &taba.DevBuild{Collection: root, Source: source, Binary: artifact, Version: "0.1.0", Generation: generation, FollowProtocol: 1}
 	current := filepath.Join(root, ".wtc", "dev", "current.json")
 	if err := os.MkdirAll(filepath.Dir(current), 0755); err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestStatusDevQueuedRestartRevalidatesOff(t *testing.T) {
 	if err := os.WriteFile(current, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	selected, err := wtc.WithDevGeneration(context.Background(), root, generation, func(*wtc.DevBuild) error { return nil })
+	selected, err := taba.WithDevGeneration(context.Background(), root, generation, func(*taba.DevBuild) error { return nil })
 	if err != nil || !selected {
 		t.Fatalf("positive selection control: %v %v", selected, err)
 	}
@@ -163,12 +163,12 @@ func TestStatusDevQueuedRestartRevalidatesOff(t *testing.T) {
 		t.Fatalf("active changed selection did not refuse delegation: %v %s", err, out)
 	}
 	model := statusTUIModel{nextRunning: true, devCollection: root}
-	updated, command := model.Update(statusDevMsg{state: wtc.DevFollowState{Active: true, Build: build}})
+	updated, command := model.Update(statusDevMsg{state: taba.DevFollowState{Active: true, Build: build}})
 	queued := updated.(statusTUIModel)
 	if command != nil || queued.devRestart == nil || queued.devRestart.generation != generation {
 		t.Fatal("replacement not acknowledged behind active action")
 	}
-	if err := wtc.SetDevMode(root, "off", ""); err != nil {
+	if err := taba.SetDevMode(root, "off", ""); err != nil {
 		t.Fatal(err)
 	}
 	queued.nextRunning = false
@@ -213,14 +213,14 @@ func TestStatusDevNamedTargetUsesInvocationPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := wtc.SetDevMode(alpha, "off", ""); err != nil {
+	if err := taba.SetDevMode(alpha, "off", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(beta, ".wtc-dev-mode.json"), []byte(`{"mode":"on","source":"/missing-unselected-fixture","revision":"fixture"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(alpha)
-	m := statusTUIModel{context: &wtc.Context{Collection: beta}, devAllowed: true}
+	m := statusTUIModel{context: &taba.Context{Collection: beta}, devAllowed: true}
 	_, command := m.Update(statusTickMsg(time.Now()))
 	batch, ok := command().(tea.BatchMsg)
 	if !ok {
@@ -257,11 +257,11 @@ func TestStatusTUILinksColorsAndClickTargets(t *testing.T) {
 	buildURL := "https://example.invalid/build/42"
 	passed := "SUCCESS"
 	merged := "MERGED"
-	model := statusTUIModel{mouseCapture: true, width: 100, height: 24, snapshot: wtc.StatusSnapshot{Collection: "fixture",
-		Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "feature", Tree: "clean",
-			PR:  &wtc.StatusPRFacts{Number: "7", URL: prURL, Checks: "SUCCESS"},
-			Tip: &wtc.StatusBuild{Checks: &passed, URL: &buildURL}}},
-		PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", Title: "Change widget", URL: &prURL, Merge: &merged}}}}
+	model := statusTUIModel{mouseCapture: true, width: 100, height: 24, snapshot: taba.StatusSnapshot{Collection: "fixture",
+		Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: "feature", Tree: "clean",
+			PR:  &taba.StatusPRFacts{Number: "7", URL: prURL, Checks: "SUCCESS"},
+			Tip: &taba.StatusBuild{Checks: &passed, URL: &buildURL}}},
+		PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", Title: "Change widget", URL: &prURL, Merge: &merged}}}}
 	view := model.View().Content
 	if strings.Count(view, ansi.SetHyperlink(prURL)) < 2 || !strings.Contains(view, ansi.SetHyperlink(buildURL)) ||
 		!strings.Contains(view, "\x1b[36m") || !strings.Contains(view, "\x1b[1m") {
@@ -281,8 +281,8 @@ func TestStatusTUILinksColorsAndClickTargets(t *testing.T) {
 	if got := model.buildClickTarget(1, 7); got != prURL {
 		t.Fatalf("PR list row click = %q", got)
 	}
-	branchOnly := statusTUIModel{mouseCapture: true, width: 80, height: 16, snapshot: wtc.StatusSnapshot{Collection: "fixture",
-		Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "feature", PR: &wtc.StatusPRFacts{Number: "7", URL: prURL}}}}}
+	branchOnly := statusTUIModel{mouseCapture: true, width: 80, height: 16, snapshot: taba.StatusSnapshot{Collection: "fixture",
+		Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: "feature", PR: &taba.StatusPRFacts{Number: "7", URL: prURL}}}}}
 	if branchOnly.View().MouseMode != tea.MouseModeCellMotion || branchOnly.buildClickTarget(statusTUIRepoLayout(branchOnly.snapshot, 80).prStart(), 3) != prURL {
 		t.Fatal("discovered branch PR did not enable its ordinary click target")
 	}
@@ -299,7 +299,7 @@ func TestStatusTUILinksColorsAndClickTargets(t *testing.T) {
 }
 
 func TestStatusTUIShowsOpenPRsBeforeDrafts(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{
+	snapshot := taba.StatusSnapshot{PRs: []taba.StatusPRRow{
 		{Number: "1", State: "DRAFT", Draft: true},
 		{Number: "2", State: "OPEN"},
 		{Number: "3", State: "DRAFT", Draft: true},
@@ -329,12 +329,12 @@ func TestStatusTUIRepoBranchAndBuildLinksForBothForges(t *testing.T) {
 	githubBuild := "https://github.com/example/widget/actions/runs/42"
 	githubPending := "https://github.com/example/widget/actions/runs/43"
 	bitbucketBuild := "https://bitbucket.org/example/gadget/pipelines/results/687"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{
 		{Dir: "widget", Slug: "example/widget", Forge: "github.com", Branch: "feature/topic", BranchDisplay: "feature/topic",
-			Tip:  &wtc.StatusBuild{Checks: &passed, Build: statusStringPtr("42"), URL: &githubBuild},
-			Prod: &wtc.StatusBuild{Checks: &pending, Build: statusStringPtr("43"), URL: &githubPending}},
+			Tip:  &taba.StatusBuild{Checks: &passed, Build: statusStringPtr("42"), URL: &githubBuild},
+			Prod: &taba.StatusBuild{Checks: &pending, Build: statusStringPtr("43"), URL: &githubPending}},
 		{Dir: "gadget", Slug: "example/gadget", Forge: "bitbucket.org", Branch: "main", BranchDisplay: "⌂ main", BranchKind: "detached",
-			Tip: &wtc.StatusBuild{Checks: &failed, Build: statusStringPtr("687"), URL: &bitbucketBuild}},
+			Tip: &taba.StatusBuild{Checks: &failed, Build: statusStringPtr("687"), URL: &bitbucketBuild}},
 	}}
 	model := statusTUIModel{width: 100, height: 20, snapshot: snapshot}
 	view := model.View().Content
@@ -364,7 +364,7 @@ func TestStatusTUIRepoBranchAndBuildLinksForBothForges(t *testing.T) {
 			t.Fatalf("click (%d,%d) = %q, want %q", check.x, check.y, got, check.url)
 		}
 	}
-	bad := wtc.StatusRepo{Slug: "example/widget", Forge: "unknown.example", Branch: "main"}
+	bad := taba.StatusRepo{Slug: "example/widget", Forge: "unknown.example", Branch: "main"}
 	if statusTUIRepoURL(bad) != "" || statusTUIBranchURL(bad) != "" {
 		t.Fatal("unsupported forge produced a link")
 	}
@@ -378,10 +378,10 @@ func TestStatusTUIHelpKeepsClickTargetsAligned(t *testing.T) {
 	branchURL := repoURL + "/tree/topic"
 	prURL := repoURL + "/pull/7"
 	buildURL := repoURL + "/actions/runs/42"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture",
-		Repos: []wtc.StatusRepo{{Dir: "widget", Slug: "example/widget", Forge: "github.com", Branch: "topic", BranchDisplay: "topic",
-			PR: &wtc.StatusPRFacts{Number: "7", URL: prURL}, Tip: &wtc.StatusBuild{URL: &buildURL}}},
-		PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", URL: &prURL, Title: "Synthetic change"}}}
+	snapshot := taba.StatusSnapshot{Collection: "fixture",
+		Repos: []taba.StatusRepo{{Dir: "widget", Slug: "example/widget", Forge: "github.com", Branch: "topic", BranchDisplay: "topic",
+			PR: &taba.StatusPRFacts{Number: "7", URL: prURL}, Tip: &taba.StatusBuild{URL: &buildURL}}},
+		PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", URL: &prURL, Title: "Synthetic change"}}}
 	model := statusTUIModel{snapshot: snapshot, width: 100, height: 60, showHelp: true}
 	layout := statusTUIRepoLayout(snapshot, 100)
 	rows := model.contentLayout().rows
@@ -401,8 +401,8 @@ func TestStatusTUIMouseModeRequiresVisibleValidTarget(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	valid := "https://example.invalid/pull/7"
 	merged := "MERGED"
-	model := statusTUIModel{mouseCapture: true, width: 80, height: 16, snapshot: wtc.StatusSnapshot{Collection: "fixture",
-		PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", URL: &valid, Merge: &merged, Archived: true}}}}
+	model := statusTUIModel{mouseCapture: true, width: 80, height: 16, snapshot: taba.StatusSnapshot{Collection: "fixture",
+		PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", URL: &valid, Merge: &merged, Archived: true}}}}
 	if model.View().MouseMode != tea.MouseModeNone {
 		t.Fatal("hidden archived PR captured mouse input")
 	}
@@ -421,12 +421,12 @@ func TestStatusTUIMouseModeRequiresVisibleValidTarget(t *testing.T) {
 		t.Fatal("invalid PR URL captured mouse input")
 	}
 	model.snapshot.PRs = nil
-	model.snapshot.Repos = []wtc.StatusRepo{{Dir: "widget", Tip: &wtc.StatusBuild{}}}
+	model.snapshot.Repos = []taba.StatusRepo{{Dir: "widget", Tip: &taba.StatusBuild{}}}
 	if model.View().MouseMode != tea.MouseModeNone {
 		t.Fatal("build cell without URL captured mouse input")
 	}
 	model.width = 25
-	model.snapshot.Repos = []wtc.StatusRepo{{Dir: "widget", PR: &wtc.StatusPRFacts{Number: "7", URL: valid}}}
+	model.snapshot.Repos = []taba.StatusRepo{{Dir: "widget", PR: &taba.StatusPRFacts{Number: "7", URL: valid}}}
 	if model.View().MouseMode != tea.MouseModeCellMotion || model.buildClickTarget(21, 3) != valid {
 		t.Fatalf("visible PR cell in a narrow terminal was not clickable: %q", model.View().Content)
 	}
@@ -441,9 +441,9 @@ func TestStatusTUIClickTargetExcludesFooterAndOffscreenPR(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	first := "https://example.invalid/pull/7"
 	second := "https://example.invalid/pull/8"
-	m := statusTUIModel{mouseCapture: true, width: 80, height: 10, snapshot: wtc.StatusSnapshot{Collection: "fixture",
-		Repos: []wtc.StatusRepo{{Dir: "widget"}},
-		PRs:   []wtc.StatusPRRow{{Repo: "widget", Number: "7", URL: &first}, {Repo: "widget", Number: "8", URL: &second}}}}
+	m := statusTUIModel{mouseCapture: true, width: 80, height: 10, snapshot: taba.StatusSnapshot{Collection: "fixture",
+		Repos: []taba.StatusRepo{{Dir: "widget"}},
+		PRs:   []taba.StatusPRRow{{Repo: "widget", Number: "7", URL: &first}, {Repo: "widget", Number: "8", URL: &second}}}}
 	if m.View().MouseMode != tea.MouseModeCellMotion || m.buildClickTarget(2, 7) != first {
 		t.Fatal("visible PR row was not clickable")
 	}
@@ -453,11 +453,11 @@ func TestStatusTUIClickTargetExcludesFooterAndOffscreenPR(t *testing.T) {
 }
 
 func TestStatusTUIRefreshStreamsCollectorProgressAndCompletion(t *testing.T) {
-	model := statusTUIModel{snapshot: wtc.StatusSnapshot{Collection: "fixture"}, width: 80, height: 16}
+	model := statusTUIModel{snapshot: taba.StatusSnapshot{Collection: "fixture"}, width: 80, height: 16}
 	model.startRefresh()
-	command := statusTUIRefreshWithCollector(&wtc.Context{}, false, func(c *wtc.Context) statusLoadedMsg {
+	command := statusTUIRefreshWithCollector(&taba.Context{}, false, func(c *taba.Context) statusLoadedMsg {
 		c.StatusProgress("Checking remote refs")
-		return statusLoadedMsg{snapshot: wtc.StatusSnapshot{Collection: "fixture", Schema: 1}, at: time.Now()}
+		return statusLoadedMsg{snapshot: taba.StatusSnapshot{Collection: "fixture", Schema: 1}, at: time.Now()}
 	})
 	started := statusTestMessage(t, command)
 	updated, wait := model.Update(started)
@@ -476,7 +476,7 @@ func TestStatusTUIRefreshStreamsCollectorProgressAndCompletion(t *testing.T) {
 	}
 
 	model.startRefresh()
-	command = statusTUIRefreshWithCollector(&wtc.Context{}, false, func(*wtc.Context) statusLoadedMsg {
+	command = statusTUIRefreshWithCollector(&taba.Context{}, false, func(*taba.Context) statusLoadedMsg {
 		return statusLoadedMsg{err: errors.New("fixture failure"), at: time.Now()}
 	})
 	started = statusTestMessage(t, command)
@@ -492,9 +492,9 @@ func TestStatusTUIRefreshStreamsCollectorProgressAndCompletion(t *testing.T) {
 }
 
 func TestStatusTUIRepoRowsKeepSignalsWithinWidth(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{
 		Dir: "widget", BranchDisplay: "topic", Tree: "±2", Ahead: 1, Behind: 3,
-		PR: &wtc.StatusPRFacts{Number: "7", Checks: "SUCCESS", Merge: "BEHIND", Review: "waiting"},
+		PR: &taba.StatusPRFacts{Number: "7", Checks: "SUCCESS", Merge: "BEHIND", Review: "waiting"},
 	}}}
 	lines := statusTUIRepoLines(snapshot, 60, false)
 	if len(lines) != 2 || !strings.Contains(lines[1], "#7   ✓ ↓ ●") ||
@@ -507,7 +507,7 @@ func TestStatusTUIRepoRowsKeepSignalsWithinWidth(t *testing.T) {
 }
 
 func TestStatusCompactWithoutPRsPreservesBranchNames(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{
 		{Dir: "api", BranchDisplay: "feature/alpha", Tree: "clean"},
 		{Dir: "web", BranchDisplay: "feature/beta", Tree: "clean"},
 	}}
@@ -528,18 +528,18 @@ func TestStatusCompactWithoutPRsPreservesBranchNames(t *testing.T) {
 
 func TestStatusPRNumbersAlignLinksAndSignalsAcrossTheListedCohort(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
-	snapshot := wtc.StatusSnapshot{Collection: "fixture"}
+	snapshot := taba.StatusSnapshot{Collection: "fixture"}
 	for i, number := range []string{"7", "48", "1234", "\x1b[31m48\x1b[0m"} {
 		target := "https://example.invalid/pull/" + fmt.Sprint(i)
 		if i == 1 {
 			target = ""
 		}
-		snapshot.Repos = append(snapshot.Repos, wtc.StatusRepo{Dir: "widget", BranchDisplay: "topic",
-			PR: &wtc.StatusPRFacts{Number: number, URL: target, Checks: "SUCCESS", Merge: "CLEAN", Review: "commented"}})
-		snapshot.PRs = append(snapshot.PRs, wtc.StatusPRRow{Repo: "widget", Number: number, URL: &target,
+		snapshot.Repos = append(snapshot.Repos, taba.StatusRepo{Dir: "widget", BranchDisplay: "topic",
+			PR: &taba.StatusPRFacts{Number: number, URL: target, Checks: "SUCCESS", Merge: "CLEAN", Review: "commented"}})
+		snapshot.PRs = append(snapshot.PRs, taba.StatusPRRow{Repo: "widget", Number: number, URL: &target,
 			Checks: statusStringPtr("SUCCESS"), Merge: statusStringPtr("CLEAN"), Review: statusStringPtr("commented")})
 	}
-	snapshot.Repos = append(snapshot.Repos, wtc.StatusRepo{Dir: "no-pr"})
+	snapshot.Repos = append(snapshot.Repos, taba.StatusRepo{Dir: "no-pr"})
 	for _, noColor := range []string{"", "1"} {
 		t.Setenv("NO_COLOR", noColor)
 		for _, styled := range []bool{false, true} {
@@ -588,9 +588,9 @@ func TestStatusPRNumbersAlignLinksAndSignalsAcrossTheListedCohort(t *testing.T) 
 
 func TestStatusPRDraftMarkerFitsAcrossTheNumberCohort(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
-	snapshot := wtc.StatusSnapshot{}
+	snapshot := taba.StatusSnapshot{}
 	for _, number := range []string{"7", "12345", "123456789"} {
-		snapshot.Repos = append(snapshot.Repos, wtc.StatusRepo{Dir: "widget", PR: &wtc.StatusPRFacts{
+		snapshot.Repos = append(snapshot.Repos, taba.StatusRepo{Dir: "widget", PR: &taba.StatusPRFacts{
 			Number: number, URL: "https://example.invalid/pull/" + number, Draft: true,
 			Checks: "SUCCESS", Merge: "CLEAN", Review: "approved",
 		}})
@@ -612,8 +612,8 @@ func TestStatusPRCompactRowsPreserveDraftAndConflictPriority(t *testing.T) {
 		for _, styled := range []bool{false, true} {
 			for _, width := range []int{24, 31, 39, 40, 60} {
 				target := "https://example.invalid/pull/7"
-				snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{
-					Dir: "widget", BranchDisplay: "a-long-synthetic-topic", PR: &wtc.StatusPRFacts{
+				snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{
+					Dir: "widget", BranchDisplay: "a-long-synthetic-topic", PR: &taba.StatusPRFacts{
 						Number: "7", URL: target, Draft: true, Merge: merge,
 					},
 				}}}
@@ -640,11 +640,11 @@ func TestStatusPRCompactRowsKeepIdentifiersBeforeOptionalSignals(t *testing.T) {
 		for _, styled := range []bool{false, true} {
 			for _, width := range []int{24, 31, 39} {
 				target := "https://example.invalid/pull/" + number
-				snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{
-					Dir: "widget", BranchDisplay: "synthetic-topic", PR: &wtc.StatusPRFacts{
+				snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{
+					Dir: "widget", BranchDisplay: "synthetic-topic", PR: &taba.StatusPRFacts{
 						Number: number, URL: target, Checks: "SUCCESS", Merge: "CLEAN", Review: "approved",
 					},
-				}}, PRs: []wtc.StatusPRRow{{Repo: "widget", Number: number, URL: &target,
+				}}, PRs: []taba.StatusPRRow{{Repo: "widget", Number: number, URL: &target,
 					Checks: statusStringPtr("SUCCESS"), Merge: statusStringPtr("CLEAN"), Review: statusStringPtr("approved")}}}
 				for table, lines := range [][]string{statusTUIRepoLines(snapshot, width, styled), statusTUIPRLines(snapshot, width, false, styled)} {
 					found := false
@@ -672,8 +672,8 @@ func TestStatusPRCompactRowsReserveFullDraftConflictIdentifiers(t *testing.T) {
 		for _, styled := range []bool{false, true} {
 			for width := 24; width <= 40; width++ {
 				target := "https://example.invalid/pull/" + number
-				snapshot := wtc.StatusSnapshot{Repos: []wtc.StatusRepo{{
-					Dir: "widget", BranchDisplay: "synthetic-topic", PR: &wtc.StatusPRFacts{
+				snapshot := taba.StatusSnapshot{Repos: []taba.StatusRepo{{
+					Dir: "widget", BranchDisplay: "synthetic-topic", PR: &taba.StatusPRFacts{
 						Number: number, URL: target, Draft: true, Merge: "DIRTY",
 					},
 				}}}
@@ -699,10 +699,10 @@ func TestStatusPRCompactRowsReserveFullDraftConflictIdentifiers(t *testing.T) {
 
 func TestStatusPRCompactMixedRowsKeepFittingSignals(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
-	snapshot := wtc.StatusSnapshot{}
+	snapshot := taba.StatusSnapshot{}
 	for _, number := range []string{"7", "12345"} {
-		snapshot.Repos = append(snapshot.Repos, wtc.StatusRepo{Dir: "widget", BranchDisplay: "topic",
-			PR: &wtc.StatusPRFacts{Number: number, URL: "https://example.invalid/pull/" + number,
+		snapshot.Repos = append(snapshot.Repos, taba.StatusRepo{Dir: "widget", BranchDisplay: "topic",
+			PR: &taba.StatusPRFacts{Number: number, URL: "https://example.invalid/pull/" + number,
 				Checks: "SUCCESS", Merge: "CLEAN", Review: "approved"}})
 	}
 	for _, styled := range []bool{false, true} {
@@ -738,8 +738,8 @@ func TestStatusPRCompactRowsGiveUpLinkSlotBeforeFittingSignals(t *testing.T) {
 					// ten PR cells at width 26 for "#7 ◇ ✓ ✓ ✓".
 					continue
 				}
-				snapshot := wtc.StatusSnapshot{Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "topic",
-					PR: &wtc.StatusPRFacts{Number: "7", URL: "https://example.invalid/pull/7", Draft: draft,
+				snapshot := taba.StatusSnapshot{Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: "topic",
+					PR: &taba.StatusPRFacts{Number: "7", URL: "https://example.invalid/pull/7", Draft: draft,
 						Checks: "SUCCESS", Merge: "CLEAN", Review: "approved"}}}}
 				lines := statusTUIRepoLines(snapshot, width, styled)
 				plain := ansi.Strip(lines[1])
@@ -757,10 +757,10 @@ func TestStatusPRCompactRowsGiveUpLinkSlotBeforeFittingSignals(t *testing.T) {
 func TestStatusPRCompactConflictDoesNotHideOtherRowsFittingSignals(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "")
-	snapshot := wtc.StatusSnapshot{Repos: []wtc.StatusRepo{
-		{Dir: "widget", BranchDisplay: "topic", PR: &wtc.StatusPRFacts{Number: "7", URL: "https://example.invalid/pull/7", Checks: "SUCCESS", Merge: "DIRTY", Review: "approved"}},
-		{Dir: "gadget", BranchDisplay: "topic", PR: &wtc.StatusPRFacts{Number: "48", URL: "https://example.invalid/pull/48", Checks: "SUCCESS", Merge: "CLEAN", Review: "commented"}},
-		{Dir: "toolkit", BranchDisplay: "topic", PR: &wtc.StatusPRFacts{Number: "12345", URL: "https://example.invalid/pull/12345", Checks: "FAILURE", Merge: "CLEAN", Review: "changes"}},
+	snapshot := taba.StatusSnapshot{Repos: []taba.StatusRepo{
+		{Dir: "widget", BranchDisplay: "topic", PR: &taba.StatusPRFacts{Number: "7", URL: "https://example.invalid/pull/7", Checks: "SUCCESS", Merge: "DIRTY", Review: "approved"}},
+		{Dir: "gadget", BranchDisplay: "topic", PR: &taba.StatusPRFacts{Number: "48", URL: "https://example.invalid/pull/48", Checks: "SUCCESS", Merge: "CLEAN", Review: "commented"}},
+		{Dir: "toolkit", BranchDisplay: "topic", PR: &taba.StatusPRFacts{Number: "12345", URL: "https://example.invalid/pull/12345", Checks: "FAILURE", Merge: "CLEAN", Review: "changes"}},
 	}}
 	for _, styled := range []bool{false, true} {
 		for width := 28; width <= 45; width++ {
@@ -810,9 +810,9 @@ func TestStatusPRCompactMixedStatesKeepAlignedFittingSignals(t *testing.T) {
 		// Eight REPO cells, eight BRANCH cells and two gaps leave fourteen PR cells at width 32.
 		{longDraft: true, merge: "DIRTY", longMerge: "DIRTY", signals: "✗ ✗ ✗", longSignals: "✓ ✗ ✓", minWidth: 32},
 	} {
-		snapshot := wtc.StatusSnapshot{Repos: []wtc.StatusRepo{
-			{Dir: "widget", BranchDisplay: "topic", PR: &wtc.StatusPRFacts{Number: "7", URL: "https://example.invalid/pull/7", Checks: "FAILURE", Merge: state.merge, Review: "changes", Draft: state.draft}},
-			{Dir: "gadget", BranchDisplay: "topic", PR: &wtc.StatusPRFacts{Number: "12345", URL: "https://example.invalid/pull/12345", Checks: "SUCCESS", Merge: state.longMerge, Review: "approved", Draft: state.longDraft}},
+		snapshot := taba.StatusSnapshot{Repos: []taba.StatusRepo{
+			{Dir: "widget", BranchDisplay: "topic", PR: &taba.StatusPRFacts{Number: "7", URL: "https://example.invalid/pull/7", Checks: "FAILURE", Merge: state.merge, Review: "changes", Draft: state.draft}},
+			{Dir: "gadget", BranchDisplay: "topic", PR: &taba.StatusPRFacts{Number: "12345", URL: "https://example.invalid/pull/12345", Checks: "SUCCESS", Merge: state.longMerge, Review: "approved", Draft: state.longDraft}},
 		}}
 		for _, styled := range []bool{false, true} {
 			for width := state.minWidth; width <= 45; width++ {
@@ -856,7 +856,7 @@ func TestStatusPRSignalsKeepUnknownPendingAndReviewMeaning(t *testing.T) {
 		{"NONE", "UNKNOWN", "none", "· · ·"},
 		{"EXPECTED", "BEHIND", "noreviewers", "● ↓ ∅"},
 	} {
-		pr := &wtc.StatusPRFacts{Number: "7", Checks: fixture.checks, Merge: fixture.merge, Review: fixture.review}
+		pr := &taba.StatusPRFacts{Number: "7", Checks: fixture.checks, Merge: fixture.merge, Review: fixture.review}
 		for _, styled := range []bool{false, true} {
 			cell := statusTUIRepoPRCell(pr, 40, styled)
 			if !strings.Contains(ansi.Strip(cell), fixture.want) {
@@ -872,7 +872,7 @@ func TestStatusPRSignalsKeepUnknownPendingAndReviewMeaning(t *testing.T) {
 func TestStatusPRLongNumbersAndArchivedRowsRespectLayoutBudget(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	target := "https://example.invalid/pull/7"
-	snapshot := wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{
+	snapshot := taba.StatusSnapshot{PRs: []taba.StatusPRRow{
 		{Number: "7", URL: &target}, {Number: "123456789012345678901234567890", URL: &target, Archived: true},
 	}}
 	visible, _ := statusTUIVisiblePRs(snapshot, false)
@@ -896,10 +896,10 @@ func TestStatusPRHelpWrapsAndKeyboardScrollKeepsMouseTargets(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	target := "https://example.invalid/pull/7"
 	for _, width := range []int{24, 40, 80} {
-		snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Dir: "widget",
-			PR: &wtc.StatusPRFacts{Number: "7", URL: target}}}}
+		snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{Dir: "widget",
+			PR: &taba.StatusPRFacts{Number: "7", URL: target}}}}
 		for i := 0; i < 12; i++ {
-			snapshot.PRs = append(snapshot.PRs, wtc.StatusPRRow{Repo: "widget", Number: fmt.Sprint(i + 1), URL: &target})
+			snapshot.PRs = append(snapshot.PRs, taba.StatusPRRow{Repo: "widget", Number: fmt.Sprint(i + 1), URL: &target})
 		}
 		model := statusTUIModel{snapshot: snapshot, width: width, height: 12}
 		updated, _ := model.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
@@ -956,10 +956,10 @@ func TestStatusTUIConflictsUseThemeColorsWithoutExtraColumn(t *testing.T) {
 	if got := statusTUIPRGlyph(&other); got != "✗" {
 		t.Fatalf("conflicting merge glyph = %q", got)
 	}
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{
 		Dir: "widget", BranchDisplay: "topic", Behind: 3, Tree: "±2", Conflict: true, Operation: "MERGE_HEAD",
-		PR: &wtc.StatusPRFacts{Number: "7", Merge: conflicting},
-	}}, PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", Merge: &conflicting}}}
+		PR: &taba.StatusPRFacts{Number: "7", Merge: conflicting},
+	}}, PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", Merge: &conflicting}}}
 	lines := statusTUIRepoLines(snapshot, 60, true)
 	if !strings.Contains(ansi.Strip(lines[1]), "#7   · ✗ · conflict") || !strings.Contains(ansi.Strip(lines[1]), "✗3") ||
 		strings.Count(lines[1], "\x1b[31m") < 2 || strings.Contains(lines[1], "38;5;") {
@@ -975,10 +975,10 @@ func TestStatusPRConflictVisibleWithGreenChecksAndCleanCheckout(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "")
 	conflicting, passed := "CONFLICTING", "SUCCESS"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{
 		Dir: "widget", BranchDisplay: "topic", Tree: "clean", Behind: 1234,
-		PR: &wtc.StatusPRFacts{Number: "7", URL: "https://github.com/example/widget/pull/7", Checks: passed, Merge: conflicting},
-	}}, PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", Checks: &passed, Merge: &conflicting}}}
+		PR: &taba.StatusPRFacts{Number: "7", URL: "https://github.com/example/widget/pull/7", Checks: passed, Merge: conflicting},
+	}}, PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", Checks: &passed, Merge: &conflicting}}}
 	for _, styled := range []bool{false, true} {
 		for _, width := range []int{32, 60, 100} {
 			lines := statusTUIRepoLines(snapshot, width, styled)
@@ -1002,7 +1002,7 @@ func TestStatusPRConflictVisibleWithGreenChecksAndCleanCheckout(t *testing.T) {
 		t.Fatalf("passing checks hidden in PR list: %q", prs)
 	}
 	for _, styled := range []bool{false, true} {
-		cell := statusTUIRepoPRCell(&wtc.StatusPRFacts{Number: "1234567", URL: snapshot.Repos[0].PR.URL, Merge: conflicting}, 8, styled)
+		cell := statusTUIRepoPRCell(&taba.StatusPRFacts{Number: "1234567", URL: snapshot.Repos[0].PR.URL, Merge: conflicting}, 8, styled)
 		if !strings.HasPrefix(ansi.Strip(cell), "✗ ") || ansi.StringWidth(cell) > 8 {
 			t.Fatalf("compact cell hides conflict: %q", cell)
 		}
@@ -1017,7 +1017,7 @@ func TestStatusLongConflictingPRFitsAndKeepsClickTarget(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("NO_COLOR", "")
 	prURL := "https://github.com/example/widget/pull/1234567"
-	pr := &wtc.StatusPRFacts{Number: "1234567", URL: prURL, Merge: "CONFLICTING", Checks: "SUCCESS"}
+	pr := &taba.StatusPRFacts{Number: "1234567", URL: prURL, Merge: "CONFLICTING", Checks: "SUCCESS"}
 	plain := "#1234567   ✓ ✗ · conflict"
 	plainWidth := runewidth.StringWidth(plain)
 	if got := statusTUIRepoPRCell(pr, plainWidth, false); got != plain {
@@ -1032,9 +1032,9 @@ func TestStatusLongConflictingPRFitsAndKeepsClickTarget(t *testing.T) {
 		t.Fatalf("compact cell should retain the identifier, merge conflict signal and link: %q", compact)
 	}
 	for _, number := range []string{"1234567", "123456789012345"} {
-		snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{
+		snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{
 			Dir: "widget", BranchDisplay: "topic", Tree: "±1234", Ahead: 1234, Behind: 1234,
-			PR: &wtc.StatusPRFacts{Number: number, URL: prURL, Merge: "CONFLICTING", Checks: "SUCCESS"},
+			PR: &taba.StatusPRFacts{Number: number, URL: prURL, Merge: "CONFLICTING", Checks: "SUCCESS"},
 		}}}
 		for width := 20; width <= 120; width++ {
 			layout := statusTUIRepoLayout(snapshot, width)
@@ -1062,9 +1062,9 @@ func TestStatusTUIHidesBuildColumnsWithoutFactsAndMutesMergedPRs(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	merged, passed := "MERGED", "SUCCESS"
 	url := "https://example.invalid/pull/8"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture",
-		Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "main", Tree: "clean"}},
-		PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "8", Title: "Finished work", URL: &url,
+	snapshot := taba.StatusSnapshot{Collection: "fixture",
+		Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: "main", Tree: "clean"}},
+		PRs: []taba.StatusPRRow{{Repo: "widget", Number: "8", Title: "Finished work", URL: &url,
 			Merge: &merged, Checks: &passed}}}
 	repos := statusTUIRepoLines(snapshot, 100, false)
 	if !strings.Contains(repos[0], "±") || !strings.Contains(repos[0], "↑") ||
@@ -1073,8 +1073,8 @@ func TestStatusTUIHidesBuildColumnsWithoutFactsAndMutesMergedPRs(t *testing.T) {
 		t.Fatalf("build columns shown without build facts: %q", repos[0])
 	}
 	prodOnly := snapshot
-	prodOnly.Repos = []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "main", Tree: "clean",
-		Prod: &wtc.StatusBuild{Branch: "main", Checks: &passed}}}
+	prodOnly.Repos = []taba.StatusRepo{{Dir: "widget", BranchDisplay: "main", Tree: "clean",
+		Prod: &taba.StatusBuild{Branch: "main", Checks: &passed}}}
 	repos = statusTUIRepoLines(prodOnly, 100, false)
 	if strings.Contains(repos[0], "TEST") || !strings.Contains(repos[0], "PROD") || !strings.Contains(repos[1], "P✓") {
 		t.Fatalf("a production-only provider should show only PROD: %q", repos)
@@ -1093,9 +1093,9 @@ func TestStatusTUIHidesBuildColumnsWithoutFactsAndMutesMergedPRs(t *testing.T) {
 func TestStatusTUIResponsiveLayoutKeepsCountsAndClickColumns(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	prURL, buildURL := "https://example.invalid/pull/7", "https://example.invalid/build/7"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{
 		Dir: "widget", BranchDisplay: "topic", Tree: "±1234", Ahead: 1234, Behind: 2345,
-		PR: &wtc.StatusPRFacts{Number: "7", URL: prURL}, Tip: &wtc.StatusBuild{URL: &buildURL},
+		PR: &taba.StatusPRFacts{Number: "7", URL: prURL}, Tip: &taba.StatusBuild{URL: &buildURL},
 	}}}
 	wide := statusTUIRepoLines(snapshot, 100, false)
 	if !strings.Contains(wide[1], "±1234") || !strings.Contains(wide[1], "1234") ||
@@ -1126,8 +1126,8 @@ func TestStatusTUIResponsiveLayoutKeepsCountsAndClickColumns(t *testing.T) {
 	}{{100, 20, true, true}, {72, 16, true, true}, {71, 16, false, true},
 		{55, 16, false, true}, {54, 16, false, false}, {45, 10, false, false}, {44, 10, false, false}}
 	plain := snapshot
-	plain.Repos = []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "topic", Tree: "clean",
-		PR: &wtc.StatusPRFacts{Number: "7", URL: prURL}, Tip: &wtc.StatusBuild{URL: &buildURL}}}
+	plain.Repos = []taba.StatusRepo{{Dir: "widget", BranchDisplay: "topic", Tree: "clean",
+		PR: &taba.StatusPRFacts{Number: "7", URL: prURL}, Tip: &taba.StatusBuild{URL: &buildURL}}}
 	for _, want := range breakpoints {
 		layout := statusTUIRepoLayout(plain, want.width)
 		header := statusTUIRepoLines(plain, want.width, false)[0]
@@ -1143,8 +1143,8 @@ func TestStatusTUIPRTablePlacesActiveRowsFirstAndWarnsOnBranch(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	merged, passed := "MERGED", "SUCCESS"
 	oldURL, activeURL, staleURL := "https://example.invalid/pull/1", "https://example.invalid/pull/2", "https://example.invalid/pull/3"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Dir: "widget"}},
-		PRs: []wtc.StatusPRRow{
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{Dir: "widget"}},
+		PRs: []taba.StatusPRRow{
 			{Repo: "widget", Number: "1", Title: "Finished", URL: &oldURL, Merge: &merged},
 			{Repo: "widget", Number: "2", Title: "In progress", DisplayTitle: "Display title", URL: &activeURL, Draft: true, Checks: &passed},
 			{Repo: "widget", Number: "3", Title: "Needs update", URL: &staleURL, Merge: &merged, Checks: &passed, OnBranch: true},
@@ -1169,7 +1169,7 @@ func TestStatusTUIPRTablePlacesActiveRowsFirstAndWarnsOnBranch(t *testing.T) {
 }
 
 func TestStatusTUIPRTableShowsUnavailableForgeState(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", State: "UNKNOWN", Title: "Synthetic change"}}}
+	snapshot := taba.StatusSnapshot{Collection: "fixture", PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", State: "UNKNOWN", Title: "Synthetic change"}}}
 	lines := statusTUIPRLines(snapshot, 80, false, false)
 	if len(lines) != 4 || !strings.Contains(lines[3], "unknown") || strings.Contains(lines[3], "open") {
 		t.Fatalf("unavailable forge state was shown as open: %q", lines)
@@ -1179,7 +1179,7 @@ func TestStatusTUIPRTableShowsUnavailableForgeState(t *testing.T) {
 func TestStatusTUIPRTableFitsNarrowOneShotWidths(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	url := "https://example.invalid/pull/7"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", PRs: []wtc.StatusPRRow{{
+	snapshot := taba.StatusSnapshot{Collection: "fixture", PRs: []taba.StatusPRRow{{
 		Repo: "widget", Number: "7", Title: "A longer change title", URL: &url,
 	}}}
 	for _, width := range []int{24, 33, 34, 39, 40, 51, 52, 80, 100} {
@@ -1202,12 +1202,12 @@ func TestStatusTUIPRTableFitsNarrowOneShotWidths(t *testing.T) {
 func TestStatusOneShotTablesFitNarrowTerminals(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	url := "https://example.invalid/pull/7"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", GeneratedAt: "2026-10-01T00:00:00Z", StaleCount: 1,
-		Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "feature/topic", Tree: "±2",
-			PR: &wtc.StatusPRFacts{Number: "7", URL: url}}},
-		PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", Title: "Synthetic change", URL: &url},
+	snapshot := taba.StatusSnapshot{Collection: "fixture", GeneratedAt: "2026-10-01T00:00:00Z", StaleCount: 1,
+		Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: "feature/topic", Tree: "±2",
+			PR: &taba.StatusPRFacts{Number: "7", URL: url}}},
+		PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", Title: "Synthetic change", URL: &url},
 			{Repo: "widget", Number: "6", Title: "Older change", Archived: true}},
-		Orphans: []wtc.StatusOrphan{{Repo: "widget", Branch: "old-topic", State: "MERGED"}}}
+		Orphans: []taba.StatusOrphan{{Repo: "widget", Branch: "old-topic", State: "MERGED"}}}
 	for _, width := range []int{24, 25, 30, 31, 39, 40} {
 		for _, line := range strings.Split(strings.TrimSuffix(statusTable(snapshot, false, width), "\n"), "\n") {
 			if runewidth.StringWidth(line) > width {
@@ -1221,7 +1221,7 @@ func TestStatusOneShotTablesFitNarrowTerminals(t *testing.T) {
 		}
 		if width == 31 || width == 40 {
 			wideTree := snapshot
-			wideTree.Repos = append([]wtc.StatusRepo(nil), snapshot.Repos...)
+			wideTree.Repos = append([]taba.StatusRepo(nil), snapshot.Repos...)
 			wideTree.Repos[0].Tree = "±1000"
 			for _, line := range strings.Split(strings.TrimSuffix(statusTable(wideTree, false, width), "\n"), "\n") {
 				if runewidth.StringWidth(line) > width {
@@ -1240,8 +1240,8 @@ func TestStatusOneShotTablesFitNarrowTerminals(t *testing.T) {
 
 func TestStatusTUIModelShowsCachedRowsAndControls(t *testing.T) {
 	merged := "MERGED"
-	model := statusTUIModel{snapshot: wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "⌂ main", Tree: "clean"}},
-		PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", Title: "Old change", Merge: &merged, Archived: true}}},
+	model := statusTUIModel{snapshot: taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: "⌂ main", Tree: "clean"}},
+		PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", Title: "Old change", Merge: &merged, Archived: true}}},
 		width: 90, height: 20, focused: true, interval: 30 * time.Second, background: 5 * time.Minute,
 		lastRefresh: time.Now().Add(-time.Minute), nextRefresh: time.Now().Add(time.Minute)}
 	view := model.View().Content
@@ -1260,7 +1260,7 @@ func TestStatusTUIModelShowsCachedRowsAndControls(t *testing.T) {
 		t.Fatal("help toggle failed")
 	}
 	model.refreshing = true
-	updated, _ = model.Update(statusLoadedMsg{snapshot: wtc.StatusSnapshot{Collection: "fixture"}, at: time.Now()})
+	updated, _ = model.Update(statusLoadedMsg{snapshot: taba.StatusSnapshot{Collection: "fixture"}, at: time.Now()})
 	model = updated.(statusTUIModel)
 	if model.refreshing || len(model.snapshot.Repos) != 0 || model.nextRefresh.IsZero() {
 		t.Fatalf("refresh state did not advance: %+v", model)
@@ -1269,7 +1269,7 @@ func TestStatusTUIModelShowsCachedRowsAndControls(t *testing.T) {
 
 func TestStatusTUIRefreshLogUpdatesWhileCollectorRuns(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
-	model := statusTUIModel{mouseCapture: true, snapshot: wtc.StatusSnapshot{Collection: "fixture"}, width: 80, height: 16}
+	model := statusTUIModel{mouseCapture: true, snapshot: taba.StatusSnapshot{Collection: "fixture"}, width: 80, height: 16}
 	model.startRefresh()
 	events := make(chan tea.Msg)
 	updated, next := model.Update(statusProgressMsg{message: "Checked pull requests 2/4", at: model.startedAt.Add(2 * time.Second), events: events})
@@ -1285,7 +1285,7 @@ func TestStatusTUIRefreshLogUpdatesWhileCollectorRuns(t *testing.T) {
 	if !model.showLog || !strings.Contains(model.View().Content, "2s  Checked pull requests 2/4") {
 		t.Fatalf("refresh click did not open log: %s", model.View().Content)
 	}
-	updated, _ = model.Update(statusLoadedMsg{snapshot: wtc.StatusSnapshot{Collection: "fixture"}, at: model.startedAt.Add(3 * time.Second)})
+	updated, _ = model.Update(statusLoadedMsg{snapshot: taba.StatusSnapshot{Collection: "fixture"}, at: model.startedAt.Add(3 * time.Second)})
 	model = updated.(statusTUIModel)
 	if model.refreshing || !strings.Contains(model.View().Content, "3s  Refresh finished") {
 		t.Fatalf("refresh completion did not appear in log: %s", model.View().Content)
@@ -1293,7 +1293,7 @@ func TestStatusTUIRefreshLogUpdatesWhileCollectorRuns(t *testing.T) {
 }
 
 func TestStatusTUIRefreshKeepsTablePositionAndCoalescesCounts(t *testing.T) {
-	model := statusTUIModel{snapshot: wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "main"}}}, width: 36, height: 14}
+	model := statusTUIModel{snapshot: taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: "main"}}}, width: 36, height: 14}
 	before := model.View().Content
 	if !strings.Contains(strings.Split(before, "\n")[3], "widget") {
 		t.Fatalf("repository did not start on the expected row: %q", before)
@@ -1340,7 +1340,7 @@ func TestStatusTUIRefreshLogSeparatesCountedStages(t *testing.T) {
 }
 
 func TestStatusTUIRefreshLogKeepsNewestEntryVisible(t *testing.T) {
-	model := statusTUIModel{snapshot: wtc.StatusSnapshot{Collection: "fixture"}, width: 80, height: 12, showLog: true, showHelp: true}
+	model := statusTUIModel{snapshot: taba.StatusSnapshot{Collection: "fixture"}, width: 80, height: 12, showLog: true, showHelp: true}
 	model.startRefresh()
 	for i := 0; i < 20; i++ {
 		model.progressLog = append(model.progressLog, "step")
@@ -1351,7 +1351,7 @@ func TestStatusTUIRefreshLogKeepsNewestEntryVisible(t *testing.T) {
 	if !strings.Contains(model.View().Content, "latest progress") {
 		t.Fatalf("latest progress hidden while refreshing: %s", model.View().Content)
 	}
-	updated, _ := model.Update(statusLoadedMsg{snapshot: wtc.StatusSnapshot{Collection: "fixture"}, at: model.startedAt.Add(time.Second)})
+	updated, _ := model.Update(statusLoadedMsg{snapshot: taba.StatusSnapshot{Collection: "fixture"}, at: model.startedAt.Add(time.Second)})
 	model = updated.(statusTUIModel)
 	if !strings.Contains(model.View().Content, "Refresh finished") {
 		t.Fatalf("completion hidden after refresh: %s", model.View().Content)
@@ -1359,10 +1359,10 @@ func TestStatusTUIRefreshLogKeepsNewestEntryVisible(t *testing.T) {
 }
 
 func TestStatusTUIRefreshLogReportsFetchFallback(t *testing.T) {
-	model := statusTUIModel{snapshot: wtc.StatusSnapshot{Collection: "fixture"}, width: 80, height: 12, showLog: true}
+	model := statusTUIModel{snapshot: taba.StatusSnapshot{Collection: "fixture"}, width: 80, height: 12, showLog: true}
 	model.startRefresh()
-	updated, _ := model.Update(statusLoadedMsg{snapshot: wtc.StatusSnapshot{Collection: "fixture"},
-		fetched: wtc.StatusFetchReport{Attempted: 2, Failed: 1}, at: model.startedAt.Add(time.Second)})
+	updated, _ := model.Update(statusLoadedMsg{snapshot: taba.StatusSnapshot{Collection: "fixture"},
+		fetched: taba.StatusFetchReport{Attempted: 2, Failed: 1}, at: model.startedAt.Add(time.Second)})
 	model = updated.(statusTUIModel)
 	if !strings.Contains(model.View().Content, "1 ref refresh failed; showing local refs") {
 		t.Fatalf("failed fetch was hidden from refresh log: %s", model.View().Content)
@@ -1372,8 +1372,8 @@ func TestStatusTUIRefreshLogReportsFetchFallback(t *testing.T) {
 func TestStatusTUIClicksOnlyBuildCells(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	tipURL, prodURL := "https://example.invalid/build/7", "https://example.invalid/build/8"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "topic",
-		Tip: &wtc.StatusBuild{Branch: "main", URL: &tipURL}, Prod: &wtc.StatusBuild{Branch: "prod", URL: &prodURL}}}}
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: "topic",
+		Tip: &taba.StatusBuild{Branch: "main", URL: &tipURL}, Prod: &taba.StatusBuild{Branch: "prod", URL: &prodURL}}}}
 	m := statusTUIModel{mouseCapture: true, snapshot: snapshot, width: 80, height: 20}
 	if m.View().MouseMode != tea.MouseModeCellMotion {
 		t.Fatal("build URLs did not enable mouse input")
@@ -1400,9 +1400,9 @@ func TestStatusTUIClicksOnlyBuildCells(t *testing.T) {
 }
 
 func TestStatusOneShotTableCanHidePRSection(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", GeneratedAt: "2026-09-30T00:00:00Z",
-		Repos: []wtc.StatusRepo{{Dir: "widget", BranchDisplay: "topic", Tree: "clean"}},
-		PRs:   []wtc.StatusPRRow{{Repo: "widget", Number: "7", Title: "Synthetic PR"}}}
+	snapshot := taba.StatusSnapshot{Collection: "fixture", GeneratedAt: "2026-09-30T00:00:00Z",
+		Repos: []taba.StatusRepo{{Dir: "widget", BranchDisplay: "topic", Tree: "clean"}},
+		PRs:   []taba.StatusPRRow{{Repo: "widget", Number: "7", Title: "Synthetic PR"}}}
 	full := statusTable(snapshot, false, 80)
 	repos := statusTable(snapshot, true, 80)
 	if !strings.Contains(full, "Synthetic PR") || strings.Contains(repos, "Synthetic PR") || !strings.Contains(repos, "widget") {
@@ -1411,15 +1411,15 @@ func TestStatusOneShotTableCanHidePRSection(t *testing.T) {
 }
 
 func statusOverflowModel() statusTUIModel {
-	m := statusTUIModel{width: 100, height: 12, snapshot: wtc.StatusSnapshot{Collection: "overflow"}}
+	m := statusTUIModel{width: 100, height: 12, snapshot: taba.StatusSnapshot{Collection: "overflow"}}
 	for i := 0; i < 36; i++ {
 		name := fmt.Sprintf("repo-%02d", i)
-		m.snapshot.Repos = append(m.snapshot.Repos, wtc.StatusRepo{Collection: "overflow", Repo: name, Dir: name,
+		m.snapshot.Repos = append(m.snapshot.Repos, taba.StatusRepo{Collection: "overflow", Repo: name, Dir: name,
 			Slug: "example/" + name, Forge: "github.com", BranchDisplay: "main"})
 	}
 	for i := 0; i < 20; i++ {
 		url := fmt.Sprintf("https://example.test/pull/%d", 100+i)
-		m.snapshot.PRs = append(m.snapshot.PRs, wtc.StatusPRRow{Repo: "repo-00", Number: fmt.Sprint(100 + i),
+		m.snapshot.PRs = append(m.snapshot.PRs, taba.StatusPRRow{Repo: "repo-00", Number: fmt.Sprint(100 + i),
 			Title: fmt.Sprintf("Synthetic change %d", i), URL: &url})
 	}
 	return m
@@ -1479,7 +1479,7 @@ func TestStatusTUIOverflowRowsAndClicksStayTogether(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	m := statusOverflowModel()
 	m.showHelp = true
-	m.snapshot.Runtime = []wtc.RuntimeItem{{Collection: "overflow", Repo: "repo-00", Dir: "repo-00", Path: "repo-00/web/server",
+	m.snapshot.Runtime = []taba.RuntimeItem{{Collection: "overflow", Repo: "repo-00", Dir: "repo-00", Path: "repo-00/web/server",
 		Group: "repo-00/web", Kind: "service", State: "ready", URL: "http://localhost:43000"}}
 	wanted, seen := map[string]string{}, map[string]bool{}
 	for _, r := range m.snapshot.Repos {
@@ -1524,7 +1524,7 @@ func TestStatusTUIOverflowRefreshAnchorAndResize(t *testing.T) {
 	before := strings.Split(ansi.Strip(m.View().Content), "\n")
 	name := strings.Fields(before[2])[0]
 	fresh := m.snapshot
-	fresh.Repos = append([]wtc.StatusRepo{{Collection: "overflow", Repo: "inserted", Dir: "inserted"}}, fresh.Repos...)
+	fresh.Repos = append([]taba.StatusRepo{{Collection: "overflow", Repo: "inserted", Dir: "inserted"}}, fresh.Repos...)
 	m = statusScrollEvent(t, m, statusLoadedMsg{snapshot: fresh, at: time.Now()})
 	if after := strings.Split(ansi.Strip(m.View().Content), "\n"); !strings.HasPrefix(after[2], name+" ") {
 		t.Fatalf("refresh lost the visible repository anchor %q: %s", name, m.View().Content)
@@ -1566,7 +1566,7 @@ func TestStatusTUIOverflowNoClickAndWrappedLog(t *testing.T) {
 	if m.View().MouseMode != tea.MouseModeNone || strings.Contains(m.View().Content, "\x1b") {
 		t.Fatal("dumb terminal received mouse or styling controls")
 	}
-	short := statusTUIModel{width: 80, height: 40, snapshot: wtc.StatusSnapshot{Collection: "empty"}}
+	short := statusTUIModel{width: 80, height: 40, snapshot: taba.StatusSnapshot{Collection: "empty"}}
 	initial := short.View().Content
 	for i := 0; i < 5; i++ {
 		short = statusScrollEvent(t, short, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
@@ -1579,7 +1579,7 @@ func TestStatusTUIOverflowNoClickAndWrappedLog(t *testing.T) {
 func TestStatusTUIOverflowProcessView(t *testing.T) {
 	m := statusTUIModel{procs: true, width: 80, height: 8}
 	for i := 0; i < 40; i++ {
-		m.processes = append(m.processes, wtc.StatusProcess{PID: 100 + i, Command: fmt.Sprintf("synthetic-process-%02d", i)})
+		m.processes = append(m.processes, taba.StatusProcess{PID: 100 + i, Command: fmt.Sprintf("synthetic-process-%02d", i)})
 	}
 	m = statusScrollEvent(t, m, tea.KeyPressMsg{Code: tea.KeyEnd})
 	text := ansi.Strip(m.View().Content)
@@ -1594,32 +1594,32 @@ func TestStatusTUIOverflowProcessView(t *testing.T) {
 
 func TestStatusTUIFollowStateNamesWaitingTier(t *testing.T) {
 	for _, tc := range []struct {
-		follow      *wtc.StatusFollow
+		follow      *taba.StatusFollow
 		state, tone string
 	}{
 		{nil, "merged", statusToneDim},
-		{&wtc.StatusFollow{Stage: "tip", Checks: "WAITING"}, "→ test", statusToneWarning},
-		{&wtc.StatusFollow{Stage: "prod", Checks: "PENDING"}, "● prod", statusToneWarning},
-		{&wtc.StatusFollow{Stage: "tip", Checks: "FAILURE"}, "✗ test", statusToneFailure},
-		{&wtc.StatusFollow{Stage: "prod", Checks: "ERROR"}, "✗ prod", statusToneFailure},
-		{&wtc.StatusFollow{Stage: "tip", Checks: "UNKNOWN"}, "? test", statusToneDim},
-		{&wtc.StatusFollow{Stage: "done", Checks: "SUCCESS"}, "✓ built", statusToneSuccess},
+		{&taba.StatusFollow{Stage: "tip", Checks: "WAITING"}, "→ test", statusToneWarning},
+		{&taba.StatusFollow{Stage: "prod", Checks: "PENDING"}, "● prod", statusToneWarning},
+		{&taba.StatusFollow{Stage: "tip", Checks: "FAILURE"}, "✗ test", statusToneFailure},
+		{&taba.StatusFollow{Stage: "prod", Checks: "ERROR"}, "✗ prod", statusToneFailure},
+		{&taba.StatusFollow{Stage: "tip", Checks: "UNKNOWN"}, "? test", statusToneDim},
+		{&taba.StatusFollow{Stage: "done", Checks: "SUCCESS"}, "✓ built", statusToneSuccess},
 	} {
 		if state, tone := statusTUIFollowState(tc.follow); state != tc.state || tone != tc.tone {
 			t.Fatalf("%+v: got %q/%q, want %q/%q", tc.follow, state, tone, tc.state, tc.tone)
 		}
 	}
 	merged := "MERGED"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "8",
-		State: "MERGED", Merge: &merged, Title: "Shipped", Follow: &wtc.StatusFollow{Stage: "prod", Checks: "WAITING"}}}}
+	snapshot := taba.StatusSnapshot{Collection: "fixture", PRs: []taba.StatusPRRow{{Repo: "widget", Number: "8",
+		State: "MERGED", Merge: &merged, Title: "Shipped", Follow: &taba.StatusFollow{Stage: "prod", Checks: "WAITING"}}}}
 	if prs := statusTUIPRLines(snapshot, 100, false, false); !strings.Contains(prs[3], "→ prod") {
 		t.Fatalf("PR table should show the tier the merge waits on: %q", prs)
 	}
 }
 
 func TestStatusTableShowsRetiredLeftoversInWorkspaceSweep(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Schema: 1, ShowCollectionColumn: true,
-		Retired: []wtc.StatusRetired{{Folder: "old-task", BlockingPaths: []string{"design", "evil\x1b[2J\nname"}}}}
+	snapshot := taba.StatusSnapshot{Schema: 1, ShowCollectionColumn: true,
+		Retired: []taba.StatusRetired{{Folder: "old-task", BlockingPaths: []string{"design", "evil\x1b[2J\nname"}}}}
 	for _, reposOnly := range []bool{false, true} {
 		if table := statusTable(snapshot, reposOnly, 80); !strings.Contains(table, "retired old-task: leftovers design") {
 			t.Fatalf("reposOnly=%v table omits leftovers:\n%s", reposOnly, table)
@@ -1635,16 +1635,16 @@ func TestStatusDevSlowPollGivesActionWindow(t *testing.T) {
 	devRunningGeneration = "same"
 	defer func() { devRunningGeneration = old }()
 	for _, bad := range []bool{false, true} {
-		var snapshot wtc.StatusSnapshot
+		var snapshot taba.StatusSnapshot
 		if err := json.Unmarshal([]byte(`{"repos":[{"dir":"widget","next":{"step":"push","by":"wtc","key":"fixture"}}]}`), &snapshot); err != nil {
 			t.Fatal(err)
 		}
 		started := time.Now().Add(-4 * time.Second)
-		m := statusTUIModel{width: 100, height: 20, showNext: true, snapshot: snapshot, context: &wtc.Context{}, devAllowed: true, devCollection: "synthetic", devChecking: true, devCheckAt: started}
+		m := statusTUIModel{width: 100, height: 20, showNext: true, snapshot: snapshot, context: &taba.Context{}, devAllowed: true, devCollection: "synthetic", devChecking: true, devCheckAt: started}
 		if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil {
 			t.Fatal("in-flight check allowed dispatch")
 		}
-		msg := statusDevMsg{state: wtc.DevFollowState{Active: true, Build: &wtc.DevBuild{Generation: "same"}}}
+		msg := statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "same"}}}
 		if bad {
 			msg.err = errors.New("fixture failure")
 		}
@@ -1674,8 +1674,8 @@ func TestStatusDevCancelledRestartKeepsRuntimeTimer(t *testing.T) {
 	for _, event := range []string{"tick", "result"} {
 		for _, failed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/failure=%v", event, failed), func(t *testing.T) {
-				m := statusTUIModel{context: &wtc.Context{Collection: t.TempDir()}, nextRunning: true, devCollection: "synthetic"}
-				updated, _ := m.Update(statusDevMsg{state: wtc.DevFollowState{Active: true, Build: &wtc.DevBuild{Generation: "replacement"}}})
+				m := statusTUIModel{context: &taba.Context{Collection: t.TempDir()}, nextRunning: true, devCollection: "synthetic"}
+				updated, _ := m.Update(statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "replacement"}}})
 				m = updated.(statusTUIModel)
 				var incoming tea.Msg = statusRuntimeTickMsg{}
 				if event == "result" {
@@ -1698,7 +1698,7 @@ func TestStatusDevCancelledRestartKeepsRuntimeTimer(t *testing.T) {
 				if command == nil || !m.devChecking {
 					t.Fatal("idle restart did not revalidate")
 				}
-				result := statusDevMsg{state: wtc.DevFollowState{Active: true, Build: &wtc.DevBuild{Generation: "running"}}}
+				result := statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "running"}}}
 				if failed {
 					result.err = errors.New("synthetic build failure")
 				}
@@ -1712,7 +1712,7 @@ func TestStatusDevCancelledRestartKeepsRuntimeTimer(t *testing.T) {
 				if command == nil || !m.runtimeReading {
 					t.Fatal("retained tick did not resume service reads")
 				}
-				updated, command = m.Update(statusRuntimeMsg{items: []wtc.RuntimeItem{{Repo: "widget", Group: "web", Label: "changed service"}}})
+				updated, command = m.Update(statusRuntimeMsg{items: []taba.RuntimeItem{{Repo: "widget", Group: "web", Label: "changed service"}}})
 				m = updated.(statusTUIModel)
 				if command == nil || m.runtimeReading || len(m.snapshot.Runtime) != 1 || m.snapshot.Runtime[0].Label != "changed service" {
 					t.Fatal("service state stopped updating after cancelled restart")
@@ -1728,8 +1728,8 @@ func TestStatusDevCancelledRestartKeepsStatusAndFollowTicks(t *testing.T) {
 	defer func() { devRunningGeneration = old }()
 	for _, failed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("failure=%v", failed), func(t *testing.T) {
-			m := statusTUIModel{context: &wtc.Context{Collection: t.TempDir()}, nextRunning: true, devAllowed: true, devCollection: "synthetic", interval: time.Hour}
-			updated, _ := m.Update(statusDevMsg{state: wtc.DevFollowState{Active: true, Build: &wtc.DevBuild{Generation: "replacement"}}})
+			m := statusTUIModel{context: &taba.Context{Collection: t.TempDir()}, nextRunning: true, devAllowed: true, devCollection: "synthetic", interval: time.Hour}
+			updated, _ := m.Update(statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "replacement"}}})
 			m = updated.(statusTUIModel)
 			m.nextRunning = false
 			updated, command := m.Update(statusTickMsg(time.Now()))
@@ -1745,7 +1745,7 @@ func TestStatusDevCancelledRestartKeepsStatusAndFollowTicks(t *testing.T) {
 			if !ok {
 				t.Fatal("revalidation did not retain exactly one status tick")
 			}
-			result := statusDevMsg{state: wtc.DevFollowState{Active: true, Build: &wtc.DevBuild{Generation: "running"}}}
+			result := statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "running"}}}
 			if failed {
 				result.err = errors.New("synthetic build failure")
 			}
@@ -1792,8 +1792,8 @@ func TestStatusDevPendingRestartDoesNotStartAnotherDueRead(t *testing.T) {
 	old := devRunningGeneration
 	devRunningGeneration = "running"
 	defer func() { devRunningGeneration = old }()
-	m := statusTUIModel{context: &wtc.Context{}, nextRunning: true, nextRefresh: time.Now().Add(-time.Minute)}
-	updated, _ := m.Update(statusDevMsg{state: wtc.DevFollowState{Active: true, Build: &wtc.DevBuild{Generation: "replacement"}}})
+	m := statusTUIModel{context: &taba.Context{}, nextRunning: true, nextRefresh: time.Now().Add(-time.Minute)}
+	updated, _ := m.Update(statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "replacement"}}})
 	m = updated.(statusTUIModel)
 	m.nextRunning = false
 	updated, command := m.Update(statusTickMsg(time.Now()))
@@ -1804,16 +1804,16 @@ func TestStatusDevPendingRestartDoesNotStartAnotherDueRead(t *testing.T) {
 }
 
 func TestStatusTUIMarksUnknownBehindCount(t *testing.T) {
-	if got := statusTUIBehind(wtc.StatusRepo{BehindUnknown: true}); got != "?" {
+	if got := statusTUIBehind(taba.StatusRepo{BehindUnknown: true}); got != "?" {
 		t.Fatalf("unknown behind cell: %q", got)
 	}
-	if got := statusTUIBehind(wtc.StatusRepo{BehindUnknown: true, Conflict: true}); got != "✗?" {
+	if got := statusTUIBehind(taba.StatusRepo{BehindUnknown: true, Conflict: true}); got != "✗?" {
 		t.Fatalf("unknown behind cell with a conflict: %q", got)
 	}
-	if got := statusTUIBehind(wtc.StatusRepo{Behind: 2}); got != "2" {
+	if got := statusTUIBehind(taba.StatusRepo{Behind: 2}); got != "2" {
 		t.Fatalf("known behind cell: %q", got)
 	}
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Dir: "ext.gadget", Branch: "topic", BranchDisplay: "topic",
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{Dir: "ext.gadget", Branch: "topic", BranchDisplay: "topic",
 		AheadUnknown: true, BehindUnknown: true, Tree: "clean"}}}
 	lines := statusTUIRepoLines(snapshot, 100, false)
 	if row := lines[len(lines)-1]; !strings.Contains(row, "ext.gadget") || strings.Count(row, "?") != 2 {

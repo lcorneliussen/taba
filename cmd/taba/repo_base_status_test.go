@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // statusDenseWidths covers narrow (no sync columns), normal and wide layouts.
@@ -54,23 +54,23 @@ func statusDenseLinkTargets(lines []string) []string {
 
 // statusDenseBaseFixture is ten synthetic repositories that all carry a
 // collection-local base override with the caller's reason.
-func statusDenseBaseFixture(reason string) wtc.StatusSnapshot {
-	snapshot := wtc.StatusSnapshot{Collection: "fixture"}
+func statusDenseBaseFixture(reason string) taba.StatusSnapshot {
+	snapshot := taba.StatusSnapshot{Collection: "fixture"}
 	for i := range 10 {
 		name := fmt.Sprintf("repo-%02d", i)
 		url := fmt.Sprintf("https://example.invalid/acme/%s/pull/%d", name, 100+i)
-		row := wtc.StatusRepo{Collection: "fixture", Repo: name, Dir: name, Slug: "acme/" + name, Forge: "github",
+		row := taba.StatusRepo{Collection: "fixture", Repo: name, Dir: name, Slug: "acme/" + name, Forge: "github",
 			Branch: "topic", BranchKind: "branch", BranchDisplay: "topic", Tree: "clean", Behind: i % 3, ComparisonRef: "origin/βeta",
-			DevelopmentBase: &wtc.RepositoryBase{Repository: name, RegistryRef: "origin/main", EffectiveRef: "origin/βeta", Source: "collection", Reason: reason}}
+			DevelopmentBase: &taba.RepositoryBase{Repository: name, RegistryRef: "origin/main", EffectiveRef: "origin/βeta", Source: "collection", Reason: reason}}
 		if i%2 == 0 {
-			row.PR = &wtc.StatusPRFacts{Number: fmt.Sprint(100 + i), URL: url, Checks: "SUCCESS", Merge: "MERGEABLE", Review: "approved"}
+			row.PR = &taba.StatusPRFacts{Number: fmt.Sprint(100 + i), URL: url, Checks: "SUCCESS", Merge: "MERGEABLE", Review: "approved"}
 		}
 		snapshot.Repos = append(snapshot.Repos, row)
 	}
 	return snapshot
 }
 
-func statusDenseWithoutBases(snapshot wtc.StatusSnapshot) wtc.StatusSnapshot {
+func statusDenseWithoutBases(snapshot taba.StatusSnapshot) taba.StatusSnapshot {
 	snapshot.Repos = slices.Clone(snapshot.Repos)
 	for i := range snapshot.Repos {
 		snapshot.Repos[i].DevelopmentBase = nil
@@ -95,10 +95,10 @@ func TestStatusDenseRepoRows534(t *testing.T) {
 			for _, styled := range []bool{false, true} {
 				label := fmt.Sprintf("width %d styled %v", width, styled)
 				var starts []int
-				lines := statusTUIRepoLines(snapshot, width, styled, func(i int, _ wtc.StatusRepo) { starts = append(starts, i) })
+				lines := statusTUIRepoLines(snapshot, width, styled, func(i int, _ taba.StatusRepo) { starts = append(starts, i) })
 				assertStatusDenseSection(t, label, lines, starts, 10, width)
 				var plainStarts []int
-				without := statusTUIRepoLines(plain, width, styled, func(i int, _ wtc.StatusRepo) { plainStarts = append(plainStarts, i) })
+				without := statusTUIRepoLines(plain, width, styled, func(i int, _ taba.StatusRepo) { plainStarts = append(plainStarts, i) })
 				if !slices.Equal(starts, plainStarts) || len(lines) != len(without) {
 					t.Fatalf("%s: base metadata changed row geometry", label)
 				}
@@ -140,7 +140,7 @@ func TestStatusDenseBaseMarkerFollowsComparison534(t *testing.T) {
 	if got := statusTUIBehindCell(row); got != "1"+statusTUIBaseMarker {
 		t.Fatalf("owner without a remote (local comparison branch) = %q", got)
 	}
-	if details := statusTUIBaseOverrideDetails(wtc.StatusSnapshot{Repos: []wtc.StatusRepo{row}}); len(details) != 1 || strings.Contains(details[0], "PR base") {
+	if details := statusTUIBaseOverrideDetails(taba.StatusSnapshot{Repos: []taba.StatusRepo{row}}); len(details) != 1 || strings.Contains(details[0], "PR base") {
 		t.Fatalf("local comparison branch described as a PR base: %q", details)
 	}
 	row.ComparisonRef = "origin/release"
@@ -164,7 +164,7 @@ func TestStatusDenseBaseDetailsInHelp534(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	reason := statusDenseReasons[1]
 	snapshot := statusDenseBaseFixture(reason)
-	snapshot.Repos[9].DevelopmentBase = &wtc.RepositoryBase{Source: "collection", EffectiveRef: "origin/hotfix", Reason: "Hotfix validation"}
+	snapshot.Repos[9].DevelopmentBase = &taba.RepositoryBase{Source: "collection", EffectiveRef: "origin/hotfix", Reason: "Hotfix validation"}
 	snapshot.Repos[9].ComparisonRef = "origin/hotfix"
 	snapshot.Repos[8].ComparisonRef = "origin/release"
 	details := statusTUIBaseOverrideDetails(snapshot)
@@ -282,15 +282,15 @@ func TestStatusDensePlainAndStructuredOutput534(t *testing.T) {
 func TestRepositoryBaseStatusMappingAndScrolling(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	url := "https://example.invalid/pull/7"
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{
-		{Collection: "fixture", Repo: "first", Dir: "first", BranchDisplay: "topic", DevelopmentBase: &wtc.RepositoryBase{Source: "collection", EffectiveRef: "origin/βeta", Reason: strings.Repeat("界 staging ", 40)}},
-		{Collection: "fixture", Repo: "widget", Dir: "widget", BranchDisplay: "topic", PR: &wtc.StatusPRFacts{Number: "7", URL: url}, Runtime: "ready"},
-	}, Runtime: []wtc.RuntimeItem{{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: "ready"}, {Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/tunnel", Group: "widget/web", Kind: "endpoint", State: "ready", URL: "https://example.invalid", Exposure: wtc.ExposureProtected, ExposureBasis: wtc.ExposureDeclared}}, PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", URL: &url}}}
+	snapshot := taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{
+		{Collection: "fixture", Repo: "first", Dir: "first", BranchDisplay: "topic", DevelopmentBase: &taba.RepositoryBase{Source: "collection", EffectiveRef: "origin/βeta", Reason: strings.Repeat("界 staging ", 40)}},
+		{Collection: "fixture", Repo: "widget", Dir: "widget", BranchDisplay: "topic", PR: &taba.StatusPRFacts{Number: "7", URL: url}, Runtime: "ready"},
+	}, Runtime: []taba.RuntimeItem{{Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/server", Group: "widget/web", Kind: "service", State: "ready"}, {Collection: "fixture", Repo: "widget", Dir: "widget", Path: "widget/web/tunnel", Group: "widget/web", Kind: "endpoint", State: "ready", URL: "https://example.invalid", Exposure: taba.ExposureProtected, ExposureBasis: taba.ExposureDeclared}}, PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", URL: &url}}}
 	for _, width := range []int{24, 40, 80, 120} {
 		for _, styled := range []bool{false, true} {
 			indices := map[string]int{}
 			var starts []int
-			lines := statusTUIRepoLines(snapshot, width, styled, func(i int, r wtc.StatusRepo) { indices[r.Repo] = i; starts = append(starts, i) })
+			lines := statusTUIRepoLines(snapshot, width, styled, func(i int, r taba.StatusRepo) { indices[r.Repo] = i; starts = append(starts, i) })
 			assertStatusDenseSection(t, fmt.Sprintf("mapping width %d", width), lines, starts, 2, width)
 			if indices["widget"] != indices["first"]+1 {
 				t.Fatalf("following repo shifted: %+v", indices)

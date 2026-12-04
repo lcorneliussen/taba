@@ -1,6 +1,6 @@
 ---
 name: verify-intent-marker
-description: "Model-check the intent marker protocol that keeps a side effect from taking effect twice (internal/retry Intent.Do, the review comment create in internal/wtc, the agent start in cmd/taba) with TLA+ and TLC. Use when a change touches internal/retry, an Intent's Marker, Done or Record, an Effect's outcome classification, or the comment.create-pending or .wtc-agent-start.pending markers, and before a new caller sends a side effect that might be repeated."
+description: "Model-check the intent marker protocol that keeps a side effect from taking effect twice (internal/retry Intent.Do, the review comment create in internal/taba, the agent start in cmd/taba) with TLA+ and TLC. Use when a change touches internal/retry, an Intent's Marker, Done or Record, an Effect's outcome classification, or the comment.create-pending or .wtc-agent-start.pending markers, and before a new caller sends a side effect that might be repeated."
 ---
 
 # Verify the intent marker protocol
@@ -13,7 +13,7 @@ area (#498 lists 128bbe8, 22001b7, 6d71799, 32851db and def4f96) was an order
 of steps that no test had written down.
 
 This skill lives in `docs/formal/` because the repository has no directory for
-contributor skills. `internal/wtc/defaults/skills/` ships to every harness.
+contributor skills. `internal/taba/defaults/skills/` ships to every harness.
 
 ## The property
 
@@ -30,7 +30,7 @@ differ from it, committed or not:
 
 ```sh
 git diff --stat ec9a52bcea1824aac0a266593a53a2e1a2b4a37b -- \
-	internal/retry/retry.go internal/wtc/review_post.go \
+	internal/retry/retry.go internal/taba/review_post.go \
 	cmd/taba/open_collection.go cmd/taba/open_herdr.go
 ```
 
@@ -41,7 +41,7 @@ git grep -n -E 'retry\.Intent\{|create-pending|\.pending"' -- cmd internal ':!*_
 ```
 
 Every hit must map to a row of the coverage record, except
-`reviewPosterFiles` in `internal/wtc/review_context.go`, which keeps review
+`reviewPosterFiles` in `internal/taba/review_context.go`, which keeps review
 agents away from the marker (see the assumptions). A new `retry.Intent` is a
 new caller: add a row, and a config if it differs from both callers below. A
 side effect repeated in a loop of its own, outside `Intent.Do`, repeats the
@@ -109,7 +109,7 @@ Do these steps when a main config fails or a replay config holds.
    `TestOpenAgentStartWithAnUnknownOutcomeIsNotResentByALaterOpen`
    (`cmd/taba/open_agent_start_replay_test.go`) drive open through a herdr
    stand-in that records each start. `TestReviewPostDoesNotCreateACommentAnOverlappingPostCreated`
-   (`internal/wtc/review_post_create_test.go`) saves comment.id from the
+   (`internal/taba/review_post_create_test.go`) saves comment.id from the
    stand-in gh in the middle of a post. `internal/retry/retry_test.go` drives
    `Intent.Do` directly.
 3. If the test shows the path, the code has a bug. If it does not, treat the
@@ -135,7 +135,7 @@ Line numbers are at that commit.
 
 | Model action | Code |
 | --- | --- |
-| `Check` | Review post reads `comment.id` before anything else (`internal/wtc/review_post.go:201`); a saved ID takes the update path, which creates nothing. Open reads the pane and leaves a live one alone (`openStartPanes`, `cmd/taba/open_collection.go:317`). |
+| `Check` | Review post reads `comment.id` before anything else (`internal/taba/review_post.go:201`); a saved ID takes the update path, which creates nothing. Open reads the pane and leaves a live one alone (`openStartPanes`, `cmd/taba/open_collection.go:317`). |
 | `Claim` | `os.OpenFile(in.Marker, O_CREATE\|O_EXCL)` in `Intent.Do` (`internal/retry/retry.go:115`). An existing marker returns `ErrUnresolved`. Markers: `<bundle>/comment.create-pending` (`review_post.go:224`), `<collection>/.wtc-agent-start.pending` (`open_collection.go:444`). |
 | `Recheck` | `in.Done()` (`retry.go:126`). Review post: `comment.id` is non-empty (`review_post.go:230`). Open: `occupied`, the pane's foreground is not a shell (`open_collection.go:445`). |
 | `Send`, `Process` | `effect(ctx)` (`retry.go:136`). Review post: `postReviewComment(target, "", body)`, a GitHub or Bitbucket comment POST (`review_post.go:238`). Open: `herdr agent start` in `start` (`open_collection.go:422`). |
@@ -157,12 +157,12 @@ Line numbers are at that commit.
 - Only the run itself writes the marker and the saved result. Review agents
   in a public review context cannot copy or change `comment.id` or
   `comment.create-pending` (`reviewPosterFiles`,
-  `internal/wtc/review_context.go:254`).
+  `internal/taba/review_context.go:254`).
 - A person removes a marker only after confirming what the earlier attempt
   did and that its process has ended. Removing it sooner can repeat the
   effect, and the model does not include it.
 - Retirement removes `.wtc-agent-start.pending` with the collection's
-  generated files (`removeRetiredGeneratedFiles`, `internal/wtc/retire.go`).
+  generated files (`removeRetiredGeneratedFiles`, `internal/taba/retire.go`).
   No later open of that collection follows.
 - Open's `Done` reads the pane after the run that held the marker has
   settled; an applied start shows its agent in the pane by then. An agent

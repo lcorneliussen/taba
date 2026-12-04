@@ -9,11 +9,11 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addServiceCommands(svc *cobra.Command, asJSON *bool) {
-	report := func(result wtc.RuntimeResult, err error, summary string) error {
+	report := func(result taba.RuntimeResult, err error, summary string) error {
 		if err != nil && !*asJSON {
 			for _, tail := range result.Logs {
 				fmt.Fprintf(os.Stderr, "--- %s (last lines of %s)\n%s\n", tail.Path, tail.File, tail.Tail)
@@ -28,12 +28,12 @@ func addServiceCommands(svc *cobra.Command, asJSON *bool) {
 			return err
 		}
 		if !*asJSON {
-			fmt.Print(wtc.RuntimeText(result.Items))
+			fmt.Print(taba.RuntimeText(result.Items))
 		}
 		return nil
 	}
 
-	var opt wtc.ServiceOptions
+	var opt taba.ServiceOptions
 	add := &cobra.Command{Use: "add <service> -- <command>...", Short: "Enlist a service and start it",
 		Long: branding.Text(`Enlist a long-running command as a service of a repository and start it.
 
@@ -89,7 +89,7 @@ needs --shared, since removing it there is a change to the repository.`,
 		return report(result, err, "service removed")
 	}
 
-	var topt wtc.TunnelOptions
+	var topt taba.TunnelOptions
 	tunnel := &cobra.Command{Use: "tunnel <service> [tailscale|cloudflare|ngrok|devtunnel]", Short: "Manage a named tunnel to a service",
 		Long: branding.Text(`Manage receiving-local desired tunnel policy and retained registrations.
 

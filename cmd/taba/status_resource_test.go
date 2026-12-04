@@ -11,12 +11,12 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusResourceUnknownFocusAndActivation(t *testing.T) {
 	now := time.Now()
-	m := statusTUIModel{context: &wtc.Context{Collection: t.TempDir()}, runtimeReadAt: now, background: 5 * time.Minute, interval: 30 * time.Second}
+	m := statusTUIModel{context: &taba.Context{Collection: t.TempDir()}, runtimeReadAt: now, background: 5 * time.Minute, interval: 30 * time.Second}
 	if m.resourceObserved(now) || m.runtimeDue(now.Add(15*time.Second)) {
 		t.Fatal("unknown focus admitted foreground runtime cadence")
 	}
@@ -40,7 +40,7 @@ func TestStatusResourceUnknownFocusAndActivation(t *testing.T) {
 
 func TestStatusResourceOriginalSnapshotAge(t *testing.T) {
 	at := time.Now().Add(-time.Hour).Truncate(time.Second)
-	snapshot := wtc.StatusSnapshot{GeneratedAt: at.Format(time.RFC3339Nano)}
+	snapshot := taba.StatusSnapshot{GeneratedAt: at.Format(time.RFC3339Nano)}
 	if got := statusSnapshotTime(snapshot); !got.Equal(at) {
 		t.Fatalf("original age replaced: %v", got)
 	}
@@ -54,19 +54,19 @@ func TestStatusResourceOriginalSnapshotAge(t *testing.T) {
 
 func TestStatusResourceOldRuntimeCannotClobberNewerFullObservation(t *testing.T) {
 	now := time.Now()
-	c := &wtc.Context{Collection: t.TempDir()}
-	m := statusTUIModel{context: c, runtimeObservedAt: now, snapshot: wtc.StatusSnapshot{Collection: "fixture", Runtime: []wtc.RuntimeItem{{Path: "widget/web", State: "ready", URL: "http://new.example.test"}}}}
-	next, _ := m.Update(statusRuntimeMsg{at: now.Add(-time.Minute), items: []wtc.RuntimeItem{{Path: "widget/web", State: "failed"}}})
+	c := &taba.Context{Collection: t.TempDir()}
+	m := statusTUIModel{context: c, runtimeObservedAt: now, snapshot: taba.StatusSnapshot{Collection: "fixture", Runtime: []taba.RuntimeItem{{Path: "widget/web", State: "ready", URL: "http://new.example.test"}}}}
+	next, _ := m.Update(statusRuntimeMsg{at: now.Add(-time.Minute), items: []taba.RuntimeItem{{Path: "widget/web", State: "failed"}}})
 	m = next.(statusTUIModel)
 	if m.snapshot.Runtime[0].State != "ready" {
 		t.Fatal("older runtime completion replaced newer facts")
 	}
-	next, _ = m.Update(statusLoadedMsg{at: now.Add(time.Second), snapshot: wtc.StatusSnapshot{Collection: "fixture", RuntimeObservedAt: now.Add(-time.Second), Runtime: []wtc.RuntimeItem{{Path: "widget/web", State: "failed"}}}})
+	next, _ = m.Update(statusLoadedMsg{at: now.Add(time.Second), snapshot: taba.StatusSnapshot{Collection: "fixture", RuntimeObservedAt: now.Add(-time.Second), Runtime: []taba.RuntimeItem{{Path: "widget/web", State: "failed"}}}})
 	m = next.(statusTUIModel)
 	if m.snapshot.Runtime[0].State != "ready" {
 		t.Fatal("older full collector replaced newer service facts")
 	}
-	next, _ = m.Update(statusLoadedMsg{at: now.Add(2 * time.Second), snapshot: wtc.StatusSnapshot{Collection: "fixture", RuntimeObservedAt: now.Add(time.Second), Runtime: []wtc.RuntimeItem{{Path: "widget/web", State: "stopped"}}}})
+	next, _ = m.Update(statusLoadedMsg{at: now.Add(2 * time.Second), snapshot: taba.StatusSnapshot{Collection: "fixture", RuntimeObservedAt: now.Add(time.Second), Runtime: []taba.RuntimeItem{{Path: "widget/web", State: "stopped"}}}})
 	m = next.(statusTUIModel)
 	if m.snapshot.Runtime[0].State != "stopped" {
 		t.Fatal("new full observation was hidden by saved runtime")
@@ -98,7 +98,7 @@ func TestStatusResourceLoadingHasNoAuthorityAndResponds(t *testing.T) {
 
 func TestStatusResourceUnknownDevFollowHasBoundedSafetyCheck(t *testing.T) {
 	now := time.Now()
-	m := statusTUIModel{context: &wtc.Context{Collection: t.TempDir()}, devAllowed: true, devCollection: "synthetic", devCheckAt: now, nextRefresh: now.Add(time.Hour)}
+	m := statusTUIModel{context: &taba.Context{Collection: t.TempDir()}, devAllowed: true, devCollection: "synthetic", devCheckAt: now, nextRefresh: now.Add(time.Hour)}
 	next, _ := m.Update(statusTickMsg(now))
 	m = next.(statusTUIModel)
 	if m.devChecking {
@@ -114,7 +114,7 @@ func TestStatusResourceUnknownDevFollowHasBoundedSafetyCheck(t *testing.T) {
 
 func TestStatusResourcePendingWatcherBlocksCachedActions(t *testing.T) {
 	c, rows := batchFixture(t)
-	m := statusTUIModel{context: c, watcherPending: true, showNext: true, snapshot: wtc.StatusSnapshot{Repos: rows}, width: 100, height: 24}
+	m := statusTUIModel{context: c, watcherPending: true, showNext: true, snapshot: taba.StatusSnapshot{Repos: rows}, width: 100, height: 24}
 	if len(statusNextRepos(m.snapshot)) == 0 {
 		t.Fatal("fixture has no cached next choices")
 	}
@@ -128,7 +128,7 @@ func TestStatusResourcePendingWatcherBlocksCachedActions(t *testing.T) {
 }
 
 func TestStatusResourceSavedUnknownAgeIsNotFresh(t *testing.T) {
-	m := statusTUIModel{snapshotLoaded: true, snapshot: wtc.StatusSnapshot{Collection: "fixture"}}
+	m := statusTUIModel{snapshotLoaded: true, snapshot: taba.StatusSnapshot{Collection: "fixture"}}
 	if !strings.Contains(m.headerLine(), "age unknown") || strings.Contains(m.headerLine(), "0s old") {
 		t.Fatal("unknown saved age became current")
 	}
@@ -141,8 +141,8 @@ func TestStatusResourceNativeLoadingAndSavedFrames(t *testing.T) {
 	for _, width := range []int{34, 100} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			loading := statusStartupModel{width: width, height: 30}
-			snapshot := wtc.StatusSnapshot{Schema: 1, Collection: "fixture", GeneratedAt: stamp, Repos: []wtc.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", BranchKind: "branch", Branch: "topic", BranchDisplay: "topic", Tree: "clean", PRUnconfirmed: true}}, PRs: []wtc.StatusPRRow{{Repo: "widget", Slug: "example/widget", Number: "7", State: "MERGED", Merge: &merged, Freshness: "recorded", ObservedAt: stamp, Title: "Recorded merge"}}}
-			saved := statusTUIModel{context: &wtc.Context{Collection: t.TempDir()}, snapshot: snapshot, snapshotLoaded: true, lastRefresh: statusSnapshotTime(snapshot), width: width, height: 30, watcherPending: true, refreshing: true, progressStep: "Registering status watcher"}
+			snapshot := taba.StatusSnapshot{Schema: 1, Collection: "fixture", GeneratedAt: stamp, Repos: []taba.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", BranchKind: "branch", Branch: "topic", BranchDisplay: "topic", Tree: "clean", PRUnconfirmed: true}}, PRs: []taba.StatusPRRow{{Repo: "widget", Slug: "example/widget", Number: "7", State: "MERGED", Merge: &merged, Freshness: "recorded", ObservedAt: stamp, Title: "Recorded merge"}}}
+			saved := statusTUIModel{context: &taba.Context{Collection: t.TempDir()}, snapshot: snapshot, snapshotLoaded: true, lastRefresh: statusSnapshotTime(snapshot), width: width, height: 30, watcherPending: true, refreshing: true, progressStep: "Registering status watcher"}
 			firstRender := time.Now()
 			frames := map[string]string{"loading": loading.View().Content, "saved-watcher-pending": saved.View().Content}
 			saved.watcherPending, saved.refreshing = false, false
@@ -182,11 +182,11 @@ func TestStatusResourceNativeLoadingAndSavedFrames(t *testing.T) {
 
 func TestStatusResourceCompletedReceiverDoesNotKeepCollectorCallback(t *testing.T) {
 	// The returned receiver may hold a progress function tied to a closed stream.
-	receiver := &wtc.Context{Collection: t.TempDir(), StatusProgress: func(string) { t.Fatal("retained completed collector callback") }}
+	receiver := &taba.Context{Collection: t.TempDir(), StatusProgress: func(string) { t.Fatal("retained completed collector callback") }}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m := statusTUIModel{uiContext: ctx, context: &wtc.Context{Collection: receiver.Collection}}
-	next, _ := m.Update(statusLoadedMsg{receiver: receiver, at: time.Now(), snapshot: wtc.StatusSnapshot{Collection: "fixture"}})
+	m := statusTUIModel{uiContext: ctx, context: &taba.Context{Collection: receiver.Collection}}
+	next, _ := m.Update(statusLoadedMsg{receiver: receiver, at: time.Now(), snapshot: taba.StatusSnapshot{Collection: "fixture"}})
 	got := next.(statusTUIModel)
 	if got.context.StatusProgress != nil {
 		t.Fatal("action recheck retained the completed collector stream")
@@ -199,8 +199,8 @@ func TestStatusResourceCompletedReceiverDoesNotKeepCollectorCallback(t *testing.
 func TestStatusResourceExpiredLiveFrames(t *testing.T) {
 	t.Setenv("WTC_FORGE_CACHE_AGE", "90")
 	stamp := time.Now().Add(-2 * time.Minute).Format(time.RFC3339Nano)
-	row := wtc.StatusPRRow{Repo: "widget", Slug: "example/widget", Number: "7", State: "OPEN", Freshness: "live", ObservedAt: stamp, Title: "Synthetic change"}
-	snapshot := wtc.StatusSnapshot{Collection: "fixture", PRs: []wtc.StatusPRRow{row}, Repos: []wtc.StatusRepo{{Dir: "widget", PR: &wtc.StatusPRFacts{Number: "7", Freshness: "live", ObservedAt: stamp}}}}
+	row := taba.StatusPRRow{Repo: "widget", Slug: "example/widget", Number: "7", State: "OPEN", Freshness: "live", ObservedAt: stamp, Title: "Synthetic change"}
+	snapshot := taba.StatusSnapshot{Collection: "fixture", PRs: []taba.StatusPRRow{row}, Repos: []taba.StatusRepo{{Dir: "widget", PR: &taba.StatusPRFacts{Number: "7", Freshness: "live", ObservedAt: stamp}}}}
 	for _, width := range []int{34, 100} {
 		lines := strings.Join(statusTUIPRLines(snapshot, width, false, false), "\n")
 		if !strings.Contains(lines, "s:2m") {
@@ -217,7 +217,7 @@ func TestStatusResourcePresentationPreservesEvidence(t *testing.T) {
 	now := time.Now()
 	at := now.Add(-time.Hour).Format(time.RFC3339Nano)
 	merged, failed := "MERGED", "FAILURE"
-	for _, row := range []wtc.StatusPRRow{
+	for _, row := range []taba.StatusPRRow{
 		{State: "MERGED", Merge: &merged, Freshness: "live", ObservedAt: at, OnBranch: true},
 		{State: "OPEN", Freshness: "deferred", ObservationReason: "shared-cooldown", ObservedAt: at},
 		{State: "OPEN", Freshness: "live", ObservedAt: at, Archived: true},
@@ -227,7 +227,7 @@ func TestStatusResourcePresentationPreservesEvidence(t *testing.T) {
 			t.Fatalf("changed retained evidence: %+v", got)
 		}
 	}
-	row := wtc.StatusPRRow{State: "OPEN", Freshness: "live", ObservedAt: at, Checks: &failed}
+	row := taba.StatusPRRow{State: "OPEN", Freshness: "live", ObservedAt: at, Checks: &failed}
 	got := statusTUIPresentationRow(row, now)
 	if got.Freshness != "stale" || got.Checks != row.Checks || *got.Checks != "FAILURE" || got.ObservedAt != at || row.Freshness != "live" {
 		t.Fatal("presentation renewed, mutated or discarded evidence")
@@ -235,7 +235,7 @@ func TestStatusResourcePresentationPreservesEvidence(t *testing.T) {
 }
 
 func TestStatusResourceUnchangedServiceTickKeepsPaintClock(t *testing.T) {
-	m := statusTUIModel{width: 100, height: 20, lastRefresh: time.Now().Add(-time.Hour), nextRefresh: time.Now().Add(5 * time.Minute), snapshot: wtc.StatusSnapshot{Collection: "fixture"}}
+	m := statusTUIModel{width: 100, height: 20, lastRefresh: time.Now().Add(-time.Hour), nextRefresh: time.Now().Add(5 * time.Minute), snapshot: taba.StatusSnapshot{Collection: "fixture"}}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m = next.(statusTUIModel)
 	first := m.View().Content
@@ -252,7 +252,7 @@ func TestStatusResourceUnchangedServiceTickKeepsPaintClock(t *testing.T) {
 	}
 	old := m.headerLine()
 	time.Sleep(1100 * time.Millisecond)
-	next, _ = m.Update(statusRuntimeMsg{at: time.Now(), items: []wtc.RuntimeItem{{Path: "widget/web", State: "ready"}}})
+	next, _ = m.Update(statusRuntimeMsg{at: time.Now(), items: []taba.RuntimeItem{{Path: "widget/web", State: "ready"}}})
 	m = next.(statusTUIModel)
 	if m.headerLine() == old || !strings.Contains(m.View().Content, "ready") {
 		t.Fatal("new service observation waited for the next UI heartbeat")

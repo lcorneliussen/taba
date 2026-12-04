@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // statusProfileGrace is how long a signalled one-shot run may take to unwind
@@ -27,7 +27,7 @@ var statusProfileExit = os.Exit
 // as one {"profile": ...} line on stderr; with --profile it is also printed as
 // a table on stderr. Stdout keeps its format either way.
 type statusProfileRun struct {
-	profile *wtc.StatusProfile
+	profile *taba.StatusProfile
 	asJSON  bool
 	table   bool
 	stderr  io.Writer
@@ -42,9 +42,9 @@ type statusProfileRun struct {
 // signal, the partial profile is written and the process exits with 128 plus
 // the signal number.
 func startStatusProfile(parent context.Context, asJSON, table bool, stderr io.Writer) (*statusProfileRun, context.Context) {
-	run := &statusProfileRun{profile: wtc.NewStatusProfile(), asJSON: asJSON, table: table, stderr: stderr, done: make(chan struct{})}
+	run := &statusProfileRun{profile: taba.NewStatusProfile(), asJSON: asJSON, table: table, stderr: stderr, done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(parent)
-	ctx = wtc.WithStatusProfile(ctx, run.profile)
+	ctx = taba.WithStatusProfile(ctx, run.profile)
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	go run.watch(signals, cancel)
@@ -81,7 +81,7 @@ func (r *statusProfileRun) watch(signals <-chan os.Signal, cancel context.Cancel
 
 // finish ends the run: with no error the report belongs to the output and is
 // returned for it; otherwise the partial profile is written to stderr.
-func (r *statusProfileRun) finish(err error) *wtc.StatusProfileReport {
+func (r *statusProfileRun) finish(err error) *taba.StatusProfileReport {
 	r.close()
 	report := r.profile.Report(err)
 	if err != nil {
@@ -101,7 +101,7 @@ func (r *statusProfileRun) close() {
 
 // write writes a report to stderr at most once per run: the run's own end
 // and the signal watcher may race.
-func (r *statusProfileRun) write(report *wtc.StatusProfileReport, err error) {
+func (r *statusProfileRun) write(report *taba.StatusProfileReport, err error) {
 	r.once.Do(func() {
 		if report == nil {
 			partial := r.profile.Report(err)
@@ -109,7 +109,7 @@ func (r *statusProfileRun) write(report *wtc.StatusProfileReport, err error) {
 		}
 		if r.asJSON {
 			if line, encodeErr := json.Marshal(struct {
-				Profile wtc.StatusProfileReport `json:"profile"`
+				Profile taba.StatusProfileReport `json:"profile"`
 			}{*report}); encodeErr == nil {
 				fmt.Fprintf(r.stderr, "%s\n", line)
 			}
@@ -121,7 +121,7 @@ func (r *statusProfileRun) write(report *wtc.StatusProfileReport, err error) {
 }
 
 // printTable writes the table of a completed run.
-func (r *statusProfileRun) printTable(report *wtc.StatusProfileReport) {
+func (r *statusProfileRun) printTable(report *taba.StatusProfileReport) {
 	if r.table && report != nil {
 		r.once.Do(func() { fmt.Fprint(r.stderr, report.Table()) })
 	}
@@ -130,8 +130,8 @@ func (r *statusProfileRun) printTable(report *wtc.StatusProfileReport) {
 // statusProfileJSON is a status snapshot with the profile of the run that
 // produced it.
 type statusProfileJSON struct {
-	wtc.StatusSnapshot
-	Profile *wtc.StatusProfileReport `json:"profile,omitempty"`
+	taba.StatusSnapshot
+	Profile *taba.StatusProfileReport `json:"profile,omitempty"`
 }
 
 // statusProfileFlagConflict refuses --profile where there is no one-shot run

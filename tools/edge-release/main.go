@@ -35,7 +35,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-const notesDir = "internal/wtc/release-notes"
+const notesDir = "internal/taba/release-notes"
 
 // ciWorkflow is the workflow whose successful push run on main is the check
 // evidence for an edge build of the same commit.

@@ -18,6 +18,53 @@ type resolver struct {
 
 var process = resolver{warn: func(message string) { fmt.Fprintln(os.Stderr, message) }}
 
+// legacy says whether old spellings are read at all. It starts from
+// SwitchName and is settled once by the first collection the process opens
+// (see SettleLegacy), so every later read agrees.
+var legacy = struct {
+	sync.Mutex
+	on      bool
+	settled bool
+}{on: defaultLegacy()}
+
+func defaultLegacy() bool {
+	on, ok := ParseSwitch(os.Getenv(SwitchName))
+	return !ok || on
+}
+
+// SwitchName is the per-collection override of the harness's compat setting.
+const SwitchName = "TABA_WTC_COMPAT" // taba:allow-wtc: compat switch, goes in 0.3
+
+// ParseSwitch reads on/off, true/false, yes/no and 1/0. ok is false for an
+// empty or unrecognised value.
+func ParseSwitch(value string) (on, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "on", "true", "yes", "1":
+		return true, true
+	case "off", "false", "no", "0":
+		return false, true
+	}
+	return false, false
+}
+
+// SettleLegacy fixes whether this process reads old spellings. Only the
+// first call counts: a sweep opening other collections afterwards does not
+// change how the process reads its own environment.
+func SettleLegacy(on bool) {
+	legacy.Lock()
+	defer legacy.Unlock()
+	if !legacy.settled {
+		legacy.on, legacy.settled = on, true
+	}
+}
+
+// Legacy reports whether old spellings are read.
+func Legacy() bool {
+	legacy.Lock()
+	defer legacy.Unlock()
+	return legacy.on
+}
+
 // Getenv accepts either spelling of a product setting. Other environment
 // variables, including internal test and development controls, keep their names.
 func Getenv(name string) string {
@@ -46,15 +93,18 @@ func (r *resolver) lookup(name string, lookup lookupFunc) (string, bool) {
 	if suffix == name || suffix == "" || strings.HasPrefix(suffix, "TEST_") || strings.HasPrefix(suffix, "DEV_") {
 		return lookup(name)
 	}
-	current, legacy := "TABA_"+suffix, "WTC_"+suffix
+	current, legacyName := "TABA_"+suffix, "WTC_"+suffix
 	value, set := lookup(current)
-	old, oldSet := lookup(legacy)
+	if !Legacy() {
+		return value, set
+	}
+	old, oldSet := lookup(legacyName)
 	if !set {
 		return old, oldSet
 	}
 	if oldSet && value != old {
 		if _, warned := r.warned.LoadOrStore(suffix, true); !warned {
-			r.warn(fmt.Sprintf(branding.Text("{{command}}: %s and %s differ; using %s"), current, legacy, current))
+			r.warn(fmt.Sprintf(branding.Text("{{command}}: %s and %s differ; using %s"), current, legacyName, current))
 		}
 	}
 	return value, true
@@ -81,14 +131,24 @@ func Assignments(data []byte) map[string]string {
 }
 
 // Both returns a generated setting under its legacy WTC_ name and its TABA_
-// name, legacy first. Generated environments and child processes carry both
+// name, legacy first; with legacy off, only the TABA_ name. Generated environments and child processes carry both
 // spellings with one value: readers prefer TABA_, so a stale TABA_ value
 // inherited from another collection must never outlive a fresh WTC_ one.
-func Both(legacy, value string) []string {
-	if !strings.HasPrefix(legacy, "WTC_") {
-		panic("envcompat.Both: " + legacy + " is not a WTC_ setting")
+func Both(legacyName, value string) []string {
+	return BothFor(Legacy(), legacyName, value)
+}
+
+// BothFor is Both for a collection whose setting may differ from this
+// process's, such as one rendered by a sweep.
+func BothFor(on bool, legacyName, value string) []string {
+	if !strings.HasPrefix(legacyName, "WTC_") {
+		panic("envcompat.Both: " + legacyName + " is not a WTC_ setting")
 	}
-	return []string{legacy + "=" + value, "TABA_" + strings.TrimPrefix(legacy, "WTC_") + "=" + value}
+	current := "TABA_" + strings.TrimPrefix(legacyName, "WTC_") + "=" + value // taba:allow-wtc: compat switch, goes in 0.3
+	if !on {
+		return []string{current}
+	}
+	return []string{legacyName + "=" + value, current}
 }
 
 // LookupMap reads settings previously parsed by Assignments.

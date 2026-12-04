@@ -12,7 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusClosedArchiveCollectorToNativeFrames(t *testing.T) {
@@ -26,14 +26,14 @@ func TestStatusClosedArchiveCollectorToNativeFrames(t *testing.T) {
 			t.Setenv("TABA_FORGE_MIN_INTERVAL", "")
 			t.Setenv("TERM", "xterm-256color")
 			root := t.TempDir()
-			config := filepath.Join(root, wtc.AdHocConfigDir)
+			config := filepath.Join(root, taba.AdHocConfigDir)
 			if err := os.MkdirAll(config, 0700); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(config, "repos.yml"), []byte("repos:\n  - name: widget\n    remote: https://"+tc.forge+"/example/widget.git\n    default_ref: origin/main\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			c, err := wtc.OpenCollection(root)
+			c, err := taba.OpenCollection(root)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -56,7 +56,7 @@ func TestStatusClosedArchiveCollectorToNativeFrames(t *testing.T) {
 			if len(snapshot.PRs) != 1 || !snapshot.PRs[0].Archived || snapshot.PRs[0].State != tc.state {
 				t.Fatalf("collector closure lost: %+v", snapshot)
 			}
-			snapshot.PRs = append(snapshot.PRs, wtc.StatusPRRow{Repo: "widget", Number: "9", State: "OPEN", Title: "Active", Freshness: "live", ObservedAt: time.Now().UTC().Format(time.RFC3339)})
+			snapshot.PRs = append(snapshot.PRs, taba.StatusPRRow{Repo: "widget", Number: "9", State: "OPEN", Title: "Active", Freshness: "live", ObservedAt: time.Now().UTC().Format(time.RFC3339)})
 			for _, width := range []int{34, 80, 120} {
 				for _, noColor := range []string{"", "1"} {
 					t.Run(fmt.Sprintf("%d/color=%s", width, noColor), func(t *testing.T) {
@@ -108,9 +108,9 @@ func TestStatusClosedArchiveDumbTerminalAndScroll(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "dumb")
 	target := "https://bitbucket.org/example/widget/pull-requests/7"
-	s := wtc.StatusSnapshot{Collection: "synthetic"}
+	s := taba.StatusSnapshot{Collection: "synthetic"}
 	for i := 0; i < 30; i++ {
-		s.PRs = append(s.PRs, wtc.StatusPRRow{Repo: "widget", Number: fmt.Sprint(i + 7), State: "DECLINED", Title: "Synthetic declined", Archived: true, Freshness: "live", ObservedAt: time.Now().UTC().Format(time.RFC3339), URL: &target})
+		s.PRs = append(s.PRs, taba.StatusPRRow{Repo: "widget", Number: fmt.Sprint(i + 7), State: "DECLINED", Title: "Synthetic declined", Archived: true, Freshness: "live", ObservedAt: time.Now().UTC().Format(time.RFC3339), URL: &target})
 	}
 	for _, width := range []int{34, 120} {
 		lines := statusTUIPRLines(s, width, true, true)
@@ -138,7 +138,7 @@ func TestStatusClosedArchiveConfirmedLabelSurvivesPresentationExpiry(t *testing.
 			for _, onBranch := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/onBranch=%v", state, freshness, onBranch), func(t *testing.T) {
 					target := "https://github.com/example/widget/pull/7"
-					row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: state, Title: "Synthetic closure", Freshness: freshness, ObservedAt: observed, OnBranch: onBranch, URL: &target}
+					row := taba.StatusPRRow{Repo: "widget", Number: "7", State: state, Title: "Synthetic closure", Freshness: freshness, ObservedAt: observed, OnBranch: onBranch, URL: &target}
 					presented := statusTUIPresentationRow(row, now)
 					if freshness != "recorded" && presented.Freshness != "stale" {
 						t.Fatalf("expired observation must stay stale: %+v", presented)
@@ -147,7 +147,7 @@ func TestStatusClosedArchiveConfirmedLabelSurvivesPresentationExpiry(t *testing.
 						t.Fatal("presentation changed evidence or archive eligibility")
 					}
 					for _, width := range []int{34, 120} {
-						lines := statusTUIPRLines(wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row}}, width, false, false)
+						lines := statusTUIPRLines(taba.StatusSnapshot{PRs: []taba.StatusPRRow{row}}, width, false, false)
 						frame := strings.Join(lines, "\n")
 						if !strings.Contains(frame, strings.ToLower(state)) {
 							t.Fatalf("width%d confirmed terminal label expired: %s", width, frame)
@@ -172,26 +172,26 @@ func TestStatusClosedArchiveExpiryDoesNotConfirmUnknownOrReopenedRows(t *testing
 	old := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
 	for _, state := range []string{"CLOSED", "DECLINED", "OPEN", "UNKNOWN"} {
 		for _, freshness := range []string{"stale", "deferred", "unavailable", ""} {
-			row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: state, Title: "Synthetic fact", Freshness: freshness, ObservedAt: old}
+			row := taba.StatusPRRow{Repo: "widget", Number: "7", State: state, Title: "Synthetic fact", Freshness: freshness, ObservedAt: old}
 			// A provider-observed closure stays the last known lifecycle through
 			// a stale, deferred or failed recheck; anything else never gains one.
 			retained := (state == "CLOSED" || state == "DECLINED") && freshness != ""
 			for _, width := range []int{34, 120} {
-				frame := strings.Join(statusTUIPRLines(wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row}}, width, false, false), "\n")
+				frame := strings.Join(statusTUIPRLines(taba.StatusSnapshot{PRs: []taba.StatusPRRow{row}}, width, false, false), "\n")
 				closed := strings.Contains(frame, "closed") || strings.Contains(frame, "declined")
 				if closed != retained || retained && !strings.Contains(frame, strings.ToLower(state)) {
 					t.Fatalf("closure presentation (want retained=%v): %+v\n%s", retained, row, frame)
 				}
-				if mark := wtc.StatusPRFreshnessMark(freshness, old, time.Now()); retained && !strings.Contains(frame, mark+" ") {
+				if mark := taba.StatusPRFreshnessMark(freshness, old, time.Now()); retained && !strings.Contains(frame, mark+" ") {
 					t.Fatalf("retained closure hides freshness %q:\n%s", mark, frame)
 				}
 			}
 		}
 	}
 	for _, observed := range []string{"", "malformed", time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)} {
-		row := wtc.StatusPRRow{Repo: "widget", Number: "7", State: "CLOSED", Title: "Synthetic fact", Freshness: "live", ObservedAt: observed}
-		frame := strings.Join(statusTUIPRLines(wtc.StatusSnapshot{PRs: []wtc.StatusPRRow{row}}, 120, false, false), "\n")
-		if strings.Contains(frame, "closed") || !strings.Contains(frame, wtc.StatusPRFreshnessMark("unavailable", observed, time.Now())) {
+		row := taba.StatusPRRow{Repo: "widget", Number: "7", State: "CLOSED", Title: "Synthetic fact", Freshness: "live", ObservedAt: observed}
+		frame := strings.Join(statusTUIPRLines(taba.StatusSnapshot{PRs: []taba.StatusPRRow{row}}, 120, false, false), "\n")
+		if strings.Contains(frame, "closed") || !strings.Contains(frame, taba.StatusPRFreshnessMark("unavailable", observed, time.Now())) {
 			t.Fatalf("invalid observation became authoritative: %s", frame)
 		}
 	}

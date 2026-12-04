@@ -75,5 +75,5 @@ see every repo in scope. `wtc open` optionally creates herdr panes.
 
 Use `wtc customize` for tool pins and hooks. Application setup hooks are
 optional: keep ordinary development commands usable outside WTC. Follow the
-[secret guide](../internal/wtc/defaults/instructions/secrets.md) for credentials
+[secret guide](../internal/taba/defaults/instructions/secrets.md) for credentials
 and optional workspace-specific tool identity stores.

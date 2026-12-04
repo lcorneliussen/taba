@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addMCPCommands(root *cobra.Command, asJSON *bool) {
@@ -28,16 +28,16 @@ func addMCPCommands(root *cobra.Command, asJSON *bool) {
 			return fmt.Errorf("--run-hooks requires --all and cannot be combined with --skip-hooks")
 		}
 		invokeHooks := !skipHooks && (!all || runHooks)
-		var c *wtc.Context
+		var c *taba.Context
 		var err error
 		if collection == "" {
 			var cwd string
 			cwd, err = os.Getwd()
 			if err == nil {
-				c, err = wtc.Discover(cwd)
+				c, err = taba.Discover(cwd)
 			}
 		} else {
-			c, err = wtc.OpenCollection(collection)
+			c, err = taba.OpenCollection(collection)
 		}
 		if err != nil {
 			return err
@@ -60,7 +60,7 @@ func addMCPCommands(root *cobra.Command, asJSON *bool) {
 		if err := c.RequireWorkspace("mcp render --all"); err != nil {
 			return err
 		}
-		collections, err := wtc.WorkspaceCollections(c.Workspace)
+		collections, err := taba.WorkspaceCollections(c.Workspace)
 		if err != nil {
 			return err
 		}
@@ -74,7 +74,7 @@ func addMCPCommands(root *cobra.Command, asJSON *bool) {
 			} else if err != nil {
 				item.Error = err.Error()
 			} else {
-				target, openErr := wtc.OpenCollection(dir)
+				target, openErr := taba.OpenCollection(dir)
 				if openErr != nil {
 					item.Error = openErr.Error()
 				} else {
@@ -135,7 +135,7 @@ type mcpSweepResult struct {
 	Error      string `json:"error,omitempty"`
 }
 
-func renderMCPCollection(c *wtc.Context, dryRun, invokeHooks bool) (mcpResult, error) {
+func renderMCPCollection(c *taba.Context, dryRun, invokeHooks bool) (mcpResult, error) {
 	if _, err := os.Stat(filepath.Join(c.Harness, ".mcp-servers.yml")); os.IsNotExist(err) {
 		return mcpResult{Absent: true}, nil
 	} else if err != nil {

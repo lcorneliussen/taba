@@ -6,7 +6,7 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
@@ -28,16 +28,16 @@ func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
 		if modes > 1 {
 			return fmt.Errorf("choose one agent-env output mode")
 		}
-		var c *wtc.Context
+		var c *taba.Context
 		var err error
 		if collection == "" {
 			var cwd string
 			cwd, err = os.Getwd()
 			if err == nil {
-				c, err = wtc.Discover(cwd)
+				c, err = taba.Discover(cwd)
 			}
 		} else {
-			c, err = wtc.OpenCollection(collection)
+			c, err = taba.OpenCollection(collection)
 		}
 		if err != nil {
 			return err
@@ -51,7 +51,7 @@ func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
 			if err != nil {
 				return err
 			}
-			if output := wtc.AgentEnvWrap(raw, path); len(output) > 0 {
+			if output := taba.AgentEnvWrap(raw, path); len(output) > 0 {
 				fmt.Println(string(output))
 			}
 			return nil
@@ -68,7 +68,7 @@ func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
 			}
 			return nil
 		}
-		fmt.Print(wtc.AgentEnvEval(path))
+		fmt.Print(taba.AgentEnvEval(path))
 		return nil
 	}
 	root.AddCommand(cmd)

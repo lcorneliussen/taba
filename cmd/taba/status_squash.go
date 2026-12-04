@@ -5,11 +5,11 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // Keep observations below the dense tables, whose cells remain raw counts.
-func statusSyncNotes(snapshot wtc.StatusSnapshot, width int) []string {
+func statusSyncNotes(snapshot taba.StatusSnapshot, width int) []string {
 	var lines []string
 	for _, row := range snapshot.Repos {
 		if row.Ahead > 0 && row.AheadBasis == "development-tip" {

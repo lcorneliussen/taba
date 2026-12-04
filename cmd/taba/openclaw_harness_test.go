@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 const platformRegistry = `schema_version: 1
@@ -38,7 +38,7 @@ func TestGatewayProjectPortsRepairOnStatus(t *testing.T) {
 	git(harness, "commit", "-qm", "port registry")
 	git(harness, "update-ref", "refs/remotes/origin/main", "HEAD")
 	folder := openclaw.NewCollectionFolder(state, "ports", "platform")
-	if err := wtc.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
+	if err := taba.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
 		t.Fatal(err)
 	}
 	rows := []openclaw.CheckoutStatus{{Repo: "web", Path: filepath.Join(state, "repos", "web")}, {Repo: "tools", Path: filepath.Join(state, "repos", "tools")}}
@@ -51,7 +51,7 @@ func TestGatewayProjectPortsRepairOnStatus(t *testing.T) {
 		if err != nil || !strings.Contains(string(data), "DOCS_PORT=42001\n") || !strings.Contains(string(data), "OLD_DOCS_PORT=42001\n") || strings.Contains(string(data), "TOOLS_PORT=") {
 			t.Fatalf("gateway env lost selected project ports: %s %v", data, err)
 		}
-		c, err := wtc.OpenCollection(folder)
+		c, err := taba.OpenCollection(folder)
 		if err != nil || c.Registry.Repos[0].Owner != "" {
 			t.Fatalf("copied project owner or invalid registry: %v", err)
 		}
@@ -94,11 +94,11 @@ func TestGatewayProjectPortsRefuseUnavailableOrAmbiguousMetadata(t *testing.T) {
 			git(harness, "commit", "--allow-empty", "-qm", "registry fixture")
 			git(harness, "update-ref", "refs/remotes/origin/main", "HEAD")
 			folder := openclaw.NewCollectionFolder(state, "ports", "platform")
-			if err := wtc.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
+			if err := taba.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
 				t.Fatal(err)
 			}
-			linked := []wtc.LinkedRepo{{Name: "web", Remote: "https://github.com/example-org/web.git", DefaultRef: "origin/main", Path: filepath.Join(state, "repos", "web")}}
-			c, err := wtc.LinkGatewayCollection(folder, linked)
+			linked := []taba.LinkedRepo{{Name: "web", Remote: "https://github.com/example-org/web.git", DefaultRef: "origin/main", Path: filepath.Join(state, "repos", "web")}}
+			c, err := taba.LinkGatewayCollection(folder, linked)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +128,7 @@ func TestGatewayPortRepairErrorKeepsServicesVisible(t *testing.T) {
 	state, _ := harnessGateway(t)
 	withGatewayConfig(t, `{"harnesses":[]}`)
 	folder := openclaw.NewCollectionFolder(state, "ports", "platform")
-	if err := wtc.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
+	if err := taba.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(state, "repos", "web", ".harness")
@@ -156,7 +156,7 @@ func TestGatewayPortsIgnoreUnverifiedProjectRowsAndEquivalentHarnessURL(t *testi
 	git(harness, "commit", "-qm", "unrelated port metadata")
 	git(harness, "update-ref", "refs/remotes/origin/main", "HEAD")
 	folder := openclaw.NewCollectionFolder(state, "ports", "platform")
-	if err := wtc.RecordGatewayHarness(folder, "platform", "git@github.com:example-org/platform-harness.git"); err != nil {
+	if err := taba.RecordGatewayHarness(folder, "platform", "git@github.com:example-org/platform-harness.git"); err != nil {
 		t.Fatal(err)
 	}
 	_, _, warning := linkGatewayFolder("ports", []openclaw.CheckoutStatus{{Repo: "web", Path: filepath.Join(state, "repos", "web")}})
@@ -298,7 +298,7 @@ func TestAddRepoResolvesThroughTheHarness(t *testing.T) {
 		t.Errorf("recorded base of api: %q", got)
 	}
 	folder := filepath.Join(state, "wtc", "platform", "12-paging")
-	if name, remote, err := wtc.GatewayHarness(folder); err != nil || name != "platform" || !strings.Contains(remote, "platform-harness") {
+	if name, remote, err := taba.GatewayHarness(folder); err != nil || name != "platform" || !strings.Contains(remote, "platform-harness") {
 		t.Errorf("recorded harness %q %q %v", name, remote, err)
 	}
 
@@ -562,7 +562,7 @@ func TestAddRepoSpawnsAWorker(t *testing.T) {
 			t.Errorf("worker intent: %+v", in.Args)
 		}
 	}
-	if name, _, _ := wtc.GatewayHarness(filepath.Join(state, "wtc", "platform", "12-x--a")); name != "" {
+	if name, _, _ := taba.GatewayHarness(filepath.Join(state, "wtc", "platform", "12-x--a")); name != "" {
 		t.Errorf("the worker's collection recorded harness %q", name)
 	}
 	// Its folder goes beside the task's, in the task's harness.

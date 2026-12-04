@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // The inventories carry names and metadata only. Keep the terminal model on
@@ -40,7 +40,7 @@ func shortInventoryScope(scope string) string {
 	}
 }
 
-func secretInventoryTUI(c *wtc.Context, result wtc.SecretInventory) error {
+func secretInventoryTUI(c *taba.Context, result taba.SecretInventory) error {
 	rows := make([]inventoryTUIRow, 0, len(result.Files))
 	for _, file := range result.Files {
 		state := file.State
@@ -70,7 +70,7 @@ func secretInventoryTUI(c *wtc.Context, result wtc.SecretInventory) error {
 	})
 }
 
-func envInventoryTUI(c *wtc.Context, result wtc.EnvInventory) error {
+func envInventoryTUI(c *taba.Context, result taba.EnvInventory) error {
 	rows := make([]inventoryTUIRow, 0, len(result.Files)+len(result.Variables))
 	for _, file := range result.Files {
 		state := "present"

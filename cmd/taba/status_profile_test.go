@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusProfileRefusesRunsWithoutAProfile(t *testing.T) {
@@ -40,8 +40,8 @@ func TestStatusProfileRefusesRunsWithoutAProfile(t *testing.T) {
 }
 
 func TestStatusJSONCarriesTheRunProfile(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Schema: 1, Collection: "demo", Repos: []wtc.StatusRepo{}, PRs: []wtc.StatusPRRow{}, Orphans: []wtc.StatusOrphan{}}
-	report := wtc.NewStatusProfile().Report(nil)
+	snapshot := taba.StatusSnapshot{Schema: 1, Collection: "demo", Repos: []taba.StatusRepo{}, PRs: []taba.StatusPRRow{}, Orphans: []taba.StatusOrphan{}}
+	report := taba.NewStatusProfile().Report(nil)
 	var out bytes.Buffer
 	if err := writeStatusReportProfile(&out, snapshot, &report, true, false, false, 120); err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestStatusJSONCarriesTheRunProfile(t *testing.T) {
 			t.Fatalf("status JSON lacks %q: %s", key, out.String())
 		}
 	}
-	var profile wtc.StatusProfileReport
+	var profile taba.StatusProfileReport
 	if err := json.Unmarshal(decoded["profile"], &profile); err != nil || profile.Outcome != "complete" || profile.ForgeCalls == nil {
 		t.Fatalf("profile = %+v %v", profile, err)
 	}
@@ -85,7 +85,7 @@ func TestStatusProfileRunWritesThePartialProfileOfAFailedRun(t *testing.T) {
 	}
 	lines := strings.SplitN(stderr.String(), "\n", 2)
 	var partial struct {
-		Profile wtc.StatusProfileReport `json:"profile"`
+		Profile taba.StatusProfileReport `json:"profile"`
 	}
 	if err := json.Unmarshal([]byte(lines[0]), &partial); err != nil || partial.Profile.Outcome != "failed" {
 		t.Fatalf("partial profile line = %q: %v", lines[0], err)
@@ -131,8 +131,8 @@ func TestStatusProfileSignalCancelsTheRunAndWritesThePartialProfile(t *testing.T
 
 	// A run that does not unwind within the grace period is ended for it.
 	var stderr bytes.Buffer
-	run := &statusProfileRun{profile: wtc.NewStatusProfile(), asJSON: true, stderr: &stderr, done: make(chan struct{}), stop: func() {}}
-	ctx, cancel := context.WithCancel(wtc.WithStatusProfile(context.Background(), run.profile))
+	run := &statusProfileRun{profile: taba.NewStatusProfile(), asJSON: true, stderr: &stderr, done: make(chan struct{}), stop: func() {}}
+	ctx, cancel := context.WithCancel(taba.WithStatusProfile(context.Background(), run.profile))
 	signals := make(chan os.Signal, 2)
 	go run.watch(signals, cancel)
 	signals <- syscall.SIGTERM
@@ -155,7 +155,7 @@ func TestStatusProfileSignalCancelsTheRunAndWritesThePartialProfile(t *testing.T
 	// ended by the watcher.
 	statusProfileGrace = 5 * time.Second
 	stderr.Reset()
-	run = &statusProfileRun{profile: wtc.NewStatusProfile(), table: true, stderr: &stderr, done: make(chan struct{}), stop: func() {}}
+	run = &statusProfileRun{profile: taba.NewStatusProfile(), table: true, stderr: &stderr, done: make(chan struct{}), stop: func() {}}
 	ctx, cancel = context.WithCancel(context.Background())
 	signals = make(chan os.Signal, 2)
 	watched := make(chan struct{})

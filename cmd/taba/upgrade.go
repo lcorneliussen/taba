@@ -10,11 +10,11 @@ import (
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
-	var opt wtc.UpgradeOptions
+	var opt taba.UpgradeOptions
 	var rollout bool
 	cmd := &cobra.Command{
 		Use:   "upgrade",
@@ -40,12 +40,12 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		c, err := wtc.Discover(cwd)
+		c, err := taba.Discover(cwd)
 		if err != nil {
 			return err
 		}
 		if rollout {
-			sweep := wtc.RolloutOptions(opt.DryRun)
+			sweep := taba.RolloutOptions(opt.DryRun)
 			if sweep.Panes, err = catchUpPanes(c); err != nil {
 				return err
 			}
@@ -102,7 +102,7 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 // printUpgradeDoctor reports the target release's diagnostics as advice,
 // after the notes. After a real upgrade the transition has completed and the
 // findings cannot change it; on a dry run it only says what would run.
-func printUpgradeDoctor(d *wtc.UpgradeDoctor) {
+func printUpgradeDoctor(d *taba.UpgradeDoctor) {
 	if d == nil {
 		return
 	}

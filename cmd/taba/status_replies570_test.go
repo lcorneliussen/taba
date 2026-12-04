@@ -14,7 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // status570Terminal answers the queries written to it, each after delay and
@@ -287,11 +287,11 @@ func TestStatusOutsideCollection(t *testing.T) {
 			t.Fatalf("%v in a Git checkout: %v", args, err)
 		}
 		if args[0] == "--json" {
-			var status wtc.StatusSnapshot
+			var status taba.StatusSnapshot
 			if err := json.Unmarshal(data, &status); err != nil || !status.Standalone || status.Collection != "app" || len(status.Repos) != 1 || status.Repos[0].Branch != "main" {
 				t.Fatalf("JSON report: %v %s", err, data)
 			}
-		} else if !strings.Contains(string(data), "app · "+wtc.StatusStandaloneLabel) && !strings.Contains(string(data), wtc.StatusStandaloneNote) || strings.Contains(string(data), "init") {
+		} else if !strings.Contains(string(data), "app · "+taba.StatusStandaloneLabel) && !strings.Contains(string(data), taba.StatusStandaloneNote) || strings.Contains(string(data), "init") {
 			t.Fatalf("report lacks the standalone note or suggests init:\n%s", data)
 		} else if strings.Contains(string(data), "# app") && !strings.Contains(string(data), "## PRs") {
 			t.Fatalf("a wtc.env in the checkout was read as settings:\n%s", data)
@@ -313,7 +313,7 @@ func TestStatusOutsideCollection(t *testing.T) {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		term.mu.Lock()
-		shown := strings.Contains(term.output.String(), "app · "+wtc.StatusStandaloneLabel)
+		shown := strings.Contains(term.output.String(), "app · "+taba.StatusStandaloneLabel)
 		term.mu.Unlock()
 		if shown {
 			break
