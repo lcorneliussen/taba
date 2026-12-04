@@ -43,6 +43,16 @@ func statusMergedCacheAge() time.Duration {
 	return 24 * time.Hour
 }
 
+// statusIdleBuildAge is how long a build read serves a repository that sits
+// on its base branch with no working branch and no PR: the slow cadence. An
+// explicit TABA_FORGE_CACHE_AGE applies here too.
+func statusIdleBuildAge() time.Duration {
+	if envcompat.Getenv("TABA_FORGE_CACHE_AGE") != "" {
+		return statusForgeCacheAge()
+	}
+	return 15 * time.Minute
+}
+
 func statusForgeCacheDir() string {
 	return filepath.Join(os.TempDir(), "wtc-status-"+strconv.Itoa(os.Getuid()))
 }
@@ -117,6 +127,11 @@ func statusReadForgeEntryContext(ctx context.Context, kind, forge, slug, key str
 	age := statusForgeCacheAge()
 	if kind == "openprs" {
 		age = statusOpenListAge(forge)
+	}
+	if kind == "build" || kind == "pipelines" {
+		if slow := statusBuildReadFrom(ctx).age; slow > age {
+			age = slow
+		}
 	}
 	return statusReadForgeEntryWithAgeContext(ctx, kind, forge, slug, key, age)
 }
