@@ -506,7 +506,7 @@
 398	openclaw-plugin/dist/control-ui/v1/index.js
 4	openclaw-plugin/dist/control-ui/v1/pr-preview.js
 2	openclaw-plugin/embed.go
-73	openclaw-plugin/index.js
+65	openclaw-plugin/index.js
 7	openclaw-plugin/openclaw.plugin.json
 1	openclaw-plugin/package.json
 7	openclaw-plugin/publication.js
@@ -514,7 +514,7 @@
 17	openclaw-plugin/sandbox-git.js
 6	openclaw-plugin/skills/taba/SKILL.md
 8	openclaw-plugin/skills/wtc/SKILL.md
-360	openclaw-plugin/test/control-ui.test.mjs
+358	openclaw-plugin/test/control-ui.test.mjs
 16	openclaw-plugin/test/decisions-live.test.mjs
 15	openclaw-plugin/test/diagnostic-interaction.test.mjs
 13	openclaw-plugin/test/env-compat.test.mjs

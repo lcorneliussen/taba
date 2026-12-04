@@ -103,7 +103,7 @@ for (const host of ["legacy", "async-only", "both"]) test(`next actions recheck 
   release();
   const result = await first;
   assert.equal(result.result.performed, true);
-  assert.deepEqual(commands[0].argv, ["wtc", "catch-up", "--json"]);
+  assert.deepEqual(commands[0].argv, ["taba", "catch-up", "--json"]);
   assert.equal(commands[0].opts.cwd, entry.workspaceDir);
   assert.equal(commands[0].opts.env.OPENCLAW_SHELL, "exec");
   block = false;
@@ -286,8 +286,8 @@ test("service logs are read-only, collection-scoped, bounded and require an expl
   assert.equal((await request("api/web",{sessionKey:"agent:main:other"})).ok,false);
   assert.equal(commands.length,0);
   const out=await request("api/web");assert.equal(out.ok,true);assert.equal(out.result.logs.length,65536);assert.ok(out.result.logs.endsWith("recent output"));assert.equal(out.result.truncated,true);
-  assert.deepEqual(commands[0].argv,["wtc","svc","logs","api/web"]);assert.equal(commands[0].options.cwd,path.join(state,"wtc/platform/log-test"));
-  await request("api/web/server");assert.deepEqual(commands.at(-1).argv,["wtc","svc","logs","api/web/server"]);
+  assert.deepEqual(commands.at(-1).argv,["taba","svc","logs","api/web"]);assert.equal(commands.at(-1).options.cwd,path.join(state,"wtc/platform/log-test"));
+  await request("api/web/server");assert.deepEqual(commands.at(-1).argv,["taba","svc","logs","api/web/server"]);
   assert.equal((await request("api/web/..")).ok,false);
   for (const error of ["wtc: runtime is not configured", "wtc: lstat /synthetic/logs/web.log: no such file or directory"]) {
     result={code:1,stdout:"",stderr:error};assert.deepEqual((await request("api/web")).result,{logs:"",truncated:false});
@@ -826,7 +826,7 @@ test("a sub-session's checkouts are its own, not a second row of the collection'
 
   // Merging one is a catch-up from its branch, by its name, in the collection's checkout.
   await actions.get("catch-up").handler({ sessionKey: "agent:main:subagent:site", agentId: "main", payload: { from: "openclaw/13-docs-nav" } });
-  assert.deepEqual(argvs.at(-1), { argv: ["wtc", "catch-up", "--from", "openclaw/13-docs-nav", "--json"], cwd: "/worktrees/w1" });
+  assert.deepEqual(argvs.at(-1), { argv: ["taba", "catch-up", "--from", "openclaw/13-docs-nav", "--json"], cwd: "/worktrees/w1" });
   for (const bad of ["--all", "a..b", "x/", "a//b"]) {
     const refused = await actions.get("catch-up").handler({ sessionKey: "agent:main:subagent:site", agentId: "main", payload: { from: bad } });
     assert.equal(refused.ok, false, bad);
@@ -1031,4 +1031,34 @@ for (const failure of ["nonzero", "invalid-json", "nonarray", "timeout"]) test(`
   assert.equal((await read()).ok,true);assert.equal(lists,0,"healthy collection never runs a native listing");
   healthy=false;const out=await read();assert.equal(out.ok,true);assert.equal(lists,1);
   assert.equal(out.result.repos[0].repo,"api");assert.equal(out.result.repos[0].recovery.state,"unknown");
+});
+
+test("the plugin runs taba, and wtc only on a gateway without taba", async () => {
+  // taba:allow-wtc: this test covers the fallback to the old command name
+  for (const [installed, want] of [[["taba", "wtc"], "taba"], [["wtc"], "wtc"]]) {
+    const state = mkdtempSync(path.join(os.tmpdir(), "taba-cli-"));
+    mkdirSync(path.join(state, "wtc/platform/cli-test"), { recursive: true }); // taba:allow-wtc: the plugin's state folder keeps its name for now
+    const actions = new Map(), commands = [];
+    const entries = [{ sessionKey: "agent:main:repo:api", entry: { parentSessionKey: "agent:main:c", projectId: "api", label: "cli-test api", worktree: { branch: "openclaw/cli-test" }, workspaceDir: "/worktrees/api" } }];
+    plugin.register({
+      pluginConfig: {},
+      runtime: {
+        state: { resolveStateDir: () => state },
+        agent: { session: { listSessionEntries: () => entries, getSessionEntry: async () => undefined } },
+        system: { runCommandWithTimeout: async (argv) => {
+          commands.push(argv);
+          if (!installed.includes(argv[0])) throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
+          if (argv[1] === "--version") return { code: 0, stdout: `${argv[0]} version 0.2.12\n` };
+          return { code: 0, stdout: "log line", stderr: "" };
+        } },
+      },
+      session: { controls: { registerSessionAction: (a) => actions.set(a.id, a), registerControlUiDescriptor() {} } },
+      registerHttpRoute() {}, on() {}, logger: {},
+    });
+    const out = await actions.get("svc-logs").handler({ sessionKey: "agent:main:c", agentId: "main", payload: { group: "api/web" } });
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.deepEqual(commands.at(-1), [want, "svc", "logs", "api/web"]);
+  }
+  assert.match(versionWarning("0.2.11", "taba version 0.2.12\n"), /runs taba 0\.2\.12.*"taba openclaw install"/);
+  assert.equal(wtcVersionOf("taba version 0.2.12\n"), "0.2.12");
 });
