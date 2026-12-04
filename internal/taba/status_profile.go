@@ -104,9 +104,11 @@ type statusProfileWaits struct {
 // StatusProfileReport is the JSON form of a profile. Outcome is "complete"
 // for a run that finished; "canceled", "timed_out" or "failed" mark a partial
 // profile, taken when the run stopped early. ActivePhase names the phase that
-// was open when the run's context was cancelled or reached its deadline, or,
-// for a report taken while the run is still unwinding, the phase open now. Calls still running when a partial profile is taken
-// count with their time so far and are also counted in InFlight.
+// was open when the run's context was cancelled or, for a library caller that
+// gives it one, reached its deadline; for a report taken while the run is
+// still unwinding, it is the phase open now. Calls still running when a
+// partial profile is taken count with their time so far and are also counted
+// in InFlight.
 type StatusProfileReport struct {
 	Schema      int                  `json:"schema"`
 	Outcome     string               `json:"outcome"`

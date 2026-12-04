@@ -538,3 +538,18 @@ func TestStatusProfileRecordsAContendedOperationGate(t *testing.T) {
 		t.Fatalf("gate waits = %+v", waits)
 	}
 }
+
+// A library caller's deadline stops the run like a cancellation does.
+func TestStatusProfileNamesThePhaseADeadlineStopped(t *testing.T) {
+	p := NewStatusProfile()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	ctx = WithStatusProfile(ctx, p)
+	end := statusProfilePhase(ctx, statusPhaseBuilds)
+	<-ctx.Done()
+	waitForStatusProfileStop(t, p)
+	end()
+	if report := p.Report(ctx.Err()); report.Outcome != "timed_out" || report.ActivePhase != "builds" {
+		t.Fatalf("report = %+v", report)
+	}
+}
