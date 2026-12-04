@@ -906,14 +906,17 @@ test("a collection added later stays a sub-session, even with more repositories"
   const owner = (name, repo, at) => ({ sessionKey: `agent:main:subagent:${name}-${repo}`, entry: { parentSessionKey: "agent:main:c", label: `${name} ${repo}`, projectId: repo,
     ...(at == null ? {} : { createdAt: at }), worktree: { branch: `openclaw/${name}` }, workspaceDir: `/worktrees/${name}/${repo}` } });
   // "alpha" came first with one repository and holds the work; "beta-1a2b3c"
-  // was added eight minutes later with three. Counting would make beta the
-  // collection and hide alpha's commits under it.
+  // was added after it with three. Counting would make beta the collection
+  // and hide alpha's commits under it.
   const alpha = [owner("alpha", "repo-2", 1114)];
   const beta = ["repo-1", "repo-2", "repo-3"].map((r, i) => owner("beta-1a2b3c", r, 1122 + i));
   assert.deepEqual(await pick([...beta, ...alpha]), ["beta-1a2b3c"]);
   assert.deepEqual(await pick([...alpha, ...beta]), ["beta-1a2b3c"]);
   // A repository added to alpha later does not change which one is older.
   assert.deepEqual(await pick([...beta, ...alpha, owner("alpha", "repo-4", 1200)]), ["beta-1a2b3c"]);
+  // Where only the session's start is known, it stands in for its creation.
+  const started = (list) => list.map((c) => ({ ...c, entry: { ...c.entry, createdAt: undefined, sessionStartedAt: c.entry.createdAt } }));
+  assert.deepEqual(await pick(started([...beta, ...alpha])), ["beta-1a2b3c"]);
   // Hosts without timestamps keep the old rule (the most used)...
   const undated = (list) => list.map((c) => ({ ...c, entry: { ...c.entry, createdAt: undefined } }));
   assert.deepEqual(await pick(undated([...alpha, ...beta])), ["alpha"]);

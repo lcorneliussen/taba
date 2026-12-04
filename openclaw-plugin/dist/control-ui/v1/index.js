@@ -2597,10 +2597,10 @@ function collectionTables(v) {
     return grid;
   }
 
-  // Collapsed, the same facts summed, in the same order: ± ↑ ↓, the pull
+  // Collapsed, the same facts summed, in the same order: ± ↑ ↓ ⑂, the pull
   // requests, the services. ↑ pushes and ↓ catches up eligible repositories.
-  // Sub-session commits the collection lacks are summed too (⑂): they wait
-  // to be merged in, not pushed, and only the open card's sub-rows merge them.
+  // ⑂ sums the sub-session commits the collection lacks: they wait to be
+  // merged in, not pushed, and only the open card's sub-rows merge them.
   function totals(repos, groups, workers = []) {
     // An action says what it is (↑ 3), a fact has its head before it (± 1).
     const slot = (head, value, title) => css(el("span", { title: title ?? "" }, value?.tagName === "BUTTON" ? null : muted(head), value ?? DOT()),
