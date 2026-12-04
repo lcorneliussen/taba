@@ -19,39 +19,6 @@ import (
 // status.build.sh: what is the newest build of this branch, and which commit
 // did it build. They are the default; a harness hook replaces them entirely.
 
-// statusBuildRead is how a background status pass reads one build tier.
-// head is the commit the fetched origin/<branch> ref points at, when known: a
-// finished build of that commit is reused at any age, since it changes only
-// by a rerun, which an explicit refresh reads. age, when longer than the cache
-// age, is the slow cadence of an idle repository (statusIdleBuildAge).
-type statusBuildRead struct {
-	head string
-	age  time.Duration
-}
-
-type statusBuildReadKey struct{}
-
-func statusWithBuildRead(ctx context.Context, read statusBuildRead) context.Context {
-	return context.WithValue(ctx, statusBuildReadKey{}, read)
-}
-
-func statusBuildReadFrom(ctx context.Context) statusBuildRead {
-	read, _ := ctx.Value(statusBuildReadKey{}).(statusBuildRead)
-	return read
-}
-
-// statusSettledBuild reports whether build is a finished build of head.
-func statusSettledBuild(build *StatusBuild, head string) bool {
-	if build == nil || head == "" || build.SHA == nil || build.Checks == nil || !strings.EqualFold(*build.SHA, head) {
-		return false
-	}
-	switch *build.Checks {
-	case "SUCCESS", "FAILURE", "ERROR":
-		return true
-	}
-	return false
-}
-
 const statusGHBuildQuery = `query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){target{... on Commit{oid statusCheckRollup{state contexts(first:50){nodes{__typename ... on CheckRun{checkSuite{workflowRun{runNumber url}}} ... on StatusContext{targetUrl}}}}}}}}}`
 
 func statusGHBuild(slug, branch string) (*StatusBuild, error) {
@@ -396,6 +363,39 @@ func statusParseBBBuild(raw []byte, slug, branch string) (*StatusBuild, error) {
 		return build, nil
 	}
 	return nil, nil
+}
+
+// statusBuildRead is how a background status pass reads one build tier.
+// head is the commit the fetched origin/<branch> ref points at, when known: a
+// finished build of that commit is reused at any age, since it changes only
+// by a rerun, which an explicit refresh reads. age, when longer than the cache
+// age, is the slow cadence of an idle repository (statusIdleBuildAge).
+type statusBuildRead struct {
+	head string
+	age  time.Duration
+}
+
+type statusBuildReadKey struct{}
+
+func statusWithBuildRead(ctx context.Context, read statusBuildRead) context.Context {
+	return context.WithValue(ctx, statusBuildReadKey{}, read)
+}
+
+func statusBuildReadFrom(ctx context.Context) statusBuildRead {
+	read, _ := ctx.Value(statusBuildReadKey{}).(statusBuildRead)
+	return read
+}
+
+// statusSettledBuild reports whether build is a finished build of head.
+func statusSettledBuild(build *StatusBuild, head string) bool {
+	if build == nil || head == "" || build.SHA == nil || build.Checks == nil || !strings.EqualFold(*build.SHA, head) {
+		return false
+	}
+	switch *build.Checks {
+	case "SUCCESS", "FAILURE", "ERROR":
+		return true
+	}
+	return false
 }
 
 func statusForgeBuild(forge, slug, branch string) (*StatusBuild, error) {

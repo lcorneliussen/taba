@@ -449,3 +449,55 @@ func TestStatusBudget634BuildFactsPass(t *testing.T) {
 	budget634Age(t, statusIdleBuildAge()+time.Second)
 	want("idle past the slow cadence", pass(StatusRefreshBackground), "PENDING", 5)
 }
+
+// A finished Bitbucket build of the head that only the branch's own pipelines
+// page carries (the recent page lists other branches) is reused as well.
+func TestStatusBudget634SettledBuildFromTheBranchPage(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TABA_FORGE_CACHE_AGE", "")
+	head := strings.Repeat("5", 40)
+	page := func(branch, hash string) string {
+		return fmt.Sprintf(`{"values":[{"build_number":3,"state":{"name":"COMPLETED","result":{"name":"SUCCESSFUL"}},"target":{"ref_name":%q,"selector":{"type":"branches"},"commit":{"hash":%q}}}]}`, branch, hash)
+	}
+	var recent, branch atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("target.branch") == "main" {
+			branch.Add(1)
+			fmt.Fprint(w, page("main", head))
+			return
+		}
+		recent.Add(1)
+		fmt.Fprint(w, page("other", strings.Repeat("6", 40)))
+	}))
+	defer server.Close()
+	old := statusBBAPI
+	statusBBAPI = server.URL
+	defer func() { statusBBAPI = old }()
+	ctx := statusWithBuildRead(context.Background(), statusBuildRead{head: head})
+	for i := range 3 {
+		build, err := statusBBBuildContext(ctx, "team/widget", "main")
+		if err != nil || build == nil || build.Checks == nil || *build.Checks != "SUCCESS" {
+			t.Fatalf("build %d = %+v, %v", i, build, err)
+		}
+		budget634Age(t, 24*time.Hour)
+	}
+	if recent.Load() != 1 || branch.Load() != 1 {
+		t.Fatalf("recent page read %d times and branch page %d times, want once each", recent.Load(), branch.Load())
+	}
+}
+
+// A settling read under `r` that finds the PR open again does not settle it:
+// the PR goes on to its list, which shows it live.
+func TestStatusBudget634ExplicitRefreshUnsettledPRGoesToItsList(t *testing.T) {
+	d, _ := budget634Unlisted(t)
+	d.setPR("example/r1", "11", "OPEN")
+	foreground424Budget(t, "bitbucket.org", 8, statusForgeNow())
+	lists := d.listReads()
+	if row := demand562Row(t, d.refresh(0), "r1", "11"); row.State != "OPEN" || row.Freshness != "live" {
+		t.Fatalf("reopened PR row %+v", row)
+	}
+	if views, got := d.reads("view", "r1", "11"), d.listReads()-lists; views != 1 || got != 1 {
+		t.Fatalf("%d PR reads and %d list reads, want one each", views, got)
+	}
+}

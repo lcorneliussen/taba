@@ -80,8 +80,9 @@ type statusSettlingKey struct{}
 // statusSettlingContext marks reads that end a PR's future cost, such as the
 // read of a PR missing from a current, complete open list and the activity
 // read that dates its merge or decline. They take the reserved tokens of the
-// burst, and a background one waits up to one refill for a token
-// (statusTakeForgeToken).
+// burst, and one admitted through statusTakeForgeToken (under `r` too, as
+// for an activity read) waits up to one refill for a token. A read an explicit
+// refresh admits itself (statusTakeForegroundToken) takes the reserve anyway.
 func statusSettlingContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, statusSettlingKey{}, true)
 }
@@ -180,7 +181,7 @@ func statusTakeForgeToken(ctx context.Context, forge string) error {
 	return err
 }
 
-// statusTakeSettlingTokenWaiting admits a background settling read: from the
+// statusTakeSettlingTokenWaiting admits a settling read: from the
 // reserve at once, or else with one more try when the next refill is at most
 // one provider refill interval away. A refill taken by another reader first
 // defers the read; it is not chased further.
