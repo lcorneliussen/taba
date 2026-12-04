@@ -16,10 +16,15 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-// taba status <name> --json under the gateway carries, per collection, where
-// reading it spent its time: the same profile shape as taba status --json,
-// with counts and durations only.
-func TestGatewayStatusJSONCarriesProfilePerCollection(t *testing.T) {
+// Synthetic identifiers, each of which must stay out of the profile.
+const profileCollection, profileRepo, profileOwner, profileTitle = "77-hidden-task", "secret-widget", "private-ws", "Confidential rollout plan"
+
+// profileGateway is a gateway state dir with one collection: a worktree of a
+// Bitbucket clone whose base counts as freshly fetched, so status stays off
+// the network. It returns the state dir.
+func profileGateway(t *testing.T) string {
+	t.Helper()
+	const collection, repo, owner = profileCollection, profileRepo, profileOwner
 	for name, value := range map[string]string{"GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com",
 		"GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_GLOBAL": "/dev/null"} {
 		t.Setenv(name, value)
@@ -35,8 +40,6 @@ func TestGatewayStatusJSONCarriesProfilePerCollection(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	// Synthetic identifiers, each of which must stay out of the profile.
-	const collection, repo, owner, title = "77-hidden-task", "secret-widget", "private-ws", "Confidential rollout plan"
 	clone := filepath.Join(state, "repos", repo)
 	git(state, "init", "-q", "-b", "main", clone)
 	git(clone, "commit", "-q", "--allow-empty", "-m", "init")
@@ -48,6 +51,16 @@ func TestGatewayStatusJSONCarriesProfilePerCollection(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(git(clone, "rev-parse", "--absolute-git-dir"), "wtc-base-fetched"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+
+	return state
+}
+
+// taba status <name> --json under the gateway carries, per collection, where
+// reading it spent its time: the same profile shape as taba status --json,
+// with counts and durations only.
+func TestGatewayStatusJSONCarriesProfilePerCollection(t *testing.T) {
+	state := profileGateway(t)
+	const collection, repo, owner, title = profileCollection, profileRepo, profileOwner, profileTitle
 
 	old := openclaw.BitbucketPullRequest
 	t.Cleanup(func() { openclaw.BitbucketPullRequest = old })
@@ -151,4 +164,46 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(out)
+}
+
+// Each step of reading a collection is timed in its phase. The clock moves
+// one second whenever the profile reads it, so a phase that is opened and
+// closed gets time and one that is not wired gets none. The reads, in order:
+// start; fetch open, close; git open; forge open; the forge call's start and
+// end; forge close; git close; services open, close; git open (harness and
+// workers), close; the report. Each open gives the second before it to the
+// phase it interrupts or to other, so: fetch 1, git 3 (two around the
+// nested read, one for the harness and the workers), forge 3, services 1,
+// other 5, wall 13.
+func TestGatewayCollectionStatusTimesEachStep(t *testing.T) {
+	state := profileGateway(t)
+	old := openclaw.BitbucketPullRequest
+	t.Cleanup(func() { openclaw.BitbucketPullRequest = old })
+	openclaw.BitbucketPullRequest = func(_, _, _, _ string) (*openclaw.PullRequest, *openclaw.ReadRefusal, *openclaw.ReadFreshness) {
+		return nil, &openclaw.ReadRefusal{Cause: "timeout", Message: "timed out"}, nil
+	}
+	all, err := openclaw.ManagedCollections(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time {
+		tick = tick.Add(time.Second)
+		return tick
+	}
+	col := gatewayCollectionStatus(profileCollection, all, nil, openclaw.NewStatusProfileAt(clock))
+	if col.Profile == nil {
+		t.Fatal("no profile")
+	}
+	want := taba.StatusProfilePhases{FetchMS: 1000, GitMS: 3000, ForgeMS: 3000, ServicesMS: 1000, OtherMS: 5000}
+	if col.Profile.Phases != want {
+		t.Errorf("phases %+v, want %+v", col.Profile.Phases, want)
+	}
+	if col.Profile.WallMS != 13000 {
+		t.Errorf("wall %d ms", col.Profile.WallMS)
+	}
+	calls := []taba.StatusProfileCalls{{Kind: "pr", Client: "other", Count: 1, Failed: 1, TotalMS: 1000, MaxMS: 1000}}
+	if !slices.Equal(col.Profile.ForgeCalls, calls) {
+		t.Errorf("forge calls %+v", col.Profile.ForgeCalls)
+	}
 }

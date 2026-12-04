@@ -1057,8 +1057,8 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 	return w.Flush()
 }
 
-// gatewayCollectionStatus reads collection name for status, recording where
-// the time goes into profile.
+// gatewayCollectionStatus is the status of the collection called name,
+// with where reading it spent its time recorded into profile.
 func gatewayCollectionStatus(name string, all map[string][]string, subs []string, profile *openclaw.StatusProfile) gatewayCollection {
 	endFetch := profile.Phase(openclaw.ProfileFetch)
 	openclaw.FetchBases(all[name], openclaw.FetchBaseInterval)

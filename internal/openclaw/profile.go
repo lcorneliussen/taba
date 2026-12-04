@@ -96,9 +96,10 @@ type ProfileCalls struct {
 }
 
 // NewStatusProfile starts a profile now.
-func NewStatusProfile() *StatusProfile { return newStatusProfileAt(time.Now) }
+func NewStatusProfile() *StatusProfile { return NewStatusProfileAt(time.Now) }
 
-func newStatusProfileAt(now func() time.Time) *StatusProfile {
+// NewStatusProfileAt starts a profile on clock now, which a test can control.
+func NewStatusProfileAt(now func() time.Time) *StatusProfile {
 	start := now()
 	return &StatusProfile{now: now, started: start, mark: start, calls: map[ProfileCallKey]*profileCallStats{}}
 }

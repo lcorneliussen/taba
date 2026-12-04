@@ -22,7 +22,7 @@ func newProfileClock() (*profileClock, func() time.Time) {
 // add up to the wall time.
 func TestStatusProfileAttributesNestedPhases(t *testing.T) {
 	clock, now := newProfileClock()
-	p := newStatusProfileAt(now)
+	p := NewStatusProfileAt(now)
 	endFetch := p.Phase(ProfileFetch)
 	clock.advance(1 * time.Second)
 	endFetch()
@@ -70,7 +70,7 @@ func TestStatusProfileAttributesNestedPhases(t *testing.T) {
 // known client, anything else is other.
 func TestStatusProfileGroupsForgeCallsWithAllowlistedLabels(t *testing.T) {
 	clock, now := newProfileClock()
-	p := newStatusProfileAt(now)
+	p := NewStatusProfileAt(now)
 	call := func(kind, client string, d time.Duration, failed bool) {
 		done := p.ForgeCall(kind, client)
 		clock.advance(d)
@@ -123,7 +123,7 @@ func TestProfiledCheckoutsStatusRecordsPullRequestReads(t *testing.T) {
 	t.Run("bitbucket", func(t *testing.T) {
 		dir := repo("https://bitbucket.org/example-ws/widget.git")
 		clock, now := newProfileClock()
-		p := newStatusProfileAt(now)
+		p := NewStatusProfileAt(now)
 		old := BitbucketPullRequest
 		t.Cleanup(func() { BitbucketPullRequest = old })
 		BitbucketPullRequest = func(_, _, _, _ string) (*PullRequest, *ReadRefusal, *ReadFreshness) {
