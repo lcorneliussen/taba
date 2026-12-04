@@ -81,7 +81,10 @@ rationale, contracts, directives and API documentation.
 The default model tiers come from `HARNESS_REVIEW_STRONG`,
 `HARNESS_REVIEW_STANDARD`, `HARNESS_REVIEW_FAST`, and `HARNESS_REVIEW_LEAD`.
 `--strong`, `--standard`, `--fast`, and `--lead` override them per run. Each
-spec is an `agent:model` chain. Supported agents are Claude, Codex, and Grok.
+spec is an `agent:model` chain. Supported agents are Claude, Codex, Grok and
+agy (the Antigravity client); public review runs only Claude or a custom
+launcher. A concern's `prefer:` names an agent to use when it is available;
+`run.log` says which one ran and why.
 
 Before every external write, inspect the exact destination and outgoing text.
 Public PRs must not include private project names, paths, or adoption links.

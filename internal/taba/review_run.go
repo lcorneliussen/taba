@@ -618,19 +618,27 @@ func alignReviewHeading(summary, verdict string) string {
 	return summary[:match[0]] + heading + summary[match[1]:]
 }
 
-func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, manifest ReviewManifest, id, path, template string, opt ReviewRunOptions) string {
+func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, manifest ReviewManifest, id, path, template string, opt ReviewRunOptions) (entry string) {
 	bundle := dirs.bundle
+	// The agent choice leads the concern's run.log entry, whatever its outcome.
+	var note string
+	defer func() { entry = note + entry }()
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return reviewConcernError(dirs, id, err.Error())
 	}
-	tier, needs := "standard", ""
+	tier, needs, prefer := "standard", "", ""
 	for _, line := range strings.Split(string(body), "\n") {
 		if strings.HasPrefix(line, "tier:") {
 			tier = strings.TrimSpace(strings.TrimPrefix(line, "tier:"))
 		}
 		if strings.HasPrefix(line, "needs:") {
 			needs = strings.TrimSpace(strings.TrimPrefix(line, "needs:"))
+		}
+		if strings.HasPrefix(line, "prefer:") {
+			// An agent spec never holds "#": the rest of the line is a comment.
+			value, _, _ := strings.Cut(strings.TrimPrefix(line, "prefer:"), "#")
+			prefer = strings.Trim(strings.TrimSpace(value), `"'`)
 		}
 	}
 	if needs == "downstream" && !hasReviewSnapshots(bundle) {
@@ -644,6 +652,8 @@ func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, mani
 	} else if tier == "fast" {
 		spec = opt.Fast
 	}
+	spec, choice := reviewConcernSpec(prefer, spec, manifest.Public)
+	note = noteReviewConcernSpec(id, choice)
 	prompt := filepath.Join(dirs.runner, ".prompts", id+".md")
 	findings := filepath.Join(bundle, "findings", id+".json")
 	_ = os.Remove(findings)
@@ -815,6 +825,11 @@ func runReviewChain(ctx context.Context, dirs reviewRunDirs, prompt, specs strin
 		_ = os.Remove(statsPath)
 		output, elapsed, err := launchReviewAgent(ctx, dirs, prompt, agent, model, timeout, statsPath)
 		limited := reviewAgentLimited(output, err)
+		if agent == "agy" && envcompat.Getenv("TABA_REVIEW_AGENT_CMD") == "" {
+			if agyLimited, found := reviewAgyLimited(output); found {
+				limited = agyLimited
+			}
+		}
 		if limited && err == nil {
 			err = fmt.Errorf("%s reported a review usage limit", agent)
 		}
@@ -896,6 +911,14 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 			}
 			args = append(args, "--reasoning-effort", reviewEnv("HARNESS_REVIEW_GROK_EFFORT", "low"))
 			cmd = exec.CommandContext(ctx, "grok", args...)
+		case agent == "agy":
+			if err := reviewAgyCapability(); err != nil {
+				return nil, 0, err
+			}
+			if err := reviewAgyStage(bundle, repoDir); err != nil {
+				return nil, 0, err
+			}
+			cmd = exec.CommandContext(ctx, "agy", reviewAgyArgs(model, repoDir)...)
 		default:
 			return nil, 0, fmt.Errorf("unsupported review agent %q", agent)
 		}
@@ -939,6 +962,13 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 			return output, elapsed, fmt.Errorf("review agent stopped: %w", cause)
 		}
 		return output, elapsed, fmt.Errorf("review agent timed out after %s", timeout)
+	}
+	// agy's JSON result explains a failure better than its exit status, and
+	// it may report one while exiting with status 0.
+	if custom == "" && agent == "agy" {
+		if failure := reviewAgyFailure(output); failure != nil {
+			err = failure
+		}
 	}
 	return output, elapsed, err
 }
