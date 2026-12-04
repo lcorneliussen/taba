@@ -29,6 +29,8 @@ func (c *Context) GeneratedEnvironment() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot inspect collection environment")
 	}
+	// Opening this collection already refused a non-regular file (the
+	// receiving-environment check); this keeps a later swap from being read.
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("collection environment must be a regular file, not a symlink or special file")
 	}

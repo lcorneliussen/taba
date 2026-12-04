@@ -146,8 +146,8 @@ func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen 
 	return nil
 }
 
-// notOpenedError: new made the collection and it is usable; only opening it
-// failed. It says so, and how to open it, rather than that nothing changed.
+// notOpenedError: new created the collection; opening it failed. It says
+// so, and how to open it, rather than that nothing changed.
 type notOpenedError struct {
 	collection string
 	cause      error
