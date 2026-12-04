@@ -22,12 +22,22 @@ func TestEmbeddedReleaseNotes(t *testing.T) {
 	}
 	for i, note := range notes {
 		// 0.1.x notes keep their original "# wtc" heading; from 0.2.0-0 on,
-		// pre-releases included, notes are headed with branding.Product.
-		header := "# " + branding.Product + " " + note.Version + "\n"
-		if v, err := releaseVersion(note.Version); err == nil && v.LessThan(semver.MustParse("0.2.0-0")) {
-			header = "# wtc " + note.Version + "\n"
+		// pre-releases included, notes are headed with branding.Product or,
+		// as the tag workflow also accepts, plain "# taba".
+		headers := []string{
+			"# " + branding.Product + " " + note.Version + "\n",
+			"# taba " + note.Version + "\n",
 		}
-		if !strings.HasPrefix(note.Content, header) || strings.TrimSpace(strings.TrimPrefix(note.Content, header)) == "" {
+		if v, err := releaseVersion(note.Version); err == nil && v.LessThan(semver.MustParse("0.2.0-0")) {
+			headers = []string{"# wtc " + note.Version + "\n"}
+		}
+		header := ""
+		for _, h := range headers {
+			if strings.HasPrefix(note.Content, h) {
+				header = h
+			}
+		}
+		if header == "" || strings.TrimSpace(strings.TrimPrefix(note.Content, header)) == "" {
 			t.Fatalf("missing heading or body for %s", note.Version)
 		}
 		if note.Version == "unreleased" {
