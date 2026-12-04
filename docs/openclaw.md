@@ -646,6 +646,19 @@ a fresh status before clearing the row's busy state. A refresh failure is
 distinct from a successful publication. `node --test openclaw-plugin/test/`
 exercises rendering and interaction contracts against a minimal DOM.
 
+Each collection in `taba status <name> --json` also carries a `profile`: where
+reading it spent its time, in the shape `taba status --json` reports (see
+[Where a run spends its time](status.md#where-a-run-spends-its-time)). Under the
+gateway the phases are `fetch` (refreshing the clones' bases), `git` (reading the
+checkouts, the harness and the workers), `forge` (pull request reads) and
+`services` (keeping the collection folder and reading its services); `builds`
+and `publish` stay zero, as do `budget` and `waits`, which the gateway does not
+use. Pull request reads are counted as kind `pr`, client `gh` for GitHub and
+`other` for Bitbucket, whose reader chooses its own client. Each collection is
+timed from the start of its own reading, and `outcome` is always `complete`: the
+gateway path has no partial profile. Like the command's profile, it holds counts
+and durations only, never names, paths, URLs or credentials.
+
 ## Install
 
 The plugin's visible name is **taba**, formerly wtc, with the bundled SVG mark and selectable

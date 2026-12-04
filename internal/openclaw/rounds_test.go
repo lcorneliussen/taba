@@ -64,7 +64,7 @@ func TestCatchUpReturnsMergedBranchesToTip(t *testing.T) {
 			if git("branch", "--show-current") != "" || git("rev-parse", "refs/heads/"+c.Branch()) != old {
 				t.Fatal("did not detach, or rewrote the completed branch")
 			}
-			s := checkoutStatus(c.Dir, true)
+			s := checkoutStatus(c.Dir, true, nil)
 			if s.Error != "" || s.Branch != "" || s.PullRequest != nil || len(s.PullRequests) != 1 || s.PullRequests[0].Number != 7 || s.Next != nil {
 				t.Fatalf("after catch-up: %+v", s)
 			}
@@ -76,7 +76,7 @@ func TestCatchUpReturnsMergedBranchesToTip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := fresh.CatchUp(); err != nil || len(checkoutStatus(c.Dir, false).PullRequests) != 1 {
+			if _, err := fresh.CatchUp(); err != nil || len(checkoutStatus(c.Dir, false, nil).PullRequests) != 1 {
 				t.Fatalf("repeat: %v", err)
 			}
 		})
@@ -100,7 +100,7 @@ func TestMergedCatchUpPreservesFollowUpWork(t *testing.T) {
 	git("commit", "-qm", "next round")
 	before := git("rev-parse", "HEAD")
 	git("remote", "set-url", "origin", "https://github.com/example-org/docs.git")
-	s := checkoutStatus(c.Dir, true)
+	s := checkoutStatus(c.Dir, true, nil)
 	if s.PullRequest == nil || s.PullRequest.Head != head || s.Next == nil || s.Next.Step != "new-branch" {
 		t.Fatalf("decoded follow-up state: %+v", s)
 	}
@@ -124,7 +124,7 @@ func TestCompletedRoundKeepsNonDefaultBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh, err := OpenCatchUpCheckout(c.Dir, "")
-	if err != nil || fresh.Dest != "release" || checkoutStatus(c.Dir, false).Base != "origin/release" {
+	if err != nil || fresh.Dest != "release" || checkoutStatus(c.Dir, false, nil).Base != "origin/release" {
 		t.Fatalf("lost base: %+v %v", fresh, err)
 	}
 }
@@ -148,7 +148,7 @@ func TestResolutionWorkInLegacyMergeGetsANewBranch(t *testing.T) {
 	before := git("rev-parse", "HEAD")
 	mergedPRCommand(t, head, merge)
 	git("remote", "set-url", "origin", "https://github.com/example-org/docs.git")
-	s := checkoutStatus(c.Dir, true)
+	s := checkoutStatus(c.Dir, true, nil)
 	if s.Next == nil || s.Next.Step != "new-branch" {
 		t.Fatalf("resolution work: %+v", s.Next)
 	}

@@ -28,7 +28,7 @@ try { for(const [scenario,repos] of Object.entries(scenarios)) for(const view of
  const before=await measure();
  if(width>=760)assert(await root.locator(".wtc-repo-branch").evaluateAll(ns=>ns.every(n=>n.getBoundingClientRect().width<=200.5)), "wide branch columns stay capped so facts remain dense");
  assert(await root.locator('.wtc-repo-pr-slots>span:first-child').evaluateAll(ns=>ns.every(n=>{const clip=n.getBoundingClientRect();return [...n.querySelectorAll('a,span')].filter(x=>x.textContent.trim()).every(x=>{const r=x.getBoundingClientRect();return r.left>=clip.left-.5&&r.right<=clip.right+.5;});})), 'PR identity and status marks must be visible');assert(await root.locator('.wtc-next-step>.wtc-action-menu').evaluateAll(ns=>ns.every(n=>{const r=n.getBoundingClientRect(),p=n.parentElement.parentElement.getBoundingClientRect();return r.left>=p.left-.5&&r.right<=p.right+.5})), 'overflow controls must fit their cells');assert(!before.overflow,`${scenario}/${view}/${width} overflow`);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
- if(scenario==='sparse'&&width>=390)assert.equal(before.folded,false,'Sparse rows should fit without an empty PR lane');
+ if(scenario==='sparse'&&width>=520)assert.equal(before.folded,false,'Sparse rows should fit without an empty PR lane');
  for(const cell of before.cells) {assert.equal(cell.box.width,44);assert.equal(cell.box.height,24);assert(Math.abs(cell.box.x-before.headerX)<.5,'local changes align with group action');}
  if(scenario==='preview') {
   const b=root.locator('button[title^="Catch up all 2 eligible"]').first();const bounds=await root.boundingBox();

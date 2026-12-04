@@ -1168,6 +1168,10 @@ test("composer: after a merge, ↓ leaves the finished branch even at the tip", 
   await settle();
   const card = [...host.all()].find((n) => n.className === "wtc-collection-card");
   const downs = [...card.all()].filter((n) => n.tagName === "BUTTON" && n.textContent === "↓");
+  // A bare glyph takes the same icon/value cell as a counted one, so it lines up.
+  const bare = downs.find((n) => n.title.startsWith("#2 was merged."));
+  assert.ok(bare.className.includes("wtc-count-control")); // taba:allow-wtc: existing control-UI class names
+  assert.deepEqual(bare.children.map((n) => [n.className, n.textContent]), [["wtc-count-icon", "↓"], ["wtc-count-value", ""]]); // taba:allow-wtc: existing control-UI class names
   assert.ok(downs.some((n) => n.title === "#2 was merged. Return to main's tip, detached; keep it in the pull request list. The next change starts a new branch"));
   // Collapsed, both completed branches still need to be left.
   assert.ok(downs.some((n) => n.title.startsWith("Catch up site (#2 merged)")));
@@ -3192,7 +3196,8 @@ test("sparse facts use one line at intermediate widths and observed columns stay
   const resize=width=>observers.slice(start).forEach(o=>o.fn([{contentRect:{width}}]));
   const refresh=async()=>{await [...host.all()].find(n=>n.tagName==="BUTTON"&&(n.title==="Refresh"||/^Updated .*Refresh/.test(n.title))).onclick({preventDefault(){},stopPropagation(){}});await settle();};
   try {
-   resize(390);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Next"]);
+   resize(360);assert.deepEqual(tables(host)[0][0],["Repository","Next"],"a 13-character name folds the table rather than being cut");
+   resize(440);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Next"]);
    assert.equal([...host.all()].some(n=>n.className==="wtc-repo-facts"),false);
    const tracks=[...host.all()].find(n=>n.className==="wtc-change-slots").style.cssText;
    collections.set(context.props.sessionKey,collection([repo("agent-harness"),repo("site",{dirty:0})]));await refresh();
@@ -3200,7 +3205,7 @@ test("sparse facts use one line at intermediate widths and observed columns stay
    collections.set(context.props.sessionKey,busy);await refresh();
    assert.deepEqual(tables(host)[0][0],["Repository","Next"],"a PR and more facts need folding at the same width");
    resize(560);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Pull request","Next"]);
-   calls.length=0;resize(390);resize(560);assert.equal(calls.length,0,"layout changes never dispatch actions");
+   calls.length=0;resize(440);resize(560);assert.equal(calls.length,0,"layout changes never dispatch actions");
   }finally{view.dispose();}
  }}finally{delete globalThis.ResizeObserver;}
 });
