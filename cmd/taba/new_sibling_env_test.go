@@ -96,6 +96,10 @@ func TestNewStillRefusesForeignControlRootForSibling(t *testing.T) {
 			t.Fatalf("refusal lacks %q: %v", want, err)
 		}
 	}
+	// The refusal carries "; no files changed"; new did create files.
+	if strings.Contains(err.Error(), "no files changed") {
+		t.Fatalf("refusal claims nothing changed after creating the collection: %v", err)
+	}
 	if os.Getenv("TABA_CONFIG_ROOT") != foreign {
 		t.Fatal("a foreign control root was removed from the caller's environment")
 	}

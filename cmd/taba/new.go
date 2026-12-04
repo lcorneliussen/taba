@@ -158,6 +158,9 @@ func notOpened(collection string, cause error) error {
 }
 
 func (e *notOpenedError) Error() string {
+	// Receiving-policy refusals (receiving_scope.go) end in "; no files
+	// changed", which is true of opening but false of new: the collection was
+	// just created. Keep the reason and its guidance, not that claim.
 	reason := strings.TrimSuffix(e.cause.Error(), "; no files changed")
 	return fmt.Sprintf("collection %s was created but not opened: %s; to open it: cd %s && %s open", e.collection, reason, shellQuote(e.collection), branding.Name())
 }
