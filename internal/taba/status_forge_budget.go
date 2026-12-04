@@ -181,20 +181,28 @@ func statusTakeForgeToken(ctx context.Context, forge string) error {
 }
 
 // statusTakeSettlingTokenWaiting admits a background settling read: from the
-// reserve at once, or after at most one provider refill interval.
+// reserve at once, or else with one more try when the next refill is at most
+// one provider refill interval away. A refill taken by another reader first
+// defers the read; it is not chased further.
 func statusTakeSettlingTokenWaiting(ctx context.Context, forge string) (time.Duration, error) {
 	limit := statusGitHubEvery
 	if forge == "bitbucket.org" {
 		limit = statusBitbucketEvery
 	}
-	wait, cancel := context.WithTimeout(ctx, limit+time.Second)
-	defer cancel()
-	waited, err := statusTakeTokenWaiting(wait, forge, false, limit)
-	if err != nil && ctx.Err() == nil && wait.Err() != nil {
-		// The refill went elsewhere: the read is deferred, not cancelled.
-		err = &statusAdmissionError{cause: errForgeBudget, retry: statusForgeNow().Add(limit)}
+	err := statusTakeForgeTokenReserving(ctx, forge, false)
+	var refused *statusAdmissionError
+	if !errors.Is(err, errForgeBudget) || !errors.As(err, &refused) {
+		return 0, err
 	}
-	return waited, err
+	delay := refused.retry.Sub(statusForgeNow())
+	if delay > limit {
+		return 0, err
+	}
+	started := time.Now()
+	if err := statusWaitRefresh(ctx, max(0, delay)); err != nil {
+		return time.Since(started), err
+	}
+	return time.Since(started), statusTakeForgeTokenReserving(ctx, forge, false)
 }
 
 // statusTakeForgeTokenReserving takes one token. With reserve, it refuses
