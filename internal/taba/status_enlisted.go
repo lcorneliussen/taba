@@ -660,23 +660,26 @@ func statusSettleFirstCandidate(ctx context.Context, record PRRecord, slug, forg
 }
 
 // statusSettleFirstContext is an explicit refresh's settling read of a PR
-// its last complete open list lacked. It reports false, and the PR goes on
-// to its list, unless the read gave a current observation of a state other
-// than open or draft: a refused, failed or unknown read goes to the list too.
+// its last complete open list lacked. A current observation stands, whatever
+// the state: an ended PR needs no other read, and one found open again is
+// shown from this read, with its Bitbucket head checks, rather than read
+// again or deferred behind its list. It reports false, and the PR goes on to
+// its list, when the read is refused, fails or names no state.
 func statusSettleFirstContext(ctx context.Context, record PRRecord, slug, forge string) (statusPRDetail, bool) {
 	ctx = statusAuthOperation(ctx)
 	if ctx.Err() != nil {
 		return statusPRDetail{}, false
 	}
 	detail := statusReadUnlistedContext(statusSettlingContext(ctx), StatusRefreshForeground, record, slug, forge, statusOperationBegan(ctx))
-	switch detail.State {
-	case "", "UNKNOWN", "OPEN", "DRAFT":
+	if detail.State == "" || detail.State == "UNKNOWN" || statusObservationUnavailable(detail.Freshness) {
 		return detail, false
 	}
-	if statusObservationUnavailable(detail.Freshness) {
-		return detail, false
+	detail = statusObserveDetailContext(ctx, detail, slug, forge)
+	if forge == "bitbucket.org" && (detail.State == "OPEN" || detail.State == "DRAFT") {
+		evidence, _ := statusBBHeadChecksContext(ctx, StatusRefreshForeground, slug, detail.HeadCommit, false)
+		detail = statusWithBBChecks(detail, evidence)
 	}
-	return statusObserveDetailContext(ctx, detail, slug, forge), true
+	return detail, true
 }
 
 // statusLockUnavailableDetail keeps a retained merge or defers, naming the

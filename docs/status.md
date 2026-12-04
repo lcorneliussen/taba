@@ -323,7 +323,8 @@ when the PR is missing from its list and its last observation is not a merge:
 a closed or declined PR can have been reopened and merged between two lists.
 A PR that the last complete list already lacked, and that has no final
 observation, is read first, before any list: one that has ended needs no other
-read, so `r` spends its deadline on what settles something. `r` also reads the
+read, and one found open again is shown from that read, so `r` spends its
+deadline on what settles something. `r` also reads the
 checks of every open Bitbucket head again. It uses the same shared request
 budget and provider cooldown as background readers, including the tokens
 routine reads leave. When the budget is empty it waits for the next refill, at

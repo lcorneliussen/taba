@@ -503,17 +503,31 @@ func TestStatusBudget634SettledBuildFromTheBranchPage(t *testing.T) {
 	}
 }
 
-// A settling read under `r` that finds the PR open again does not settle it:
-// the PR goes on to its list, which shows it live.
-func TestStatusBudget634ExplicitRefreshUnsettledPRGoesToItsList(t *testing.T) {
-	d, _ := budget634Unlisted(t)
-	d.setPR("example/r1", "11", "OPEN")
-	foreground424Budget(t, "bitbucket.org", 8, statusForgeNow())
-	lists := d.listReads()
-	if row := demand562Row(t, d.refresh(0), "r1", "11"); row.State != "OPEN" || row.Freshness != "live" || row.StateSource != "open-list" {
-		t.Fatalf("reopened PR row %+v", row)
-	}
-	if views, got := d.reads("view", "r1", "11"), d.listReads()-lists; views != 1 || got != 1 {
-		t.Fatalf("%d PR reads and %d list reads, want one each", views, got)
+// A settling read under `r` that finds the PR open again shows it from that
+// read, live, with its head checks: it is not read again, and a refused list
+// read cannot defer it.
+func TestStatusBudget634ExplicitRefreshKeepsAReopenedPRLive(t *testing.T) {
+	for _, tokens := range []int{8, 1} {
+		t.Run(fmt.Sprint(tokens, " tokens"), func(t *testing.T) {
+			d, _ := budget634Unlisted(t)
+			d.status = "SUCCESSFUL"
+			d.setPR("example/r1", "11", "OPEN")
+			foreground424Budget(t, "bitbucket.org", tokens, statusForgeNow())
+			c := d.panes[0]
+			snapshot, err := c.statusForgePreviewWithIntent(c.resourceContext(), StatusRefreshForeground, false, true, 1500*time.Millisecond)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := demand562Row(t, snapshot, "r1", "11")
+			if row.State != "OPEN" || row.Freshness != "live" {
+				t.Fatalf("reopened PR row %+v", row)
+			}
+			if got := d.reads("view", "r1", "11"); got != 1 {
+				t.Fatalf("reopened PR read %d times, want once", got)
+			}
+			if tokens > 1 && demand562Checks(row) != "SUCCESS" {
+				t.Fatalf("reopened PR checks %q, want its head's", demand562Checks(row))
+			}
+		})
 	}
 }
