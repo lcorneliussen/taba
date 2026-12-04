@@ -89,3 +89,60 @@ func TestRenderSkillsWithoutWTCCompatPrunesShims(t *testing.T) {
 		}
 	}
 }
+
+func TestReceivingCommandWithoutWTCCompat(t *testing.T) {
+	t.Setenv(envcompat.SwitchName, "")
+	c := fixture(t)
+	for _, key := range rootAliases {
+		t.Setenv(key, "")
+		os.Unsetenv(key)
+	}
+	off := false
+	c.Config.Compat.Legacy = &off
+	data, err := c.RenderEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.WriteEnv(data); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := c.ReceivingCommand("/bin/sh", "-c", `printf '%s|%s' "$TABA_CONFIG_ROOT" "${WTC_CONFIG_ROOT-unset}"`) // taba:allow-wtc: compat switch, goes in 0.3
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("receiver refused a collection without the old names: %s %v", body, err)
+	}
+	if string(body) != c.ConfigRoot+"|unset" {
+		t.Fatalf("child roots: %q", body)
+	}
+}
+
+func TestToolchainCacheReadsTabaName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env.toolchain")
+	if err := os.WriteFile(path, []byte("# Config-SHA256=x\nTABA_TOOLCHAIN_PATH=/bin/a\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readToolchainCache(path); got != "/bin/a" {
+		t.Fatalf("cache without the old name read as %q", got)
+	}
+}
+
+func TestRepairKeepsGeneratedShape(t *testing.T) {
+	c := fixture(t)
+	for _, key := range rootAliases {
+		t.Setenv(key, "")
+	}
+	path := filepath.Join(c.Collection, ".env.collection")
+	if err := os.WriteFile(path, []byte("TABA_COLLECTION='demo'\nTABA_CONFIG_ROOT='/stale'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := RepairGeneratedEnvironment(c.Collection, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Env, "TABA_CONFIG_ROOT=") || strings.Contains(result.Env, "WTC_") { // taba:allow-wtc: compat switch, goes in 0.3
+		t.Fatalf("repair changed the file's names:\n%s", result.Env)
+	}
+}

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/retry"
 	"taba.sh/taba/internal/taba"
@@ -221,12 +220,12 @@ func openWorkspaceEnvironment(target *taba.Context, session, name string) ([]str
 			env = append(env, setting)
 		}
 	}
-	env = append(env, envcompat.Both("WTC_CONFIG_ROOT", "'"+scope.Root+"'")...)
+	env = append(env, target.BothNames("WTC_CONFIG_ROOT", "'"+scope.Root+"'")...)
 	path, err := target.AgentToolchainPath(true)
 	if err == nil && path != "" {
-		env = append(env, envcompat.Both("WTC_TOOLCHAIN_PATH", path)...)
+		env = append(env, target.BothNames("WTC_TOOLCHAIN_PATH", path)...)
 	}
-	env = append(env, envcompat.Both("WTC_AGENT_NAME", openAgentName(session, name))...)
+	env = append(env, target.BothNames("WTC_AGENT_NAME", openAgentName(session, name))...)
 	return env, nil
 }
 

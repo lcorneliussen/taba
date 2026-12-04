@@ -101,8 +101,13 @@ func withLocalMiseOverride(fingerprint, collection string) (string, error) {
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
+// readToolchainCache reads the cached path under either name: a collection
+// with the old names off writes only the TABA_ one.
 func readToolchainCache(path string) string {
-	return readToolchainCacheField(path, "WTC_TOOLCHAIN_PATH=")
+	if value := readToolchainCacheField(path, "TABA_TOOLCHAIN_PATH="); value != "" {
+		return value
+	}
+	return readToolchainCacheField(path, "WTC_TOOLCHAIN_PATH=") // taba:allow-wtc: compat switch, goes in 0.3
 }
 
 func readToolchainCacheField(path, prefix string) string {

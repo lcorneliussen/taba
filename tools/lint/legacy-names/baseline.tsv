@@ -212,7 +212,7 @@
 4	internal/taba/add_repo_test.go
 13	internal/taba/adhoc.go
 20	internal/taba/adhoc_test.go
-13	internal/taba/agent_env.go
+12	internal/taba/agent_env.go
 5	internal/taba/agent_env_test.go
 7	internal/taba/bitbucket_client_selection_test.go
 4	internal/taba/bitbucket_joint_contract_test.go
@@ -319,7 +319,7 @@
 1	internal/taba/project_inspect_test.go
 1	internal/taba/project_root.go
 6	internal/taba/project_root_test.go
-9	internal/taba/receiving_env.go
+6	internal/taba/receiving_env.go
 2	internal/taba/receiving_scope.go
 3	internal/taba/receiving_scope_regression_test.go
 9	internal/taba/receiving_scope_test.go

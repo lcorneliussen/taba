@@ -45,6 +45,9 @@ func RepairGeneratedEnvironment(start string, dryRun bool) (GeneratedEnvRepair, 
 		return result, fmt.Errorf("generated-root repair requires an existing regular generated environment")
 	}
 	var out bytes.Buffer
+	// Repair opens no Context, so it keeps the file's shape: the old spelling
+	// is written again only if the generated file had it.
+	legacy := false
 	for _, line := range strings.Split(strings.TrimSuffix(string(old), "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -54,6 +57,9 @@ func RepairGeneratedEnvironment(start string, dryRun bool) (GeneratedEnvRepair, 
 		match := generatedAssignment.FindStringSubmatch(trimmed)
 		if match == nil {
 			return result, fmt.Errorf("generated-root repair refuses nonliteral shell configuration; no files changed")
+		}
+		if strings.HasPrefix(match[1], "WTC_") { // taba:allow-wtc: compat switch, goes in 0.3
+			legacy = true
 		}
 		switch match[1] {
 		case "TABA_CONFIG_ROOT", "WTC_CONFIG_ROOT", "GH_CONFIG_DIR", "JIRA_CONFIG_FILE", "TWG_SITE":
@@ -67,7 +73,7 @@ func RepairGeneratedEnvironment(start string, dryRun bool) (GeneratedEnvRepair, 
 	if err != nil {
 		return result, err
 	}
-	for _, setting := range envcompat.Both("WTC_CONFIG_ROOT", value) {
+	for _, setting := range envcompat.BothFor(legacy, "WTC_CONFIG_ROOT", value) {
 		fmt.Fprintln(&out, setting)
 	}
 	data := out.Bytes()

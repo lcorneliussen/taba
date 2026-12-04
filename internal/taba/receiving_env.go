@@ -16,10 +16,12 @@ func (c *Context) ReceivingEnvironment(base []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scope.environment(base, c.Collection), nil
+	return scope.environment(base, c.Collection, c.WTCCompat()), nil
 }
 
-func (s ResolvedScope) environment(base []string, collection string) []string {
+// legacy carries the collection's own compatibility setting, which may
+// differ from the process's during a sweep.
+func (s ResolvedScope) environment(base []string, collection string, legacy bool) []string {
 	var env []string
 	for _, setting := range base {
 		key, _, _ := strings.Cut(setting, "=")
@@ -30,9 +32,9 @@ func (s ResolvedScope) environment(base []string, collection string) []string {
 		env = append(env, setting)
 	}
 	if collection != "" {
-		env = append(env, envcompat.Both("WTC_COLLECTION", filepath.Base(collection))...)
+		env = append(env, envcompat.BothFor(legacy, "WTC_COLLECTION", filepath.Base(collection))...)
 	}
-	return append(env, envcompat.Both("WTC_CONFIG_ROOT", s.Root)...)
+	return append(env, envcompat.BothFor(legacy, "WTC_CONFIG_ROOT", s.Root)...)
 }
 
 // ReceivingCommand preserves local shell environment behavior, but verifies
@@ -67,13 +69,14 @@ func (c *Context) ReceivingCommand(program string, args ...string) (*exec.Cmd, e
 [ ! -f "$1" ] || . "$1"
 [ ! -f "$2" ] || . "$2"
 if { [ "${TABA_CONFIG_ROOT-}" != "$3" ] && [ "${TABA_CONFIG_ROOT-}" != "$4" ]; } ||
-   { [ "${WTC_CONFIG_ROOT-}" != "$3" ] && [ "${WTC_CONFIG_ROOT-}" != "$5" ]; }; then
+   { [ -n "${WTC_CONFIG_ROOT+set}" ] && [ "${WTC_CONFIG_ROOT-}" != "$3" ] && [ "${WTC_CONFIG_ROOT-}" != "$5" ]; }; then # taba:allow-wtc: an unset old root is no conflict
   echo 'collection environment conflicts with receiving secrets policy; regenerate env' >&2
   exit 1
 fi
-export TABA_CONFIG_ROOT="$3" WTC_CONFIG_ROOT="$3"
-shift 5
-exec "$@"`, "taba-receiver", filepath.Join(c.Collection, ".env.collection"), filepath.Join(c.Collection, ".env.collection.local"), scope.Root, spellings["TABA_CONFIG_ROOT"], spellings["WTC_CONFIG_ROOT"], program}
+export TABA_CONFIG_ROOT="$3"
+if [ "$6" = on ]; then export WTC_CONFIG_ROOT="$3"; else unset WTC_CONFIG_ROOT; fi # taba:allow-wtc: compat switch, goes in 0.3
+shift 6
+exec "$@"`, "taba-receiver", filepath.Join(c.Collection, ".env.collection"), filepath.Join(c.Collection, ".env.collection.local"), scope.Root, spellings["TABA_CONFIG_ROOT"], spellings["WTC_CONFIG_ROOT"], compatWord(c.WTCCompat()), program}
 	cmd := exec.Command("/bin/sh", append(argv, args...)...)
 	cmd.Env, cmd.Dir = env, c.Collection
 	return cmd, nil
