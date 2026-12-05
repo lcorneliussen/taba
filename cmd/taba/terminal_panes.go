@@ -3,18 +3,127 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 
 	"taba.sh/taba/internal/wtc"
 )
 
-// catchUpPanes is nil for herdr, which catch-up reaches itself.
+// catchUpPanes is nil when every collection lives in herdr, which catch-up
+// reaches itself. Otherwise it routes each collection to the runtime that
+// holds it, so a sweep reaches collections in herdr and Rex side by side.
 func catchUpPanes(c *wtc.Context) (wtc.CatchUpPanes, error) {
-	kind, err := openMultiplexer(c)
-	if err != nil || kind == "herdr" {
+	kind, err := machineMultiplexer(c)
+	if err != nil {
 		return nil, err
 	}
-	return rexCatchUpPanes{session: openSession(c, "")}, nil
+	if own, err := openMultiplexer(c); err != nil {
+		return nil, err
+	} else if own != kind {
+		kind = "mixed"
+	}
+	if kind == "herdr" && !workspaceRecordsOtherRuntime(c, "herdr") {
+		return nil, nil
+	}
+	if kind == "rex" && !workspaceRecordsOtherRuntime(c, "rex") {
+		return rexCatchUpPanes{session: openSession(c, "")}, nil
+	}
+	return &routedCatchUpPanes{c: c, panes: map[string]wtc.CatchUpPanes{}}, nil
+}
+
+// workspaceRecordsOtherRuntime reports whether a collection in c's workspace
+// records a runtime other than kind.
+func workspaceRecordsOtherRuntime(c *wtc.Context, kind string) bool {
+	if c == nil || c.Workspace == "" {
+		return false
+	}
+	entries, err := os.ReadDir(c.Workspace)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		recorded, err := wtc.CollectionRuntime(filepath.Join(c.Workspace, entry.Name()))
+		if err != nil || recorded != "" && recorded != kind {
+			return true
+		}
+	}
+	return false
+}
+
+// routedCatchUpPanes sends each collection to the runtime that holds it and
+// each pane to the runtime that reported it.
+type routedCatchUpPanes struct {
+	c     *wtc.Context
+	panes map[string]wtc.CatchUpPanes // pane id → runtime that reported it
+}
+
+func (r *routedCatchUpPanes) forCollection(collection string) (wtc.CatchUpPanes, error) {
+	kind, err := collectionMultiplexer(r.c, collection)
+	if err != nil {
+		return nil, err
+	}
+	if kind == "rex" {
+		return rexCatchUpPanes{session: openSession(r.c, "")}, nil
+	}
+	target, err := wtc.OpenCollection(filepath.Join(r.c.Workspace, collection))
+	if err != nil {
+		return nil, err
+	}
+	return wtc.HerdrCatchUpPanes(target), nil
+}
+
+func (r *routedCatchUpPanes) forPane(pane string) (wtc.CatchUpPanes, error) {
+	if panes, ok := r.panes[pane]; ok {
+		return panes, nil
+	}
+	return nil, errors.New("pane " + pane + " was not reported by any runtime")
+}
+
+func (r *routedCatchUpPanes) AgentBusy(collection string) (string, error) {
+	panes, err := r.forCollection(collection)
+	if err != nil {
+		return "", err
+	}
+	return panes.AgentBusy(collection)
+}
+
+func (r *routedCatchUpPanes) StatusPane(ctx context.Context, collection string) (string, bool, error) {
+	panes, err := r.forCollection(collection)
+	if err != nil {
+		return "", false, err
+	}
+	pane, agent, err := panes.StatusPane(ctx, collection)
+	if pane != "" {
+		r.panes[pane] = panes
+	}
+	return pane, agent, err
+}
+
+func (r *routedCatchUpPanes) Foreground(ctx context.Context, pane string) ([]string, error) {
+	panes, err := r.forPane(pane)
+	if err != nil {
+		return nil, err
+	}
+	return panes.Foreground(ctx, pane)
+}
+
+func (r *routedCatchUpPanes) Interrupt(ctx context.Context, pane string) error {
+	panes, err := r.forPane(pane)
+	if err != nil {
+		return err
+	}
+	return panes.Interrupt(ctx, pane)
+}
+
+func (r *routedCatchUpPanes) Run(ctx context.Context, pane, command string) error {
+	panes, err := r.forPane(pane)
+	if err != nil {
+		return err
+	}
+	return panes.Run(ctx, pane, command)
 }
 
 // collectionAgentBusy checks the collection's own agent in whichever

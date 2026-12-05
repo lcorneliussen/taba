@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -99,8 +100,34 @@ func newTerminalHost(kind, session string) terminalHost {
 	return &herdrHost{session: session}
 }
 
-// openMultiplexer reads only the environment when c is nil, outside a collection.
+// openMultiplexer is the runtime that holds c's collection: the one recorded
+// when it was opened, else the machine default. Outside a collection it is
+// the machine default.
 func openMultiplexer(c *wtc.Context) (string, error) {
+	if c != nil {
+		if kind, err := wtc.CollectionRuntime(c.Collection); err != nil || kind != "" {
+			return kind, err
+		}
+	}
+	return machineMultiplexer(c)
+}
+
+// collectionMultiplexer is the runtime that holds the named collection in
+// c's workspace, whichever collection the command runs from.
+func collectionMultiplexer(c *wtc.Context, name string) (string, error) {
+	if c != nil && c.Workspace != "" && name != "" {
+		if kind, err := wtc.CollectionRuntime(filepath.Join(c.Workspace, name)); err != nil || kind != "" {
+			return kind, err
+		}
+	}
+	return machineMultiplexer(c)
+}
+
+// machineMultiplexer is the default for collections without a recorded
+// runtime: WTC_MULTIPLEXER from the environment or taba.env, else herdr unless
+// the caller sits in a Rex terminal without herdr. It reads only the
+// environment when c is nil, outside a collection.
+func machineMultiplexer(c *wtc.Context) (string, error) {
 	setting := envcompat.Getenv("WTC_MULTIPLEXER")
 	if c != nil {
 		setting = statusSetting(c, "WTC_MULTIPLEXER")

@@ -35,7 +35,8 @@ func hostName() (string, error) {
 			c = found
 		}
 	}
-	kind, err := openMultiplexer(c)
+	// Where the caller runs, not where c's collection lives.
+	kind, err := machineMultiplexer(c)
 	if kind == "rex" {
 		return kind, nil
 	}

@@ -710,3 +710,9 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 	}
 	add("failed", "command delivered to "+pane+" but status restart not observed; inspect pane before retrying reload")
 }
+
+// HerdrCatchUpPanes reaches the collection's panes in its herdr session, as
+// catch-up does when no other runtime is configured.
+func HerdrCatchUpPanes(c *Context) CatchUpPanes {
+	return herdrCatchUpPanes{session: catchUpSession(c), herdr: catchUpHerdr}
+}

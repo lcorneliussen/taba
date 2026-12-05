@@ -18,6 +18,7 @@ type openOptions struct {
 	NoAgent, NoBrowse, NoStatus, NoFirstPrompt, NoRemoteControl bool
 	Session, Agent, AgentArgs                                   string
 	Multiplexer                                                 string // "" is herdr
+	Runtime                                                     string // --runtime: open there and record it
 	AgentArgsSet                                                bool
 	Layout                                                      string
 	LayoutSet                                                   bool
@@ -53,6 +54,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 	cmd.Flags().BoolVar(&opt.Full, "full", false, "Also open the browse and shell panes (default: WTC_PANES)")
 	cmd.Flags().StringSliceVar(&opt.Add, "add", nil, "Add a tool pane to the workspace: browse, shell or review (repeatable)")
 	cmd.Flags().BoolVar(&opt.Trim, "trim", false, "Close idle browse, shell and review panes; never agent or status")
+	cmd.Flags().StringVar(&opt.Runtime, "runtime", "", "Open in this runtime (herdr or rex) and record it for the collection")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if opt.All && len(args) != 0 {
 			return errors.New("--all cannot be combined with collection names")
@@ -95,68 +97,66 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		if !cmd.Flags().Changed("full") && statusSetting(c, "WTC_PANES") == "full" {
 			opt.Tools = openWantedTools(true, opt.Add)
 		}
-		if opt.Multiplexer, err = openMultiplexer(c); err != nil {
-			return err
-		}
-		if host := newTerminalHost(opt.Multiplexer, ""); host.Available() != nil {
-			return errors.New(host.Kind() + " is not installed")
-		}
 		names, err := openSelectedCollections(c, opt.All, args)
 		if err != nil {
 			return err
 		}
-		opt.Session = openSession(c, opt.Session)
-		host := openHostFor(opt)
-		running := host.Running()
-		budget, low := openPtyReport(host)
-		if low && !*asJSON {
-			fmt.Fprintln(os.Stderr, "warning: "+budget)
+		groups, refused, err := openRuntimeGroups(c, names, opt.Runtime, opt.List || opt.DryRun || opt.Trim)
+		if err != nil {
+			return err
 		}
-		if opt.Trim {
-			return openTrimCommand(c, names, opt, running, asJSON)
-		}
-		if !running && !opt.List && !opt.DryRun {
-			if err := host.EnsureRunning(); err != nil {
+		items := refused
+		failures := len(refused)
+		var attach []string
+		var notes []string
+		for _, group := range groups {
+			run := opt
+			run.Multiplexer = group.kind
+			got, failed, hint, note, err := openRunGroup(c, group.names, run, cmd, asJSON)
+			if err != nil {
 				return err
 			}
-			running = true
-		}
-		layout := openDesiredLayout(c, opt, running)
-		items := make([]openItem, 0, len(names))
-		failures := 0
-		for i, name := range names {
-			item := openCollection(c, name, opt, layout, running, i == len(names)-1)
-			if item.Error != "" {
-				failures++
-				if strings.Contains(item.Error, "openpty") {
-					item.Error += "; " + openPtyHint(host)
+			items = append(items, got...)
+			failures += failed
+			if hint != "" {
+				attach = append(attach, hint)
+			}
+			notes = append(notes, note...)
+			if opt.Runtime != "" && !opt.List && !opt.DryRun && !opt.Trim {
+				for _, item := range got {
+					if item.Error != "" {
+						continue
+					}
+					if err := wtc.RecordCollectionRuntime(filepath.Join(c.Workspace, item.Collection), group.kind); err != nil {
+						return fmt.Errorf("%s opened in %s, but recording that failed: %w", item.Collection, group.kind, err)
+					}
 				}
 			}
-			items = append(items, item)
+		}
+		if opt.Trim {
+			return nil
 		}
 		if *asJSON {
 			summary := fmt.Sprintf("%d collection(s), %d failed", len(items), failures)
-			if low {
-				summary += "; " + budget
+			for _, note := range notes {
+				summary += "; " + note
 			}
 			if err := emit(envelope{OK: failures == 0, Data: items, Summary: summary}, true); err != nil {
 				return err
 			}
 		} else {
-			if opt.List && budget != "" && !low {
-				fmt.Println("pty budget: " + budget)
+			for _, note := range notes {
+				fmt.Println(note)
 			}
-			if opt.List && !running {
-				fmt.Printf("%s session %q: not running\n", host.Kind(), opt.Session)
-			} else {
-				for _, item := range items {
-					fmt.Printf("==> %s: %s — %s\n", item.Collection, item.Workspace, strings.Join(item.Actions, ", "))
-					if item.Error != "" {
-						fmt.Fprintln(os.Stderr, "error:", item.Error)
-					}
+			for _, item := range items {
+				fmt.Printf("==> %s: %s — %s\n", item.Collection, item.Workspace, strings.Join(item.Actions, ", "))
+				if item.Error != "" {
+					fmt.Fprintln(os.Stderr, "error:", item.Error)
 				}
 			}
-			fmt.Printf("attach: %s\n", host.AttachHint())
+			for _, hint := range attach {
+				fmt.Printf("attach: %s\n", hint)
+			}
 		}
 		if failures != 0 {
 			return fmt.Errorf("%d collection(s) could not be opened", failures)

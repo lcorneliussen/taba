@@ -1203,3 +1203,47 @@ func TestRexMessagesLoseTheValuesTheArgumentsHide(t *testing.T) {
 		}
 	}
 }
+
+// A collection's recorded runtime wins over the machine setting, so
+// collections can live in herdr and Rex side by side, and every command
+// finds each one where it was opened.
+func TestCollectionRuntimeBeatsMachineSetting(t *testing.T) {
+	c, _, bin, _, _ := openTestFixture(t)
+	rexTestSetup(t, bin)
+	t.Setenv("WTC_MULTIPLEXER", "herdr")
+	if kind, err := openMultiplexer(c); kind != "herdr" || err != nil {
+		t.Fatalf("without a record the machine setting applies: %q %v", kind, err)
+	}
+	if err := wtc.RecordCollectionRuntime(c.Collection, "rex"); err != nil {
+		t.Fatal(err)
+	}
+	if kind, err := openMultiplexer(c); kind != "rex" || err != nil {
+		t.Fatalf("the record does not select Rex: %q %v", kind, err)
+	}
+	if kind, err := collectionMultiplexer(c, filepath.Base(c.Collection)); kind != "rex" || err != nil {
+		t.Fatalf("by name, the record does not select Rex: %q %v", kind, err)
+	}
+	if kind, err := collectionMultiplexer(c, "another"); kind != "herdr" || err != nil {
+		t.Fatalf("a collection without a record follows the machine setting: %q %v", kind, err)
+	}
+	if host, err := retireHost(c); err != nil || host.Kind() != "rex" {
+		t.Fatalf("retirement ignores the record: %v %v", host, err)
+	}
+	if kind, err := machineMultiplexer(c); kind != "herdr" || err != nil {
+		t.Fatalf("the caller's own runtime follows the record: %q %v", kind, err)
+	}
+	panes, err := catchUpPanes(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := panes.(*routedCatchUpPanes); !ok {
+		t.Fatalf("a mixed workspace does not route catch-up per collection: %T", panes)
+	}
+	groups, refused, err := openRuntimeGroups(c, []string{filepath.Base(c.Collection), "another"}, "", true)
+	if err != nil || len(refused) != 0 || len(groups) != 2 || groups[0].kind != "rex" || groups[1].kind != "herdr" {
+		t.Fatalf("open does not group by runtime: %+v %+v %v", groups, refused, err)
+	}
+	if _, _, err := openRuntimeGroups(c, []string{"another"}, "tmux", true); err == nil {
+		t.Fatal("--runtime accepted an unknown runtime")
+	}
+}
