@@ -233,9 +233,9 @@ func (q *statusReaderQueue) serveBatch(ctx context.Context, batch []statusReadRe
 }
 
 // statusBBPRBatchFields are the fields of each PR a batched settling read
-// asks for: a subset of the single view that leaves out merged_on, which
-// the merge time comes from the PR's activity instead, as for a view that
-// omits it, plus the source branch name.
+// asks for: those statusBBDetail reads except merged_on, as the merge time
+// comes from the PR's activity, as for a view that omits it; and
+// source.branch.name, which no parser here reads.
 const statusBBPRBatchFields = "values.id,values.state,values.draft,values.title,values.updated_on,values.merge_commit.hash," +
 	"values.source.commit.hash,values.source.branch.name,values.destination.commit.hash,values.destination.branch.name," +
 	"values.participants.approved,values.participants.state"
