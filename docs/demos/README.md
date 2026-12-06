@@ -99,7 +99,7 @@ also normalize terminal whitespace. Inspect all captures before publishing.
 
 ### Runtime recordings
 
-The runtime and cleanup recordings need dekit 0.10.0 and use their own script:
+The runtime and cleanup recordings need dekit 0.10.0 or 0.11.0 and use their own script:
 
 ```sh
 python3 docs/demos/record_runtime.py \

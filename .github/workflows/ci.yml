@@ -51,14 +51,20 @@ jobs:
           node-version: '22.14.0'
       - name: Verify locked embedded devtunnel helper
         run: bash tools/release-provenance/verify-helper.sh
+      # The runtime tests run against each supported dekit minor (#648).
       - name: Install pinned runtime test tools
         run: |
-          runtime_archive="$RUNNER_TEMP/dekit.tar.gz"
-          runtime_dir="$RUNNER_TEMP/dekit"
-          curl --fail --silent --show-error --location https://github.com/pvolok/dekit/releases/download/v0.10.0/dekit-x86_64-unknown-linux-musl.tar.gz --output "$runtime_archive"
-          printf '330753d26feb9f96b79a388e730f8bd4414564520257f37bfc997c626b450f44  %s\n' "$runtime_archive" | sha256sum --check -
-          mkdir -p "$runtime_dir"
-          tar -xzf "$runtime_archive" -C "$runtime_dir" dekit
+          while read -r version checksum; do
+            runtime_archive="$RUNNER_TEMP/dekit-$version.tar.gz"
+            runtime_dir="$RUNNER_TEMP/dekit-$version"
+            curl --fail --silent --show-error --location "https://github.com/pvolok/dekit/releases/download/v$version/dekit-x86_64-unknown-linux-musl.tar.gz" --output "$runtime_archive"
+            printf '%s  %s\n' "$checksum" "$runtime_archive" | sha256sum --check -
+            mkdir -p "$runtime_dir"
+            tar -xzf "$runtime_archive" -C "$runtime_dir" dekit
+          done <<'EOF'
+          0.10.0 330753d26feb9f96b79a388e730f8bd4414564520257f37bfc997c626b450f44
+          0.11.0 93a4489d1205eb4186c1e973635fdb78dac2fd85315d26c2d3f2fb51fa5090c1
+          EOF
           docker pull postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
       - name: Ensure Lua comparison test runtime
         run: |
@@ -78,8 +84,18 @@ jobs:
           python3 tools/ci/test-timings.py -timeout 20m ./...
         env:
           WTC_TEST_REQUIRE_RUNTIME: "1"
-          WTC_TEST_DEKIT: ${{ runner.temp }}/dekit/dekit
+          WTC_TEST_DEKIT: ${{ runner.temp }}/dekit-0.10.0/dekit
           WTC_TEST_DOCKER_IMAGE: postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+      # The full suite above runs the runtime tests on dekit 0.10.0; these are
+      # every test that drives a real runner, again on 0.11.0, with 0.10.0 as
+      # the runner left behind by a moved pin.
+      - name: Runtime tests on dekit 0.11.0
+        run: go test -count=1 -timeout 20m -run '^TestDekit' ./internal/taba
+        env:
+          WTC_TEST_REQUIRE_RUNTIME: "1" # taba:allow-wtc: the runtime tests' variable
+          WTC_TEST_DEKIT: ${{ runner.temp }}/dekit-0.11.0/dekit # taba:allow-wtc: the runtime tests' variable
+          TABA_TEST_DEKIT_PREVIOUS: ${{ runner.temp }}/dekit-0.10.0/dekit
+          WTC_TEST_DOCKER_IMAGE: postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24 # taba:allow-wtc: the runtime tests' variable
       - run: go build ./cmd/taba
       - name: Control UI render tests
         run: node --test openclaw-plugin/test/*.test.mjs
