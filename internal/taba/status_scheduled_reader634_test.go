@@ -877,3 +877,39 @@ func TestStatusReader634HeadChecksNotServedOrFailed(t *testing.T) {
 		t.Fatalf("answer to a read that published nothing since the ask: %+v %v", answer, ok)
 	}
 }
+
+// Within a tier, the pane serving the queue reads what it is waiting for
+// before a request whose pane has gone; a higher tier still goes first, and
+// the orphan is served after.
+func TestStatusReader634WaitedRequestGoesFirstInItsTier(t *testing.T) {
+	reader634Fixture(t)
+	t.Setenv("TABA_FORGE_MIN_INTERVAL", "3600")
+	ctx := statusAuthOperation(context.Background())
+	var order []string
+	read := func(name string) func() ([]byte, error) {
+		return func() ([]byte, error) {
+			order = append(order, name)
+			return []byte(`{"read":"` + name + `"}`), nil
+		}
+	}
+	// A list a pane that has exited asked for, then this pane's own list.
+	queue, orphan := reader634Request(t, ctx, "openprs", "github.com", "example/gone", "open", nil)
+	reader634Request(t, ctx, "openprs", "github.com", "example/here", "open", read("own list"))
+	// One token: this pane's list takes it.
+	foreground424Budget(t, "github.com", 1, time.Now())
+	queue.lead(ctx)
+	if strings.Join(order, ",") != "own list" {
+		t.Fatalf("served %v, want this pane's list", order)
+	}
+	if queued := reader634Queued(t, queue); len(queued) != 1 || queued[0].id != orphan.id {
+		t.Fatalf("queued: %+v", queued)
+	}
+	// A settling read still outranks a list this pane waits for.
+	settling, _ := reader634Request(t, statusSettlingContext(ctx), "pr", "github.com", "example/gone", "7", read("settling"))
+	reader634Request(t, ctx, "openprs", "github.com", "example/here2", "open", read("own list 2"))
+	foreground424Budget(t, "github.com", 1, time.Now())
+	settling.lead(ctx)
+	if strings.Join(order, ",") != "own list,settling" {
+		t.Fatalf("served %v, want the settling read next", order)
+	}
+}

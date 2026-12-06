@@ -438,7 +438,8 @@ checks, a build, a branch lookup) in the account's queue; the same read asked by
 number of panes is one request. Whichever pane holds the queue's lock serves
 it, for every pane, in this order: reads that settle a PR, then open lists,
 then builds and checks that have not settled, then builds of repositories
-idle on their base branch. It publishes each answer to the shared cache. On
+idle on their base branch. Within one of these, a read the serving pane is
+waiting for goes first. It publishes each answer to the shared cache. On
 Bitbucket, the settling reads of several PRs of one repository are one
 `q=id=… OR id=…` query; a query the forge finds too long is split, and a PR
 the reply lacks, or a failed query, is read on its own. The reader serves until

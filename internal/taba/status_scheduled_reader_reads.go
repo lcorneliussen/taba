@@ -306,13 +306,38 @@ func (q *statusReaderQueue) serveHeadChecks(ctx context.Context, head statusRead
 		q.finish(ctx, head, locals, statusReaderResult{served: true}, statusReadAnswer{OK: true})
 		return 0, statusRefusal{}, false
 	}
-	_, err := statusBBHeadChecksContext(statusReaderServingContext(ctx), StatusRefreshBackground, head.Slug, head.Key, false)
+	// A waiter in this process reads with its own direct read, so it keeps
+	// that read's outcome: a failure received before its cancellation, or a
+	// known failure a newer incomplete read cannot disprove.
+	var own *statusReaderLocal
+	read := func() error {
+		_, err := statusBBHeadChecksContext(statusReaderServingContext(ctx), StatusRefreshBackground, head.Slug, head.Key, false)
+		return err
+	}
+	if len(locals) > 0 && locals[0].fetch != nil {
+		own = locals[0]
+		read = func() error {
+			_, err := own.fetch()
+			return err
+		}
+	}
+	err := read()
+	if own != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		// The waiter's own cancellation ended the read: it keeps its outcome,
+		// and the request stays queued for the other panes.
+		own.finish(statusReaderResult{served: true, own: true, err: err})
+		term.skipped[head.id] = true
+		return 1, statusRefusal{}, false
+	}
 	if errors.Is(err, errForgeBudget) || errors.Is(err, errForgeCooling) || ctx.Err() != nil {
 		refused := statusRefusalFor(err)
 		if ctx.Err() != nil {
 			refused = statusRefusalFor(ctx.Err())
 		}
-		return 0, refused, true
+		if own != nil {
+			own.finish(statusReaderResult{served: true, own: true, err: err})
+		}
+		return 1, refused, true
 	}
 	if len(locals) == 0 {
 		statusProfileFrom(ctx).led()
@@ -327,9 +352,9 @@ func (q *statusReaderQueue) serveHeadChecks(ctx context.Context, head statusRead
 			reason = statusObservationFailure(err).Reason
 		}
 		failed := &statusReaderError{reason: reason}
-		q.finish(ctx, head, locals, statusReaderResult{served: true, err: failed}, statusReadAnswer{Reason: reason})
+		q.finish(ctx, head, locals, statusReaderResult{served: true, own: own != nil, err: failed}, statusReadAnswer{Reason: reason})
 		return 1, statusRefusal{}, false
 	}
-	q.finish(ctx, head, locals, statusReaderResult{served: true}, statusReadAnswer{OK: true})
+	q.finish(ctx, head, locals, statusReaderResult{served: true, own: own != nil, err: err}, statusReadAnswer{OK: true})
 	return 1, statusRefusal{}, false
 }

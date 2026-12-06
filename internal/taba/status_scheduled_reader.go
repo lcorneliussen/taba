@@ -566,6 +566,11 @@ func statusReaderAwait(ctx context.Context, q *statusReaderQueue, req statusRead
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
+		if stopped.reason == "" {
+			// Nothing was refused: this request's entry is being read or
+			// held elsewhere, as a pane's own read would wait for it.
+			return false, nil
+		}
 		profile.queued()
 		result = statusReaderDeferred(q.forge, stopped)
 		return true, nil
@@ -632,13 +637,7 @@ func (q *statusReaderQueue) lead(ctx context.Context) statusRefusal {
 		if err != nil {
 			return statusRefusal{}
 		}
-		var head *statusReadRequest
-		for i := range queued {
-			if !term.skipped[queued[i].id] {
-				head = &queued[i]
-				break
-			}
-		}
+		head := q.next(queued, term)
 		if head == nil {
 			return statusRefusal{}
 		}
@@ -649,6 +648,30 @@ func (q *statusReaderQueue) lead(ctx context.Context) statusRefusal {
 		}
 	}
 	return statusRefusal{}
+}
+
+// next is the request to serve: the first in priority order that this term
+// has not passed over, except that within its tier a request a pane of this
+// process waits for goes first. The pane serving the queue is the one being
+// looked at; a request whose pane has gone is served once no waiting one of
+// its tier is ahead of it.
+func (q *statusReaderQueue) next(queued []statusReadRequest, term *statusReaderTermState) *statusReadRequest {
+	var head *statusReadRequest
+	for i := range queued {
+		if term.skipped[queued[i].id] {
+			continue
+		}
+		if head != nil && queued[i].Tier != head.Tier {
+			break
+		}
+		if len(q.locals(queued[i].id)) > 0 {
+			return &queued[i]
+		}
+		if head == nil {
+			head = &queued[i]
+		}
+	}
+	return head
 }
 
 // serve reads the head request, or a batch it heads. It reports the reads
@@ -754,6 +777,14 @@ func (q *statusReaderQueue) finish(ctx context.Context, req statusReadRequest, l
 // the older bytes, deferred with the reason.
 func statusReaderShared(ctx context.Context, q *statusReaderQueue, req statusReadRequest, stale []byte, fetch func() ([]byte, error)) ([]byte, bool, statusRefusal, error) {
 	result := statusReaderAwait(ctx, q, req, fetch, statusReaderWait(req.Forge))
+	// A caller cancelled while its read was published learns of the
+	// cancellation, as after a read of its own; what was published stands.
+	if err := ctx.Err(); err != nil {
+		if result.own {
+			return result.raw, result.live, statusRefusalFor(err), err
+		}
+		return nil, false, statusRefusalFor(err), err
+	}
 	switch {
 	case result.served && result.err != nil:
 		return nil, false, statusRefusal{}, result.err
