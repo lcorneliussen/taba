@@ -23,8 +23,8 @@ import (
 func reader634Fixture(t *testing.T) {
 	t.Helper()
 	t.Setenv("TMPDIR", t.TempDir())
-	t.Setenv("WTC_FORGE_MIN_INTERVAL", "")
-	t.Setenv("WTC_FORGE_CACHE_AGE", "")
+	t.Setenv("TABA_FORGE_MIN_INTERVAL", "")
+	t.Setenv("TABA_FORGE_CACHE_AGE", "")
 }
 
 // reader634Request registers one request as a pane would, without waiting.
@@ -110,7 +110,7 @@ func TestStatusReader634ConcurrentPanesMakeOneRead(t *testing.T) {
 // deferred by the shared budget.
 func TestStatusReader634CacheOnlyPanesUnderSpentBudget(t *testing.T) {
 	reader634Fixture(t)
-	t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
+	t.Setenv("TABA_FORGE_MIN_INTERVAL", "3600")
 	ctx := statusAuthOperation(context.Background())
 	statusWriteForgeEntry("build", "github.com", "example/widget", "main", []byte(`{"read":0}`))
 	budget634Age(t, time.Hour)
@@ -418,7 +418,7 @@ func TestStatusReader634BitbucketBatchFallsBack(t *testing.T) {
 func TestStatusReader634QueuedReadIsServedByAnotherPane(t *testing.T) {
 	b := newReader634BB(t, map[string]string{"11": "MERGED"})
 	// One read an hour: nothing is reserved, and nothing waits for a refill.
-	t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
+	t.Setenv("TABA_FORGE_MIN_INTERVAL", "3600")
 	foreground424Budget(t, "bitbucket.org", 0, time.Now())
 	record := PRRecord{Number: "11", Title: "Synthetic 11"}
 	paneA := statusAuthOperation(context.Background())
@@ -640,5 +640,62 @@ func TestStatusReader634FailedReadReachesOtherPanes(t *testing.T) {
 	}
 	if NewStatusProfile().Report(nil).Reader != nil {
 		t.Fatal("a run that asked no reader reports one")
+	}
+}
+
+// Panes that need the checks of the same Bitbucket head share one read of
+// its status and pipeline pages, made by the account's reader.
+func TestStatusReader634HeadChecksAreReadOnceForAllPanes(t *testing.T) {
+	reader634Fixture(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("BB_USERNAME", "synthetic")
+	t.Setenv("BB_API_TOKEN", "synthetic")
+	var statuses, pipelines atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/statuses"):
+			statuses.Add(1)
+			time.Sleep(50 * time.Millisecond)
+			fmt.Fprint(w, `{"values":[{"state":"SUCCESSFUL"}]}`)
+		case strings.HasSuffix(r.URL.Path, "/pipelines/"):
+			pipelines.Add(1)
+			fmt.Fprint(w, `{"values":[]}`)
+		default:
+			http.Error(w, "unexpected", http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	old := statusBBAPI
+	statusBBAPI = server.URL
+	t.Cleanup(func() { statusBBAPI = old })
+	if statusAuthCacheKey() == nil {
+		t.Fatal("no cache key")
+	}
+	head := strings.Repeat("ab", 20)
+	const panes = 8
+	var wg sync.WaitGroup
+	results := make([]headCheckEvidence, panes)
+	for i := range panes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i], _ = statusBBHeadChecksContext(statusAuthOperation(context.Background()), StatusRefreshBackground, "example/r1", head, false)
+		}()
+	}
+	wg.Wait()
+	for i, evidence := range results {
+		if evidence.Result != "SUCCESS" || !evidence.Complete {
+			t.Fatalf("pane %d: %+v", i, evidence)
+		}
+	}
+	if statuses.Load() != 1 || pipelines.Load() != 1 {
+		t.Fatalf("%d panes read %d status and %d pipeline pages, want one of each", panes, statuses.Load(), pipelines.Load())
+	}
+	queue, _, ok := statusReaderFor(statusAuthOperation(context.Background()), "checks", "bitbucket.org", "example/r1", head)
+	if !ok {
+		t.Fatal("head checks are not scheduled")
+	}
+	if queued := reader634Queued(t, queue); len(queued) != 0 {
+		t.Fatalf("answered request left queued: %+v", queued)
 	}
 }

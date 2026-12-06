@@ -144,7 +144,21 @@ func (e *statusReaderError) Unwrap() error {
 // statusReaderKinds are the cache kinds the reader serves. A request from
 // another pane is read with statusReaderExecutor; one from this process is
 // read with its caller's own fetch.
-var statusReaderKinds = map[string]bool{"openprs": true, "pr": true, "activity": true, "pipelines": true, "build": true, "branch": true, "checkhead": true}
+var statusReaderKinds = map[string]bool{"openprs": true, "pr": true, "activity": true, "pipelines": true, "build": true, "branch": true, "checkhead": true, "checks": true}
+
+type statusReaderServingKey struct{}
+
+// statusReaderServingContext marks reads a reader makes inside a read it
+// serves as a whole (a Bitbucket head's checks); they are made at once,
+// not queued behind the read they belong to.
+func statusReaderServingContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, statusReaderServingKey{}, true)
+}
+
+func statusReaderServing(ctx context.Context) bool {
+	serving, _ := ctx.Value(statusReaderServingKey{}).(bool)
+	return serving
+}
 
 // statusReadTierFor is the priority of a background read of kind.
 func statusReadTierFor(ctx context.Context, kind string) statusReadTier {
@@ -174,7 +188,7 @@ func statusReaderScope(ctx context.Context, kind, forge, slug string) (string, b
 // cache entry, when the scheduled reader serves it: a limited forge budget
 // and a credential context shared across panes.
 func statusReaderFor(ctx context.Context, kind, forge, slug, key string) (*statusReaderQueue, statusReadRequest, bool) {
-	if !statusReaderKinds[kind] || forge != "github.com" && forge != "bitbucket.org" {
+	if !statusReaderKinds[kind] || forge != "github.com" && forge != "bitbucket.org" || statusReaderServing(ctx) {
 		return nil, statusReadRequest{}, false
 	}
 	if burst, _ := statusForgeAllowance(forge); burst >= 1<<30 {
@@ -645,6 +659,9 @@ func (q *statusReaderQueue) serve(ctx context.Context, head statusReadRequest, q
 	}
 	if batch := q.batchFor(ctx, head, queued, term); len(batch) > 1 {
 		return q.serveBatch(ctx, batch, term)
+	}
+	if head.Kind == "checks" {
+		return q.serveHeadChecks(ctx, head, term)
 	}
 	locals := q.locals(head.id)
 	var fetch func() ([]byte, error)

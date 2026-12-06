@@ -433,8 +433,8 @@ every pane for its `Retry-After`, or 15 minutes when it gives none.
 
 Background reads go through one scheduled reader per forge account instead of
 racing each other for the budget. A pane registers each read that the shared
-cache cannot answer (an open list, the final state of a PR, a build, a branch
-lookup, a check head) in the account's queue; the same read asked by any
+cache cannot answer (an open list, the final state of a PR, a Bitbucket head's
+checks, a build, a branch lookup) in the account's queue; the same read asked by any
 number of panes is one request. Whichever pane holds the queue's lock serves
 it, for every pane, in this order: reads that settle a PR, then open lists,
 then builds and checks that have not settled, then builds of repositories

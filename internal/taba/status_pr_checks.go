@@ -338,6 +338,27 @@ func statusBBHeadChecksContext(ctx context.Context, intent StatusRefreshIntent, 
 		return fallback(err)
 	}
 	if !fresh {
+		if queue, req, ok := statusReaderFor(ctx, "checks", "bitbucket.org", slug, head); ok && validCheckHead(head) && !cached.settled() {
+			if _, current := statusReadForgeEntryContext(ctx, "checks", "bitbucket.org", slug, head); !current {
+				// The account's scheduled reader reads the head's checks and
+				// publishes them; this pane reads what it published.
+				result := statusReaderAwait(ctx, queue, req, nil, statusReaderWait("bitbucket.org"))
+				if !result.served {
+					return fallback(result.err)
+				}
+				if result.err != nil {
+					return fallback(result.err)
+				}
+				raw, ok := statusReadForgeEntryAnyContext(ctx, "checks", "bitbucket.org", slug, head)
+				if !ok || json.Unmarshal(raw, &evidence) != nil || evidence.Head != head {
+					return fallback(errors.New("scheduled check evidence is unavailable"))
+				}
+				if !evidence.Complete {
+					return evidence, errors.New("incomplete head checks")
+				}
+				return evidence, nil
+			}
+		}
 		unlock, err := statusLockCacheContext(ctx, statusForgeEntryPathContext(ctx, "checks", "bitbucket.org", slug, head))
 		if err != nil {
 			return fallback(err)

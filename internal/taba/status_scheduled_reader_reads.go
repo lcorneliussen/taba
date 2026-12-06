@@ -289,3 +289,34 @@ func statusParseBBPRBatch(raw []byte) (map[string][]byte, error) {
 	}
 	return out, nil
 }
+
+// serveHeadChecks reads a Bitbucket head's checks as the pane that asked
+// would: every page takes its own token, and the evidence is published to
+// the shared entry. A page the budget refuses ends the term, and the request
+// stays queued.
+func (q *statusReaderQueue) serveHeadChecks(ctx context.Context, head statusReadRequest, term *statusReaderTermState) (int, statusRefusal, bool) {
+	if head.Forge != "bitbucket.org" || !validCheckHead(head.Key) {
+		term.skipped[head.id] = true
+		return 0, statusRefusal{}, false
+	}
+	locals := q.locals(head.id)
+	if since, ok := statusForgeEntrySinceContext(ctx, head.Kind, head.Forge, head.Slug, head.Key); ok && since.UnixNano() >= head.Asked {
+		q.finish(ctx, head, locals, statusReaderResult{served: true}, statusReadAnswer{OK: true})
+		return 0, statusRefusal{}, false
+	}
+	_, err := statusBBHeadChecksContext(statusReaderServingContext(ctx), StatusRefreshBackground, head.Slug, head.Key, false)
+	if errors.Is(err, errForgeBudget) || errors.Is(err, errForgeCooling) || ctx.Err() != nil {
+		refused := statusRefusalFor(err)
+		if ctx.Err() != nil {
+			refused = statusRefusalFor(ctx.Err())
+		}
+		return 0, refused, true
+	}
+	if len(locals) == 0 {
+		statusProfileFrom(ctx).led()
+	}
+	// Incomplete evidence is published too; its waiters read it from the
+	// cache as the pane's own read would have left it.
+	q.finish(ctx, head, locals, statusReaderResult{served: true}, statusReadAnswer{OK: true})
+	return 1, statusRefusal{}, false
+}
