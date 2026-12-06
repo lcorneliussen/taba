@@ -55,7 +55,7 @@ func reader634Queued(t *testing.T, queue *statusReaderQueue) []statusReadRequest
 	return queued
 }
 
-// Twelve panes ask for the same stale entry at once: one read serves them
+// Twelve panes ask for the same uncached entry at once: one read serves them
 // all, and nothing is left queued.
 func TestStatusReader634ConcurrentPanesMakeOneRead(t *testing.T) {
 	reader634Fixture(t)

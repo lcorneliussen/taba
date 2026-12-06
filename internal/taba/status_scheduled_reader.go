@@ -560,8 +560,9 @@ func statusReaderAwait(ctx context.Context, q *statusReaderQueue, req statusRead
 		return statusReaderResult{}, false
 	}
 	var result statusReaderResult
-	// An attempt that does not end the wait changes nothing: it reads the
-	// answer, or fails to take the leader lock.
+	// Each attempt reads the answer, or takes the leader lock and serves a
+	// term of the queue, which reads and publishes for any pane. An attempt
+	// that does not end the wait leaves this request queued to be retried.
 	err = retry.Poll(ctx, retry.Policy{Within: wait, Pause: pause}, func(ctx context.Context) (bool, error) {
 		var ok bool
 		if result, ok = answered(); ok {
@@ -580,8 +581,10 @@ func statusReaderAwait(ctx context.Context, q *statusReaderQueue, req statusRead
 			return false, err
 		}
 		if stopped.reason == "" {
-			// Nothing was refused: this request's entry is being read or
-			// held elsewhere, as a pane's own read would wait for it.
+			// The term ended without a refusal, yet this request is not
+			// answered: its entry is being read or held elsewhere, or the
+			// term ran out of time or reads, or the queue could not be
+			// listed. Waiting goes on, as a pane's own read would wait.
 			return false, nil
 		}
 		profile.queued()
