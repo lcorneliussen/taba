@@ -436,6 +436,15 @@ func resolveBBCheckHeadContext(ctx context.Context, intent StatusRefreshIntent, 
 	parts := strings.Split(slug, "/")
 	endpoint := statusBBAPI + "/repositories/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/commit/" + prefix
 	fetch := func() ([]byte, error) { return statusBBGETContext(ctx, intent, endpoint, user, pass) }
+	// A prefix once resolved to a full commit hash names that commit for
+	// good: the resolution is kept at any age, for an explicit refresh too.
+	// Failed or unresolved answers are not kept this way.
+	if cached, ok := statusReadForgeEntryAnyContext(ctx, "checkhead", "bitbucket.org", slug, prefix); ok {
+		if hash, ok := statusResolvedCheckHead(cached, prefix); ok {
+			statusProfileFrom(ctx).cached()
+			return hash, nil
+		}
+	}
 	var raw []byte
 	var err error
 	if intent == StatusRefreshForeground {
@@ -467,13 +476,23 @@ func resolveBBCheckHeadContext(ctx context.Context, intent StatusRefreshIntent, 
 	if err != nil {
 		return "", err
 	}
+	hash, ok := statusResolvedCheckHead(raw, prefix)
+	if !ok {
+		return "", fmt.Errorf("cannot resolve exact check head")
+	}
+	return hash, nil
+}
+
+// statusResolvedCheckHead is the full commit hash a commit read resolved
+// prefix to.
+func statusResolvedCheckHead(raw []byte, prefix string) (string, bool) {
 	var commit struct {
 		Hash string `json:"hash"`
 	}
 	if json.Unmarshal(raw, &commit) != nil || !validCheckHead(commit.Hash) || !strings.HasPrefix(commit.Hash, prefix) {
-		return "", fmt.Errorf("cannot resolve exact check head")
+		return "", false
 	}
-	return commit.Hash, nil
+	return commit.Hash, true
 }
 
 // Each actual check page or immutable-head resolution pays once. Redirects pay
