@@ -1162,6 +1162,39 @@ test("composer: collapsed, the same facts summed", async () => {
   view.dispose();
 });
 
+test("composer: collapsed, sub-session commits the collection lacks are not hidden", async () => {
+  const facts = async (subSessions) => {
+    const { host, view } = await mount("composer", { ...collection([repo("site"), repo("api")]), subSessions });
+    const card = [...host.all()].find((n) => String(n.className).endsWith("-collection-card"));
+    assert.equal(card.open, false);
+    const summary = card.children.find((n) => n.tagName === "SUMMARY");
+    const node = [...summary.all()].find(n => String(n.className).endsWith("-summary-facts"));
+    view.dispose();
+    return node;
+  };
+  const sub = (name, fields) => ({ name, collection: `beta--${name}`, repos: [repo("site", { branch: `openclaw/beta--${name}`, ...fields })] });
+  // The collection's own repositories are clean: only the sub-sessions hold work.
+  const ready = await facts([sub("docs", { toMerge: 2, behind: 1 }), { name: "nav", collection: "13-nav", repos: [repo("site", { branch: "openclaw/13-nav", toMerge: 1 }), repo("api", { branch: "openclaw/13-nav", toMerge: 0 })] }]);
+  assert.equal(ready.textContent, "±·↑·↓·⑂3PR·");
+  const fork = [...ready.all()].find((n) => n.title?.startsWith("3 commits of sub-sessions not merged"));
+  assert.ok(fork, "the fact names what waits");
+  assert.match(fork.title, /docs \(site openclaw\/beta--docs\): 2 commits/);
+  assert.match(fork.title, /nav \(site openclaw\/13-nav\): 1 commit\n/);
+  assert.doesNotMatch(fork.title, /api openclaw\/13-nav/, "a merged checkout is not listed");
+  assert.match(fork.title, /taba catch-up --from <branch>/);
+  // In the attention tone, as ± and ↑ are.
+  assert.ok([...ready.all()].some((n) => n.textContent === "3" && n.style.cssText === "color:var(--warn, #bf8700)"));
+  // Nothing to merge stays quiet: the header is the one without sub-sessions.
+  assert.equal((await facts([sub("docs", { toMerge: 0, behind: 2, dirty: 1 })])).textContent, "±·↑·↓·PR·");
+  assert.equal((await facts([sub("docs", { toMerge: null })])).textContent, "±·↑·↓·PR·");
+  assert.equal((await facts([])).textContent, "±·↑·↓·PR·");
+  assert.equal((await facts(undefined)).textContent, "±·↑·↓·PR·");
+  // When the collection could not compare a checkout, nobody knows what is merged.
+  const unknown = await facts([sub("docs", { toMerge: null, mergeError: "status failed" })]);
+  assert.equal(unknown.textContent, "±·↑·↓·⑂?PR·");
+  assert.ok([...unknown.all()].some((n) => n.textContent === "?" && n.style.cssText === "color:var(--danger, #cf222e)"));
+});
+
 test("composer: after a merge, ↓ leaves the finished branch even at the tip", async () => {
   const merged = (mergedIn) => ({ number: 2, state: "merged", url: "https://github.com/octo/site/pull/2", checks: "success", mergedIn });
   const { host, view } = await mount("composer", collection([repo("site", { pullRequest: merged(false) }), repo("docs", { pullRequest: merged(true) })]));
