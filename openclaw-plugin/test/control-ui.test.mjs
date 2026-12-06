@@ -1162,12 +1162,49 @@ test("composer: collapsed, the same facts summed", async () => {
   view.dispose();
 });
 
+test("composer: collapsed, sub-session commits the collection lacks are not hidden", async () => {
+  const facts = async (subSessions) => {
+    const { host, view } = await mount("composer", { ...collection([repo("site"), repo("api")]), subSessions });
+    const card = [...host.all()].find((n) => String(n.className).endsWith("-collection-card"));
+    assert.equal(card.open, false);
+    const summary = card.children.find((n) => n.tagName === "SUMMARY");
+    const node = [...summary.all()].find(n => String(n.className).endsWith("-summary-facts"));
+    view.dispose();
+    return node;
+  };
+  const sub = (name, fields) => ({ name, collection: `beta--${name}`, repos: [repo("site", { branch: `openclaw/beta--${name}`, ...fields })] });
+  // The collection's own repositories are clean: only the sub-sessions hold work.
+  const ready = await facts([sub("docs", { toMerge: 2, behind: 1 }), { name: "nav", collection: "13-nav", repos: [repo("site", { branch: "openclaw/13-nav", toMerge: 1 }), repo("api", { branch: "openclaw/13-nav", toMerge: 0 })] }]);
+  assert.equal(ready.textContent, "±·↑·↓·⑂3PR·");
+  const fork = [...ready.all()].find((n) => n.title?.startsWith("3 commits of sub-sessions not merged"));
+  assert.ok(fork, "the fact names what waits");
+  assert.match(fork.title, /docs \(site openclaw\/beta--docs\): 2 commits/);
+  assert.match(fork.title, /nav \(site openclaw\/13-nav\): 1 commit\n/);
+  assert.doesNotMatch(fork.title, /api openclaw\/13-nav/, "a merged checkout is not listed");
+  assert.match(fork.title, /taba catch-up --from <branch>/);
+  // In the attention tone, as ± and ↑ are.
+  assert.ok([...ready.all()].some((n) => n.textContent === "3" && n.style.cssText === "color:var(--warn, #bf8700)"));
+  // Nothing to merge stays quiet: the header is the one without sub-sessions.
+  assert.equal((await facts([sub("docs", { toMerge: 0, behind: 2, dirty: 1 })])).textContent, "±·↑·↓·PR·");
+  assert.equal((await facts([sub("docs", { toMerge: null })])).textContent, "±·↑·↓·PR·");
+  assert.equal((await facts([])).textContent, "±·↑·↓·PR·");
+  assert.equal((await facts(undefined)).textContent, "±·↑·↓·PR·");
+  // When the collection could not compare a checkout, nobody knows what is merged.
+  const unknown = await facts([sub("docs", { toMerge: null, mergeError: "status failed" })]);
+  assert.equal(unknown.textContent, "±·↑·↓·⑂?PR·");
+  assert.ok([...unknown.all()].some((n) => n.textContent === "?" && n.style.cssText === "color:var(--danger, #cf222e)"));
+});
+
 test("composer: after a merge, ↓ leaves the finished branch even at the tip", async () => {
   const merged = (mergedIn) => ({ number: 2, state: "merged", url: "https://github.com/octo/site/pull/2", checks: "success", mergedIn });
   const { host, view } = await mount("composer", collection([repo("site", { pullRequest: merged(false) }), repo("docs", { pullRequest: merged(true) })]));
   await settle();
   const card = [...host.all()].find((n) => n.className === "wtc-collection-card");
   const downs = [...card.all()].filter((n) => n.tagName === "BUTTON" && n.textContent === "↓");
+  // A bare glyph takes the same icon/value cell as a counted one, so it lines up.
+  const bare = downs.find((n) => n.title.startsWith("#2 was merged."));
+  assert.ok(bare.className.includes("wtc-count-control")); // taba:allow-wtc: existing control-UI class names
+  assert.deepEqual(bare.children.map((n) => [n.className, n.textContent]), [["wtc-count-icon", "↓"], ["wtc-count-value", ""]]); // taba:allow-wtc: existing control-UI class names
   assert.ok(downs.some((n) => n.title === "#2 was merged. Return to main's tip, detached; keep it in the pull request list. The next change starts a new branch"));
   // Collapsed, both completed branches still need to be left.
   assert.ok(downs.some((n) => n.title.startsWith("Catch up site (#2 merged)")));
@@ -3192,7 +3229,8 @@ test("sparse facts use one line at intermediate widths and observed columns stay
   const resize=width=>observers.slice(start).forEach(o=>o.fn([{contentRect:{width}}]));
   const refresh=async()=>{await [...host.all()].find(n=>n.tagName==="BUTTON"&&(n.title==="Refresh"||/^Updated .*Refresh/.test(n.title))).onclick({preventDefault(){},stopPropagation(){}});await settle();};
   try {
-   resize(390);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Next"]);
+   resize(360);assert.deepEqual(tables(host)[0][0],["Repository","Next"],"a 13-character name folds the table rather than being cut");
+   resize(440);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Next"]);
    assert.equal([...host.all()].some(n=>n.className==="wtc-repo-facts"),false);
    const tracks=[...host.all()].find(n=>n.className==="wtc-change-slots").style.cssText;
    collections.set(context.props.sessionKey,collection([repo("agent-harness"),repo("site",{dirty:0})]));await refresh();
@@ -3200,7 +3238,7 @@ test("sparse facts use one line at intermediate widths and observed columns stay
    collections.set(context.props.sessionKey,busy);await refresh();
    assert.deepEqual(tables(host)[0][0],["Repository","Next"],"a PR and more facts need folding at the same width");
    resize(560);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Pull request","Next"]);
-   calls.length=0;resize(390);resize(560);assert.equal(calls.length,0,"layout changes never dispatch actions");
+   calls.length=0;resize(440);resize(560);assert.equal(calls.length,0,"layout changes never dispatch actions");
   }finally{view.dispose();}
  }}finally{delete globalThis.ResizeObserver;}
 });
@@ -4093,4 +4131,173 @@ test("a refused Bitbucket pull request read is shown on the row, not as no pull 
     assert.ok(nodes.some((n) => n.textContent === "⚠ PR read refused" && n.title === refusal.message), "the access refusal is visible with its cause");
     assert.ok(nodes.some((n) => n.textContent === "PR read failed" && n.title === "Bitbucket could not be reached"), "a transient failure is shown as such");
   } finally { view.dispose(); }
+});
+
+// What was known stays on screen while status is read
+// again or after a read failed; pull request state that was not read is
+// marked unknown, not taken for none.
+test("panel: a failed status read keeps the known checkout and marks its pull request state unknown", async () => {
+  const pr = { number: 7, state: "open", title: "Add paging", url: "https://github.com/octo/api/pull/7", checks: "failure", passed: 1, failed: 1, running: 0, mergeable: "conflicting", review: "review_required" };
+  const data = { ...collection([repo("api", { ahead: 2, unpublished: 2, pullRequest: pr, pullRequestUnknown: "wtc status timed out after 60 s" })]),
+    // The gateway's clock is an hour off this one: the age counts.
+    statusRead: { state: "failed", at: Date.now() + 3600000, ageMs: 120000, refreshing: false }, warnings: ["wtc status timed out after 60 s"] };
+  const { host, view } = await mount("panel", data);
+  try {
+    const [repos] = tables(host);
+    assert.deepEqual(repos[1].slice(0, 4), ["api", "openclaw/test", "↑ 2", "#7?"], "the last known PR, without its stale checks, merge state or review");
+    const cell = [...host.all()].find((n) => n.title?.startsWith("PR state unknown"));
+    assert.match(cell.title, /wtc status timed out after 60 s\. Last known: #7 open, Add paging/);
+    assert.ok(texts(host).includes("Updated 2m ago"), "the age of what is shown");
+    assert.ok(texts(host).includes("wtc status timed out after 60 s"));
+  } finally { view.dispose(); }
+});
+
+test("panel: a checkout whose status is still being read shows Loading, then its status from the follow-up read", async () => {
+  const params = [];
+  const pending = collection([repo("api", { error: "status pending" })]);
+  pending.statusRead = { state: "refreshing", at: null };
+  const filled = collection([repo("api", { ahead: 1, unpublished: 1, pullRequest: { number: 7, state: "open", url: "https://github.com/octo/api/pull/7" } })]);
+  filled.statusRead = { state: "complete", at: Date.now() };
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: params.length === 1 ? pending : filled }; };
+  try {
+    const { host, view } = await mount("panel", pending);
+    try {
+      assert.deepEqual(tables(host)[0][1].slice(0, 2), ["api", "Loading…"]);
+      assert.ok(texts(host).some((t) => t.startsWith("Refreshing… updated")));
+      assert.deepEqual(params, [undefined]);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await settle();
+      assert.deepEqual(params, [undefined, { follow: true }], "one follow-up read, which joins the runs in flight");
+      assert.deepEqual(tables(host)[0][1].slice(0, 4), ["api", "openclaw/test", "↑ 1", "#7"]);
+      assert.ok(!texts(host).some((t) => t.startsWith("Refreshing…")));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      assert.equal(params.length, 2, "a complete read is not followed up");
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});
+
+test("composer: an unknown pull request does not set the card's PR tone and says its state is unknown", async () => {
+  const failing = { number: 7, state: "open", title: "Add paging", url: "https://github.com/octo/api/pull/7", checks: "failure", passed: 0, failed: 1, running: 0 };
+  const data = { ...collection([repo("api", { pullRequest: failing, pullRequestUnknown: "wtc status timed out after 60 s" })]), statusRead: { state: "failed", at: Date.now() } };
+  const { host, view } = await mount("composer", data);
+  try {
+    const slot = [...host.all()].find((n) => n.title?.startsWith("api #7:"));
+    assert.ok(slot, "the card lists the open PR");
+    assert.equal(slot.title, "api #7: Add paging, state unknown");
+    assert.equal(slot.textContent, "1", "no ✗ from checks that were not read");
+  } finally { view.dispose(); }
+});
+
+test("panel: a read with a failed run and one still going is followed up", async () => {
+  const params = [];
+  const partial = collection([repo("api", { error: "status pending" })]);
+  partial.statusRead = { state: "failed", at: null, ageMs: null, refreshing: true };
+  const filled = collection([repo("api", { ahead: 1, unpublished: 1 })]);
+  filled.statusRead = { state: "failed", at: Date.now(), ageMs: 0, refreshing: false };
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: params.length === 1 ? partial : filled }; };
+  try {
+    const { host, view } = await mount("panel", partial);
+    try {
+      assert.ok(texts(host).some((t) => t.startsWith("Refreshing… updated")), "says a run is still going");
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await settle();
+      assert.deepEqual(params, [undefined, { follow: true }]);
+      assert.ok(!texts(host).some((t) => t.startsWith("Refreshing…")));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      assert.equal(params.length, 2, "a read with nothing still going is not followed up");
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});
+
+test("a manual refresh is done only when the reads it started are no longer still going", async () => {
+  const params = [];
+  const answer = (statusRead, fields = {}) => ({ ...collection([repo("api", fields)]), statusRead });
+  const answers = [
+    answer({ state: "complete", at: 0, ageMs: 0, refreshing: false }),
+    answer({ state: "refreshing", at: 0, ageMs: 5000, refreshing: true }),
+    answer({ state: "complete", at: 0, ageMs: 0, refreshing: false }, { ahead: 1, unpublished: 1 }),
+  ];
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: answers[Math.min(params.length - 1, answers.length - 1)] }; };
+  try {
+    const { host, view } = await mount("panel", answers[0]);
+    try {
+      const refreshing = [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.doesNotMatch(readable(host), /Collection status refreshed/, "not while a follow-up is due");
+      await refreshing;
+      assert.deepEqual(params, [undefined, undefined, { follow: true }]);
+      assert.match(readable(host), /Collection status refreshed/);
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});
+
+test("a follow-up read whose facts did not change leaves the panel's controls in place", async () => {
+  const params = [];
+  const answer = (ageMs, refreshing) => ({ ...collection([repo("api", { ahead: 2, unpublished: 2 })]), statusRead: { state: refreshing ? "refreshing" : "complete", at: 0, ageMs, refreshing } });
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: params.length === 1 ? answer(5000, true) : params.length === 2 ? answer(11000, true) : answer(0, false) }; };
+  try {
+    const { host, view } = await mount("panel", null);
+    try {
+      const control = [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? ""));
+      assert.ok(control?.isConnected);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await settle();
+      assert.equal(params.length, 2);
+      assert.ok(control.isConnected, "only the age changed: no re-render");
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});
+
+test("a second view shares a load that just finished, however old what it shows is", async () => {
+  const params = [];
+  const old = { ...collection([repo("api")]), statusRead: { state: "failed", at: 0, ageMs: 600000, refreshing: false } };
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: old }; };
+  try {
+    const panel = await mount("panel", old);
+    const card = await mount("composer", old, undefined, contexts.get(panel.host).props.sessionKey);
+    try {
+      assert.equal(params.length, 1, "the card reads what the panel just loaded");
+      assert.ok(texts(panel.host).includes("Updated 10m ago"));
+    } finally { card.view.dispose(); panel.view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});
+
+test("a read that finds nothing still going cancels a follow-up that was due", async () => {
+  const params = [];
+  const pending = { ...collection([repo("api", { error: "status pending" })]), statusRead: { state: "refreshing", at: null, ageMs: null, refreshing: true } };
+  const done = { ...collection([repo("api", { ahead: 1, unpublished: 1 })]), statusRead: { state: "complete", at: 0, ageMs: 0, refreshing: false } };
+  controlledCollection = (p) => { params.push(p.payload); return { ok: true, result: params.length === 1 ? pending : done }; };
+  try {
+    const { host, view } = await mount("panel", pending);
+    try {
+      // A follow-up is due; a manual refresh reads everything first.
+      const started = Date.now();
+      await [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+      assert.ok(Date.now() - started < 500, "the refresh does not wait for the cancelled follow-up");
+      assert.match(readable(host), /Collection status refreshed/);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      assert.deepEqual(params, [undefined, undefined], "no follow-up after a complete read");
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
+});
+
+test("a read that fails leaves a follow-up that was due in place", async () => {
+  const params = [];
+  const pending = { ...collection([repo("api", { error: "status pending" })]), statusRead: { state: "refreshing", at: null, ageMs: null, refreshing: true } };
+  const done = { ...collection([repo("api", { ahead: 1, unpublished: 1 })]), statusRead: { state: "complete", at: 0, ageMs: 0, refreshing: false } };
+  controlledCollection = (p) => {
+    params.push(p.payload);
+    if (params.length === 2) return { ok: false, error: "Synthetic transient failure" };
+    return { ok: true, result: params.length === 1 ? pending : done };
+  };
+  try {
+    const { host, view } = await mount("panel", pending);
+    try {
+      await [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await settle();
+      assert.deepEqual(params, [undefined, undefined, { follow: true }], "the follow-up still joins the run in flight");
+      assert.deepEqual(tables(host)[0][1].slice(0, 3), ["api", "openclaw/test", "↑ 1"]);
+    } finally { view.dispose(); }
+  } finally { controlledCollection = undefined; }
 });

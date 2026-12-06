@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // Include git refs, indexes and config, as well as collection links and files.
@@ -88,18 +88,18 @@ func evictionGateway(t *testing.T) string {
 func retainedFixture(t *testing.T, state, name string, missing map[string]bool) string {
 	t.Helper()
 	folder := openclaw.NewCollectionFolder(state, name, "platform")
-	if err := wtc.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
+	if err := taba.RecordGatewayHarness(folder, "platform", "https://github.com/example-org/platform-harness.git"); err != nil {
 		t.Fatal(err)
 	}
-	var repos []wtc.LinkedRepo
+	var repos []taba.LinkedRepo
 	for _, repo := range []string{"platform-harness", "api"} {
 		target := filepath.Join(state, "repos", repo)
 		if missing[repo] {
 			target = filepath.Join(state, "worktrees", "synthetic-"+repo, name)
 		}
-		repos = append(repos, wtc.LinkedRepo{Name: repo, Remote: "https://github.com/example-org/" + repo + ".git", DefaultRef: "origin/main", Path: target})
+		repos = append(repos, taba.LinkedRepo{Name: repo, Remote: "https://github.com/example-org/" + repo + ".git", DefaultRef: "origin/main", Path: target})
 	}
-	if _, err := wtc.LinkGatewayCollection(folder, repos); err != nil {
+	if _, err := taba.LinkGatewayCollection(folder, repos); err != nil {
 		t.Fatal(err)
 	}
 	return folder

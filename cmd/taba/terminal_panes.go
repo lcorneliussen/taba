@@ -6,13 +6,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // catchUpPanes is nil when every collection lives in herdr, which catch-up
 // reaches itself. Otherwise it routes each collection to the runtime that
 // holds it, so a sweep reaches collections in herdr and Rex side by side.
-func catchUpPanes(c *wtc.Context) (wtc.CatchUpPanes, error) {
+func catchUpPanes(c *taba.Context) (taba.CatchUpPanes, error) {
 	kind, err := machineMultiplexer(c)
 	if err != nil {
 		return nil, err
@@ -28,12 +28,12 @@ func catchUpPanes(c *wtc.Context) (wtc.CatchUpPanes, error) {
 	if kind == "rex" && !workspaceRecordsOtherRuntime(c, "rex") {
 		return rexCatchUpPanes{session: openSession(c, "")}, nil
 	}
-	return &routedCatchUpPanes{c: c, panes: map[string]wtc.CatchUpPanes{}}, nil
+	return &routedCatchUpPanes{c: c, panes: map[string]taba.CatchUpPanes{}}, nil
 }
 
 // workspaceRecordsOtherRuntime reports whether a collection in c's workspace
 // records a runtime other than kind.
-func workspaceRecordsOtherRuntime(c *wtc.Context, kind string) bool {
+func workspaceRecordsOtherRuntime(c *taba.Context, kind string) bool {
 	if c == nil || c.Workspace == "" {
 		return false
 	}
@@ -45,7 +45,7 @@ func workspaceRecordsOtherRuntime(c *wtc.Context, kind string) bool {
 		if !entry.IsDir() {
 			continue
 		}
-		recorded, err := wtc.CollectionRuntime(filepath.Join(c.Workspace, entry.Name()))
+		recorded, err := taba.CollectionRuntime(filepath.Join(c.Workspace, entry.Name()))
 		if err != nil || recorded != "" && recorded != kind {
 			return true
 		}
@@ -56,11 +56,11 @@ func workspaceRecordsOtherRuntime(c *wtc.Context, kind string) bool {
 // routedCatchUpPanes sends each collection to the runtime that holds it and
 // each pane to the runtime that reported it.
 type routedCatchUpPanes struct {
-	c     *wtc.Context
-	panes map[string]wtc.CatchUpPanes // pane id → runtime that reported it
+	c     *taba.Context
+	panes map[string]taba.CatchUpPanes // pane id → runtime that reported it
 }
 
-func (r *routedCatchUpPanes) forCollection(collection string) (wtc.CatchUpPanes, error) {
+func (r *routedCatchUpPanes) forCollection(collection string) (taba.CatchUpPanes, error) {
 	kind, err := collectionMultiplexer(r.c, collection)
 	if err != nil {
 		return nil, err
@@ -68,14 +68,14 @@ func (r *routedCatchUpPanes) forCollection(collection string) (wtc.CatchUpPanes,
 	if kind == "rex" {
 		return rexCatchUpPanes{session: openSession(r.c, "")}, nil
 	}
-	target, err := wtc.OpenCollection(filepath.Join(r.c.Workspace, collection))
+	target, err := taba.OpenCollection(filepath.Join(r.c.Workspace, collection))
 	if err != nil {
 		return nil, err
 	}
-	return wtc.HerdrCatchUpPanes(target), nil
+	return taba.HerdrCatchUpPanes(target), nil
 }
 
-func (r *routedCatchUpPanes) forPane(pane string) (wtc.CatchUpPanes, error) {
+func (r *routedCatchUpPanes) forPane(pane string) (taba.CatchUpPanes, error) {
 	if panes, ok := r.panes[pane]; ok {
 		return panes, nil
 	}
@@ -128,7 +128,7 @@ func (r *routedCatchUpPanes) Run(ctx context.Context, pane, command string) erro
 
 // collectionAgentBusy checks the collection's own agent in whichever
 // multiplexer holds it, without catch-up's initiating-agent exemption.
-func collectionAgentBusy(c *wtc.Context) (string, error) {
+func collectionAgentBusy(c *taba.Context) (string, error) {
 	panes, err := catchUpPanes(c)
 	if err != nil {
 		return "", err
@@ -139,7 +139,7 @@ func collectionAgentBusy(c *wtc.Context) (string, error) {
 	return panes.AgentBusy(filepath.Base(c.Collection))
 }
 
-func statusProcesses(c *wtc.Context) ([]wtc.StatusProcess, error) {
+func statusProcesses(c *taba.Context) ([]taba.StatusProcess, error) {
 	kind, err := openMultiplexer(c)
 	if err != nil {
 		return nil, err

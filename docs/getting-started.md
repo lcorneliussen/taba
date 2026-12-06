@@ -6,7 +6,7 @@ manages tool versions and environment; it is optional. Herdr, Neovim, and an
 agent CLI are optional interfaces.
 
 An agent setting taba up should start with
-[`taba docs setup.md`](../internal/wtc/defaults/setup.md) instead: it decides
+[`taba docs setup.md`](../internal/taba/defaults/setup.md) instead: it decides
 between this guide, the harness bootstrap and an OpenClaw gateway.
 
 ## Install taba
@@ -72,7 +72,7 @@ overwrite existing files. It does not initialize Git, publish, install tools,
 or run hooks. Use `--dry-run` to preview the filenames.
 
 Commit and publish the harness to your own remote. Then follow the
-[versioned bootstrap guide](../internal/wtc/defaults/bootstrap.md) to create
+[versioned bootstrap guide](../internal/taba/defaults/bootstrap.md) to create
 its bare owner and first collection. Add application repositories to its
 registry and use `taba add-repo` or `taba new` to bring in worktrees.
 
@@ -97,7 +97,7 @@ taba. Make collection-specific setup optional so developers retain the same
 local workflow.
 
 For the opt-in runtime available from v0.1.40, add a small task fragment that
-wraps the existing foreground launch command. Start with the [onboarding guide](../internal/wtc/defaults/instructions/runtime.md)
+wraps the existing foreground launch command. Start with the [onboarding guide](../internal/taba/defaults/instructions/runtime.md)
 and [synthetic example](../examples/runtime/README.md). Test standalone startup,
 parallel collections, logs after shutdown, and teardown failure before adopting
 it for real resources.

@@ -109,7 +109,7 @@ test("lock uses public integrity-pinned packages, with accepted direct versions"
 test("embedded bundle works without node_modules and redacts invalid input", async () => {
   const dir = await mkdtemp(join(tmpdir(), "taba-host-bundle-"));
   try {
-    const asset = resolve(root, "../../internal/wtc/assets/devtunnel-host.cjs");
+    const asset = resolve(root, "../../internal/taba/assets/devtunnel-host.cjs");
     const dest = join(dir, "host.cjs"); await writeFile(dest, await readFile(asset));
     const env = { HOME: dir, PATH: dirname(process.execPath), NODE_NO_WARNINGS: "1" };
     const check = spawnSync(process.execPath, [dest, "--check"], { cwd: dir, env, encoding: "utf8", timeout: 5000 });
@@ -176,7 +176,7 @@ test("embedded bundle works without node_modules and redacts invalid input", asy
     const content = await readFile(dest, "utf8");
     assert.ok(!content.includes("sourceMappingURL="));
     assert.ok(!content.includes(root));
-    const notices = await readFile(resolve(root, "../../internal/wtc/assets/devtunnel-host.NOTICES.txt"), "utf8");
+    const notices = await readFile(resolve(root, "../../internal/taba/assets/devtunnel-host.NOTICES.txt"), "utf8");
     assert.match(notices, /agent-base@6\.0\.2/);
     assert.match(notices, /Copyright \(c\) 2013 Nathan Rajlich/);
     assert.match(notices, /Permission is hereby granted, free of charge/);

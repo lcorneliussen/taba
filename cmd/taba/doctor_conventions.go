@@ -8,23 +8,35 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
-// conventionsCheck summarises findings as one doctor check. It never fails
-// doctor: during 0.2.x old names are supported.
-func conventionsCheck(findings []wtc.ConventionFinding) map[string]any {
-	actionable := actionableFindings(findings)
+// conventionsCheck summarises findings as one doctor check. With the old
+// names on it never fails doctor; with them off, a convention left to
+// migrate is no longer read, so it fails doctor (see conventionsRequired).
+func conventionsCheck(findings []taba.ConventionFinding) map[string]any {
+	actionable, review := actionableFindings(findings), reviewFindings(findings)
 	detail := "no wtc conventions found"
 	if len(findings) > 0 {
-		detail = fmt.Sprintf("%d wtc convention(s) to migrate, %d waiting for taba", actionable, len(findings)-actionable)
+		detail = fmt.Sprintf("%d wtc convention(s) to migrate, %d waiting for taba, %d to review", actionable, len(findings)-actionable-review, review)
 	}
 	return map[string]any{"name": "conventions", "ok": actionable == 0, "detail": detail, "findings": findings}
 }
 
+// compatCheck reports the collection's compatibility setting and where
+// it comes from. It is information, never a failure.
+func compatCheck(c *taba.Context) map[string]any {
+	on, source := c.WTCCompatSetting()
+	state := "on"
+	if !on {
+		state = "off"
+	}
+	return map[string]any{"name": "wtc-compat", "ok": true, "detail": fmt.Sprintf("%s (%s)", state, source)} // taba:allow-wtc: compat switch, goes in 0.3
+}
+
 // printConventionFindings prints each convention once with its migration
 // step, followed by the places it was found. Findings arrive sorted.
-func printConventionFindings(w io.Writer, findings []wtc.ConventionFinding, indent string) {
+func printConventionFindings(w io.Writer, findings []taba.ConventionFinding, indent string) {
 	for i, f := range findings {
 		if i == 0 || findings[i-1].ID != f.ID {
 			state := "migrate"
@@ -37,28 +49,38 @@ func printConventionFindings(w io.Writer, findings []wtc.ConventionFinding, inde
 		if f.Detail != "" {
 			line += " (" + f.Detail + ")"
 		}
+		if f.Review {
+			line = "review: " + line
+		}
 		fmt.Fprintf(w, "%s         %s\n", indent, line)
 	}
 }
 
-func printConventionSection(w io.Writer, findings []wtc.ConventionFinding) {
+func printConventionSection(w io.Writer, findings []taba.ConventionFinding) {
 	if len(findings) == 0 {
 		return
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "wtc conventions still in use (all of them: taba conventions):")
 	printConventionFindings(w, findings, "  ")
+	if actionableFindings(findings) > 0 {
+		fmt.Fprintln(w, migrateHint)
+	}
 }
 
+// migrateHint tells the reader that an agent can do the migration from the
+// migration steps doctor prints.
+const migrateHint = "\nTo migrate, ask an agent: \"Run taba doctor --all and finish the migration to taba.\""
+
 type doctorAllCollection struct {
-	Collection string                  `json:"collection"`
-	Error      string                  `json:"error,omitempty"`
-	Findings   []wtc.ConventionFinding `json:"findings"`
+	Collection string                   `json:"collection"`
+	Error      string                   `json:"error,omitempty"`
+	Findings   []taba.ConventionFinding `json:"findings"`
 }
 
 // doctorWorkspace resolves the workspace for `doctor --all`: the current
 // collection's, or the current directory when it is a workspace root.
-func doctorWorkspace(c *wtc.Context, discoverErr error) (string, error) {
+func doctorWorkspace(c *taba.Context, discoverErr error) (string, error) {
 	if discoverErr == nil {
 		if err := c.RequireWorkspace("doctor --all"); err != nil {
 			return "", err
@@ -69,19 +91,19 @@ func doctorWorkspace(c *wtc.Context, discoverErr error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	collections, err := wtc.WorkspaceCollections(dir)
+	collections, err := taba.WorkspaceCollections(dir)
 	if err != nil || len(collections) == 0 {
 		return "", fmt.Errorf("doctor --all needs a collection or a workspace root: %w", discoverErr)
 	}
 	return dir, nil
 }
 
-func runDoctorAll(c *wtc.Context, discoverErr error, asJSON bool) error {
+func runDoctorAll(c *taba.Context, discoverErr error, asJSON bool) error {
 	workspace, err := doctorWorkspace(c, discoverErr)
 	if err != nil {
 		return err
 	}
-	collections, err := wtc.WorkspaceCollections(workspace)
+	collections, err := taba.WorkspaceCollections(workspace)
 	if err != nil {
 		return err
 	}
@@ -92,8 +114,8 @@ func runDoctorAll(c *wtc.Context, discoverErr error, asJSON bool) error {
 	var results []doctorAllCollection
 	total := 0
 	for _, dir := range collections {
-		item := doctorAllCollection{Collection: filepath.Base(dir), Findings: []wtc.ConventionFinding{}}
-		target, err := wtc.OpenCollection(dir)
+		item := doctorAllCollection{Collection: filepath.Base(dir), Findings: []taba.ConventionFinding{}}
+		target, err := taba.OpenCollection(dir)
 		if err != nil {
 			item.Error = err.Error()
 			results = append(results, item)
@@ -106,16 +128,16 @@ func runDoctorAll(c *wtc.Context, discoverErr error, asJSON bool) error {
 		if err != nil {
 			item.Error = err.Error()
 		}
-		wtc.SortConventionFindings(found)
+		taba.SortConventionFindings(found)
 		if found != nil {
 			item.Findings = found
 		}
 		total += len(found)
 		results = append(results, item)
 	}
-	user := wtc.UserConventionFindings(configRoot)
+	user := taba.UserConventionFindings(configRoot)
 	if user == nil {
-		user = []wtc.ConventionFinding{}
+		user = []taba.ConventionFinding{}
 	}
 	total += len(user)
 	if asJSON {
@@ -145,7 +167,7 @@ func runDoctorAll(c *wtc.Context, discoverErr error, asJSON bool) error {
 				migrated++
 			}
 			fmt.Fprintf(out, "\n%s\n", r.Collection)
-			var harness, local []wtc.ConventionFinding
+			var harness, local []taba.ConventionFinding
 			for _, f := range r.Findings {
 				if f.Area == "harness" {
 					harness = append(harness, f)
@@ -166,10 +188,13 @@ func runDoctorAll(c *wtc.Context, discoverErr error, asJSON bool) error {
 		}
 	}
 	fmt.Fprintf(out, "\n%d collection(s): %d with nothing left to migrate by hand, %d with wtc conventions to migrate, %d not checked.\n", len(results), migrated, len(results)-migrated-unchecked, unchecked)
+	if len(results)-migrated-unchecked > 0 || actionableFindings(user) > 0 {
+		fmt.Fprintln(out, migrateHint)
+	}
 	return nil
 }
 
-func conventionFindingsKey(findings []wtc.ConventionFinding) string {
+func conventionFindingsKey(findings []taba.ConventionFinding) string {
 	var b strings.Builder
 	for _, f := range findings {
 		b.WriteString(f.ID + "\x00" + f.Path + "\x00" + f.Detail + "\n")
@@ -184,18 +209,28 @@ func conventionsCommand(asJSON *bool) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if *asJSON {
-				return emit(envelope{OK: true, Data: wtc.Conventions, Summary: fmt.Sprintf("%d conventions", len(wtc.Conventions))}, true)
+				return emit(envelope{OK: true, Data: taba.Conventions, Summary: fmt.Sprintf("%d conventions", len(taba.Conventions))}, true)
 			}
-			fmt.Print(wtc.ConventionsMarkdown())
+			fmt.Print(taba.ConventionsMarkdown())
 			return nil
 		},
 	}
 }
 
-func actionableFindings(findings []wtc.ConventionFinding) int {
+func actionableFindings(findings []taba.ConventionFinding) int {
 	n := 0
 	for _, f := range findings {
-		if !f.Blocked {
+		if !f.Blocked && !f.Review {
+			n++
+		}
+	}
+	return n
+}
+
+func reviewFindings(findings []taba.ConventionFinding) int {
+	n := 0
+	for _, f := range findings {
+		if f.Review {
 			n++
 		}
 	}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestOpenCreatesWideWorkspaceWithoutStartingDisabledProcesses(t *testing.T) {
@@ -301,7 +301,7 @@ func openTestPane(t *testing.T, state []byte, label string) openTestPaneState {
 
 // openTestFixture builds a synthetic collection and a herdr stand-in that keeps
 // workspace, tab and pane state in a JSON file.
-func openTestFixture(t *testing.T) (c *wtc.Context, root, bin, log, collection string) {
+func openTestFixture(t *testing.T) (c *taba.Context, root, bin, log, collection string) {
 	t.Helper()
 	var err error
 	root = t.TempDir()
@@ -363,9 +363,10 @@ def beside(pane, target, direction):
     else:
         pane["x"], pane["y"] = target.get("x", 0), target.get("y", 0) + 1
 if args == ["workspace", "list"]:
-    emit({"workspaces": [{"label": "sample", "workspace_id": "ws1"}] if state["created"] else []})
+    emit({"workspaces": [{"label": state.get("label", "sample"), "workspace_id": "ws1"}] if state["created"] else []})
 elif args[:2] == ["workspace", "create"]:
     state["created"] = True
+    state["label"] = args[args.index("--label")+1]
     state["panes"] = [{"pane_id":"p1","tab_id":"t1","label":"1"}]
     state["tabs"] = [{"tab_id":"t1","label":"1"}]
     save(); emit({"workspace_id":"ws1", "pane_id":"p1"})
@@ -425,6 +426,8 @@ elif args[:2] == ["pane", "process-info"]:
 elif args[:2] == ["agent", "start"]:
     state.setdefault("running", {})[args[args.index("--pane")+1]] = ["claude"]
     save(); emit({})
+elif args[:2] == ["agent", "prompt"]:
+    emit({})
 elif args[:2] == ["pane", "run"]:
     if os.environ.get("OPEN_TEST_FAIL_PANE_RUN"):
         print("synthetic pane failure", file=sys.stderr)
@@ -449,7 +452,7 @@ else:
 	t.Setenv("OPEN_TEST_STATE", filepath.Join(root, "state.json"))
 	log = filepath.Join(root, "calls.log")
 	t.Setenv("OPEN_TEST_CALLS", log)
-	c, err = wtc.OpenCollection(collection)
+	c, err = taba.OpenCollection(collection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +546,7 @@ printf '%s\n' '{"result":{}}'
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("OPEN_TEST_CALLS", log)
-	c := &wtc.Context{Collection: collection, ConfigRoot: root}
+	c := &taba.Context{Collection: collection, ConfigRoot: root}
 	if err := openStartAgent(c, openOptions{Session: "test"}, "pane-1"); err != nil {
 		t.Fatal(err)
 	}

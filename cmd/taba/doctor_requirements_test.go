@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestConfigRequirementsNativeCLI(t *testing.T) {
@@ -85,15 +85,15 @@ WEB_TEST_TOKEN=replace-me
 		}
 		return stdout.Bytes()
 	}
-	inventory := func(data []byte) wtc.RequirementsInventory {
+	inventory := func(data []byte) taba.RequirementsInventory {
 		t.Helper()
-		var result struct{ Data wtc.RequirementsInventory }
+		var result struct{ Data taba.RequirementsInventory }
 		if err := json.Unmarshal(data, &result); err != nil {
 			t.Fatal(err, string(data))
 		}
 		return result.Data
 	}
-	item := func(inv wtc.RequirementsInventory, name string) wtc.RequirementItem {
+	item := func(inv taba.RequirementsInventory, name string) taba.RequirementItem {
 		t.Helper()
 		for _, v := range inv.Items {
 			if v.Name == name {
@@ -101,15 +101,15 @@ WEB_TEST_TOKEN=replace-me
 			}
 		}
 		t.Fatalf("item %s absent: %+v", name, inv)
-		return wtc.RequirementItem{}
+		return taba.RequirementItem{}
 	}
-	doctor := func(okay bool) wtc.RequirementsInventory {
+	doctor := func(okay bool) taba.RequirementsInventory {
 		t.Helper()
 		data := run(collection, okay, "doctor", "--json")
 		var result struct {
 			Data []struct {
 				Name      string
-				Inventory wtc.RequirementsInventory
+				Inventory taba.RequirementsInventory
 			}
 		}
 		if err := json.Unmarshal(data, &result); err != nil {
@@ -121,7 +121,7 @@ WEB_TEST_TOKEN=replace-me
 			}
 		}
 		t.Fatal("doctor requirements absent")
-		return wtc.RequirementsInventory{}
+		return taba.RequirementsInventory{}
 	}
 	// Static CI lint needs no receiving secrets or actual configuration files.
 	run(repo, true, "config", "lint", "--example", ".env.example", "--json")

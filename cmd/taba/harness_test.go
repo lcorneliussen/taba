@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestHarnessCommandsWorkOutsideCollection(t *testing.T) {
@@ -30,8 +30,8 @@ func TestHarnessCommandsWorkOutsideCollection(t *testing.T) {
 		t.Fatal(out, err)
 	} else {
 		var result struct {
-			OK   bool              `json:"ok"`
-			Data []wtc.ReleaseNote `json:"data"`
+			OK   bool               `json:"ok"`
+			Data []taba.ReleaseNote `json:"data"`
 		}
 		if err := json.Unmarshal([]byte(out), &result); err != nil || !result.OK || len(result.Data) < 3 || result.Data[0].Version != "0.1.36" {
 			t.Fatal(out, err)

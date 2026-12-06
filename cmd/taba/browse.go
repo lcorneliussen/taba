@@ -14,7 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 type browseHerdrResult struct {
@@ -41,7 +41,7 @@ func addBrowseCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		c, err := wtc.Discover(cwd)
+		c, err := taba.Discover(cwd)
 		if err != nil {
 			return err
 		}
@@ -53,7 +53,7 @@ func addBrowseCommand(root *cobra.Command, asJSON *bool) {
 			if err := c.RequireWorkspace("browse <collection>"); err != nil {
 				return err
 			}
-			c, err = wtc.OpenCollection(filepath.Join(c.Workspace, name))
+			c, err = taba.OpenCollection(filepath.Join(c.Workspace, name))
 			if err != nil {
 				return err
 			}
@@ -98,7 +98,7 @@ func browseHerdr(session string, args ...string) (browseHerdrResult, error) {
 	return result, nil
 }
 
-func browseCallerIsAgent(c *wtc.Context) (bool, error) {
+func browseCallerIsAgent(c *taba.Context) (bool, error) {
 	kind, err := openMultiplexer(c)
 	if err != nil {
 		return false, err
@@ -130,7 +130,7 @@ func browseCallerIsAgent(c *wtc.Context) (bool, error) {
 	return false, nil
 }
 
-func browseHere(c *wtc.Context) error {
+func browseHere(c *taba.Context) error {
 	body, err := browseView(c)
 	if err != nil {
 		return err
@@ -179,7 +179,7 @@ func browseHere(c *wtc.Context) error {
 	return process.Run()
 }
 
-func browseView(c *wtc.Context) ([]byte, error) {
+func browseView(c *taba.Context) ([]byte, error) {
 	override := filepath.Join(c.Harness, "overlays", "browse", "wtc-browse.lua")
 	if info, err := os.Stat(override); err == nil {
 		if !info.Mode().IsRegular() {
@@ -189,7 +189,7 @@ func browseView(c *wtc.Context) ([]byte, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	return wtc.ReadDefault("browse/wtc-browse.lua")
+	return taba.ReadDefault("browse/wtc-browse.lua")
 }
 
 // POSIX cksum is also used by the shell compatibility shim and status clicks.

@@ -57,13 +57,17 @@ collection, since each needs one; none of them starts the live view.
 | `↑2` | Two commits ahead of the upstream, or the development-ref fallback. |
 | `↓1` | One commit behind the development tip or an open PR's base. |
 | `↓1*` / `·*` | The behind count uses a collection-local base override. `?` in the live view lists each override's ref and reason. |
-| `?` in the ahead or behind cell | Unknown: an unmanaged worktree's comparison ref does not resolve. The row stays; Markdown names the ref. |
+| `?` in the ahead or behind cell | Unknown: the comparison ref does not resolve (a remote not yet pushed or fetched, a mismatched `default_ref`), `HEAD` has no commits yet, or the worktree could not be read. The row stays; Markdown and JSON `diagnostic` say why. |
 | `✗3` / `✗` in the behind cell | A local or PR conflict, retaining a nonzero behind count when available. A PR conflict does not imply a dirty checkout. |
 | `[gone]` after the branch | Git reports the configured upstream missing. It does not establish remote preservation of local work. |
 
 JSON names `ahead_ref`, `ahead_basis` (`upstream` or `development-tip`) and
-`upstream_state`; `ahead_unknown` and `behind_unknown` mark an unmanaged
-worktree's count left at 0 because its ref does not resolve. Ahead and behind
+`upstream_state`; `ahead_unknown` and `behind_unknown` mark a count left at 0
+because its ref does not resolve or `HEAD` has no commits yet, and
+`diagnostic` gives the reason in one fixed sentence, never raw Git output. A
+worktree that cannot be read keeps a row marked `unreadable`; its siblings and
+enlisted PRs still show, `unreadable` in the report names it, and the exit
+status says the result is partial. Ahead and behind
 need not use the same ref. Neither count is a changed-file count or a general
 proof that work needs pushing. Raw counts can remain after squash landing; see
 [squash status](squash-status.md).
@@ -282,7 +286,11 @@ title from it; on GitHub also its checks, reviews and mergeability.
 
 A PR missing from a current, complete list is no longer open. Status reads it
 by number once per list to learn how it ended, and shows a read made by another
-pane since that list instead of repeating it. A PR whose last observation is
+pane since that list instead of repeating it. That read, and the Bitbucket
+activity read that dates a merge or decline, end the PR's future cost: they may
+take the tokens routine reads leave in the shared budget, and wait up to one
+refill for a token, so a merged PR settles on the next pass even while other
+panes poll. A PR whose last observation is
 closed, declined, or merged with settled checks is not read again by background
 refresh. A reopened PR shows open again when it is back on the list. A merge
 whose checks are still running is read once per list until they settle.
@@ -313,10 +321,15 @@ In the collection view, `r` explicitly reads every open-PR list of the pane
 again, even when the lists are still current. It reads a PR on its own only
 when the PR is missing from its list and its last observation is not a merge:
 a closed or declined PR can have been reopened and merged between two lists.
-`r` also reads the checks of every open Bitbucket head again. It uses the same
-shared request budget and provider cooldown as background readers. When the
-budget is empty it waits for the next refill, at most one refill interval at a
-time, without priority over background reads. Repeated keys coalesce, and a
+A PR that the last complete list already lacked, and that has no final
+observation, is read first, before any list: one that has ended needs no other
+read, and one found open again is shown from that read, so `r` spends its
+deadline on what settles something. `r` also reads the
+checks of every open Bitbucket head again. It uses the same shared request
+budget and provider cooldown as background readers, including the tokens
+routine reads leave. When the budget is empty it waits for the next refill, at
+most one refill interval at a time; routine background reads cannot take a
+refill while the budget is at its reserve. Repeated keys coalesce, and a
 request made during collection runs immediately after that collection. Manual
 Refresh is not delayed by the background interval. A 30-second phase budget
 returns completed live observations alongside deferred outcomes for unfinished
@@ -328,12 +341,20 @@ page, head-resolution request and redirect separately. Passed or failed checks
 of an unchanged head are kept and not read again by background refresh. Pending,
 incomplete or empty checks are read again after the 90-second cache age, since
 a run may not have started yet. A rerun on the same head shows after `r` or the
-next push. Incomplete checks cannot claim success or absence; a known failure
+next push. A short head that a read resolved to a full commit hash is kept for
+good. Incomplete checks cannot claim success or absence; a known failure
 for that exact head keeps its original observation time when fresh checks are
 unavailable. Periodic collection still includes branch discovery, local refs,
 runtime and build facts. A Bitbucket branch build comes from the shared recent
 pipelines page, or from one read for that branch when the page does not cover
-it.
+it. A finished (passed, failed or errored) build of the commit the fetched
+`origin/<branch>` ref points at is kept, and background refresh reads that
+branch again only once a fetch moves the ref; `r` reads it again after the
+90-second cache age, so a rerun shows. Build reads stay routine reads under
+`r` and leave the reserve. A repository on its base branch, or detached, with
+no working branch and no PR row that is not archived, has its builds read at
+most every 15 minutes in the background (`TABA_FORGE_CACHE_AGE`, when set,
+applies instead).
 
 Active PR state observations expire on screen using their original observation
 time and the open-list age of their forge, even between background refreshes.
@@ -403,8 +424,10 @@ Each forge has one request budget, shared by every status pane of the user: a
 burst of 8 Bitbucket reads refilled at one every 8 seconds (450 an hour), and a
 burst of 16 GitHub reads refilled at one every 2 seconds. Every provider read
 (list pages, checks, builds, PR details, redirects) takes one token or is
-deferred. Nothing is queued or held back for a later read, so no token stays
-unspent while a read is deferred. A rate-limit response pauses that forge for
+deferred. Routine background reads leave a quarter of the burst (2 Bitbucket
+tokens, 4 GitHub tokens) for `r` and for reads that settle a PR; nothing is
+queued, and no token above that reserve stays unspent while a routine read is
+deferred. A rate-limit response pauses that forge for
 every pane for its `Retry-After`, or 15 minutes when it gives none.
 `WTC_FORGE_MIN_INTERVAL` replaces the budget with one read per that many seconds;
 `0` turns it off. Older releases share the same budget file and lock; the
@@ -427,6 +450,7 @@ taba status --no-watch      # one pass
 taba status --json          # raw observations and provenance
 taba status --cached --json # completed snapshot; no Git or forge calls
 taba status --local --json  # local preview; no forge calls
+taba status --profile       # one pass, then where its time went (stderr)
 ```
 
 `taba status --all` sweeps every collection in the workspace. A collection whose
@@ -447,6 +471,70 @@ runs a selected next step uses the same preview.
 `--cached` preserves the snapshot producer version and age; the live TUI shows
 its own process version. See [version display](status-version.md).
 
+### Where a run spends its time
+
+`taba status --json` adds a `profile` object to the output of a live one-shot
+run, and `--profile` prints the same profile as a table on stderr after the
+output. Stdout keeps its format, so `--profile` combines with `--json`, `--md`,
+`--ansi`, `--local`, `--forge`, `--no-fetch` and `--all`. A bare
+`taba status --profile` in a terminal prints one pass instead of opening the
+live view. `--profile` refuses `--tui`, `--watch`, `--cached` and `--procs`,
+which have no one-shot run to profile. The saved snapshot, and so `--cached`
+output, carries no profile.
+Under OpenClaw, `taba status <name> --json` carries the same shape per
+collection; see [OpenClaw](openclaw.md#the-collection-in-the-control-ui).
+
+The profile holds counts and durations only. It never contains command
+arguments, repository or branch names, PR numbers, URLs, paths or credentials.
+
+- `wall_ms` and `phases`: wall time from the start of the command, split into
+  `fetch` (refreshing remote refs), `git` (reading worktrees and next steps),
+  `forge` (pull request reads), `builds` (TEST and PROD providers), `services`,
+  `publish` (writing the snapshot) and `other`. A phase nested in another
+  pauses it, so the phases add up to the wall time.
+- `forge_calls`: one entry per kind of read (`pr`, `open-prs`, `branch`,
+  `activity`, `checks`, `build`, `auth`, `other`) and client (`gh`, `twg`,
+  `bb`, `rest`, `other`), with `count`, `failed`, `total_ms` and `max_ms` (the
+  slowest single call), the most expensive first.
+- `budget`: the shared forge budget's decisions. `admitted` calls took a token,
+  `deferred` ones found the budget spent, `skipped` ones found the forge
+  cooling down after a rate limit, `rate_limited` calls were answered with one,
+  and `cached` reads used a current shared observation without a call.
+- `waits`: time an explicit refresh waited for the budget to refill
+  (`admissions`, `admission_ms`), and time spent waiting for a cache lock held
+  by another pane or process (`locks`, `lock_ms`).
+
+`outcome` is `complete` for a run that finished. A run whose collection fails,
+is cancelled or times out still explains itself: with `--json` it writes its
+partial profile to stderr as one line, `{"profile":{...}}`, with `outcome` set
+to `failed`, `canceled` or `timed_out`; with `--profile` it prints the table.
+When a run is cancelled or signalled, `active_phase` names the phase that was
+running when it was stopped. On SIGINT or SIGTERM, a run with `--json` or
+`--profile` cancels its reads, writes its partial profile once it has unwound
+(or after two seconds at the latest) and exits with 128 plus the signal
+number. Calls still running then count with their time so far, and
+`in_flight` says how many there were.
+
+```text
+status profile: complete in 2.5s
+
+PHASE     TIME
+fetch     0.1s
+git       0.3s
+forge     1.2s
+builds    0.7s
+services  0.1s
+publish   0.1s
+other     0.0s
+
+FORGE CALLS  CLIENT  COUNT  FAILED  TOTAL     MAX
+open-prs     gh      1      0       1.0s      1.0s
+build        gh      2      0       0.9s      0.5s
+
+budget: 3 admitted, 0 deferred, 0 skipped (cooling), 0 rate limited, 0 cached
+waits: admission 0.0s (0), lock 0.0s (1)
+```
+
 Normal status refreshes can fetch eligible remote refs, record final merged-PR
 facts, and return eligible clean merged worktrees to the development tip under
 the existing return policy. Set `WTC_STATUS_RETURN_MERGED=off` (or
@@ -463,6 +551,16 @@ logs/JSON for detail. Color supports the text and position; it does not replace 
 archived PRs; `q` quits. Repository, branch, PR and build cells are terminal
 hyperlinks that open with the terminal's modifier-click. `NO_COLOR` keeps
 links; `TERM=dumb` uses plain text.
+
+While the live view runs with stderr on a terminal, anything written to stderr
+by status or its child processes, including diagnostics the operating system
+prints in a child before it starts its command, is kept out of the view: a
+`stderr: N line(s)` line points to the end of the refresh log (`l`), which
+shows the last 200 lines. Failed commands are still reported as errors in the
+view. Stderr is restored when the view closes; a clean exit then says how many
+lines were kept, and a failed one, or a status that closes before its live
+view opens (`WTC_STATUS_WATCH=0`), prints them. A redirected stderr
+(`2>file`) is left alone.
 
 ### Mouse, selection and copying
 

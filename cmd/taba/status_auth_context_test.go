@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusTUIAuth441LegacyStartupDoesNotPaint(t *testing.T) {
@@ -18,7 +18,7 @@ func TestStatusTUIAuth441LegacyStartupDoesNotPaint(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GH_TOKEN", "synthetic-context-B")
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
-	c := &wtc.Context{Collection: t.TempDir()}
+	c := &taba.Context{Collection: t.TempDir()}
 	raw := `{"schema":1,"collection":"` + filepath.Base(c.Collection) + `","repos":[],"prs":[{"repo":"widget","number":"7","state":"MERGED","title":"Legacy context A"}]}`
 	if err := os.WriteFile(filepath.Join(c.Collection, ".wtc-status.json"), []byte(raw), 0600); err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestStatusTUIAuth441LegacyStartupDoesNotPaint(t *testing.T) {
 	}
 }
 
-func statusAuth441ModelFixture(t *testing.T) (*wtc.Context, wtc.StatusSnapshot) {
+func statusAuth441ModelFixture(t *testing.T) (*taba.Context, taba.StatusSnapshot) {
 	statusAuth441ClearCredentials(t)
 	t.Helper()
 	t.Setenv("TMPDIR", t.TempDir())
@@ -78,7 +78,7 @@ esac
 		}
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	c, err := wtc.OpenCollection(collection)
+	c, err := taba.OpenCollection(collection)
 	if err != nil {
 		t.Fatal(err)
 	}

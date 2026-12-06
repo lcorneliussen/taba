@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 	"testing"
 )
 
@@ -54,7 +54,7 @@ func TestNativePublicationCommandEnlistsWithoutHooks(t *testing.T) {
 	openReviewTestGit(t, checkout, "commit", "--allow-empty", "-qm", "Synthetic base")
 	openReviewTestGit(t, checkout, "remote", "add", "origin", "https://github.com/example/widget.git")
 	folder := filepath.Join(t.TempDir(), "collection")
-	c, err := wtc.LinkGatewayCollection(folder, []wtc.LinkedRepo{{Name: "widget", Remote: "https://github.com/example/widget.git", DefaultRef: "origin/main", Path: checkout}})
+	c, err := taba.LinkGatewayCollection(folder, []taba.LinkedRepo{{Name: "widget", Remote: "https://github.com/example/widget.git", DefaultRef: "origin/main", Path: checkout}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,8 +87,8 @@ func TestNativePublicationCommandEnlistsWithoutHooks(t *testing.T) {
 		t.Fatalf("enlist command: %v %v", err, readErr)
 	}
 	var result struct {
-		OK   bool         `json:"ok"`
-		Data wtc.PRRecord `json:"data"`
+		OK   bool          `json:"ok"`
+		Data taba.PRRecord `json:"data"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil || !result.OK || result.Data.Repo != "widget" || result.Data.Number != "7" || result.Data.Branch != "published/topic" {
 		t.Fatalf("publication envelope: %s %v", data, err)

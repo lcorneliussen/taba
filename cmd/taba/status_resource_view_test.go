@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestStatusResourceNamedViewKeepsInvokingDevAuthority(t *testing.T) {
@@ -41,7 +41,7 @@ func TestStatusResourceProcessesDateActualObservation(t *testing.T) {
 
 func TestStatusResourceUnknownAgeFocusExpiryKeepsBoundedSchedule(t *testing.T) {
 	for _, stamp := range []string{"", "invalid", time.Now().Add(time.Hour).Format(time.RFC3339Nano)} {
-		m := statusTUIModel{watcherPending: true, focused: true, observedUntil: time.Now().Add(-time.Second), lastRefresh: statusSnapshotTime(wtc.StatusSnapshot{GeneratedAt: stamp}), background: 5 * time.Minute}
+		m := statusTUIModel{watcherPending: true, focused: true, observedUntil: time.Now().Add(-time.Second), lastRefresh: statusSnapshotTime(taba.StatusSnapshot{GeneratedAt: stamp}), background: 5 * time.Minute}
 		before := time.Now()
 		next, _ := m.Update(statusTickMsg(before))
 		got := next.(statusTUIModel)
@@ -59,7 +59,7 @@ func TestStatusResourceViewKeepsRowsAndStyledTrailingCells(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	for _, width := range []int{34, 100} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			m := statusTUIModel{context: &wtc.Context{Collection: t.TempDir()}, width: width, height: 30, snapshot: wtc.StatusSnapshot{Collection: "fixture", Repos: []wtc.StatusRepo{{Repo: "widget", Dir: "widget", BranchDisplay: "topic", Tree: "clean"}}, PRs: []wtc.StatusPRRow{{Repo: "widget", Number: "7", State: "MERGED", Freshness: "recorded", Title: "Confirmed"}}}}
+			m := statusTUIModel{context: &taba.Context{Collection: t.TempDir()}, width: width, height: 30, snapshot: taba.StatusSnapshot{Collection: "fixture", Repos: []taba.StatusRepo{{Repo: "widget", Dir: "widget", BranchDisplay: "topic", Tree: "clean"}}, PRs: []taba.StatusPRRow{{Repo: "widget", Number: "7", State: "MERGED", Freshness: "recorded", Title: "Confirmed"}}}}
 			m.hover = "sentinel   "
 			plain := strings.Split(m.View().Content, "\n")
 			m.hover = "\x1b[31msentinel   \x1b[0m"

@@ -9,19 +9,19 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 type statusStartupOptions struct {
 	// standalone is a checkout outside every collection, already opened.
-	standalone                                            *wtc.Context
+	standalone                                            *taba.Context
 	all, procs, reposOnly, noFetch, noClick, click, mouse bool
 	reposChanged, noClickChanged                          bool
 	watchSeconds, fetchAgeSeconds                         int
 	incompatible                                          bool
 }
 type statusDiscoveredMsg struct {
-	receiver *wtc.Context
+	receiver *taba.Context
 	err      error
 }
 type statusStartupModel struct {
@@ -33,8 +33,9 @@ type statusStartupModel struct {
 	width, height int
 	help          bool
 	activityAt    time.Time
-	receiver      *wtc.Context
+	receiver      *taba.Context
 	err           error
+	stderr        statusStderrMsg
 }
 
 func (m statusStartupModel) Init() tea.Cmd {
@@ -45,13 +46,13 @@ func (m statusStartupModel) Init() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
 		defer cancel()
-		c, err := wtc.DiscoverContext(ctx, m.cwd)
+		c, err := taba.DiscoverContext(ctx, m.cwd)
 		if err == nil && len(m.args) != 0 {
 			name := m.args[0]
 			if name == "." || name == ".." || filepath.Base(name) != name {
 				err = fmt.Errorf("expected a collection name")
 			} else if err = c.RequireWorkspace("status <collection>"); err == nil {
-				c, err = wtc.OpenCollectionContext(ctx, filepath.Join(c.Workspace, name))
+				c, err = taba.OpenCollectionContext(ctx, filepath.Join(c.Workspace, name))
 			}
 		}
 		if err == nil {
@@ -62,6 +63,8 @@ func (m statusStartupModel) Init() tea.Cmd {
 }
 func (m statusStartupModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := message.(type) {
+	case statusStderrMsg:
+		m.stderr = msg
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
@@ -116,6 +119,7 @@ func (m statusStartupModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		next := newStatusTUIModel(msg.receiver, opt.all, opt.procs, opt.reposOnly, opt.noFetch, opt.noClick, opt.mouse, time.Duration(seconds)*time.Second, time.Duration(background)*time.Second, time.Duration(opt.fetchAgeSeconds)*time.Second, m.ctx, m.cancel)
 		next.width, next.height = m.width, m.height
 		next.showHelp = m.help
+		next.stderr = m.stderr
 		if !m.activityAt.IsZero() {
 			next.observedUntil = m.activityAt.Add(time.Minute)
 			next.focused = time.Now().Before(next.observedUntil)
@@ -151,7 +155,7 @@ func (m statusStartupModel) View() tea.View {
 	return view
 }
 
-func runStatusStartup(cwd string, args []string, options statusStartupOptions) (*wtc.Context, bool, error) {
+func runStatusStartup(cwd string, args []string, options statusStartupOptions) (*taba.Context, bool, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	final, err := runStatusProgram(statusStartupModel{ctx: ctx, cancel: cancel, cwd: cwd, args: args, options: options}, ctx, cancel)
 	if start, ok := final.(statusStartupModel); ok {
@@ -163,7 +167,7 @@ func runStatusStartup(cwd string, args []string, options statusStartupOptions) (
 	return nil, true, err
 }
 
-func statusSnapshotTime(snapshot wtc.StatusSnapshot) time.Time {
+func statusSnapshotTime(snapshot taba.StatusSnapshot) time.Time {
 	at, err := time.Parse(time.RFC3339Nano, snapshot.GeneratedAt)
 	if err != nil || at.After(time.Now()) {
 		return time.Time{}

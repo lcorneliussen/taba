@@ -1,4 +1,4 @@
-// Command release-notes maintains internal/wtc/release-notes from the
+// Command release-notes maintains internal/taba/release-notes from the
 // repository root:
 //
 //	go run ./tools/release-notes cut <version>   # fragments -> <version>.md
@@ -11,10 +11,10 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
-const dir = "internal/wtc/release-notes"
+const dir = "internal/taba/release-notes"
 
 func main() {
 	if err := run(dir, os.Args[1:]); err != nil {
@@ -26,7 +26,7 @@ func main() {
 func run(dir string, args []string) error {
 	switch {
 	case len(args) == 2 && args[0] == "cut":
-		path, err := wtc.CutReleaseNotes(dir, args[1])
+		path, err := taba.CutReleaseNotes(dir, args[1])
 		if err != nil {
 			return err
 		}
@@ -41,12 +41,12 @@ func run(dir string, args []string) error {
 			}
 			prerelease = version.Prerelease() != ""
 		}
-		fragments, err := wtc.ReadReleaseFragments(os.DirFS(dir))
+		fragments, err := taba.ReadReleaseFragments(os.DirFS(dir))
 		if err != nil {
 			return err
 		}
 		if !prerelease && len(fragments) > 0 {
-			return fmt.Errorf("%d unreleased fragment(s) remain in %s/%s; cut them into the release notes before tagging", len(fragments), dir, wtc.UnreleasedDir)
+			return fmt.Errorf("%d unreleased fragment(s) remain in %s/%s; cut them into the release notes before tagging", len(fragments), dir, taba.UnreleasedDir)
 		}
 		return nil
 	}

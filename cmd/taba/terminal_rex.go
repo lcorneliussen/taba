@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"taba.sh/taba/internal/prompts"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // rexHost keeps each collection in a Rex session labelled
@@ -321,7 +321,7 @@ func rexTerminal(cwd string, env []string) []string {
 }
 
 func (h *rexHost) collectionEnvironment(cwd string) ([]string, error) {
-	target, err := wtc.OpenCollection(cwd)
+	target, err := taba.OpenCollection(cwd)
 	if err != nil || target.Collection != cwd {
 		return nil, nil //nolint:nilerr // Not a collection: a plain shell.
 	}

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestRetireDryRunExplicitInputsAndEnvelope(t *testing.T) {
@@ -61,8 +61,8 @@ func TestRetireDryRunExplicitInputsAndEnvelope(t *testing.T) {
 		}
 		if asJSON {
 			var got struct {
-				OK   bool                 `json:"ok"`
-				Data wtc.RetirementReport `json:"data"`
+				OK   bool                  `json:"ok"`
+				Data taba.RetirementReport `json:"data"`
 			}
 			if e := json.Unmarshal(raw, &got); e != nil {
 				t.Fatalf("invalid JSON: %v %s", e, raw)
@@ -89,7 +89,7 @@ func TestRetireTranscriptAndForceFlagsCannotReachExecution(t *testing.T) {
 }
 
 func TestRetirementSummaryInTerminalStatus(t *testing.T) {
-	snapshot := wtc.StatusSnapshot{Collection: "example", Retirement: []wtc.RetirementAssessment{{Collection: "example", State: "blocked", Blockers: []string{"Preserve local work"}, Unknowns: []string{"Archive state unknown"}}}}
+	snapshot := taba.StatusSnapshot{Collection: "example", Retirement: []taba.RetirementAssessment{{Collection: "example", State: "blocked", Blockers: []string{"Preserve local work"}, Unknowns: []string{"Archive state unknown"}}}}
 	if text := statusTable(snapshot, false, 120); !strings.Contains(text, "Retirement example: blocked") || !strings.Contains(text, "retire --dry-run") {
 		t.Fatalf("missing terminal assessment: %s", text)
 	}

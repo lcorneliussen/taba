@@ -274,6 +274,11 @@ async function catchUpRepo(host, agentId, r, say, ask, request) {
 // the message box, so that both show the same thing and the gateway runs wtc status
 // once per refresh rather than once per view.
 const REFRESH_MS = 30000;
+// A read that came back while one of its status runs was still going
+// (statusRead.refreshing, whatever its state) is followed by one that joins
+// them, this soon after (#602).
+const FOLLOW_MS = 1000;
+const stillReading = (data) => data?.statusRead?.refreshing === true || data?.statusRead?.state === "refreshing";
 const store = new Map();
 function watchCollection(host, sessionKey, agentId, onChange) {
   let entry = store.get(sessionKey);
@@ -283,20 +288,49 @@ function watchCollection(host, sessionKey, agentId, onChange) {
   }
   let disposed = false;
   const notify = () => entry.listeners.forEach((fn) => fn(entry));
-  const load = (force) => {
+  const load = (force, follow = false) => {
     if (entry.inflight) return entry.inflight;
-    if (!force && entry.data && Date.now() - entry.at < REFRESH_MS / 2) return Promise.resolve(entry);
+    // Views share a load that finished lately, however old what it shows is.
+    if (!force && entry.data && Date.now() - (entry.loadedAt ?? 0) < REFRESH_MS / 2) return Promise.resolve(entry);
     // The gateway's portals, to show beside the services they expose.
     const generation = entry.generation ?? 0;
     entry.readHost = host; entry.readAgent = agentId;
-    entry.inflight = Promise.all([call(host, "collection", sessionKey, agentId), host.request("portal.list", {}).catch(() => null)])
+    let read = false, again = false;
+    entry.inflight = Promise.all([call(host, "collection", sessionKey, agentId, follow ? { follow: true } : undefined), host.request("portal.list", {}).catch(() => null)])
       .then(([data, portals]) => {
         if (generation !== (entry.generation ?? 0)) return;
         if (!data?.collection || !Array.isArray(data.repos) || data.cancelled) { entry.error = "Collection status refresh did not return a result."; return; }
-        entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.at = Date.now();
+        // What was known while status is read again, or after a read failed,
+        // is as old as that read (an age, as the gateway's clock is not this
+        // one); with nothing known, as old as this answer.
+        entry.data = { ...data, portals: portals?.portals ?? [] }; entry.error = null; entry.loadedAt = Date.now(); entry.at = entry.loadedAt - (Number.isFinite(data.statusRead?.ageMs) ? data.statusRead.ageMs : 0);
+        read = true; again = stillReading(data);
         reconcileRecoveryActivity(data.collection?.sessionKey ?? sessionKey, data.repos ?? []);
       }, (err) => { if (generation === (entry.generation ?? 0)) entry.error = String(err?.message ?? err); })
-      .then(() => { entry.inflight = null; notify(); return entry; });
+      .then(() => {
+        entry.inflight = null;
+        // entry.following settles with the follow-up's load, for a refresh
+        // that is done only when nothing is still being read. What a load
+        // read replaces a follow-up that was due: one more if a run is still
+        // going, none if not. A load that read nothing leaves it in place,
+        // and a follow-up that fails is not repeated before the next poll.
+        if (read) {
+          clearTimeout(entry.follow);
+          entry.followDone?.(entry);
+          entry.follow = entry.following = entry.followDone = null;
+        }
+        if (read && again && entry.listeners.size) {
+          entry.following = new Promise((resolve) => {
+            entry.followDone = resolve;
+            entry.follow = setTimeout(() => {
+              entry.follow = entry.following = entry.followDone = null;
+              resolve(entry.listeners.size && !entry.paused ? load(true, true) : entry);
+            }, FOLLOW_MS);
+          });
+        }
+        notify();
+        return entry;
+      });
     notify();
     return entry.inflight;
   };
@@ -321,9 +355,13 @@ function watchCollection(host, sessionKey, agentId, onChange) {
       };
       // Ending this observation does not cancel the host read.
       operation.cancel = (status = "Refresh observation ended when the collection view closed.") => finish("cancelled", status);
-      operation.promise = Promise.resolve().then(() => {
+      operation.promise = Promise.resolve().then(async () => {
         if (entry.manual !== operation) return null;
-        return load(true);
+        // Done when the follow-ups are: a read answered with what was known
+        // while its runs go on has not refreshed the collection yet.
+        let result = await load(true);
+        while (result && !result.error && entry.following && entry.manual === operation) result = await entry.following;
+        return result;
       }).then(result => {
         if (entry.manual !== operation) return null;
         if (generation !== (entry.generation ?? 0) || store.get(sessionKey) !== entry || !result) {
@@ -359,6 +397,9 @@ function watchCollection(host, sessionKey, agentId, onChange) {
       if (entry.listeners.size === 0) {
         entry.manual?.cancel();
         clearInterval(entry.timer);
+        clearTimeout(entry.follow);
+        entry.followDone?.(entry);
+        entry.follow = entry.following = entry.followDone = null;
         store.delete(sessionKey);
       }
     },
@@ -404,9 +445,12 @@ function syncTimeLabels(root, entry, { composer = false } = {}) {
     }
   }
 }
+// What a view shows of a read, without when it was read: the age is a label
+// that ticks on its own, and a newer read of the same facts changes nothing.
+const stampData = (data) => data?.statusRead ? { ...data, statusRead: { state: data.statusRead.state, refreshing: data.statusRead.refreshing } } : data;
 function collectionStamp(entry, sessionKey) {
   const key = entry?.data?.collection?.sessionKey ?? sessionKey;
-  return JSON.stringify([entry?.data, entry?.error, feedbackStore.get(key), [...(activityStore.get(key)?.values() ?? [])], [...requestFeedback].filter(([id]) => id.startsWith(`${key}|`))]);
+  return JSON.stringify([stampData(entry?.data), entry?.error, feedbackStore.get(key), [...(activityStore.get(key)?.values() ?? [])], [...requestFeedback].filter(([id]) => id.startsWith(`${key}|`))]);
 }
 
 const ciText = (pr) => ({ success: "CI passed", failure: `CI ${pr.failed} failed`, pending: `CI ${pr.running} running` })[pr.checks] ?? "no checks";
@@ -938,6 +982,11 @@ function serviceLayout(groups, data, width, narrow = width > 0 && width < NARROW
   return { ways, foldWays };
 }
 const REPO_IDENTITY_INSET = 26;
+// Repository names keep at least this many characters before the table
+// folds into its narrow layout. The label's minimum is set in CSS ch; the
+// breakpoint estimates that width at REPO_NAME_CHAR_PX per character.
+const REPO_NAME_MIN_CHARS = 14, REPO_NAME_CHAR_PX = 8;
+const repoNameMinChars = r => Math.min(String(r?.repo ?? r?.project ?? r?.label ?? "?").length, REPO_NAME_MIN_CHARS);
 const pullRequestRows = (repos) => {
   const rows = new Map();
   for (const r of repos) for (const pr of [...(r.pullRequests ?? []), ...(r.pullRequest ? [r.pullRequest] : [])]) {
@@ -1023,7 +1072,7 @@ const REPO_NEXT_WIDTH = 132, REPO_COLUMN_GAP = 10;
 const headerActionCapacity = width => Math.max(1, Math.min(4, Math.floor(((width || 0) - 300) / 108)));
 const repositoryColumns = (narrow, actionWidth = REPO_NEXT_WIDTH, facts = { width: 104, pr: true }) => narrow
   ? [{ head: "Repository", width: "minmax(0,1fr)", overflow: true }, { head: "Next", width: `${actionWidth}px`, align: "end" }]
-  : [{ head: "Repository", width: "fit-content(40%)" }, { head: "Branch", width: "minmax(64px,200px)" }, { head: "Changes", width: `${facts.width}px` }, ...(facts.pr ? [{ head: "Pull request", width: "164px" }] : []), { head: "Next", width: `minmax(${actionWidth}px,1fr)`, align: "end" }];
+  : [{ head: "Repository", width: "fit-content(40%)", overflow: true, minWidth: `${facts.nameMin ?? 0}px` }, { head: "Branch", width: "minmax(64px,200px)" }, { head: "Changes", width: `${facts.width}px` }, ...(facts.pr ? [{ head: "Pull request", width: "164px" }] : []), { head: "Next", width: `minmax(${actionWidth}px,1fr)`, align: "end" }];
 const actionFeedback = () => el("style", { textContent: `
 .wtc-tunnel-trigger:hover,.wtc-tunnel-existing:hover,.wtc-tunnel-option:is(:hover,:focus-visible) { background:var(--bg-hover,rgba(128,128,128,.12)) !important;color:var(--text-strong,var(--text,inherit)) !important; }
 .wtc-tunnel-trigger:focus-visible,.wtc-tunnel-option:focus-visible { outline:2px solid var(--ring,var(--accent,#888));outline-offset:2px; }
@@ -1075,7 +1124,13 @@ const actionFeedback = () => el("style", { textContent: `
 .wtc-local-change .wtc-count-value { width:24px;justify-self:start; }
 .wtc-column-commit { justify-self:start;text-align:left; }
 
-.wtc-count-value { min-width:0;text-align:right;font-size:11px;overflow:hidden;text-overflow:ellipsis; }
+.wtc-count-value { min-width:0;text-align:left;padding-left:3px;font-size:11px;overflow:hidden;text-overflow:ellipsis; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-local-change .wtc-count-value { padding-left:0; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-repo-label>span { border-radius:3px; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-repo-identity .wtc-repo-label { min-width:0 !important; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-repo-label:is(:hover,:focus-visible) { overflow:visible !important;text-overflow:clip !important;position:relative;z-index:3; } /* taba:allow-wtc: existing control-UI class names */
+.wtc-repo-label:is(:hover,:focus-visible)>span { pointer-events:none;display:inline-block;vertical-align:top;max-width:var(--taba-reveal-max,none);overflow:hidden;text-overflow:ellipsis;background:var(--card,var(--bg,#161920));box-shadow:0 0 0 3px var(--card,var(--bg,#161920)); } /* taba:allow-wtc: existing control-UI class names */
+.wtc-table>span:has(.wtc-repo-label:is(:hover,:focus-visible)) { z-index:4 !important; } /* taba:allow-wtc: existing control-UI class names */
 @container wtc-panel (max-width:326px) { .wtc-brand-suffix { display:none; } }
 @container wtc-panel (max-width:400px) { .wtc-brand-version { max-width:48px !important; } }
 .wtc-collection>header>div:first-child { flex-wrap:nowrap !important; }
@@ -1155,11 +1210,13 @@ function collectionTables(v) {
     for (const event of ["pointerleave", "blur"]) button.addEventListener(event, () => preview(targets, false));
     return button;
   };
-  let repoFacts = { ahead: false, behind: false, pr: false };
+  let repoFacts = { ahead: false, behind: false, pr: false, nameChars: 0 };
   const FACT_GAP = 10;
   const factTracks = () => [44, ...(repoFacts.ahead ? [36] : []), ...(repoFacts.behind ? [36] : [])];
   const factWidth = () => factTracks().reduce((n, x) => n + x, 0) + (factTracks().length - 1) * FACT_GAP;
-  const repoBaseWidth = () => 128 + factWidth() + (repoFacts.pr ? 164 : 0) + (repoFacts.pr ? 4 : 3) * REPO_COLUMN_GAP;
+  // Icon rail, name, warning slot and the branch track's 64px minimum.
+  const repoNameWidth = () => 56 + Math.ceil(repoFacts.nameChars * REPO_NAME_CHAR_PX);
+  const repoBaseWidth = () => repoNameWidth() + 64 + factWidth() + (repoFacts.pr ? 164 : 0) + (repoFacts.pr ? 4 : 3) * REPO_COLUMN_GAP;
   const repositoryCompact = width => width > 0 && width < repoBaseWidth() + (actionColumns ? REPO_NEXT_WIDTH : 24);
   const repoCapacity = width => Math.max(1, Math.floor(((width || 0) - repoBaseWidth() - 24) / 108));
   const repositoryLayoutKey = width => `${repositoryCompact(width)}:${repositoryCompact(width) ? 1 : repoCapacity(width)}`;
@@ -1575,7 +1632,7 @@ function collectionTables(v) {
     if (batchKey === v.key()) return;
     batchKey = v.key();
     actionColumns = 0;
-    repoFacts = { ahead: false, behind: false, pr: false };
+    repoFacts = { ahead: false, behind: false, pr: false, nameChars: 0 };
     cancelPreparations("Preparation discarded after conversation switch; nothing was pushed.");
     choosing = false; selection = new Map(); batchResults = new Map(); batchLabels = new Map(); batchKeys = new Map(); batchKinds = new Map(); batchActivityIds = new Map(); batchPreview = null; batchExecution && (batchExecution.cancelled = true);
   }
@@ -2166,10 +2223,12 @@ function collectionTables(v) {
   const count = (text, title, tone, run) => {
     const b = css(el("button", { className: "wtc-action-control", type: "button", textContent: String(text), title, ariaLabel: title, disabled: batchIsRunning() }),
       `border:1px solid var(--wtc-control-border,var(--border, rgba(128,128,128,.4)));background:var(--wtc-control-bg,transparent);color:var(--wtc-control-text,${tone});cursor:pointer;font:inherit;font-size:12px;line-height:16px;min-height:var(--wtc-control-height,20px);min-width:var(--wtc-control-width,20px);padding:0 6px;border-radius:var(--radius-sm,6px);white-space:nowrap;font-variant-numeric:tabular-nums`);
-    const parts = String(text).match(/^([±↑↓]) (\d+)$/);
+    // A bare glyph (a merged branch with nothing behind) takes the same cell
+    // as a counted one, so arrows line up down the column and with the header.
+    const parts = String(text).match(/^([±↑↓])(?: (\d+))?$/);
     if (parts) {
       b.className += " wtc-count-control";
-      b.replaceChildren(el("span", { className: "wtc-count-icon", textContent: parts[1] + " " }), el("span", { className: "wtc-count-value", textContent: parts[2] }));
+      b.replaceChildren(el("span", { className: "wtc-count-icon", textContent: parts[2] ? parts[1] + " " : parts[1] }), el("span", { className: "wtc-count-value", textContent: parts[2] ?? "" })); // taba:allow-wtc: existing control-UI class names
     }
     b.onclick = async (e) => {
       if (b.disabled) return;
@@ -2338,9 +2397,9 @@ function collectionTables(v) {
             css(el("span", {}, below), "display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px")),
           `${align(c)}min-width:0;display:grid;gap:1px`);
         }
-        // Absolute icon rails keep their full hit area; text cells still clip.
+        // Icon rails and columns that set `overflow` keep their full hit area; other text cells clip.
         const overflow = c.overflow || value?.className === "wtc-lead-slot";
-        const cell = css(el("span", {}, blank ? baselineStrut() : null, value), `${align(c)}${blank ? `width:100%;box-sizing:border-box;min-height:calc(var(--wtc-control-height,20px) + 2px);display:flex;align-items:baseline;align-self:stretch;z-index:1;grid-row:${rowIndex+1};grid-column:${i+1};${c.align === "end" ? "justify-content:flex-end;" : ""}` : ""}min-width:0;overflow:${overflow ? "visible" : "hidden"};text-overflow:ellipsis;white-space:nowrap`);
+        const cell = css(el("span", {}, blank ? baselineStrut() : null, value), `${align(c)}${blank ? `width:100%;box-sizing:border-box;min-height:calc(var(--wtc-control-height,20px) + 2px);display:flex;align-items:baseline;align-self:stretch;z-index:1;grid-row:${rowIndex+1};grid-column:${i+1};${c.align === "end" ? "justify-content:flex-end;" : ""}` : ""}min-width:${c.minWidth ?? 0};overflow:${overflow ? "visible" : "hidden"};text-overflow:ellipsis;white-space:nowrap`); // taba:allow-wtc: existing control-UI class names
         if (row.sessionKey) cell.setAttribute("data-repo-session", row.sessionKey);
         return cell;
       }));
@@ -2355,9 +2414,15 @@ function collectionTables(v) {
 
   const repoName = (r) => {
     const href = webUrlOf(r);
-    const label = css(el(href ? "a" : "span", { className: "wtc-repo-label", textContent: nameOf(r) ?? "?", title: [r.owner ? `${r.owner}/${nameOf(r)}` : nameOf(r), r.path].filter(Boolean).join("\n") }),
-      "color:var(--text-strong, inherit);font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;min-width:0");
+    // The name keeps room for its first REPO_NAME_MIN_CHARS characters; a
+    // longer one is cut, and hover or focus shows all of it in place.
+    const label = css(el(href ? "a" : "span", { className: "wtc-repo-label", title: [r.owner ? `${r.owner}/${nameOf(r)}` : nameOf(r), r.path].filter(Boolean).join("\n") }, el("span", { textContent: nameOf(r) ?? "?" })), // taba:allow-wtc: existing control-UI class names
+      `color:var(--text-strong, inherit);font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;min-width:${repoNameMinChars(r)}ch`);
     if (href) Object.assign(label, { href, target: "_blank", rel: "noopener noreferrer" });
+    // The revealed name stops at the table's edge rather than widening the view.
+    // It is display only: past the label's own cell, clicks reach the row's controls.
+    const reveal = () => { const table = label.closest?.(".wtc-table"); if (table) label.style.setProperty("--taba-reveal-max", `${Math.max(0, Math.floor(table.getBoundingClientRect().right - label.getBoundingClientRect().left))}px`); }; // taba:allow-wtc: existing control-UI class names
+    label.addEventListener?.("pointerenter", reveal); label.addEventListener?.("focus", reveal);
     const check = choosing ? el("input", { type: "checkbox", checked: selection.has(r.sessionKey), disabled: batchIsRunning() || reserved(r) || !r.next || !choicesOf(r).some(a => a.available), title: r.next ? "Select this repository’s action" : "No selectable next step", ariaLabel: `Select ${nameOf(r)}` }) : null;
     if (check) {
       check.style.cssText = "align-self:center;width:15px;height:15px;margin:0;accent-color:var(--accent,#75c8c1);flex:none";
@@ -2412,18 +2477,22 @@ function collectionTables(v) {
   }
   function repoRow(r) {
     const pr = r.pullRequest;
+    // A status read that failed keeps the last known pull request, but not
+    // its checks, merge state or review: those are unknown until read again.
+    const unknown = r.pullRequestUnknown;
     const open = pr?.state === "open";
     const n = toPush(r);
-    const ci = pr?.checks && pr.checks !== "none"
+    const ci = !unknown && pr?.checks && pr.checks !== "none"
       ? toned({ success: "✓", failure: "✗", pending: "●" }[pr.checks] ?? "·", TONE[pr.checks] ?? TONE.none, `${ciText(pr)}: ${pr.passed ?? 0} passed, ${pr.failed ?? 0} failed, ${pr.running ?? 0} running`)
       : null;
-    const conflict = open && pr.mergeable === "conflicting"
+    const conflict = !unknown && open && pr.mergeable === "conflicting"
       ? count("✗", `#${pr.number} conflicts with ${baseOf(r)}. Resolve: ask the conversation to merge the base in and resolve the conflicts`, TONE.failure,
         () => withRepoRequests([r],"resolve",({send}) => send(`${nameOf(r)}: pull request #${pr.number} conflicts with ${baseOf(r)}.`)))
       : null;
-    const review = open ? { approved: toned("✓", TONE.success, "approved"), changes_requested: toned("✗", TONE.failure, "changes requested"), review_required: muted("○", "review required") }[pr.review] ?? null : null;
-    const errorLabel = r.error === "checkout unavailable" ? r.recovery?.state === "restorable" ? "Evicted" : r.recovery?.state === "unavailable" ? "Snapshot unavailable" : r.recovery?.state === "snapshot-only" ? "Snapshot saved" : "No checkout" : r.error === "status unavailable" ? "No status" : r.error;
-    const branch = r.error ? toned(errorLabel, r.recovery?.state === "restorable" ? TONE.pending : TONE.failure, r.recovery?.state === "restorable" ? "OpenClaw evicted this checkout; a recovery snapshot is recorded. Restore (gateway admin) to resume; the gateway checks the snapshot again." : r.recovery?.reason ?? r.error)
+    const review = open && !unknown ? { approved: toned("✓", TONE.success, "approved"), changes_requested: toned("✗", TONE.failure, "changes requested"), review_required: muted("○", "review required") }[pr.review] ?? null : null;
+    const errorLabel = r.error === "checkout unavailable" ? r.recovery?.state === "restorable" ? "Evicted" : r.recovery?.state === "unavailable" ? "Snapshot unavailable" : r.recovery?.state === "snapshot-only" ? "Snapshot saved" : "No checkout" : r.error === "status unavailable" ? "No status" : r.error === "status pending" ? "Loading…" : r.error;
+    const branch = r.error === "status pending" ? muted(errorLabel, `${r.branch ? `${r.branch}: ` : ""}reading its status`)
+      : r.error ? toned(errorLabel, r.recovery?.state === "restorable" ? TONE.pending : TONE.failure, r.recovery?.state === "restorable" ? "OpenClaw evicted this checkout; a recovery snapshot is recorded. Restore (gateway admin) to resume; the gateway checks the snapshot again." : r.recovery?.reason ?? r.error)
         : untouched(r)
           ? css(el("code", { textContent: `at ${baseOf(r)}`, title: `Checked out on branch ${r.branch}; no task commits ahead of ${baseOf(r)}` }), "font-size:12px;color:var(--muted, #888)")
           : css(el("code", { textContent: r.branch ?? `at ${baseOf(r)}`, title: r.branch ? `${r.branch}, ${r.ahead ?? 0} ahead of ${baseOf(r)}` : `Detached HEAD at ${baseOf(r)}; no branch is checked out` }), "font-size:12px;color:var(--muted, #888)");
@@ -2444,7 +2513,9 @@ function collectionTables(v) {
       localChanges(r),
       busy.has(r.sessionKey) || sharedPushBusy(r) ? pendingPushCount(n) : pushCell(r, n),
       catchUpRunning(r) ? working() : toCatchUp(r) ? catchUpCell(r) : caughtUp ? toned("✓", TONE.success, "Caught up; no base changes remain in this snapshot") : null,
-      pr ? css(el("span", { title: `${pr.draft && open ? "Draft PR. " : ""}${pr.title ?? ""}` }, link(`#${pr.number}`, pr.url), pr.draft && open && !otherPRs(r).length ? muted("draft") : pr.state !== "open" ? muted(pr.state) : null), "display:inline-flex;gap:4px")
+      pr && unknown ? css(el("span", { title: `PR state unknown: ${unknown}. Last known: #${pr.number} ${pr.draft && open ? "draft" : pr.state}${pr.title ? `, ${pr.title}` : ""}` }, link(`#${pr.number}`, pr.url), toned("?", TONE.pending)), "display:inline-flex;gap:4px")
+        : unknown ? toned("PR unknown", TONE.pending, `PR state unknown: ${unknown}`)
+        : pr ? css(el("span", { title: `${pr.draft && open ? "Draft PR. " : ""}${pr.title ?? ""}` }, link(`#${pr.number}`, pr.url), pr.draft && open && !otherPRs(r).length ? muted("draft") : pr.state !== "open" ? muted(pr.state) : null), "display:inline-flex;gap:4px")
         // A read that was refused is not "no pull request" (#471).
         : r.pullRequestRefusal ? toned(r.pullRequestRefusal.access ? "⚠ PR read refused" : "PR read failed", r.pullRequestRefusal.access ? TONE.failure : TONE.pending, r.pullRequestRefusal.message) : null,
       ci, conflict, review, nextCell(r), prHints(r),
@@ -2526,9 +2597,11 @@ function collectionTables(v) {
     return grid;
   }
 
-  // Collapsed, the same facts summed, in the same order: ± ↑ ↓, the pull
+  // Collapsed, the same facts summed, in the same order: ± ↑ ↓ ⑂, the pull
   // requests, the services. ↑ pushes and ↓ catches up eligible repositories.
-  function totals(repos, groups) {
+  // ⑂ sums the sub-session commits the collection lacks: they wait to be
+  // merged in, not pushed, and only the open card's sub-rows merge them.
+  function totals(repos, groups, workers = []) {
     // An action says what it is (↑ 3), a fact has its head before it (± 1).
     const slot = (head, value, title) => css(el("span", { title: title ?? "" }, value?.tagName === "BUTTON" ? null : muted(head), value ?? DOT()),
       "display:inline-flex;align-items:center;gap:4px;min-height:var(--wtc-control-height,20px);white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums");
@@ -2537,16 +2610,26 @@ function collectionTables(v) {
     const commits = ready.reduce((n, r) => n + toPush(r), 0);
     const behind = repos.filter(canCatchUp);
     const prs = repos.filter((r) => r.pullRequest?.state === "open");
-    const worst = prs.map((r) => r.pullRequest).sort((a, b) => [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(a)) - [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(b)))[0];
+    const worst = prs.filter((r) => !r.pullRequestUnknown).map((r) => r.pullRequest).sort((a, b) => [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(a)) - [TONE.failure, TONE.pending, TONE.success, TONE.none].indexOf(prTone(b)))[0];
     const archivedCount = repos.reduce((n, r) => n + otherPRs(r).filter((pr) => pr.state === "merged" || pr.state === "closed").length, 0);
+    const subChecks = (workers ?? []).flatMap((w) => w.repos.map((r) => ({ w, r })));
+    const toMerge = subChecks.filter(({ r }) => r.toMerge > 0 && !r.mergeError);
+    const mergeUnknown = subChecks.filter(({ r }) => r.mergeError);
+    const unmerged = toMerge.reduce((n, { r }) => n + r.toMerge, 0);
+    const subLine = ({ w, r }) => `${w.name} (${nameOf(r)} ${r.branch}): ${r.mergeError ? `unknown, ${r.mergeError}` : plural(r.toMerge, "commit")}`;
+    const subTitle = [unmerged ? `${plural(unmerged, "commit")} of sub-sessions not merged into the collection yet` : "Whether sub-session commits are merged into the collection is not known",
+      ...[...toMerge, ...mergeUnknown].map(subLine),
+      "Open the card and merge each with its ↑ (taba catch-up --from <branch>). Sub-session work merges into the collection, never straight to the forge"].join("\n");
     const out = [
       slot("±", files ? toned(String(files), TONE.pending) : null, "Changed files not committed yet"),
       slot("↑", ready.some((r) => busy.has(r.sessionKey) || sharedPushBusy(r)) ? working() : ready.length
         ? count(commits ? `↑ ${commits}` : "↑", `Push ${ready.map(nameOf).join(", ")}, each to its pull request or a new draft one`, TONE.pending, () => pushAll(ready)) : null),
       slot("↓", behind.some((r) => catchUpRunning(r)) ? working() : behind.length
         ? count(behind.some((r) => r.behind) ? `↓ ${behind.reduce((n, r) => n + (r.behind ?? 0), 0)}` : "↓", `Catch up ${behind.map((r) => `${nameOf(r)} (${r.behind || `#${r.pullRequest.number} merged`})`).join(", ")}: merge locally into live branches and return completed branches to the tip, without rebasing. For an open PR, Push publishes the updated branch afterward`, TONE.pending, () => catchUp(behind)) : null),
-      slot("PR", css(el("span", {}, prs.length ? toned(`${prs.length}${worst && prTone(worst) === TONE.failure ? " ✗" : worst && prTone(worst) === TONE.success ? " ✓" : ""}`, prTone(worst),
-        prs.map((r) => `${nameOf(r)} #${r.pullRequest.number}: ${[r.pullRequest.title, ...prState(r.pullRequest)].filter(Boolean).join(", ")}`).join("\n")) : archivedCount ? null : DOT(),
+      // Only when a sub-session has something to merge, or nobody knows.
+      ...(unmerged || mergeUnknown.length ? [slot("⑂", toned(unmerged ? String(unmerged) : "?", unmerged ? TONE.pending : TONE.failure), subTitle)] : []),
+      slot("PR", css(el("span", {}, prs.length ? toned(`${prs.length}${worst && prTone(worst) === TONE.failure ? " ✗" : worst && prTone(worst) === TONE.success ? " ✓" : ""}`, worst ? prTone(worst) : TONE.pending,
+        prs.map((r) => `${nameOf(r)} #${r.pullRequest.number}: ${[r.pullRequest.title, ...(r.pullRequestUnknown ? ["state unknown"] : prState(r.pullRequest))].filter(Boolean).join(", ")}`).join("\n")) : archivedCount ? null : DOT(),
         archivedCount ? nextButton(plural(archivedCount, "archived PR"), "Open completed pull requests in the collection's taba sidebar", openPRHistory) : null), "display:inline-flex;align-items:center;gap:4px")),
     ];
     if (groups.length) {
@@ -2590,7 +2673,7 @@ function collectionTables(v) {
         ? count("discard?", `Click again to discard sub-session ${w.name}. ${subFacts(w)}`, TONE.failure, () => discardSub(w))
         : smallButton("✕", `Discard sub-session ${w.name}${w.repos.length > 1 ? `, in all its ${w.repos.length} repositories` : ""}: deletes its sessions, and OpenClaw removes its worktrees. ${subFacts(w)}`, () => discardSub(w));
     const name = css(el("span", { title: `Sub-session ${w.name}: a session of this conversation that worked in a checkout of its own (${w.collection}). Its work merges into the collection; it never gets a pull request.` },
-      muted("↳"), css(el("span", { textContent: w.name }), "font-weight:600"), discard), "display:inline-flex;align-items:center;gap:6px;padding-left:10px;min-width:0");
+      muted("↳"), css(el("span", { textContent: w.name }), "font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"), discard), "display:inline-flex;align-items:center;gap:6px;padding-left:10px;min-width:0;max-width:100%;overflow:hidden");
     const up = busyHere ? working()
       : r.mergeError ? toned("?", TONE.failure, r.mergeError)
       : r.toMerge > 0 ? count(`↑ ${r.toMerge}`, `${plural(r.toMerge, "commit")} on ${r.branch} not in the collection's ${nameOf(r)}. Merge them in (wtc catch-up --from ${r.branch}); never to the forge, never rebases`, TONE.pending, () => mergeSub(w, r))
@@ -2612,7 +2695,7 @@ function collectionTables(v) {
     const open = pullRequestRows(repos);
     const columns = [
       { head: "PR", width: "28px" },
-      { head: "Repo", width: "44px" },
+      { head: "Repo", width: "fit-content(160px)" },
       { head: "State", width: "44px" },
       { head: "C", width: "14px", title: "CI", align: "center" },
       { head: "M", width: "14px", title: "Merges with its base", align: "center" },
@@ -2646,13 +2729,15 @@ function collectionTables(v) {
       // Retain observed columns so refresh/progress cannot make facts jump sideways.
       repoFacts.ahead ||= repos.some(r => r.dirty > 0 || toPush(r) > 0) || (workers ?? []).some(w => w.repos.some(r => r.toMerge > 0 || r.mergeError));
       repoFacts.behind ||= repos.some(r => toCatchUp(r)) || (workers ?? []).some(w => w.repos.some(r => r.behind > 0));
-      repoFacts.pr ||= repos.some(r => r.pullRequest || r.pullRequestRefusal || otherPRs(r).length);
+      // Sub-session rows show their session name and clip it; only repository names set the minimum.
+      repoFacts.nameChars = Math.max(0, ...repos.map(repoNameMinChars));
+      repoFacts.pr ||= repos.some(r => r.pullRequest || r.pullRequestRefusal || r.pullRequestUnknown || otherPRs(r).length);
       actionColumns = Math.max(actionColumns, choosing ? 1 : 0, ...repos.map(r => repoActionOptions(r).filter(o => !o.disabled && o.label !== "Commit changes").length));
       const availableWidth = v.repoWidth?.() ?? v.width?.() ?? 0;
       narrow = repositoryCompact(availableWidth);
       inlineCapacity = Math.min(Math.max(1, actionColumns), narrow ? 1 : repoCapacity(availableWidth));
       const actionWidth = actionColumns ? inlineCapacity * 108 + 24 : 24;
-      const columns = repositoryColumns(narrow, actionWidth, { width: factWidth(), pr: repoFacts.pr });
+      const columns = repositoryColumns(narrow, actionWidth, { width: factWidth(), pr: repoFacts.pr, nameMin: repoNameWidth() });
       const sharedGrid = !narrow && globalThis.CSS?.supports?.("grid-template-columns", "subgrid");
       // Without subgrid, a flexible branch track and fixed action width align
       // the independently sized header and rows from their shared right edge.
@@ -2969,7 +3054,7 @@ function mountComposer(container, context) {
     const groups = serviceGroups(entry.data.services ?? []);
     summary.style.display = "flex";
     summary.style.columnGap = "8px";
-    const facts = css(el("span", { className: "wtc-summary-facts" }, ...(card.open || note ? [] : tables.totals(repos, groups))), "flex:1;min-width:0;height:var(--wtc-control-height,20px);line-height:var(--wtc-control-height,20px);overflow:hidden;display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;column-gap:8px;row-gap:8px");
+    const facts = css(el("span", { className: "wtc-summary-facts" }, ...(card.open || note ? [] : tables.totals(repos, groups, entry.data.subSessions))), "flex:1;min-width:0;height:var(--wtc-control-height,20px);line-height:var(--wtc-control-height,20px);overflow:hidden;display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;column-gap:8px;row-gap:8px");
     const headerNote = entry.error ? `Refresh failed: ${entry.error}` : note;
     const headerFailed = !!entry.error || noteFailed;
     const latestFeedback = feedbackStore.get(entry.data.collection?.sessionKey ?? key);
@@ -3392,7 +3477,7 @@ function mountCollection(container, context) {
     }
     const toolbar = tables.actionToolbar(repos);
     header.replaceChildren(
-      row(brand("14px", data.version), css(el("span", {}, css(timeLabel(entry.at, { prefix: "Updated ", updated: true }), "font-size:12px;color:var(--muted,#888)"),
+      row(brand("14px", data.version), css(el("span", {}, css(timeLabel(entry.at, { prefix: stillReading(data) ? "Refreshing… updated " : "Updated ", updated: true }), "font-size:12px;color:var(--muted,#888)"),
         iconButton("↻", "Refresh", () => trackedRefresh(watch, sessionKeyOf(), say, sessionKeyOf, () => !disposed))), "margin-left:auto;display:flex;align-items:center;gap:2px")),
       css(el("div", { textContent: data.collection.label ?? data.collection.sessionKey }), "font-size:16px;font-weight:600;color:var(--text-strong, inherit);overflow-wrap:anywhere"),
       row(data.collection.project ? muted(data.collection.project === "ad-hoc" ? "ad-hoc taba project" : `taba project ${data.collection.project}`) : null,

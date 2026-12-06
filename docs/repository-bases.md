@@ -102,10 +102,12 @@ harness folder role retains its explicit canonical repository mapping.
 Worktree creation, catch-up, status, browse and review defaults use the same
 receiving-local resolver: explicit override, registry `default_ref`, then
 `origin/main`; unmanaged worktrees resolve as above, with catch-up and status
-keeping `origin/main` when nothing resolves. When an unmanaged worktree's
-comparison ref does not resolve, status keeps its row and marks its ahead or
-behind count unknown (`ahead_unknown`, `behind_unknown`) instead of failing; a
-registered repository's missing base remains an error. Status exposes the
+keeping `origin/main` when nothing resolves. When a worktree's comparison ref
+does not resolve — registered or unmanaged, for example a remote not yet
+pushed or fetched or a `default_ref` the remote does not have — status keeps
+its row and marks its ahead or behind count unknown (`ahead_unknown`,
+`behind_unknown`) with a `diagnostic` instead of failing; catch-up still
+measures against that base, never a local branch. Status exposes the
 configured base and reason separately from its PR comparison ref. Ahead counts
 retain their upstream basis when a branch tracks an upstream. An open PR's
 actual destination remains authoritative for catch-up and PR comparisons; it

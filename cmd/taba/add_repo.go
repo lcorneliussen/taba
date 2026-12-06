@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
@@ -53,7 +53,7 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		c, err := wtc.Discover(cwd)
+		c, err := taba.Discover(cwd)
 		if err != nil {
 			return err
 		}
@@ -79,7 +79,7 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 			}
 			repos = make([]string, 0, len(args))
 			for _, spec := range args {
-				repo, err := c.RegisterAdHocRepo(wtc.AdHocRepoOptions{Spec: spec, Name: name, Target: target, Ask: ask})
+				repo, err := c.RegisterAdHocRepo(taba.AdHocRepoOptions{Spec: spec, Name: name, Target: target, Ask: ask})
 				if err != nil {
 					return err
 				}
@@ -88,7 +88,7 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 		} else if name != "" || target != "" {
 			return fmt.Errorf("--name and --target apply to ad-hoc collections; edit the harness registry instead")
 		}
-		result, err := c.AddRepositories(wtc.AddRepoOptions{Collection: collection, Repos: repos, Branch: branch})
+		result, err := c.AddRepositories(taba.AddRepoOptions{Collection: collection, Repos: repos, Branch: branch})
 		if err != nil {
 			return err
 		}

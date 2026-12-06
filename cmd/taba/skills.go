@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func addSkillsCommands(root *cobra.Command, asJSON *bool) {
@@ -20,21 +20,21 @@ func addSkillsCommands(root *cobra.Command, asJSON *bool) {
 	render.Flags().BoolVar(&dryRun, "dry-run", false, "Show changes without writing")
 	render.Flags().BoolVar(&seedScope, "seed-scope", false, "Seed the scope file when absent (SCOPE.md for a harness on the new file names, else WTC-SCOPE.md)")
 	render.RunE = func(cmd *cobra.Command, args []string) error {
-		var c *wtc.Context
+		var c *taba.Context
 		var err error
 		if collection == "" {
 			var cwd string
 			cwd, err = os.Getwd()
 			if err == nil {
-				c, err = wtc.Discover(cwd)
+				c, err = taba.Discover(cwd)
 			}
 		} else {
-			c, err = wtc.OpenCollection(collection)
+			c, err = taba.OpenCollection(collection)
 		}
 		if err != nil {
 			return err
 		}
-		collections := []*wtc.Context{c}
+		collections := []*taba.Context{c}
 		failures := []string{}
 		if all {
 			if err := c.RequireWorkspace("skills render --all"); err != nil {
@@ -50,13 +50,13 @@ func addSkillsCommands(root *cobra.Command, asJSON *bool) {
 					continue
 				}
 				candidate := filepath.Join(c.Workspace, entry.Name())
-				if wtc.RetiredFolder(candidate) {
+				if taba.RetiredFolder(candidate) {
 					continue
 				}
 				if _, err := os.Stat(filepath.Join(candidate, "harness", ".harness-repos.yml")); err != nil {
 					continue
 				}
-				target, err := wtc.OpenCollection(candidate)
+				target, err := taba.OpenCollection(candidate)
 				if err != nil {
 					failures = append(failures, candidate+": "+err.Error())
 					continue
@@ -64,7 +64,7 @@ func addSkillsCommands(root *cobra.Command, asJSON *bool) {
 				collections = append(collections, target)
 			}
 		}
-		reports := []wtc.SkillRenderResult{}
+		reports := []taba.SkillRenderResult{}
 		for _, target := range collections {
 			if !dryRun {
 				if err := target.RunHook("skills.render.pre", nil); err != nil {
@@ -75,7 +75,7 @@ func addSkillsCommands(root *cobra.Command, asJSON *bool) {
 					continue
 				}
 			}
-			report, err := target.RenderSkills(wtc.SkillRenderOptions{DryRun: dryRun, SeedScope: seedScope})
+			report, err := target.RenderSkills(taba.SkillRenderOptions{DryRun: dryRun, SeedScope: seedScope})
 			if err != nil {
 				if !all {
 					return err
@@ -123,16 +123,16 @@ func addSkillsCommands(root *cobra.Command, asJSON *bool) {
 	diff.Flags().StringVar(&diffCollection, "collection", "", "Collection directory (default: current)")
 	diff.Flags().BoolVar(&showChanges, "changes", false, "Print changed lines for each override")
 	diff.RunE = func(cmd *cobra.Command, args []string) error {
-		var c *wtc.Context
+		var c *taba.Context
 		var err error
 		if diffCollection == "" {
 			var cwd string
 			cwd, err = os.Getwd()
 			if err == nil {
-				c, err = wtc.Discover(cwd)
+				c, err = taba.Discover(cwd)
 			}
 		} else {
-			c, err = wtc.OpenCollection(diffCollection)
+			c, err = taba.OpenCollection(diffCollection)
 		}
 		if err != nil {
 			return err

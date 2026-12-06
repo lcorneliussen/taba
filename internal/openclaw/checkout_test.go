@@ -707,7 +707,7 @@ func TestStatusNamesTheNextStep(t *testing.T) {
 	write(t, c, "notes.md", "mine\n")
 	git("add", ".")
 	git("commit", "-qm", "work")
-	s := checkoutStatus(c.Dir, false)
+	s := checkoutStatus(c.Dir, false, nil)
 	if s.Next == nil || s.Next.Step != "push" || s.Next.By != next.ByWTC || s.Next.Approve != next.ApprovePerson || s.Next.Gateway != "github_publish" {
 		t.Fatalf("committed work: %+v", s.Next)
 	}
@@ -715,14 +715,14 @@ func TestStatusNamesTheNextStep(t *testing.T) {
 	// The base moves on without touching it: a clean catch-up, the agent's call.
 	advanceOrigin(t, bare, "OTHER", "theirs\n")
 	fetch()
-	s = checkoutStatus(c.Dir, false)
+	s = checkoutStatus(c.Dir, false, nil)
 	if s.Next == nil || s.Next.Step != "catch-up" || s.Next.Approve != next.ApproveAgent || !strings.Contains(s.Next.Reason, "merges cleanly") {
 		t.Fatalf("behind, clean: %+v", s.Next)
 	}
 	// ...and changing the same file: a merge for the agent, naming it.
 	advanceOrigin(t, bare, "notes.md", "theirs\n")
 	fetch()
-	s = checkoutStatus(c.Dir, false)
+	s = checkoutStatus(c.Dir, false, nil)
 	if s.Next == nil || s.Next.Step != "merge" || s.Next.By != next.ByAgent || !strings.Contains(s.Next.Reason, "conflicts in notes.md") {
 		t.Fatalf("behind, conflicting: %+v", s.Next)
 	}
@@ -734,7 +734,7 @@ func TestStatusNamesTheNextStep(t *testing.T) {
 	// the known committed merge conflict still needs the owning agent.
 	write(t, c, "draft.md", "wip\n")
 	git("add", "draft.md")
-	if s = checkoutStatus(c.Dir, false); s.Next == nil || s.Next.Step != "merge" || s.Next.By != next.ByAgent {
+	if s = checkoutStatus(c.Dir, false, nil); s.Next == nil || s.Next.Step != "merge" || s.Next.By != next.ByAgent {
 		t.Fatalf("known conflict must stay with the author: %+v", s.Next)
 	}
 	available := map[string]bool{}
@@ -751,7 +751,7 @@ func TestStatusNamesTheNextStep(t *testing.T) {
 
 	// Detached at an older base: wtc moves it, nobody needs to agree.
 	git("checkout", "-q", "--detach", "origin/main~1")
-	s = checkoutStatus(c.Dir, false)
+	s = checkoutStatus(c.Dir, false, nil)
 	if s.Next == nil || s.Next.Step != "catch-up" || s.Next.By != next.ByWTC || s.Next.Approve != "" {
 		t.Fatalf("detached, behind: %+v", s.Next)
 	}
@@ -779,7 +779,7 @@ func TestAfterASquashMergeTheNextStepsEnd(t *testing.T) {
 		return &PullRequest{Number: 7, State: "merged", Head: head, MergedIn: &in}
 	}
 	step := func() *next.Step {
-		s := checkoutStatus(c.Dir, false)
+		s := checkoutStatus(c.Dir, false, nil)
 		s.PullRequest = merged()
 		return next.For(s.facts(c.Dir))
 	}

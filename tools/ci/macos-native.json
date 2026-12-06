@@ -1,11 +1,11 @@
 {
   "darwin_sources": [
-    "internal/wtc/status_resource_lease_darwin.go",
-    "internal/wtc/status_watcher_process_darwin.go"
+    "internal/taba/status_resource_lease_darwin.go",
+    "internal/taba/status_watcher_process_darwin.go"
   ],
   "groups": [
     {
-      "package": "./internal/wtc",
+      "package": "./internal/taba",
       "risk": "Native process argv/cwd/start identity and ownership-safe signals, including a real orphan child.",
       "tests": [
         "TestRegisteredStatusWatchersRetireByResolvedCollection",
@@ -16,7 +16,7 @@
       ]
     },
     {
-      "package": "./internal/wtc",
+      "package": "./internal/taba",
       "risk": "Native flock, O_NOFOLLOW, inode replacement, concurrent publication and FIFO semantics.",
       "tests": [
         "TestStatusWatcherStaleAndReplacedLeases",
@@ -49,12 +49,25 @@
       ]
     },
     {
-      "package": "./internal/wtc",
+      "package": "./internal/taba",
       "risk": "Native lease notifications, cancellation before admission and owned reader cleanup without weakening identity or retirement guards.",
       "tests": [
         "TestStatusResourceLeaseNotificationsAndCleanup",
         "TestStatusResourceWatcherCancelledBeforeLock",
         "TestStatusResourceWatcherCleanupDoesNotWaitForRetirementLock"
+      ]
+    },
+    {
+      "package": "./cmd/taba",
+      "risk": "Native descriptor 2 redirection around the live status view on a real pseudo-terminal: fork/child/descendant stderr kept out of frames, restoration on exit and panic, late writers, fatal crash output, and the report before a dev handover exec.",
+      "tests": [
+        "TestStatus543LiveViewKeepsRawStderrOutOfTheTerminal",
+        "TestStatus543PanicReplaysKeptStderrOnTheRestoredTerminal",
+        "TestStatus543RedirectedStderrIsLeftAlone",
+        "TestStatus543OneShotLoadingReplaysKeptStderr",
+        "TestStatus543LateWriterReachesRestoredStderr",
+        "TestStatus543CrashOutputReachesTheTerminal",
+        "TestStatus543DevHandoverReportsBeforeExec"
       ]
     }
   ]

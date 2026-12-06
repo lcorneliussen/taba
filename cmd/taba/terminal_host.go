@@ -12,7 +12,7 @@ import (
 	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/retry"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 // terminalHost is the multiplexer that holds collection workspaces. The
@@ -103,9 +103,9 @@ func newTerminalHost(kind, session string) terminalHost {
 // openMultiplexer is the runtime that holds c's collection: the one recorded
 // when it was opened, else the machine default. Outside a collection it is
 // the machine default.
-func openMultiplexer(c *wtc.Context) (string, error) {
+func openMultiplexer(c *taba.Context) (string, error) {
 	if c != nil {
-		if kind, err := wtc.CollectionRuntime(c.Collection); err != nil || kind != "" {
+		if kind, err := taba.CollectionRuntime(c.Collection); err != nil || kind != "" {
 			return kind, err
 		}
 	}
@@ -114,9 +114,9 @@ func openMultiplexer(c *wtc.Context) (string, error) {
 
 // collectionMultiplexer is the runtime that holds the named collection in
 // c's workspace, whichever collection the command runs from.
-func collectionMultiplexer(c *wtc.Context, name string) (string, error) {
+func collectionMultiplexer(c *taba.Context, name string) (string, error) {
 	if c != nil && c.Workspace != "" && name != "" {
-		if kind, err := wtc.CollectionRuntime(filepath.Join(c.Workspace, name)); err != nil || kind != "" {
+		if kind, err := taba.CollectionRuntime(filepath.Join(c.Workspace, name)); err != nil || kind != "" {
 			return kind, err
 		}
 	}
@@ -127,7 +127,7 @@ func collectionMultiplexer(c *wtc.Context, name string) (string, error) {
 // runtime: WTC_MULTIPLEXER from the environment or taba.env, else herdr unless
 // the caller sits in a Rex terminal without herdr. It reads only the
 // environment when c is nil, outside a collection.
-func machineMultiplexer(c *wtc.Context) (string, error) {
+func machineMultiplexer(c *taba.Context) (string, error) {
 	setting := envcompat.Getenv("WTC_MULTIPLEXER")
 	if c != nil {
 		setting = statusSetting(c, "WTC_MULTIPLEXER")

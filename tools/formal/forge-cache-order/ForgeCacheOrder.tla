@@ -1,7 +1,7 @@
 -------------------------- MODULE ForgeCacheOrder --------------------------
 (***************************************************************************)
 (* Write ordering of one forge cache entry in the status collector         *)
-(* (internal/wtc). How to run and read it:                                 *)
+(* (internal/taba). How to run and read it:                                 *)
 (* docs/formal/verify-forge-cache-order/SKILL.md.                          *)
 (*                                                                         *)
 (* The entry is a "pr" or a "build" cache entry. Every production writer   *)

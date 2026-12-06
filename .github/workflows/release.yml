@@ -27,12 +27,12 @@ jobs:
         run: |
           version="${RELEASE_TAG#v}"
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || { echo "Expected a vMAJOR.MINOR.PATCH semantic version tag"; exit 1; }
-          notes="internal/wtc/release-notes/$version.md"
+          notes="internal/taba/release-notes/$version.md"
           test -s "$notes" || { echo "Commit $notes before tagging"; exit 1; }
           heading="$(head -n 1 "$notes")"
           [ "$heading" = "# taba/wtc $version" ] || [ "$heading" = "# taba $version" ] || { echo "Release notes heading does not match tag: expected '# taba/wtc $version' or '# taba $version'"; exit 1; }
           go run ./tools/release-notes check "$version"
-          go test ./internal/wtc -run '^TestEmbeddedReleaseNotes$'
+          go test ./internal/taba -run '^TestEmbeddedReleaseNotes$'
           echo "path=$notes" >> "$GITHUB_OUTPUT"
       - name: Check Homebrew tap SSH key
         env:

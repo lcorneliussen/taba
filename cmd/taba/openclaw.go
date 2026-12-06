@@ -13,13 +13,14 @@ import (
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/gitref"
 	"taba.sh/taba/internal/openclaw"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 func currentHost() openclaw.HostKind { return openclaw.DetectHost(os.Getenv) }
@@ -29,9 +30,9 @@ func hostName() (string, error) {
 	if host == openclaw.HostOpenClaw {
 		return string(host), nil
 	}
-	var c *wtc.Context
+	var c *taba.Context
 	if dir, err := os.Getwd(); err == nil {
-		if found, err := wtc.Discover(dir); err == nil {
+		if found, err := taba.Discover(dir); err == nil {
 			c = found
 		}
 	}
@@ -370,11 +371,11 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 		// harness, or, when the person chose none, to none, so that a later
 		// add-repo does not bind it to a harness after all.
 		if harness != nil {
-			if err := wtc.RecordGatewayHarness(openclaw.NewCollectionFolder(gatewayStateDir(), worktree, harness.Name), harness.Name, harness.Remote); err != nil {
+			if err := taba.RecordGatewayHarness(openclaw.NewCollectionFolder(gatewayStateDir(), worktree, harness.Name), harness.Name, harness.Remote); err != nil {
 				return err
 			}
 		} else if harnessFlag == openclaw.NoHarness {
-			if err := wtc.RecordGatewayHarness(openclaw.NewCollectionFolder(gatewayStateDir(), worktree, ""), openclaw.NoHarness, ""); err != nil {
+			if err := taba.RecordGatewayHarness(openclaw.NewCollectionFolder(gatewayStateDir(), worktree, ""), openclaw.NoHarness, ""); err != nil {
 				return err
 			}
 		}
@@ -475,7 +476,7 @@ func plannerObservationWithin(stateDir, path string) error {
 }
 
 func checkRetainedPlannerLinks(stateDir, folder string) error {
-	c, err := wtc.OpenCollection(folder)
+	c, err := taba.OpenCollection(folder)
 	if err != nil {
 		return fmt.Errorf("cannot inspect retained collection links: %w", err)
 	}
@@ -553,7 +554,7 @@ func harnessRepos(repos []string, worktree, branch, flag string, adHoc, worker b
 	}
 	if openclaw.GatewayFromEnv(os.Getenv) == nil {
 		if folder := openclaw.CollectionFolder(gatewayStateDir(), worktree); folder != "" {
-			if recorded, _, err = wtc.GatewayHarness(folder); err != nil {
+			if recorded, _, err = taba.GatewayHarness(folder); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -628,7 +629,7 @@ func harnessRepos(repos []string, worktree, branch, flag string, adHoc, worker b
 					if folder != "" {
 						// The selected receiving harness registry owns names/aliases;
 						// linked folder registries can still contain only added repos.
-						base, err := wtc.ResolveRepositoryBase(folder, wtc.Registry{Repos: reg.repos}, entry.Name)
+						base, err := taba.ResolveRepositoryBase(folder, taba.Registry{Repos: reg.repos}, entry.Name)
 						if err != nil {
 							return nil, nil, err
 						}
@@ -748,27 +749,27 @@ type harnessRegistry struct {
 	hasWorktree       bool // current collection presence without exposing the gateway path
 	projectID         string
 	projectIDs        map[string]string
-	repos             []wtc.Repo
+	repos             []taba.Repo
 	worktree          string
 	err               error
 }
 
 func (r harnessRegistry) hasHarnessWorktree() bool { return r.worktree != "" || r.hasWorktree }
 
-func (r harnessRegistry) find(name string) (wtc.Repo, bool) {
+func (r harnessRegistry) find(name string) (taba.Repo, bool) {
 	if !metadataRepoPart.MatchString(name) || name == "." || name == ".." {
-		return wtc.Repo{}, false
+		return taba.Repo{}, false
 	}
 	for _, repo := range r.repos {
 		if repo.Name == name {
 			return repo, true
 		}
 	}
-	var named *wtc.Repo
+	var named *taba.Repo
 	for _, repo := range r.repos {
 		if repo.Answers(name) {
 			if named != nil {
-				return wtc.Repo{}, false
+				return taba.Repo{}, false
 			}
 			copy := repo
 			named = &copy
@@ -777,7 +778,7 @@ func (r harnessRegistry) find(name string) (wtc.Repo, bool) {
 	if named != nil {
 		return *named, true
 	}
-	var found *wtc.Repo
+	var found *taba.Repo
 	for _, repo := range r.repos {
 		origin := openclaw.ParseOrigin(repo.Remote)
 		matches := origin.Forge != openclaw.ForgeUnknown && strings.EqualFold(origin.Repo, name)
@@ -793,7 +794,7 @@ func (r harnessRegistry) find(name string) (wtc.Repo, bool) {
 		}
 		if matches {
 			if found != nil {
-				return wtc.Repo{}, false
+				return taba.Repo{}, false
 			}
 			copy := repo
 			found = &copy
@@ -802,12 +803,12 @@ func (r harnessRegistry) find(name string) (wtc.Repo, bool) {
 	if found != nil {
 		return *found, true
 	}
-	return wtc.Repo{}, false
+	return taba.Repo{}, false
 }
 
-func (r harnessRegistry) findRemote(url string) (wtc.Repo, bool) {
+func (r harnessRegistry) findRemote(url string) (taba.Repo, bool) {
 	// A registered remote takes precedence over another clone's old URL.
-	var exact *wtc.Repo
+	var exact *taba.Repo
 	for _, repo := range r.repos {
 		registered := r.registeredRemotes[repo.Name]
 		if registered == "" {
@@ -815,7 +816,7 @@ func (r harnessRegistry) findRemote(url string) (wtc.Repo, bool) {
 		}
 		if openclaw.SameRepository(registered, url) {
 			if exact != nil {
-				return wtc.Repo{}, false
+				return taba.Repo{}, false
 			}
 			copy := repo
 			exact = &copy
@@ -824,7 +825,7 @@ func (r harnessRegistry) findRemote(url string) (wtc.Repo, bool) {
 	if exact != nil {
 		return *exact, true
 	}
-	var found *wtc.Repo
+	var found *taba.Repo
 	for _, repo := range r.repos {
 		matches := false
 		// Logical registry names never grant a forge URL. These aliases come
@@ -838,7 +839,7 @@ func (r harnessRegistry) findRemote(url string) (wtc.Repo, bool) {
 		}
 		if matches {
 			if found != nil {
-				return wtc.Repo{}, false
+				return taba.Repo{}, false
 			}
 			copy := repo
 			found = &copy
@@ -847,7 +848,7 @@ func (r harnessRegistry) findRemote(url string) (wtc.Repo, bool) {
 	if found != nil {
 		return *found, true
 	}
-	return wtc.Repo{}, false
+	return taba.Repo{}, false
 }
 
 func readHarnessRegistry(h openclaw.Harness, worktree string) harnessRegistry {
@@ -875,7 +876,7 @@ func readHarnessRegistry(h openclaw.Harness, worktree string) harnessRegistry {
 		r.err = fmt.Errorf("the harness of wtc project %s has no .harness-repos.yml to read at %s, so wtc cannot use it; check %s.harnesses: %w", h.Name, h.Ref, openclaw.PluginConfigKey, r.err)
 		return r
 	}
-	reg, err := wtc.ParseRegistry(data)
+	reg, err := taba.ParseRegistry(data)
 	if err != nil {
 		r.err = fmt.Errorf("harness %s: %w", h.Name, err)
 		return r
@@ -996,15 +997,7 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 	}
 	result := map[string]gatewayCollection{}
 	for _, name := range names {
-		openclaw.FetchBases(all[name], openclaw.FetchBaseInterval)
-		col := gatewayCollection{Collection: openclaw.CheckoutsStatus(all[name], true), Services: []wtc.RuntimeItem{}}
-		col.Folder, col.Services, col.Error = linkGatewayFolder(name, col.Repos)
-		col.Harness = gatewayHarness(col.Folder, all[name])
-		col.Workers = gatewayWorkers(name, all)
-		if len(subs) > 0 {
-			col.SubSessions = openclaw.WorkerRepos(name, all[name], subs)
-		}
-		result[name] = col
+		result[name] = gatewayCollectionStatus(name, all, subs, openclaw.NewStatusProfile())
 	}
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -1065,6 +1058,44 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 	return w.Flush()
 }
 
+// gatewayCollectionStatus is the status of the collection called name,
+// with where reading it spent its time recorded into profile.
+func gatewayCollectionStatus(name string, all map[string][]string, subs []string, profile *openclaw.StatusProfile) gatewayCollection {
+	endFetch := profile.Phase(openclaw.ProfileFetch)
+	openclaw.FetchBases(all[name], openclaw.FetchBaseInterval)
+	endFetch()
+	col := gatewayCollection{Collection: openclaw.ProfiledCheckoutsStatus(all[name], true, profile), Services: []taba.RuntimeItem{}}
+	endServices := profile.Phase(openclaw.ProfileServices)
+	col.Folder, col.Services, col.Error = linkGatewayFolder(name, col.Repos)
+	endServices()
+	endGit := profile.Phase(openclaw.ProfileGit)
+	col.Harness = gatewayHarness(col.Folder, all[name])
+	col.Workers = gatewayWorkers(name, all)
+	if len(subs) > 0 {
+		col.SubSessions = openclaw.WorkerRepos(name, all[name], subs)
+	}
+	endGit()
+	report := gatewayProfileReport(profile.Report())
+	col.Profile = &report
+	return col
+}
+
+// gatewayProfileReport is a gateway profile in the shape taba status --json
+// reports, so one reader renders both. The gateway reads its own way: no
+// builds, no snapshot to publish, no shared forge budget and no cache lock, so
+// those stay zero.
+func gatewayProfileReport(r openclaw.ProfileReport) taba.StatusProfileReport {
+	ms := func(d time.Duration) int64 { return max(d, 0).Milliseconds() }
+	report := taba.StatusProfileReport{Schema: 1, Outcome: "complete", WallMS: ms(r.Wall), ForgeCalls: []taba.StatusProfileCalls{},
+		Phases: taba.StatusProfilePhases{FetchMS: ms(r.Phase(openclaw.ProfileFetch)), GitMS: ms(r.Phase(openclaw.ProfileGit)),
+			ForgeMS: ms(r.Phase(openclaw.ProfileForge)), ServicesMS: ms(r.Phase(openclaw.ProfileServices)), OtherMS: ms(r.Other())}}
+	for _, c := range r.Calls {
+		report.ForgeCalls = append(report.ForgeCalls, taba.StatusProfileCalls{Kind: c.Kind, Client: c.Client, Count: c.Count,
+			Failed: c.Failed, TotalMS: ms(c.Total), MaxMS: ms(c.Max)})
+	}
+	return report
+}
+
 // gatewayCollection is one collection as wtc status shows it under OpenClaw.
 type gatewayCollection struct {
 	openclaw.Collection
@@ -1079,8 +1110,11 @@ type gatewayCollection struct {
 	// SubSessions compares the worktrees given with --sub, a sub-session's
 	// whatever their names, with the collection's checkouts.
 	SubSessions []openclaw.WorkerRepo `json:"subSessions,omitempty"`
-	Services    []wtc.RuntimeItem     `json:"services"`
+	Services    []taba.RuntimeItem    `json:"services"`
 	Error       string                `json:"error,omitempty"`
+	// Profile is where reading this collection spent its time, as counts
+	// and durations only.
+	Profile *taba.StatusProfileReport `json:"profile,omitempty"`
 }
 
 type gatewayHarnessStatus struct {
@@ -1137,7 +1171,7 @@ func (h *gatewayHarnessStatus) String() string {
 // gatewayHarness is the harness recorded for the collection folder, with its
 // worktree among the collection's, or nil.
 func gatewayHarness(folder string, worktrees []string) *gatewayHarnessStatus {
-	name, remote, err := wtc.GatewayHarness(folder)
+	name, remote, err := taba.GatewayHarness(folder)
 	if err != nil || name == "" || name == openclaw.NoHarness {
 		return nil
 	}
@@ -1154,8 +1188,8 @@ func gatewayHarness(folder string, worktrees []string) *gatewayHarnessStatus {
 // linkGatewayFolder keeps the collection's folder in step with its worktrees
 // and reads the services running for it. It repairs inherited project ports and
 // the generated env; a repair warning is returned alongside the services.
-func linkGatewayFolder(name string, repos []openclaw.CheckoutStatus) (string, []wtc.RuntimeItem, string) {
-	var linked []wtc.LinkedRepo
+func linkGatewayFolder(name string, repos []openclaw.CheckoutStatus) (string, []taba.RuntimeItem, string) {
+	var linked []taba.LinkedRepo
 	for _, r := range repos {
 		if r.Error != "" || r.Repo == "" {
 			continue
@@ -1168,19 +1202,19 @@ func linkGatewayFolder(name string, repos []openclaw.CheckoutStatus) (string, []
 		if base == "" {
 			base = gitref.RemoteBranch("origin", "main").Short()
 		}
-		linked = append(linked, wtc.LinkedRepo{Name: r.Repo, Remote: strings.TrimSpace(string(remote)), DefaultRef: base, Path: r.Path})
+		linked = append(linked, taba.LinkedRepo{Name: r.Repo, Remote: strings.TrimSpace(string(remote)), DefaultRef: base, Path: r.Path})
 	}
 	// A collection whose first add-repo chose a harness has its folder by
 	// now; one without a harness gets it here.
 	folder := openclaw.NewCollectionFolder(gatewayStateDir(), name, "")
-	c, err := wtc.LinkGatewayCollection(folder, linked)
+	c, err := taba.LinkGatewayCollection(folder, linked)
 	if err != nil {
-		return folder, []wtc.RuntimeItem{}, err.Error()
+		return folder, []taba.RuntimeItem{}, err.Error()
 	}
 	portErr := inheritGatewayProjectPorts(c, name, linked)
 	services := c.RuntimeStatus()
 	if services == nil {
-		services = []wtc.RuntimeItem{}
+		services = []taba.RuntimeItem{}
 	}
 	if portErr != nil {
 		return folder, services, portErr.Error()
@@ -1190,8 +1224,8 @@ func linkGatewayFolder(name string, repos []openclaw.CheckoutStatus) (string, []
 
 // Only the collection's recorded project supplies ports. Match through verified
 // checkout origins, including rename aliases; a repository basename is not proof.
-func inheritGatewayProjectPorts(c *wtc.Context, task string, linked []wtc.LinkedRepo) error {
-	name, remote, err := wtc.GatewayHarness(c.Collection)
+func inheritGatewayProjectPorts(c *taba.Context, task string, linked []taba.LinkedRepo) error {
+	name, remote, err := taba.GatewayHarness(c.Collection)
 	if err != nil || name == "" || name == openclaw.NoHarness {
 		return err
 	}
@@ -1213,7 +1247,7 @@ func inheritGatewayProjectPorts(c *wtc.Context, task string, linked []wtc.Linked
 	if reg.err != nil {
 		return reg.err
 	}
-	var ports []wtc.GatewayPort
+	var ports []taba.GatewayPort
 	for _, link := range linked {
 		origins := openclaw.GatewayProjectOrigins(link.Path)
 		matches := func(remote string) bool {
@@ -1229,7 +1263,7 @@ func inheritGatewayProjectPorts(c *wtc.Context, task string, linked []wtc.Linked
 			}
 			return false
 		}
-		var match *wtc.Repo
+		var match *taba.Repo
 		for _, repo := range reg.repos {
 			if !matches(repo.Remote) {
 				continue
@@ -1245,7 +1279,7 @@ func inheritGatewayProjectPorts(c *wtc.Context, task string, linked []wtc.Linked
 		}
 		for _, local := range c.Registry.Repos {
 			if local.Name == link.Name && matches(local.Remote) {
-				ports = append(ports, wtc.GatewayPort{Name: local.Name, Remote: local.Remote, Offset: *match.PortOffset, Names: match.Names()})
+				ports = append(ports, taba.GatewayPort{Name: local.Name, Remote: local.Remote, Offset: *match.PortOffset, Names: match.Names()})
 			}
 		}
 	}

@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 type openOptions struct {
@@ -90,7 +90,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		c, err := wtc.Discover(cwd)
+		c, err := taba.Discover(cwd)
 		if err != nil {
 			return err
 		}
@@ -127,7 +127,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 					if item.Error != "" {
 						continue
 					}
-					if err := wtc.RecordCollectionRuntime(filepath.Join(c.Workspace, item.Collection), group.kind); err != nil {
+					if err := taba.RecordCollectionRuntime(filepath.Join(c.Workspace, item.Collection), group.kind); err != nil {
 						return fmt.Errorf("%s opened in %s, but recording that failed: %w", item.Collection, group.kind, err)
 					}
 				}
@@ -182,7 +182,7 @@ func openWantedTools(full bool, add []string) []string {
 	return tools
 }
 
-func openSelectedCollections(c *wtc.Context, all bool, args []string) ([]string, error) {
+func openSelectedCollections(c *taba.Context, all bool, args []string) ([]string, error) {
 	if !all && len(args) == 0 {
 		return []string{filepath.Base(c.Collection)}, nil
 	}
@@ -208,7 +208,7 @@ func openSelectedCollections(c *wtc.Context, all bool, args []string) ([]string,
 		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(c.Workspace, entry.Name(), "harness")); err == nil && !wtc.RetiredFolder(filepath.Join(c.Workspace, entry.Name())) {
+		if _, err := os.Stat(filepath.Join(c.Workspace, entry.Name(), "harness")); err == nil && !taba.RetiredFolder(filepath.Join(c.Workspace, entry.Name())) {
 			names = append(names, entry.Name())
 		}
 	}
@@ -219,7 +219,7 @@ func openSelectedCollections(c *wtc.Context, all bool, args []string) ([]string,
 	return names, nil
 }
 
-func openSession(c *wtc.Context, requested string) string {
+func openSession(c *taba.Context, requested string) string {
 	if requested != "" {
 		return requested
 	}
@@ -232,7 +232,7 @@ func openSession(c *wtc.Context, requested string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(filepath.Base(c.Workspace), "-harness"), "-wtc")
 }
 
-func openDesiredLayout(c *wtc.Context, opt openOptions, running bool) string {
+func openDesiredLayout(c *taba.Context, opt openOptions, running bool) string {
 	if opt.LayoutSet {
 		return opt.Layout
 	}

@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/wtc"
+	"taba.sh/taba/internal/taba"
 )
 
 type openRuntimeGroup struct {
@@ -19,9 +19,9 @@ type openRuntimeGroup struct {
 // them, in order of first appearance. With requested set, every collection
 // opens there; one that still has a workspace in another runtime is refused,
 // because a running agent cannot move between runtimes.
-func openRuntimeGroups(c *wtc.Context, names []string, requested string, inspectOnly bool) ([]openRuntimeGroup, []openItem, error) {
-	if requested != "" && !wtc.ValidCollectionRuntime(requested) {
-		return nil, nil, fmt.Errorf("--runtime %q: expected %s", requested, wtc.CollectionRuntimeNames())
+func openRuntimeGroups(c *taba.Context, names []string, requested string, inspectOnly bool) ([]openRuntimeGroup, []openItem, error) {
+	if requested != "" && !taba.ValidCollectionRuntime(requested) {
+		return nil, nil, fmt.Errorf("--runtime %q: expected %s", requested, taba.CollectionRuntimeNames())
 	}
 	var groups []openRuntimeGroup
 	var refused []openItem
@@ -75,7 +75,7 @@ func openRuntimeHolds(kind, session, name string) bool {
 // openRunGroup opens names in opt.Multiplexer. It returns the items, how many
 // failed, the attach hint and notes for the summary. Trim prints its own
 // result.
-func openRunGroup(c *wtc.Context, names []string, opt openOptions, cmd *cobra.Command, asJSON *bool) ([]openItem, int, string, []string, error) {
+func openRunGroup(c *taba.Context, names []string, opt openOptions, cmd *cobra.Command, asJSON *bool) ([]openItem, int, string, []string, error) {
 	if host := newTerminalHost(opt.Multiplexer, ""); host.Available() != nil {
 		return nil, 0, "", nil, errors.New(host.Kind() + " is not installed")
 	}
