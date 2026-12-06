@@ -822,6 +822,10 @@ func TestStatusReader634HeadChecksNotServedOrFailed(t *testing.T) {
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reads.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/pipelines/") {
+			fmt.Fprint(w, `{"values":[]}`)
+			return
+		}
 		fmt.Fprint(w, `{"values":[{"state":"SUCCESSFUL"}]}`)
 	}))
 	t.Cleanup(server.Close)
@@ -840,12 +844,34 @@ func TestStatusReader634HeadChecksNotServedOrFailed(t *testing.T) {
 	if queued := reader634Queued(t, queue); len(queued) != 1 {
 		t.Fatalf("queued: %+v", queued)
 	}
-	// An ask the read cannot answer: everything it publishes predates it.
-	foreground424Budget(t, "bitbucket.org", 1, time.Now())
+	// The budget refills, and a pane asks again after the cache age: the
+	// reader reads the head's pages.
+	t.Setenv("TABA_FORGE_MIN_INTERVAL", "")
+	foreground424Budget(t, "bitbucket.org", statusBitbucketBurst, time.Now())
+	budget634Age(t, time.Hour)
+	if _, err := queue.register(ctx, &req, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	queue.lead(ctx)
+	if reads.Load() != 2 {
+		t.Fatalf("after the refill the reader read %d pages, want statuses and pipelines", reads.Load())
+	}
+	if answer, ok := queue.readAnswer(req.id); !ok || !answer.OK {
+		t.Fatalf("answer after the refill: %+v %v", answer, ok)
+	}
+	evidence, err = statusBBHeadChecksContext(statusAuthOperation(context.Background()), StatusRefreshBackground, "example/r1", head, false)
+	if err != nil || !evidence.Complete || evidence.Result != "SUCCESS" || reads.Load() != 2 {
+		t.Fatalf("served evidence: %+v, %v, reads=%d", evidence, err, reads.Load())
+	}
+	// An ask the read cannot answer: the current evidence, served without a
+	// read, predates it.
 	if _, err := queue.register(ctx, &req, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	queue.lead(ctx)
+	if reads.Load() != 2 {
+		t.Fatalf("the reader read %d pages for current evidence", reads.Load())
+	}
 	answer, ok := queue.readAnswer(req.id)
 	if !ok || answer.OK || answer.Reason == "" {
 		t.Fatalf("answer to a read that published nothing since the ask: %+v %v", answer, ok)

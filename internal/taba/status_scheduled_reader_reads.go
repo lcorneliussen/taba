@@ -293,7 +293,9 @@ func statusParseBBPRBatch(raw []byte) (map[string][]byte, error) {
 // serveHeadChecks reads a Bitbucket head's checks as the pane that asked
 // would: every page takes its own token, and the evidence is published to
 // the shared entry. A page the budget refuses ends the term, and the request
-// stays queued.
+// stays queued. The evidence such a cut-short read published is incomplete
+// and, as after a pane's own read, stands until the cache age: a later term
+// answers the request from it, and the head is read again after that age.
 func (q *statusReaderQueue) serveHeadChecks(ctx context.Context, head statusReadRequest, term *statusReaderTermState) (int, statusRefusal, bool) {
 	if head.Forge != "bitbucket.org" || !validCheckHead(head.Key) {
 		term.skipped[head.id] = true

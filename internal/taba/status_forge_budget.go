@@ -434,13 +434,17 @@ func statusForegroundHeld(forge string) time.Time {
 
 // statusForegroundHold keeps forge's reserve for an explicit refresh until
 // until; a later hold already in place stands. The caller holds the budget
-// lock. A hold ends by itself at its deadline, at most one refill and a
-// second away, even when the refresh that set it has exited.
+// lock. A hold ends by itself at its deadline, at most one provider refill
+// of forge and a second away, even when the refresh that set it has exited.
 func statusForegroundHold(forge string, until time.Time) {
 	if !statusForegroundHeld(forge).Before(until) {
 		return
 	}
-	if limit := statusForgeNow().Add(statusBitbucketEvery + statusForegroundHoldMargin); until.After(limit) {
+	every := statusGitHubEvery
+	if forge == "bitbucket.org" {
+		every = statusBitbucketEvery
+	}
+	if limit := statusForgeNow().Add(every + statusForegroundHoldMargin); until.After(limit) {
 		until = limit
 	}
 	path := statusForgeStatePath("hold", forge)
