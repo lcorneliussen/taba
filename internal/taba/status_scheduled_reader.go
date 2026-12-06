@@ -215,8 +215,8 @@ func statusReaderID(req statusReadRequest) string {
 }
 
 // statusReaderWait is how long a waiter waits for another pane's reader to
-// answer: one refill, as a settling read waits for one, and a little more
-// for the read itself.
+// answer: one and a half refill intervals, the refill a settling read waits
+// for and half of one more for the read itself.
 func statusReaderWait(forge string) time.Duration {
 	every := statusGitHubEvery
 	if forge == "bitbucket.org" {
@@ -611,7 +611,8 @@ func statusReaderAnswered(ctx context.Context, answer statusReadAnswer) statusRe
 
 // statusReaderTermState is what one term of leadership learned: requests it
 // cannot serve now, requests to read on their own rather than in a batch,
-// and the largest batch the forge took.
+// and the cap on batch size for the rest of the term, halved each time the
+// forge refuses a batch as too long.
 type statusReaderTermState struct {
 	skipped, nobatch map[string]bool
 	batchMax         int
