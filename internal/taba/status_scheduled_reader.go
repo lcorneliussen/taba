@@ -316,7 +316,11 @@ func (q *statusReaderQueue) register(ctx context.Context, req *statusReadRequest
 		req.Tier = min(req.Tier, queued.Tier)
 		req.Asked = max(req.Asked, queued.Asked)
 	} else if q.count() >= statusReaderMaxQueued {
-		return nil, errReaderQueueFull
+		// A full queue may be full of expired or unreadable requests that no
+		// leader has swept, because a full queue admits no new waiter to lead.
+		if queued, err := q.sweep(asked); err != nil || len(queued) >= statusReaderMaxQueued {
+			return nil, errReaderQueueFull
+		}
 	}
 	req.Expires = asked.Add(statusOpenListAge(req.Forge)).UnixNano()
 	raw, err := json.Marshal(req)
@@ -348,11 +352,30 @@ func (q *statusReaderQueue) pending(ctx context.Context) ([]statusReadRequest, e
 		return nil, err
 	}
 	defer unlock()
+	queued, err := q.sweep(time.Now())
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(queued, func(i, j int) bool {
+		a, b := queued[i], queued[j]
+		if a.Tier != b.Tier {
+			return a.Tier < b.Tier
+		}
+		if a.Registered != b.Registered {
+			return a.Registered < b.Registered
+		}
+		return a.id < b.id
+	})
+	return queued, nil
+}
+
+// sweep removes what has expired by now and returns the live requests, in
+// no order. The caller holds the queue lock.
+func (q *statusReaderQueue) sweep(now time.Time) ([]statusReadRequest, error) {
 	entries, err := os.ReadDir(q.dir)
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
 	var queued []statusReadRequest
 	for _, entry := range entries {
 		name := entry.Name()
@@ -371,16 +394,6 @@ func (q *statusReaderQueue) pending(ctx context.Context) ([]statusReadRequest, e
 			}
 		}
 	}
-	sort.Slice(queued, func(i, j int) bool {
-		a, b := queued[i], queued[j]
-		if a.Tier != b.Tier {
-			return a.Tier < b.Tier
-		}
-		if a.Registered != b.Registered {
-			return a.Registered < b.Registered
-		}
-		return a.id < b.id
-	})
 	return queued, nil
 }
 
@@ -763,12 +776,19 @@ func (q *statusReaderQueue) serve(ctx context.Context, head statusReadRequest, q
 // shared cache.
 func (q *statusReaderQueue) finish(ctx context.Context, req statusReadRequest, locals []*statusReaderLocal, own statusReaderResult, answer statusReadAnswer) {
 	q.answer(ctx, req, answer)
+	// The other waiters learn what the answer says: an answered read
+	// (incomplete evidence included) is read from the cache, a failed one
+	// carries its error.
+	others := statusReaderResult{served: true}
+	if !answer.OK {
+		others.err = own.err
+	}
 	for i, local := range locals {
 		if i == 0 && own.own {
 			local.finish(own)
 			continue
 		}
-		local.finish(statusReaderResult{served: true, err: own.err})
+		local.finish(others)
 	}
 }
 

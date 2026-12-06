@@ -536,6 +536,21 @@ func TestStatusReader634QueueIsBounded(t *testing.T) {
 	if _, err := queue.register(ctx, &other, time.Now()); err != nil {
 		t.Fatalf("joining a queued request: %v", err)
 	}
+	// A queue full of requests that have since expired admits a new one:
+	// registration sweeps them, as no leader may come to.
+	later := time.Now().Add(2 * time.Hour)
+	fresh := req
+	fresh.Key = "fresh"
+	fresh.id = statusReaderID(fresh)
+	if _, err := queue.register(ctx, &fresh, later); err != nil {
+		t.Fatalf("a queue of expired requests refused: %v", err)
+	}
+	entries, _ = os.ReadDir(queue.dir)
+	for _, entry := range entries {
+		if name := entry.Name(); strings.HasPrefix(name, "q-") && name != "q-"+fresh.id {
+			t.Fatalf("expired request left behind: %s", name)
+		}
+	}
 }
 
 // Joining a queued request keeps its place and takes the higher priority.
@@ -911,5 +926,90 @@ func TestStatusReader634WaitedRequestGoesFirstInItsTier(t *testing.T) {
 	settling.lead(ctx)
 	if strings.Join(order, ",") != "own list,settling" {
 		t.Fatalf("served %v, want the settling read next", order)
+	}
+}
+
+// Panes of one process that wait for the same head share the one read, even
+// when its evidence is incomplete: each shows what it published, not unknown
+// checks.
+func TestStatusReader634HeadChecksSiblingsShareIncompleteEvidence(t *testing.T) {
+	reader634Fixture(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("BB_USERNAME", "synthetic")
+	t.Setenv("BB_API_TOKEN", "synthetic")
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/statuses") {
+			once.Do(func() { close(entered) })
+			<-release
+			fmt.Fprint(w, `{"values":[{"state":"FAILED"}]}`)
+			return
+		}
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	old := statusBBAPI
+	statusBBAPI = server.URL
+	t.Cleanup(func() { statusBBAPI = old })
+	if statusAuthCacheKey() == nil {
+		t.Fatal("no cache key")
+	}
+	head := strings.Repeat("ef", 20)
+	queue, req, ok := statusReaderFor(statusAuthOperation(context.Background()), "checks", "bitbucket.org", "example/r1", head)
+	if !ok {
+		t.Fatal("head checks are not scheduled")
+	}
+	results := make([]headCheckEvidence, 2)
+	var wg sync.WaitGroup
+	read := func(i int) {
+		defer wg.Done()
+		results[i], _ = statusBBHeadChecksContext(statusAuthOperation(context.Background()), StatusRefreshBackground, "example/r1", head, false)
+	}
+	wg.Add(1)
+	go read(0)
+	<-entered
+	wg.Add(1)
+	go read(1)
+	for deadline := time.Now().Add(5 * time.Second); len(queue.locals(req.id)) < 2; {
+		if time.Now().After(deadline) {
+			t.Fatal("the second pane did not join the read")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(release)
+	wg.Wait()
+	for i, evidence := range results {
+		if evidence.Result != "FAILURE" || evidence.Complete {
+			t.Fatalf("pane %d: %+v", i, evidence)
+		}
+	}
+}
+
+// An answered read reaches every waiter as answered, whatever error the
+// serving pane's own read carries; a failed one reaches them as failed.
+func TestStatusReader634FinishTellsWaitersTheAnswer(t *testing.T) {
+	reader634Fixture(t)
+	ctx := statusAuthOperation(context.Background())
+	for _, ok := range []bool{true, false} {
+		queue, req := reader634Request(t, ctx, "checks", "bitbucket.org", "example/r1", strings.Repeat(map[bool]string{true: "0a", false: "0b"}[ok], 20), nil)
+		own, removeOwn := queue.addLocal(req.id, nil)
+		other, removeOther := queue.addLocal(req.id, nil)
+		incomplete := errors.New("incomplete head checks")
+		answer := statusReadAnswer{OK: ok}
+		if !ok {
+			answer.Reason = "refresh-failed"
+		}
+		queue.finish(ctx, req, queue.locals(req.id), statusReaderResult{served: true, own: true, err: incomplete}, answer)
+		<-own.done
+		<-other.done
+		if own.result.err != incomplete || !own.result.own {
+			t.Fatalf("ok=%v: the serving pane's own result: %+v", ok, own.result)
+		}
+		if got := other.result; !got.served || got.own || (got.err == nil) == !ok {
+			t.Fatalf("ok=%v: another waiter's result: %+v", ok, got)
+		}
+		removeOwn()
+		removeOther()
 	}
 }
