@@ -116,6 +116,18 @@ elif a[:2] == ["window", "rename"]:
         for w in s["windows"]:
             if w["window_id"] == a[2]: w["label"] = a[3]
     save()
+elif a[:2] == ["window", "close"]:
+    for s in state["sessions"]:
+        for w in s["windows"]:
+            if w["window_id"] in a[2:]:
+                for b in leaves(w["tree"]): state["blocks"].pop(b, None)
+                w["tree"] = None
+    prune(); state["sessions"] = [s for s in state["sessions"] if s["windows"]]; save()
+elif a[:2] == ["window", "inspect"]:
+    for s in state["sessions"]:
+        for w in s["windows"]:
+            if w["window_id"] == a[2]: out({"session_id": s["session_id"], "window_id": w["window_id"], "label": w["label"]}); sys.exit(0)
+    print("window not found: " + a[2], file=sys.stderr); sys.exit(3)
 elif a[:2] == ["block", "rename"]:
     state["blocks"][a[2]]["label"] = a[3]; save()
 elif a[:2] == ["block", "inspect"]:
@@ -209,6 +221,24 @@ type rexTestState struct {
 	Next     int                     `json:"next"`
 	Sessions []rexTestSession        `json:"sessions"`
 	Blocks   map[string]rexTestBlock `json:"blocks"`
+}
+
+// rexTestTabs are the collection's tabs in the project session labelled
+// session: its first tab, named after it, and any "<collection>/<tab>".
+func rexTestTabs(t *testing.T, session, collection string) []rexTestWindow {
+	t.Helper()
+	var tabs []rexTestWindow
+	for _, s := range rexTestRead(t).Sessions {
+		if s.Label != session {
+			continue
+		}
+		for _, w := range s.Windows {
+			if w.Label == collection || strings.HasPrefix(w.Label, collection+"/") {
+				tabs = append(tabs, w)
+			}
+		}
+	}
+	return tabs
 }
 
 // rexTestSetup puts the fixture on PATH as rex and returns its call log.
@@ -311,12 +341,14 @@ func TestRexOpenCreatesRepairsAndSwitchesWorkspace(t *testing.T) {
 		t.Fatalf("open failed: %+v", opened)
 	}
 	state := rexTestRead(t)
-	state.Sessions = slices.DeleteFunc(state.Sessions, func(s rexTestSession) bool { return s.ID == unrelated })
-	if len(state.Sessions) != 1 || state.Sessions[0].Label != "test/sample" || opened.Workspace != state.Sessions[0].ID {
-		t.Fatalf("collection is not one Rex session labelled session/collection: %+v", state.Sessions)
+	if len(state.Sessions) != 1 || state.Sessions[0].Label != "test" {
+		t.Fatalf("the project's collections are not tabs of one Rex session labelled after it: %+v", state.Sessions)
 	}
-	if windows := state.Sessions[0].Windows; len(windows) != 1 || windows[0].Label != "main" {
-		t.Fatalf("wide layout is not one tab called main: %+v", windows)
+	if windows := rexTestTabs(t, "test", "other"); len(windows) != 1 || windows[0].ID != unrelated {
+		t.Fatalf("opening a collection changed another collection's tab: %+v", state.Sessions)
+	}
+	if windows := rexTestTabs(t, "test", "sample"); len(windows) != 1 || windows[0].Label != "sample" || opened.Workspace != windows[0].ID {
+		t.Fatalf("wide layout is not one tab named after the collection: %+v", windows)
 	}
 	if labels := rexTestLabels(state); len(state.Blocks) != 5 || labels["agent"] != 1 || labels["status"] != 1 || labels["browse"] != 1 || labels["shell"] != 1 {
 		t.Fatalf("wide layout has the wrong panes: %+v", state.Blocks)
@@ -358,22 +390,16 @@ func TestRexOpenCreatesRepairsAndSwitchesWorkspace(t *testing.T) {
 	if switched.Error != "" || !strings.Contains(strings.Join(switched.Actions, " "), "layout switched") {
 		t.Fatalf("wide-to-narrow switch failed: %+v", switched)
 	}
-	sample := func() rexTestSession {
+	sample := func() []rexTestWindow {
 		t.Helper()
-		for _, session := range rexTestRead(t).Sessions {
-			if session.ID == opened.Workspace {
-				return session
-			}
-		}
-		t.Fatal("the collection's session is gone")
-		return rexTestSession{}
+		return rexTestTabs(t, "test", "sample")
 	}
 	state = rexTestRead(t)
 	tabs := map[string]bool{}
-	for _, window := range sample().Windows {
+	for _, window := range sample() {
 		tabs[window.Label] = true
 	}
-	if len(state.Blocks) != 5 || !tabs["main"] || !tabs["tools"] || len(tabs) != 2 {
+	if len(state.Blocks) != 5 || !tabs["sample"] || !tabs["sample/tools"] || len(tabs) != 2 {
 		t.Fatalf("narrow layout did not keep the panes in main and tools tabs: %+v", state)
 	}
 	if listed := openCollection(c, "sample", openOptions{Session: "test", Multiplexer: "rex", List: true}, "wide", true, true); listed.Layout != "narrow" {
@@ -381,7 +407,7 @@ func TestRexOpenCreatesRepairsAndSwitchesWorkspace(t *testing.T) {
 	}
 	back := opt
 	back.LayoutSet = true
-	if wide := openCollection(c, "sample", back, "wide", true, true); wide.Error != "" || wide.Layout != "wide" || len(sample().Windows) != 1 {
+	if wide := openCollection(c, "sample", back, "wide", true, true); wide.Error != "" || wide.Layout != "wide" || len(sample()) != 1 {
 		t.Fatalf("narrow-to-wide switch failed: %+v %+v", wide, rexTestRead(t))
 	}
 	if listed := openCollection(c, "sample", openOptions{Session: "test", Multiplexer: "rex", List: true}, "wide", true, true); listed.Layout != "wide" {
@@ -629,14 +655,14 @@ func TestRexRetireClosesCollectionSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	closer := retireCloser(host)
-	if closed, warning := closer("sample", "session:999"); closed || !strings.Contains(warning, "identity changed") {
+	if closed, warning := closer("sample", "window:999"); closed || !strings.Contains(warning, "identity changed") {
 		t.Fatalf("a changed session identity was closed: %v %q", closed, warning)
 	}
 	if closed, warning := closer("sample", ""); !closed || warning != "" {
 		t.Fatalf("collection session was not closed: %v %q", closed, warning)
 	}
-	if state := rexTestRead(t); len(state.Sessions) != 1 || state.Sessions[0].Label != "test/other" {
-		t.Fatalf("retire closed the wrong sessions: %+v", state.Sessions)
+	if len(rexTestTabs(t, "test", "sample")) != 0 || len(rexTestTabs(t, "test", "other")) != 1 {
+		t.Fatalf("retire closed the wrong tabs: %+v", rexTestRead(t).Sessions)
 	}
 	if retireCloser(newTerminalHost("herdr", "test")) != nil {
 		t.Fatal("herdr retirement must keep closing its own workspace")
@@ -672,8 +698,8 @@ func TestRexSelfRetireHandsOffToCleanupSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := rexTestRead(t)
-	if !slices.ContainsFunc(state.Sessions, func(s rexTestSession) bool { return s.Label == "proj/--cleanup--" }) {
-		t.Fatalf("no cleanup session: %+v", state.Sessions)
+	if len(rexTestTabs(t, "proj", cleanupWorkspaceLabel)) == 0 {
+		t.Fatalf("no cleanup tab: %+v", state.Sessions)
 	}
 	var worker rexTestBlock
 	for _, block := range state.Blocks {
@@ -726,8 +752,8 @@ func TestRexRetireWorkerClosesTheSourceSession(t *testing.T) {
 		t.Fatalf("target remains: %v", err)
 	}
 	state := rexTestRead(t)
-	if len(state.Sessions) != 1 || state.Sessions[0].Label != "fixture/"+cleanupWorkspaceLabel {
-		t.Fatalf("the worker did not close exactly the source session: %+v", state.Sessions)
+	if len(state.Sessions) != 1 || len(rexTestTabs(t, "fixture", "finished")) != 0 || len(rexTestTabs(t, "fixture", cleanupWorkspaceLabel)) == 0 {
+		t.Fatalf("the worker did not close exactly the source tab: %+v", state.Sessions)
 	}
 	if log, _ := os.ReadFile(herdrLog); strings.Contains(string(log), "workspace close") {
 		t.Fatalf("a Rex retirement closed a herdr workspace: %s", log)
@@ -772,8 +798,8 @@ func TestRexRetireWaitsWhenItCannotTellWhetherTheSourceAgentRuns(t *testing.T) {
 		if _, err := os.Stat(target); err != nil {
 			t.Fatalf("target was removed: %v", err)
 		}
-		if !slices.ContainsFunc(rexTestRead(t).Sessions, func(s rexTestSession) bool { return s.ID == source }) {
-			t.Fatal("the source session was closed")
+		if !slices.ContainsFunc(rexTestTabs(t, "fixture", "finished"), func(w rexTestWindow) bool { return w.ID == source }) {
+			t.Fatal("the source tab was closed")
 		}
 	}
 }
@@ -842,11 +868,10 @@ func TestRexWithoutAServer(t *testing.T) {
 
 func TestRexFocusAndWidth(t *testing.T) {
 	_, _, _ = rexTestOpen(t)
-	state := rexTestRead(t)
 	agent := rexTestEditBlock(t, "agent", func(*rexTestBlock) {})
 	host := newTerminalHost("rex", "test")
 	t.Setenv("WTC_TEST_REX_NO_REMOTE", "1")
-	if err := host.FocusWorkspace(state.Sessions[0].ID); err == nil || !strings.Contains(err.Error(), "Remote Control") {
+	if err := host.FocusWorkspace(rexTestTabs(t, "test", "sample")[0].ID); err == nil || !strings.Contains(err.Error(), "Remote Control") {
 		t.Fatalf("focus without Remote Control is not explained: %v", err)
 	}
 	t.Setenv("REX_BLOCK", agent)
@@ -1070,7 +1095,9 @@ func TestRexNewOpensOnlyBesideTheProjectsCollections(t *testing.T) {
 	if err := openAfterNew(c, collection, false, false); err != nil {
 		t.Fatal(err)
 	}
-	if slices.ContainsFunc(rexTestRead(t).Sessions, func(s rexTestSession) bool { return s.Label == "test/sample" }) {
+	if slices.ContainsFunc(rexTestRead(t).Sessions, func(s rexTestSession) bool {
+		return s.Label == "test" && slices.ContainsFunc(s.Windows, func(w rexTestWindow) bool { return w.Label == "sample" })
+	}) {
 		t.Fatal("new opened a collection while no collection of its project is in Rex")
 	}
 	if _, _, err := newTerminalHost("rex", "test").CreateWorkspace("first", t.TempDir(), nil); err != nil {
@@ -1079,7 +1106,9 @@ func TestRexNewOpensOnlyBesideTheProjectsCollections(t *testing.T) {
 	if err := openAfterNew(c, collection, false, false); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(rexTestRead(t).Sessions, func(s rexTestSession) bool { return s.Label == "test/sample" }) {
+	if !slices.ContainsFunc(rexTestRead(t).Sessions, func(s rexTestSession) bool {
+		return s.Label == "test" && slices.ContainsFunc(s.Windows, func(w rexTestWindow) bool { return w.Label == "sample" })
+	}) {
 		t.Fatal("new did not open beside the project's collections")
 	}
 }
