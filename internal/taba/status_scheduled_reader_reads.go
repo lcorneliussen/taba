@@ -270,8 +270,9 @@ func statusFetchBBPRBatchContext(ctx context.Context, slug string, numbers []str
 	return statusBBGETContext(ctx, StatusRefreshBackground, endpoint, user, pass)
 }
 
-// statusParseBBPRBatch is each PR of a batched reply, by number, as the read
-// of that one PR would give it.
+// statusParseBBPRBatch is each PR of a batched reply, by number, in the
+// shape of a single read of that PR, without merged_on
+// (statusBBPRBatchFields).
 func statusParseBBPRBatch(raw []byte) (map[string][]byte, error) {
 	var page struct {
 		Values []json.RawMessage `json:"values"`

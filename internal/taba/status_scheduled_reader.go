@@ -616,8 +616,9 @@ func statusReaderAnswered(ctx context.Context, answer statusReadAnswer) statusRe
 
 // statusReaderTermState is what one term of leadership learned: requests it
 // cannot serve now, requests to read on their own rather than in a batch,
-// and the cap on batch size for the rest of the term, halved each time the
-// forge refuses a batch as too long.
+// and the cap on batch size for the rest of the term: half the size of the
+// last batch the forge refused as too long, so a refused batch of three
+// leaves single reads.
 type statusReaderTermState struct {
 	skipped, nobatch map[string]bool
 	batchMax         int
