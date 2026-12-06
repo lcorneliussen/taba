@@ -316,7 +316,18 @@ func (q *statusReaderQueue) serveHeadChecks(ctx context.Context, head statusRead
 		statusProfileFrom(ctx).led()
 	}
 	// Incomplete evidence is published too; its waiters read it from the
-	// cache as the pane's own read would have left it.
+	// cache as the pane's own read would have left it. A read that published
+	// nothing since the ask (a lock or publication failure) answers with its
+	// reason, so no waiter takes an older entry for this read.
+	if since, ok := statusForgeEntrySinceContext(ctx, head.Kind, head.Forge, head.Slug, head.Key); !ok || since.UnixNano() < head.Asked {
+		reason := "refresh-failed"
+		if err != nil {
+			reason = statusObservationFailure(err).Reason
+		}
+		failed := &statusReaderError{reason: reason}
+		q.finish(ctx, head, locals, statusReaderResult{served: true, err: failed}, statusReadAnswer{Reason: reason})
+		return 1, statusRefusal{}, false
+	}
 	q.finish(ctx, head, locals, statusReaderResult{served: true}, statusReadAnswer{OK: true})
 	return 1, statusRefusal{}, false
 }

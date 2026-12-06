@@ -434,7 +434,8 @@ func statusForegroundHeld(forge string) time.Time {
 
 // statusForegroundHold keeps forge's reserve for an explicit refresh until
 // until; a later hold already in place stands. The caller holds the budget
-// lock. A hold ends by itself, so a refresh that exits holds nothing.
+// lock. A hold ends by itself at its deadline, at most one refill and a
+// second away, even when the refresh that set it has exited.
 func statusForegroundHold(forge string, until time.Time) {
 	if !statusForegroundHeld(forge).Before(until) {
 		return

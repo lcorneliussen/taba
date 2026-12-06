@@ -699,3 +699,155 @@ func TestStatusReader634HeadChecksAreReadOnceForAllPanes(t *testing.T) {
 		t.Fatalf("answered request left queued: %+v", queued)
 	}
 }
+
+// Every kind the reader serves for another pane is rebuilt into the read
+// that pane would have made, from its kind, repository and key alone.
+func TestStatusReader634ExecutorsRebuildEachRead(t *testing.T) {
+	reader634Fixture(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("BB_USERNAME", "synthetic")
+	t.Setenv("BB_API_TOKEN", "synthetic")
+	var mu sync.Mutex
+	var paths []string
+	head := strings.Repeat("ab", 20)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path+"?"+r.URL.Query().Get("target.branch"))
+		mu.Unlock()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/commit/"+head[:12]):
+			fmt.Fprintf(w, `{"hash":%q}`, head)
+		case strings.HasSuffix(r.URL.Path, "/pipelines/"):
+			fmt.Fprintf(w, `{"values":[{"build_number":3,"state":{"name":"COMPLETED","result":{"name":"SUCCESSFUL"}},"target":{"ref_name":"main","selector":{"type":"branches"},"commit":{"hash":%q}}}]}`, head)
+		default:
+			fmt.Fprint(w, `{"values":[]}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	old := statusBBAPI
+	statusBBAPI = server.URL
+	t.Cleanup(func() { statusBBAPI = old })
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	for _, name := range []string{"gh", "bb"} {
+		fixtureFile(t, filepath.Join(bin, name), "#!/bin/sh\nprintf '"+name+" %s\\n' \"$*\" >> \""+calls+"\"\ncase \"$*\" in *activity*) printf '{\"activities\":[]}' ;; *'pr view'*) printf '{\"number\":7,\"id\":7,\"state\":\"MERGED\",\"title\":\"T\",\"mergedAt\":\"2026-11-20T10:00:00Z\"}' ;; *) printf '[]' ;; esac\n", 0700)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx := statusAuthOperation(context.Background())
+	for _, tc := range []struct {
+		kind, forge, slug, key string
+		want                   string // a call or request path the read makes
+	}{
+		{"openprs", "github.com", "example/r1", "open", "gh pr list --repo example/r1 --state open"},
+		{"pr", "github.com", "example/r1", "7", "gh pr view 7 --repo example/r1"},
+		{"build", "github.com", "example/r1", "main", "gh api graphql"},
+		{"branch", "github.com", "example/r1", "topic", "gh pr list --repo example/r1 --head topic"},
+		{"activity", "bitbucket.org", "example/r1", "7@2026-11-20T10:00:00Z", "bb pr activity 7"},
+		{"openprs", "bitbucket.org", "example/r1", "open", "/repositories/example/r1/pullrequests?"},
+		{"pipelines", "bitbucket.org", "example/r1", "recent", "/repositories/example/r1/pipelines/?"},
+		{"build", "bitbucket.org", "example/r1", "topic", "/repositories/example/r1/pipelines/?topic"},
+		{"branch", "bitbucket.org", "example/r1", "topic", "/repositories/example/r1/pullrequests?"},
+		{"checkhead", "bitbucket.org", "example/r1", head[:12], "/repositories/example/r1/commit/" + head[:12] + "?"},
+	} {
+		t.Run(tc.kind+"/"+tc.forge, func(t *testing.T) {
+			_ = os.Remove(calls)
+			mu.Lock()
+			paths = nil
+			mu.Unlock()
+			fetch, after := statusReaderExecutor(ctx, statusReadRequest{Kind: tc.kind, Forge: tc.forge, Slug: tc.slug, Key: tc.key})
+			if fetch == nil {
+				t.Fatal("no executor")
+			}
+			raw, err := fetch()
+			if err != nil || len(raw) == 0 {
+				t.Fatalf("read: %q, %v", raw, err)
+			}
+			made, _ := os.ReadFile(calls)
+			mu.Lock()
+			made = append(made, strings.Join(paths, "\n")...)
+			mu.Unlock()
+			if !strings.Contains(string(made), tc.want) {
+				t.Fatalf("made %q, want %q", made, tc.want)
+			}
+			if tc.kind == "pipelines" {
+				if after == nil {
+					t.Fatal("the recent page saves no builds")
+				}
+				after(raw, time.Now())
+				if _, ok := statusReadForgeEntryAnyContext(ctx, "build", "bitbucket.org", tc.slug, "main"); !ok {
+					t.Fatal("the recent page's build of main was not saved")
+				}
+			}
+		})
+	}
+	for _, req := range []statusReadRequest{
+		{Kind: "openprs", Forge: "github.com", Slug: "example/r1", Key: "closed"},
+		{Kind: "pr", Forge: "github.com", Slug: "example/r1", Key: "x7"},
+		{Kind: "activity", Forge: "github.com", Slug: "example/r1", Key: "7"},
+		{Kind: "pipelines", Forge: "bitbucket.org", Slug: "example/r1", Key: "main"},
+		{Kind: "checkhead", Forge: "bitbucket.org", Slug: "example/r1", Key: "zz"},
+		{Kind: "unknown", Forge: "github.com", Slug: "example/r1", Key: "x"},
+	} {
+		if fetch, _ := statusReaderExecutor(ctx, req); fetch != nil {
+			t.Fatalf("%+v has an executor", req)
+		}
+	}
+}
+
+// A read made with a waiter's fetch that the waiter's own cancellation ended
+// answers nobody: the request stays queued for a later reader.
+func TestStatusReader634CancelledWaiterLeavesItsRequestQueued(t *testing.T) {
+	reader634Fixture(t)
+	ctx := statusAuthOperation(context.Background())
+	queue, req := reader634Request(t, ctx, "build", "github.com", "example/widget", "main", func() ([]byte, error) {
+		return nil, context.Canceled
+	})
+	queue.lead(ctx)
+	if queued := reader634Queued(t, queue); len(queued) != 1 {
+		t.Fatalf("queue after a cancelled waiter's read: %+v", queued)
+	}
+	if _, ok := queue.readAnswer(req.id); ok {
+		t.Fatal("a cancelled waiter's read answered the request")
+	}
+}
+
+// A pane whose head checks the reader cannot read yet keeps its older
+// evidence, deferred by the budget; a read that publishes nothing since the
+// ask answers with its reason instead of passing an older entry off as new.
+func TestStatusReader634HeadChecksNotServedOrFailed(t *testing.T) {
+	reader634Fixture(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("BB_USERNAME", "synthetic")
+	t.Setenv("BB_API_TOKEN", "synthetic")
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		fmt.Fprint(w, `{"values":[{"state":"SUCCESSFUL"}]}`)
+	}))
+	t.Cleanup(server.Close)
+	old := statusBBAPI
+	statusBBAPI = server.URL
+	t.Cleanup(func() { statusBBAPI = old })
+	head := strings.Repeat("cd", 20)
+	t.Setenv("TABA_FORGE_MIN_INTERVAL", "3600")
+	foreground424Budget(t, "bitbucket.org", 0, time.Now())
+	ctx := statusAuthOperation(context.Background())
+	evidence, err := statusBBHeadChecksContext(ctx, StatusRefreshBackground, "example/r1", head, false)
+	if !errors.Is(err, errForgeBudget) || evidence.Complete || evidence.Result != "UNKNOWN" || reads.Load() != 0 {
+		t.Fatalf("not served: %+v, %v, reads=%d", evidence, err, reads.Load())
+	}
+	queue, req, _ := statusReaderFor(ctx, "checks", "bitbucket.org", "example/r1", head)
+	if queued := reader634Queued(t, queue); len(queued) != 1 {
+		t.Fatalf("queued: %+v", queued)
+	}
+	// An ask the read cannot answer: everything it publishes predates it.
+	foreground424Budget(t, "bitbucket.org", 1, time.Now())
+	if _, err := queue.register(ctx, &req, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	queue.lead(ctx)
+	answer, ok := queue.readAnswer(req.id)
+	if !ok || answer.OK || answer.Reason == "" {
+		t.Fatalf("answer to a read that published nothing since the ask: %+v %v", answer, ok)
+	}
+}

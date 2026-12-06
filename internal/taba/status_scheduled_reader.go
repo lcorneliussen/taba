@@ -28,14 +28,16 @@ import (
 // pane serves, and it passes to whichever pane asks next.
 //
 // Priority, highest first (statusReadTier):
-//  1. an explicit refresh (`r`); its reads are made at once, and while one
-//     waits for a refill it holds the budget's reserve
-//     (statusForegroundHold), so the queue does not take that refill;
-//  2. reads that end a PR's future cost (statusSettlingContext); several on
-//     one Bitbucket repository are one batched read (statusReaderBatch);
-//  3. one open list per repository;
-//  4. checks, builds and pipelines of heads that have not settled;
-//  5. builds of repositories idle on their base branch.
+//  1. reads that end a PR's future cost (statusSettlingContext); several on
+//     one Bitbucket repository are one batched read (batchFor, serveBatch);
+//  2. one open list per repository;
+//  3. checks, builds and pipelines of heads that have not settled;
+//  4. builds of repositories idle on their base branch.
+//
+// An explicit refresh (`r`) goes ahead of all of them without the queue: its
+// reads are made at once, and while one waits for a refill it holds the
+// budget's reserve (statusForegroundHold), so the queue does not take that
+// refill.
 //
 // Only reads in a known credential context are scheduled: their cache is
 // shared across panes, and a request names the context it was made in, so a
@@ -48,8 +50,7 @@ import (
 type statusReadTier int
 
 const (
-	statusTierForeground statusReadTier = 1 + iota
-	statusTierSettling
+	statusTierSettling statusReadTier = 1 + iota
 	statusTierOpenList
 	statusTierUnsettled
 	statusTierIdleBase
@@ -676,7 +677,8 @@ func (q *statusReaderQueue) serve(ctx context.Context, head statusReadRequest, q
 		return 0, statusRefusal{}, false
 	}
 	// A held entry lock is a read of the same entry in flight elsewhere, or
-	// a waiter holding it: the request stays for later in this term.
+	// a waiter holding it: the request stays queued, and this term passes it
+	// over.
 	unlock, ok := statusTryLock(statusForgeEntryPathContext(ctx, head.Kind, head.Forge, head.Slug, head.Key) + ".lock")
 	if !ok {
 		term.skipped[head.id] = true
