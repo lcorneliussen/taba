@@ -571,9 +571,9 @@ func TestStatusReader634HelperHoldsLeadership(t *testing.T) {
 	os.Exit(0)
 }
 
-// A reader killed while it holds the leadership leaves nothing behind: the
-// waiters it served give up and keep their request queued, and the next
-// pane to ask serves the queue.
+// A reader killed while it holds the leadership leaves nothing behind: a
+// waiter queued behind it gives up and keeps its request queued, and the
+// next pane to ask serves the queue.
 func TestStatusReader634LeaderExitHandsOver(t *testing.T) {
 	reader634Fixture(t)
 	ctx := statusAuthOperation(context.Background())
@@ -811,9 +811,9 @@ func TestStatusReader634CancelledWaiterLeavesItsRequestQueued(t *testing.T) {
 	}
 }
 
-// A pane whose head checks the reader cannot read yet keeps its older
-// evidence, deferred by the budget; a read that publishes nothing since the
-// ask answers with its reason instead of passing an older entry off as new.
+// A pane whose head checks the reader cannot read yet is deferred by the
+// budget with unknown evidence; a read that publishes nothing since the ask
+// answers with its reason instead of passing an older entry off as new.
 func TestStatusReader634HeadChecksNotServedOrFailed(t *testing.T) {
 	reader634Fixture(t)
 	t.Setenv("HOME", t.TempDir())

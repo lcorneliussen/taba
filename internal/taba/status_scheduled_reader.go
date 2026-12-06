@@ -650,11 +650,11 @@ func (q *statusReaderQueue) lead(ctx context.Context) statusRefusal {
 	return statusRefusal{}
 }
 
-// next is the request to serve: the first in priority order that this term
-// has not passed over, except that within its tier a request a pane of this
-// process waits for goes first. The pane serving the queue is the one being
-// looked at; a request whose pane has gone is served once no waiting one of
-// its tier is ahead of it.
+// next is the request to serve: within the highest tier this term has not
+// passed over, the first request a pane of this process is waiting for,
+// wherever it sits in that tier; when none is, the first of the tier. A pane
+// waiting now is shown the answer now, while a request whose pane has
+// exited is served once no request of its tier has a waiter here.
 func (q *statusReaderQueue) next(queued []statusReadRequest, term *statusReaderTermState) *statusReadRequest {
 	var head *statusReadRequest
 	for i := range queued {
