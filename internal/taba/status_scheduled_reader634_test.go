@@ -1,0 +1,644 @@
+package taba
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// reader634Fixture is one host with the shared forge budget on, a private
+// forge cache, and known GitHub and Bitbucket credential contexts.
+func reader634Fixture(t *testing.T) {
+	t.Helper()
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("WTC_FORGE_MIN_INTERVAL", "")
+	t.Setenv("WTC_FORGE_CACHE_AGE", "")
+}
+
+// reader634Request registers one request as a pane would, without waiting.
+// fetch, when set, is that pane's own read, as if the pane were waiting in
+// this process; otherwise the request is another process's.
+func reader634Request(t *testing.T, ctx context.Context, kind, forge, slug, key string, fetch func() ([]byte, error)) (*statusReaderQueue, statusReadRequest) {
+	t.Helper()
+	queue, req, ok := statusReaderFor(ctx, kind, forge, slug, key)
+	if !ok {
+		t.Fatalf("%s %s %s#%s is not scheduled", kind, forge, slug, key)
+	}
+	if _, err := queue.register(ctx, &req, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if fetch != nil {
+		_, remove := queue.addLocal(req.id, fetch)
+		t.Cleanup(remove)
+	}
+	return queue, req
+}
+
+func reader634Queued(t *testing.T, queue *statusReaderQueue) []statusReadRequest {
+	t.Helper()
+	queued, err := queue.pending(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return queued
+}
+
+// Twelve panes ask for the same stale entry at once: one read serves them
+// all, and nothing is left queued.
+func TestStatusReader634ConcurrentPanesMakeOneRead(t *testing.T) {
+	reader634Fixture(t)
+	var reads atomic.Int32
+	release := make(chan struct{})
+	fetch := func() ([]byte, error) {
+		reads.Add(1)
+		<-release
+		return []byte(`{"read":1}`), nil
+	}
+	const panes = 12
+	// The cache's credential key exists before the panes start, as on any
+	// host that has run status before.
+	if statusAuthCacheKey() == nil {
+		t.Fatal("no cache key")
+	}
+	var wg sync.WaitGroup
+	got := make([]string, panes)
+	errs := make([]error, panes)
+	for i := range panes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx := statusAuthOperation(context.Background())
+			raw, err := statusSingleFlightContext(ctx, "build", "github.com", "example/widget", "main", fetch)
+			got[i], errs[i] = string(raw), err
+		}()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for reads.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // let every pane register
+	close(release)
+	wg.Wait()
+	for i := range panes {
+		if errs[i] != nil || got[i] != `{"read":1}` {
+			t.Fatalf("pane %d got %q, %v", i, got[i], errs[i])
+		}
+	}
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("%d panes made %d reads, want 1", panes, n)
+	}
+	queue, _, _ := statusReaderFor(statusAuthOperation(context.Background()), "build", "github.com", "example/widget", "main")
+	if queued := reader634Queued(t, queue); len(queued) != 0 {
+		t.Fatalf("answered request left queued: %+v", queued)
+	}
+}
+
+// Under a budget with no token, panes asking for the same entry make no read
+// and register one request between them; each keeps its older bytes,
+// deferred by the shared budget.
+func TestStatusReader634CacheOnlyPanesUnderSpentBudget(t *testing.T) {
+	reader634Fixture(t)
+	t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
+	ctx := statusAuthOperation(context.Background())
+	statusWriteForgeEntry("build", "github.com", "example/widget", "main", []byte(`{"read":0}`))
+	budget634Age(t, time.Hour)
+	foreground424Budget(t, "github.com", 0, time.Now())
+	var reads atomic.Int32
+	fetch := func() ([]byte, error) { reads.Add(1); return []byte(`{"read":1}`), nil }
+	for pane := range 5 {
+		raw, live, refused, err := statusFetchSharedAdmissionContext(statusAuthOperation(context.Background()), "build", "github.com", "example/widget", "main", fetch)
+		if err != nil || live || string(raw) != `{"read":0}` || refused.reason != "shared-budget" {
+			t.Fatalf("pane %d: %q live=%v refused=%+v err=%v", pane, raw, live, refused, err)
+		}
+	}
+	if reads.Load() != 0 {
+		t.Fatalf("a spent budget admitted %d reads", reads.Load())
+	}
+	queue, _, _ := statusReaderFor(ctx, "build", "github.com", "example/widget", "main")
+	if queued := reader634Queued(t, queue); len(queued) != 1 {
+		t.Fatalf("five panes queued %d requests, want 1", len(queued))
+	}
+}
+
+// The reader serves registered requests by priority, not by arrival:
+// settling reads, then open lists, then unsettled builds, then builds of
+// idle repositories. When the budget is down to its reserve, the settling
+// read still goes ahead and the routine reads wait.
+func TestStatusReader634ServesInPriorityOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tokens int
+		want   []string
+	}{
+		{"full budget", statusGitHubBurst, []string{"settling", "open list", "unsettled build", "idle build"}},
+		// One token above the reserve of four: the settling read takes it, and
+		// no routine read may take the reserve.
+		{"reserve left", statusForgeReserve(statusGitHubBurst) + 1, []string{"settling"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader634Fixture(t)
+			ctx := statusAuthOperation(context.Background())
+			var mu sync.Mutex
+			var order []string
+			read := func(name string) func() ([]byte, error) {
+				return func() ([]byte, error) {
+					mu.Lock()
+					order = append(order, name)
+					mu.Unlock()
+					return []byte(`{"read":"` + name + `"}`), nil
+				}
+			}
+			// Lowest priority first, so arrival order is the reverse of the
+			// serving order.
+			idle := statusWithBuildRead(ctx, statusBuildRead{age: statusIdleBuildAge()})
+			queue, _ := reader634Request(t, idle, "build", "github.com", "example/idle", "main", read("idle build"))
+			reader634Request(t, ctx, "build", "github.com", "example/busy", "topic", read("unsettled build"))
+			reader634Request(t, ctx, "openprs", "github.com", "example/busy", "open", read("open list"))
+			reader634Request(t, statusSettlingContext(ctx), "pr", "github.com", "example/busy", "7", read("settling"))
+			foreground424Budget(t, "github.com", tc.tokens, time.Now())
+			refused := queue.lead(ctx)
+			if strings.Join(order, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("served %v, want %v", order, tc.want)
+			}
+			left := reader634Queued(t, queue)
+			if len(left) != 4-len(tc.want) {
+				t.Fatalf("queued after the term: %+v", left)
+			}
+			if len(left) > 0 && refused.reason != "shared-budget" {
+				t.Fatalf("reader stopped with %+v, want shared-budget", refused)
+			}
+		})
+	}
+}
+
+// An explicit refresh waiting for a refill holds the reserve: a settling
+// read that asks after the refill does not take it, and the refresh does.
+func TestStatusReader634ExplicitRefreshKeepsItsRefill(t *testing.T) {
+	reader634Fixture(t)
+	advance := budget634Clock(t)
+	const forge = "bitbucket.org"
+	_, every := statusForgeAllowance(forge)
+	// An empty bucket whose next token comes in two seconds.
+	foreground424Budget(t, forge, 0, statusForgeNow().Add(-every+2*time.Second))
+	ctx := context.Background()
+	done := make(chan error, 1)
+	go func() { done <- statusTakeForegroundToken(ctx, forge) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for statusForegroundHeldLocked(t, forge).IsZero() {
+		if time.Now().After(deadline) {
+			t.Fatal("explicit refresh holds no reserve while it waits")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	advance(2 * time.Second)
+	if err := statusTakeForgeTokenAs(ctx, forge, statusTokenSettling); !errors.Is(err, errForgeBudget) {
+		t.Fatalf("settling read took the refill an explicit refresh waits for: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("explicit refresh lost its refill: %v", err)
+	}
+	// Once the hold is over, settling reads take the reserve again.
+	advance(every + 2*statusForegroundHoldMargin)
+	if err := statusTakeForgeTokenAs(ctx, forge, statusTokenSettling); err != nil {
+		t.Fatalf("settling read after the hold: %v", err)
+	}
+}
+
+func statusForegroundHeldLocked(t *testing.T, forge string) time.Time {
+	t.Helper()
+	unlock, err := statusLockCache(statusForgeStatePath("budget", forge))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	return statusForegroundHeld(forge)
+}
+
+// reader634BB is a Bitbucket repository example/r1 behind a fake REST API
+// and a fake bb client. PRs are read one by one through bb and in batches
+// through the REST pull request query.
+type reader634BB struct {
+	t       *testing.T
+	dir     string
+	mu      sync.Mutex
+	batches []string // the q of every batched read
+	// tooLong refuses batched queries of more IDs than this; omit leaves
+	// these IDs out of every batched reply; fail fails every batched read.
+	tooLong int
+	omit    map[string]bool
+	fail    bool
+}
+
+func newReader634BB(t *testing.T, states map[string]string) *reader634BB {
+	t.Helper()
+	reader634Fixture(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("BB_USERNAME", "synthetic")
+	t.Setenv("BB_API_TOKEN", "synthetic")
+	b := &reader634BB{t: t, dir: t.TempDir(), omit: map[string]bool{}}
+	for number, state := range states {
+		fixtureFile(t, filepath.Join(b.dir, "r1-"+number+".json"), demand562Detail(number, state), 0600)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		if !strings.HasSuffix(r.URL.Path, "/repositories/example/r1/pullrequests") || q == "" {
+			http.Error(w, "unexpected", http.StatusNotFound)
+			return
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.batches = append(b.batches, q)
+		ids := strings.Split(q, " OR ")
+		if states := r.URL.Query()["state"]; len(states) != 4 {
+			http.Error(w, "states", http.StatusBadRequest)
+			return
+		}
+		if b.fail {
+			http.Error(w, "synthetic outage", http.StatusInternalServerError)
+			return
+		}
+		if b.tooLong > 0 && len(ids) > b.tooLong {
+			http.Error(w, "query too long", http.StatusRequestURITooLong)
+			return
+		}
+		var values []string
+		for _, id := range ids {
+			number := strings.TrimPrefix(id, "id=")
+			if b.omit[number] {
+				continue
+			}
+			if raw, err := os.ReadFile(filepath.Join(b.dir, "r1-"+number+".json")); err == nil {
+				values = append(values, string(raw))
+			}
+		}
+		fmt.Fprintf(w, `{"values":[%s]}`, strings.Join(values, ","))
+	}))
+	t.Cleanup(server.Close)
+	old := statusBBAPI
+	statusBBAPI = server.URL
+	t.Cleanup(func() { statusBBAPI = old })
+	fixtureFile(t, filepath.Join(b.dir, "bin", "bb"), `#!/bin/sh
+printf '%s %s %s\n' "$2" "$7" "$3" >> "$STATUS634_BB_DIR/reads"
+case "$2" in
+  view) cat "$STATUS634_BB_DIR/$7-$3.json" ;;
+  activity) printf '{"activities":[]}' ;;
+  *) exit 77 ;;
+esac
+`, 0700)
+	t.Setenv("STATUS634_BB_DIR", b.dir)
+	t.Setenv("PATH", filepath.Join(b.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return b
+}
+
+// singles counts PR reads by number through the bb client.
+func (b *reader634BB) singles() int {
+	raw, _ := os.ReadFile(filepath.Join(b.dir, "reads"))
+	return strings.Count(string(raw), "view ")
+}
+
+func (b *reader634BB) batchReads() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.batches...)
+}
+
+// settle registers settling reads of the given PRs, as other panes would.
+func (b *reader634BB) settle(ctx context.Context, numbers ...string) *statusReaderQueue {
+	b.t.Helper()
+	var queue *statusReaderQueue
+	for _, number := range numbers {
+		queue, _ = reader634Request(b.t, statusSettlingContext(ctx), "pr", "bitbucket.org", "example/r1", number, nil)
+		time.Sleep(time.Millisecond) // a distinct arrival order
+	}
+	return queue
+}
+
+func (b *reader634BB) state(ctx context.Context, number string) string {
+	b.t.Helper()
+	raw, ok := statusReadForgeEntryAnyContext(ctx, "pr", "bitbucket.org", "example/r1", number)
+	if !ok {
+		return ""
+	}
+	detail, err := statusParseForgeDetail("bitbucket.org", raw, PRRecord{Number: number})
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return detail.State
+}
+
+// Settling reads of several unlisted PRs of one Bitbucket repository are one
+// query, and each PR's observation is published as its own read would be.
+func TestStatusReader634BitbucketSettlingReadsAreBatched(t *testing.T) {
+	b := newReader634BB(t, map[string]string{"11": "MERGED", "12": "DECLINED", "13": "OPEN"})
+	ctx := statusAuthOperation(context.Background())
+	queue := b.settle(ctx, "11", "12", "13")
+	queue.lead(ctx)
+	if got := b.batchReads(); len(got) != 1 || got[0] != "id=11 OR id=12 OR id=13" {
+		t.Fatalf("batched reads %q, want one for all three PRs", got)
+	}
+	if n := b.singles(); n != 0 {
+		t.Fatalf("%d PRs read on their own", n)
+	}
+	for number, want := range map[string]string{"11": "MERGED", "12": "DECLINED", "13": "OPEN"} {
+		if got := b.state(ctx, number); got != want {
+			t.Fatalf("#%s published %q, want %s", number, got, want)
+		}
+	}
+	if queued := reader634Queued(t, queue); len(queued) != 0 {
+		t.Fatalf("answered requests left queued: %+v", queued)
+	}
+}
+
+// A query the forge refuses as too long is split; a PR missing from a reply,
+// or a failed batch, is read on its own.
+func TestStatusReader634BitbucketBatchFallsBack(t *testing.T) {
+	states := map[string]string{"11": "MERGED", "12": "MERGED", "13": "DECLINED", "14": "MERGED"}
+	t.Run("too long", func(t *testing.T) {
+		b := newReader634BB(t, states)
+		b.tooLong = 2
+		ctx := statusAuthOperation(context.Background())
+		b.settle(ctx, "11", "12", "13", "14").lead(ctx)
+		want := []string{"id=11 OR id=12 OR id=13 OR id=14", "id=11 OR id=12", "id=13 OR id=14"}
+		if got := b.batchReads(); strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Fatalf("batched reads %q, want %q", got, want)
+		}
+		if n := b.singles(); n != 0 {
+			t.Fatalf("%d PRs read on their own", n)
+		}
+		for number, want := range states {
+			if got := b.state(ctx, number); got != want {
+				t.Fatalf("#%s published %q, want %s", number, got, want)
+			}
+		}
+	})
+	t.Run("missing from the reply", func(t *testing.T) {
+		b := newReader634BB(t, states)
+		b.omit["13"] = true
+		ctx := statusAuthOperation(context.Background())
+		b.settle(ctx, "11", "12", "13").lead(ctx)
+		if got := b.batchReads(); len(got) != 1 {
+			t.Fatalf("batched reads %q", got)
+		}
+		if n := b.singles(); n != 1 {
+			t.Fatalf("%d PRs read on their own, want the one the batch lacked", n)
+		}
+		if got := b.state(ctx, "13"); got != "DECLINED" {
+			t.Fatalf("#13 published %q", got)
+		}
+	})
+	t.Run("failed batch", func(t *testing.T) {
+		b := newReader634BB(t, states)
+		b.fail = true
+		ctx := statusAuthOperation(context.Background())
+		b.settle(ctx, "11", "12", "13").lead(ctx)
+		if got := b.batchReads(); len(got) != 1 {
+			t.Fatalf("batched reads %q", got)
+		}
+		if n := b.singles(); n != 3 {
+			t.Fatalf("%d PRs read on their own after a failed batch, want 3", n)
+		}
+	})
+}
+
+// A pane whose settling read found no token leaves it queued. Another pane,
+// reading something else once the budget refills, serves it first; the first
+// pane then reads the answer from the cache without a read of its own.
+func TestStatusReader634QueuedReadIsServedByAnotherPane(t *testing.T) {
+	b := newReader634BB(t, map[string]string{"11": "MERGED"})
+	// One read an hour: nothing is reserved, and nothing waits for a refill.
+	t.Setenv("WTC_FORGE_MIN_INTERVAL", "3600")
+	foreground424Budget(t, "bitbucket.org", 0, time.Now())
+	record := PRRecord{Number: "11", Title: "Synthetic 11"}
+	paneA := statusAuthOperation(context.Background())
+	listed := time.Now().Add(-time.Minute)
+	if detail := statusReadUnlistedContext(statusSettlingContext(paneA), StatusRefreshBackground, record, "example/r1", "bitbucket.org", listed); detail.State == "MERGED" || detail.Reason != "shared-budget" {
+		t.Fatalf("pane A read without a token: %+v", detail)
+	}
+	if n := b.singles(); n != 0 {
+		t.Fatalf("pane A made %d reads", n)
+	}
+	// The budget refills; pane B asks for its own build and serves the queue.
+	foreground424Budget(t, "bitbucket.org", 1, time.Now())
+	profile := NewStatusProfile()
+	paneB := WithStatusProfile(statusAuthOperation(context.Background()), profile)
+	var own atomic.Int32
+	_, _ = statusSingleFlightContext(paneB, "build", "bitbucket.org", "example/r2", "main", func() ([]byte, error) {
+		own.Add(1)
+		return []byte(`{"values":[]}`), nil
+	})
+	if n := b.singles(); n != 1 {
+		t.Fatalf("pane B made %d reads for pane A, want 1", n)
+	}
+	if own.Load() != 0 {
+		t.Fatal("pane B's routine read took the token ahead of a settling read")
+	}
+	if report := profile.Report(nil); report.Reader == nil || report.Reader.Led != 1 || report.Reader.Queued != 1 {
+		t.Fatalf("pane B's profile: %+v", report.Reader)
+	}
+	paneA = statusAuthOperation(context.Background())
+	detail := statusReadUnlistedContext(statusSettlingContext(paneA), StatusRefreshBackground, record, "example/r1", "bitbucket.org", listed)
+	if detail.State != "MERGED" {
+		t.Fatalf("pane A after pane B served it: %+v", detail)
+	}
+	if n := b.singles(); n != 1 {
+		t.Fatalf("pane A read again: %d reads", n)
+	}
+}
+
+// A request made in another credential context is never read with this one:
+// the reader leaves it for a reader of its own account.
+func TestStatusReader634AccountsStayApart(t *testing.T) {
+	calls := foreground424Fixture(t, "printf '{}'\n")
+	reader634Fixture(t)
+	ctx := statusAuthOperation(context.Background())
+	queue, req := reader634Request(t, ctx, "build", "github.com", "example/widget", "main", nil)
+	foreign := req
+	foreign.Scope = strings.Repeat("0", 32)
+	foreign.id = statusReaderID(foreign)
+	raw, err := json.Marshal(foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := statusReaderWriteFile(queue.path("q-", foreign.id), raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(queue.path("q-", req.id)); err != nil {
+		t.Fatal(err)
+	}
+	queue.lead(ctx)
+	if n := foreground424Count(calls); n != 0 {
+		t.Fatalf("another account's request was read %d times", n)
+	}
+	if queued := reader634Queued(t, queue); len(queued) != 1 || queued[0].Scope != foreign.Scope {
+		t.Fatalf("another account's request: %+v", queued)
+	}
+}
+
+// Requests and answers are bounded: a full queue refuses new requests
+// without a read, and expired requests, old answers, unreadable files and
+// leftovers of interrupted writes are removed.
+func TestStatusReader634QueueIsBounded(t *testing.T) {
+	reader634Fixture(t)
+	ctx := statusAuthOperation(context.Background())
+	queue, req := reader634Request(t, ctx, "build", "github.com", "example/widget", "main", nil)
+	expired := req
+	expired.Key, expired.Expires = "old", time.Now().Add(-time.Second).UnixNano()
+	expired.id = statusReaderID(expired)
+	raw, _ := json.Marshal(expired)
+	fixtureFile(t, queue.path("q-", expired.id), string(raw), 0600)
+	fixtureFile(t, queue.path("q-", "garbage"), "{", 0600)
+	for _, name := range []string{"a-" + strings.Repeat("1", 32), ".tmp-left"} {
+		fixtureFile(t, filepath.Join(queue.dir, name), "{}", 0600)
+		old := time.Now().Add(-statusReaderAnswerAge - time.Minute)
+		if err := os.Chtimes(filepath.Join(queue.dir, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if queued := reader634Queued(t, queue); len(queued) != 1 || queued[0].id != req.id {
+		t.Fatalf("queue after cleanup: %+v", queued)
+	}
+	entries, _ := os.ReadDir(queue.dir)
+	for _, entry := range entries {
+		if name := entry.Name(); name != "q-"+req.id && !strings.HasSuffix(name, ".lock") {
+			t.Fatalf("left behind: %s", name)
+		}
+	}
+	for i := 1; i < statusReaderMaxQueued; i++ {
+		fill := req
+		fill.Key = fmt.Sprint("fill-", i)
+		fill.id = statusReaderID(fill)
+		fill.Expires = time.Now().Add(time.Hour).UnixNano()
+		raw, _ := json.Marshal(fill)
+		fixtureFile(t, queue.path("q-", fill.id), string(raw), 0600)
+	}
+	var reads atomic.Int32
+	_, _, refused, err := statusFetchSharedAdmissionContext(ctx, "build", "github.com", "example/other", "main", func() ([]byte, error) {
+		reads.Add(1)
+		return []byte("{}"), nil
+	})
+	if !errors.Is(err, errForgeBudget) || refused.reason != "shared-budget" || reads.Load() != 0 {
+		t.Fatalf("full queue: refused=%+v err=%v reads=%d", refused, err, reads.Load())
+	}
+	// A request already queued is joined, not refused.
+	other := req
+	if _, err := queue.register(ctx, &other, time.Now()); err != nil {
+		t.Fatalf("joining a queued request: %v", err)
+	}
+}
+
+// Joining a queued request keeps its place and takes the higher priority.
+func TestStatusReader634RegistrationJoins(t *testing.T) {
+	reader634Fixture(t)
+	ctx := statusAuthOperation(context.Background())
+	queue, first := reader634Request(t, ctx, "pr", "github.com", "example/widget", "7", nil)
+	time.Sleep(time.Millisecond)
+	_, again := reader634Request(t, statusSettlingContext(ctx), "pr", "github.com", "example/widget", "7", nil)
+	queued := reader634Queued(t, queue)
+	if len(queued) != 1 {
+		t.Fatalf("one PR queued %d requests", len(queued))
+	}
+	got := queued[0]
+	if got.Tier != statusTierSettling || got.Registered != first.Registered || got.Asked != again.Asked || got.Asked <= first.Asked {
+		t.Fatalf("joined request %+v; first %+v", got, first)
+	}
+}
+
+// TestStatusReader634HelperHoldsLeadership is a reader process for
+// TestStatusReader634LeaderExitHandsOver: it takes the leader lock and keeps
+// it until it is killed.
+func TestStatusReader634HelperHoldsLeadership(t *testing.T) {
+	path := os.Getenv("STATUS634_LEADER_LOCK")
+	if path == "" {
+		t.Skip("run by TestStatusReader634LeaderExitHandsOver")
+	}
+	if _, ok := statusTryLock(path); !ok {
+		os.Exit(3)
+	}
+	fmt.Println("held")
+	time.Sleep(time.Minute)
+	os.Exit(0)
+}
+
+// A reader killed while it holds the leadership leaves nothing behind: the
+// waiters it served give up and keep their request queued, and the next
+// pane to ask serves the queue.
+func TestStatusReader634LeaderExitHandsOver(t *testing.T) {
+	reader634Fixture(t)
+	ctx := statusAuthOperation(context.Background())
+	queue, req, ok := statusReaderFor(ctx, "build", "github.com", "example/widget", "main")
+	if !ok || !queue.ready() {
+		t.Fatal("no queue")
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestStatusReader634HelperHoldsLeadership$")
+	child.Env = append(os.Environ(), "STATUS634_LEADER_LOCK="+filepath.Join(queue.dir, "leader.lock"))
+	out, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "held\n" {
+		t.Fatalf("helper: %q, %v", line, err)
+	}
+	var reads atomic.Int32
+	fetch := func() ([]byte, error) { reads.Add(1); return []byte(`{"read":1}`), nil }
+	result := statusReaderAwait(ctx, queue, req, fetch, 200*time.Millisecond)
+	if result.served || !errors.Is(result.err, errForgeBudget) || reads.Load() != 0 {
+		t.Fatalf("waiter behind a busy reader: %+v reads=%d", result, reads.Load())
+	}
+	if queued := reader634Queued(t, queue); len(queued) != 1 {
+		t.Fatalf("waiter's request: %+v", queued)
+	}
+	if err := child.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = child.Wait()
+	// The next pane asks for something else and serves both requests.
+	_, other, _ := statusReaderFor(ctx, "build", "github.com", "example/widget", "topic")
+	queue.addLocal(req.id, fetch)
+	result = statusReaderAwait(ctx, queue, other, fetch, time.Second)
+	if !result.served || result.err != nil || reads.Load() != 2 {
+		t.Fatalf("after the reader exited: %+v reads=%d", result, reads.Load())
+	}
+	if queued := reader634Queued(t, queue); len(queued) != 0 {
+		t.Fatalf("left queued: %+v", queued)
+	}
+}
+
+// A read the reader made for another pane and that failed reaches the
+// waiter as its reason only.
+func TestStatusReader634FailedReadReachesOtherPanes(t *testing.T) {
+	err := &statusReaderError{reason: "bitbucket-forbidden"}
+	if got := statusObservationFailure(err); got.Reason != "bitbucket-forbidden" || got.Freshness != "unavailable" {
+		t.Fatalf("observation of a failed scheduled read: %+v", got)
+	}
+	if !errors.Is(&statusReaderError{reason: "shared-budget"}, errForgeBudget) {
+		t.Fatal("a scheduled budget refusal is not a budget refusal")
+	}
+	report := NewStatusProfile()
+	report.scheduled()
+	report.queued()
+	report.led()
+	report.waitedReader(1500 * time.Millisecond)
+	text := report.Report(nil).Table()
+	if !strings.Contains(text, "reader: 1 answered by the shared reader, 1 left queued, 1 read for other panes, waited 1.5s (1)") {
+		t.Fatalf("profile text:\n%s", text)
+	}
+	if NewStatusProfile().Report(nil).Reader != nil {
+		t.Fatal("a run that asked no reader reports one")
+	}
+}

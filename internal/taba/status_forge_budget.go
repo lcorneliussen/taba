@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,9 +24,13 @@ import (
 // (statusTakeForegroundToken). Routine background reads leave the last
 // tokens of the burst (statusForgeReserve) to explicit refreshes and to
 // settling reads (statusSettlingContext): a read that ends a PR's future cost
-// takes a reserved token, or waits up to one refill for one. A rate-limit
-// response pauses that forge for its Retry-After and status keeps showing the
-// last saved record.
+// takes a reserved token, or waits up to one refill for one. An explicit
+// refresh that has to wait for a refill holds the reserve for itself for that
+// wait (statusForegroundHold), so a settling read does not take the refill it
+// waits for. Reads that panes register are served in priority order by one
+// scheduled reader per forge account (status_scheduled_reader.go). A
+// rate-limit response pauses that forge for its Retry-After and status keeps
+// showing the last saved record.
 
 const (
 	statusForgeCoolDefault = 15 * time.Minute
@@ -177,7 +182,7 @@ func statusTakeForgeToken(ctx context.Context, forge string) error {
 		}
 		return err
 	}
-	err := statusTakeForgeTokenReserving(ctx, forge, true)
+	err := statusTakeForgeTokenAs(ctx, forge, statusTokenRoutine)
 	statusProfileFrom(ctx).admission(err)
 	return err
 }
@@ -191,7 +196,7 @@ func statusTakeSettlingTokenWaiting(ctx context.Context, forge string) (time.Dur
 	if forge == "bitbucket.org" {
 		limit = statusBitbucketEvery
 	}
-	err := statusTakeForgeTokenReserving(ctx, forge, false)
+	err := statusTakeForgeTokenAs(ctx, forge, statusTokenSettling)
 	var refused *statusAdmissionError
 	if !errors.Is(err, errForgeBudget) || !errors.As(err, &refused) {
 		return 0, err
@@ -204,12 +209,30 @@ func statusTakeSettlingTokenWaiting(ctx context.Context, forge string) (time.Dur
 	if err := statusWaitRefresh(ctx, max(0, delay)); err != nil {
 		return time.Since(started), err
 	}
-	return time.Since(started), statusTakeForgeTokenReserving(ctx, forge, false)
+	return time.Since(started), statusTakeForgeTokenAs(ctx, forge, statusTokenSettling)
 }
 
-// statusTakeForgeTokenReserving takes one token. With reserve, it refuses
-// while the bucket holds no more than statusForgeReserve tokens.
-func statusTakeForgeTokenReserving(ctx context.Context, forge string, reserve bool) error {
+// statusTokenClass is who asks the shared bucket for a token.
+type statusTokenClass int
+
+const (
+	// statusTokenRoutine leaves the reserve (statusForgeReserve).
+	statusTokenRoutine statusTokenClass = iota
+	// statusTokenSettling may take the reserve, except while an explicit
+	// refresh holds it (statusForegroundHold).
+	statusTokenSettling
+	// statusTokenForeground may take the reserve.
+	statusTokenForeground
+)
+
+// statusForegroundHoldMargin is how long past the refill it waits for an
+// explicit refresh keeps the reserve: time to wake and take it.
+const statusForegroundHoldMargin = time.Second
+
+// statusTakeForgeTokenAs takes one token for class. An explicit refresh that
+// finds no token it may take holds the reserve until just after the refill
+// it will wait for, so no settling read takes that refill first.
+func statusTakeForgeTokenAs(ctx context.Context, forge string, class statusTokenClass) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -220,19 +243,27 @@ func statusTakeForgeTokenReserving(ctx context.Context, forge string, reserve bo
 	if burst >= 1<<30 {
 		return nil
 	}
-	kept := 0
-	if reserve {
-		kept = statusForgeReserve(burst)
-	}
 	path := statusForgeStatePath("budget", forge)
 	unlock, err := statusLockCacheContext(ctx, path)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	tokens, updated := statusReadForgeBudget(path, burst, every, statusForgeNow())
+	now := statusForgeNow()
+	kept := 0
+	switch {
+	case class == statusTokenRoutine:
+		kept = statusForgeReserve(burst)
+	case class == statusTokenSettling && now.Before(statusForegroundHeld(forge)):
+		kept = statusForgeReserve(burst)
+	}
+	tokens, updated := statusReadForgeBudget(path, burst, every, now)
 	if tokens < 1+kept {
-		return &statusAdmissionError{cause: errForgeBudget, retry: updated.Add(time.Duration(1+kept-tokens) * every)}
+		retry := updated.Add(time.Duration(1+kept-tokens) * every)
+		if class == statusTokenForeground {
+			statusForegroundHold(forge, retry.Add(statusForegroundHoldMargin))
+		}
+		return &statusAdmissionError{cause: errForgeBudget, retry: retry}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -267,15 +298,15 @@ func statusTakeForegroundTokenWaiting(ctx context.Context, forge string) (time.D
 	if forge == "bitbucket.org" {
 		limit = statusBitbucketEvery
 	}
-	return statusTakeTokenWaiting(ctx, forge, false, limit)
+	return statusTakeTokenWaiting(ctx, forge, statusTokenForeground, limit)
 }
 
 // statusTakeTokenWaiting takes a token, waiting for refills of at most limit
 // each until ctx ends.
-func statusTakeTokenWaiting(ctx context.Context, forge string, reserve bool, limit time.Duration) (time.Duration, error) {
+func statusTakeTokenWaiting(ctx context.Context, forge string, class statusTokenClass, limit time.Duration) (time.Duration, error) {
 	var waited time.Duration
 	for {
-		err := statusTakeForgeTokenReserving(ctx, forge, reserve)
+		err := statusTakeForgeTokenAs(ctx, forge, class)
 		var refused *statusAdmissionError
 		if !errors.Is(err, errForgeBudget) || !errors.As(err, &refused) {
 			return waited, err
@@ -384,6 +415,44 @@ func statusReadForgeBudget(path string, burst int, every time.Duration, now time
 		updated = now
 	}
 	return tokens, updated
+}
+
+// statusForegroundHeld is until when an explicit refresh holds forge's
+// reserve. The caller holds the budget lock. The hold has its own file, so
+// the budget keeps the format older releases read.
+func statusForegroundHeld(forge string) time.Time {
+	raw, err := os.ReadFile(statusForgeStatePath("hold", forge))
+	if err != nil {
+		return time.Time{}
+	}
+	until, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(0, until)
+}
+
+// statusForegroundHold keeps forge's reserve for an explicit refresh until
+// until; a later hold already in place stands. The caller holds the budget
+// lock. A hold ends by itself, so a refresh that exits holds nothing.
+func statusForegroundHold(forge string, until time.Time) {
+	if !statusForegroundHeld(forge).Before(until) {
+		return
+	}
+	if limit := statusForgeNow().Add(statusBitbucketEvery + statusForegroundHoldMargin); until.After(limit) {
+		until = limit
+	}
+	path := statusForgeStatePath("hold", forge)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".hold-")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.WriteString(strconv.FormatInt(until.UnixNano(), 10))
+	if tmp.Close() != nil || err != nil {
+		return
+	}
+	_ = os.Rename(tmp.Name(), path)
 }
 
 type statusLockContendedKey struct{}
@@ -528,6 +597,9 @@ func statusFetchSharedAdmissionContext(ctx context.Context, kind, forge, slug, k
 		return data, false, statusRefusal{}, nil
 	}
 	stale, _ := statusReadForgeEntryAnyContext(ctx, kind, forge, slug, key)
+	if queue, req, ok := statusReaderFor(ctx, kind, forge, slug, key); ok {
+		return statusReaderShared(ctx, queue, req, stale, fetch)
+	}
 	unlock, lockErr := statusLockCacheContext(ctx, statusForgeEntryPathContext(ctx, kind, forge, slug, key))
 	if lockErr != nil {
 		refused := statusRefusalFor(lockErr)

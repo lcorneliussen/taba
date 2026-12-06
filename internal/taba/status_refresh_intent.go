@@ -59,7 +59,11 @@ func statusObservationFailure(err error) StatusObservation {
 		// network failure, so the row is not mistaken for "no pull request".
 		var classified *bitbucketReadError
 		var httpErr *bitbucketHTTPError
-		if errors.As(err, &classified) || errors.As(err, &httpErr) {
+		var scheduled *statusReaderError
+		if errors.As(err, &scheduled) && scheduled.reason != "" {
+			// Another pane's reader made the read; only its reason crossed.
+			out.Reason = scheduled.reason
+		} else if errors.As(err, &classified) || errors.As(err, &httpErr) {
 			if refusal := ClassifyBitbucketRefusal(err, ""); refusal.Access() {
 				out.Reason = "bitbucket-" + refusal.Cause
 			}
