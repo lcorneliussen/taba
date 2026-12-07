@@ -14,7 +14,8 @@
   and for a collection with a missing checkout it stops with that checkout's
   recovery instead of planning a spawn the gateway would refuse. When nothing
   can restore it, the refusal names the pushed branch to continue from, and
-  `--replace-missing` plans a fresh worktree from there once the person agrees.
+  `--replace-missing` plans a fresh worktree from there, or from the recorded
+  base when nothing was pushed, once the person agrees.
   The bundled OpenClaw instructions tell agents not to rerun `add-repo` to
   repair a collection
   ([#327](https://github.com/lcorneliussen/taba/issues/327)).
