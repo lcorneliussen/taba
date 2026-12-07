@@ -260,9 +260,10 @@ func missingCheckoutsError(what string, missing []missingCheckout) error {
 }
 
 // refuseMissingGatewayCheckouts stops what needs every checkout of a gateway
-// collection (starting, enlisting or provisioning its services, rendering) while some are missing, with what the
-// gateway records show instead of a bare missing-path error. Elsewhere, or
-// when the folder cannot be inspected, it says nothing and the command runs.
+// collection (starting, enlisting or provisioning its services, opening their
+// tunnels, rendering) while some are missing, with what the gateway records
+// show instead of a bare missing-path error. Elsewhere, or when the folder
+// cannot be inspected, it says nothing and the command runs.
 func refuseMissingGatewayCheckouts(collection, what string) error {
 	if currentHost() != openclaw.HostOpenClaw || openclaw.GatewayFromEnv(os.Getenv) != nil {
 		return nil

@@ -369,7 +369,7 @@ func TestAddRepoLiveOwnerIsNoOp(t *testing.T) {
 		liveWorktree(t, state, repo, "327-probe")
 	}
 	retainedFixture(t, state, "327-probe", map[string]bool{"api": true, "platform-harness": true})
-	// The links now point at the live worktrees, as status keeps them.
+	// The links point at the live worktrees created above.
 	before := evictionSnapshot(t, state)
 	out, err := evictionPlanWith(t, []string{"api"}, false)
 	if err != nil {
