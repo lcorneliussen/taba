@@ -259,6 +259,10 @@ func statusRuntimeState(item taba.RuntimeItem) string {
 		return "unknown"
 	case item.TunnelIntent == "stale":
 		return "choice stale"
+	case item.State == "blocked":
+		// Before lifecycle: an intended tunnel that is blocked is held by a
+		// dependency its reason names, not missing.
+		return "blocked"
 	case item.Lifecycle != "":
 		return "tunnel missing"
 	case item.Kind == "resources" && item.State == "provision-hook-completed":

@@ -316,6 +316,31 @@ func TestStatusRuntimeShowsTroubleNow(t *testing.T) {
 	}
 }
 
+// A tunnel intended on that dekit reports blocked is held by a dependency,
+// not missing: its short state says blocked and the reason stays in the
+// details (#654).
+func TestRuntimeBlockedIntendedTunnelIsNotMissing(t *testing.T) {
+	item := taba.RuntimeItem{Collection: "sample", Dir: "widget", Repo: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", State: "blocked", Reason: "blocked by deps: widget/web/auth", TunnelIntent: "on", Lifecycle: "tunnel intended on but not running", Exposure: taba.ExposureProtected}
+	if !statusRuntimeTunnelShown(item) {
+		t.Fatal("blocked intended tunnel hidden")
+	}
+	if state := statusRuntimeState(item); state != "blocked" {
+		t.Fatalf("state: %s", state)
+	}
+	if _, tone := statusRuntimeMark(item); tone != statusToneFailure {
+		t.Fatalf("tone: %s", tone)
+	}
+	if hover := statusRuntimeHover(item); !strings.Contains(hover, item.Reason) {
+		t.Fatalf("dependency missing from details: %s", hover)
+	}
+	for _, state := range []string{"idle", "exited", "absent", "missing"} {
+		item.State, item.Reason = state, ""
+		if got := statusRuntimeState(item); got != "tunnel missing" {
+			t.Errorf("%s intended tunnel: state %s, want tunnel missing", state, got)
+		}
+	}
+}
+
 func TestRuntimeMissingIntendedTunnelIsVisible(t *testing.T) {
 	item := taba.RuntimeItem{Collection: "sample", Dir: "widget", Repo: "widget", Group: "widget/web", Path: "widget/web/tunnel", Kind: "endpoint", State: "idle", TunnelIntent: "on", Lifecycle: "tunnel intended on but not running", Login: "synthetic login expired", Exposure: taba.ExposureProtected}
 	if !statusRuntimeTunnelShown(item) {
