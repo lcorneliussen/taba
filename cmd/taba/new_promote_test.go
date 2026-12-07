@@ -103,6 +103,13 @@ func TestNewStandaloneFromAdHocCollectionMakesASibling(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(workspace, taba.ProjectDescriptorFile)); !os.IsNotExist(err) {
 		t.Fatal("--standalone promoted the collection")
 	}
+	env, err := os.ReadFile(filepath.Join(workspace, "xy", ".env.collection"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(env), filepath.Join(source, ".config")) || !strings.Contains(string(env), filepath.Join(workspace, "xy", ".config")) {
+		t.Fatalf("xy's environment names the wrong control root:\n%s", env)
+	}
 	if _, _, err := initCLI(t, source, "new", "--standalone", "--promote", "yz"); err == nil {
 		t.Fatal("--standalone and --promote were combined")
 	}
