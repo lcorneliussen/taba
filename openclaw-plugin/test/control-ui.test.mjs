@@ -136,8 +136,12 @@ let bitbucketRefusedAction;
 let bitbucketConfirmResult;
 let bitbucketPublishError;
 let bitbucketDropDescription = false;
+// What OpenClaw's system.info answers (#623), and how often it was asked.
+let systemInfo = {};
+let systemInfoCalls = 0;
 const hostRequest = async (method, params) => {
   if (failing.has(method)) throw new Error(`${method} failed`);
+  if (method === "system.info") { systemInfoCalls++; return typeof systemInfo === "function" ? systemInfo() : systemInfo; }
   if (method === "plugins.sessionAction" && params.pluginId === "bitbucket") {
     if (bitbucket === undefined) throw new Error(`unknown plugin session action: bitbucket/${params.actionId}`);
     if (params.actionId === "publish-options") return { ok: true, result: { account: bitbucket } };
@@ -4300,4 +4304,107 @@ test("a read that fails leaves a follow-up that was due in place", async () => {
       assert.deepEqual(tables(host)[0][1].slice(0, 3), ["api", "openclaw/test", "↑ 1"]);
     } finally { view.dispose(); }
   } finally { controlledCollection = undefined; }
+});
+
+// #623: why a refresh or an action was slow, in the Action log, and a badge
+// on the card when the gateway is busy.
+const PROFILE_623 = { schema: 1, outcome: "complete", wall_ms: 58000, phases: { git_ms: 6000, forge_ms: 49000, services_ms: 3000 }, forge_calls: [{ kind: "pr", client: "gh", count: 23, failed: 0, total_ms: 48000, max_ms: 7000 }], budget: {}, waits: {} };
+const profiledCollection = ({ warnings = [], inFlight = 1, concurrent = 1, host = { cpuCount: 4, loadAverage: [0.5, 0.5, 0.5] }, outcome = "complete" } = {}) => ({
+  ...collection([repo("api")]), warnings,
+  statusProfile: { schema: 1, runs: [{ role: "collection", how: "started", queuedMs: 0, outcome, runMs: 58000, concurrent, profile: PROFILE_623 }], gateway: { inFlight, started: 1, joined: 0, reused: 0, host } },
+});
+const refreshCard = async (data) => {
+  const card = await mount("composer", data);
+  await [...card.host.all()].find(n => n.tagName === "BUTTON" && /Updated .*Refresh/.test(n.title)).onclick({ preventDefault() {}, stopPropagation() {} });
+  for (let i = 0; i < 4; i++) await settle();
+  const panel = await mount("panel", data, undefined, card.context.props.sessionKey, { focus: "activity" });
+  detailViews.push(panel.view, card.view);
+  return { card, log: () => [...panel.host.all()].filter(n => n.className === "taba-activity-diagnostics").map(n => n.children.map(c => c.textContent)) };
+};
+
+test("a manual refresh records when its first data came, how long it took and the status profile", async () => {
+  systemInfoCalls = 0;
+  const { log } = await refreshCard(profiledCollection());
+  const [lines] = log();
+  assert.match(lines[0], /^Refresh: first data after \d+ ms, done after \d+ ms$/);
+  assert.equal(lines[1], "Status: started; took 58 s; profile 58 s: forge 49 s (23 gh calls, max 7 s), git 6 s, services 3 s");
+  assert.equal(lines.length, 2, "a quick refresh says nothing about the host");
+  assert.equal(systemInfoCalls, 0, "a quick refresh does not ask for the host's state");
+});
+
+for (const [label, info, host, expected] of [
+  ["system.info answers", { cpuCount: 2, loadAverage: [8, 6, 4], eventLoop: { cpuCoreRatio: 1.9, delayP99Ms: 120 } }, undefined, "Host: host at 4× load (8 on 2 cores), gateway CPU 1.9 cores, event-loop p99 120 ms"],
+  ["system.info is refused", new Error("missing scope: operator.read"), undefined, "Host: host load 0.5 on 4 cores (not saturated)"],
+  ["nothing is known", new Error("unknown method"), null, "Host: host busyness unavailable"],
+]) test(`a refresh that timed out shows the host's busyness when ${label}`, async () => {
+  systemInfoCalls = 0;
+  systemInfo = info instanceof Error ? () => { throw info; } : info;
+  try {
+    const { log } = await refreshCard(profiledCollection({ warnings: ["taba status timed out after 60 s"], outcome: "failed", ...(host === undefined ? {} : { host }) }));
+    const [lines] = log();
+    assert.equal(systemInfoCalls, 1);
+    assert.equal(lines.at(-1), expected);
+    assert.equal(lines[1], "Status: started; failed after 58 s", "a failed run shows no profile");
+  } finally { systemInfo = {}; }
+});
+
+test("a slow or timed-out service action is shown with the host's busyness", async () => {
+  systemInfoCalls = 0;
+  systemInfo = { cpuCount: 2, loadAverage: [4, 3, 2] };
+  svcResult = { ok: true, result: { message: "taba svc timed out after 30 s" } };
+  const data = { ...profiledCollection(), services: [{ group: "api/web", path: "api/web/main", repo: "api", kind: "service", label: "preview", state: "absent" }] };
+  const { host, view } = await mount("panel", data);
+  try {
+    titled(host, "preview: absent. Start it").onclick({ preventDefault() {}, stopPropagation() {} });
+    for (let i = 0; i < 4; i++) await settle();
+    assert.equal(systemInfoCalls, 1);
+    const lines = [...host.all()].filter(n => n.className === "taba-activity-diagnostics").map(n => n.textContent);
+    assert.deepEqual(lines, ["Host: host at 2× load (4 on 2 cores)"]);
+  } finally { svcResult = { ok: true, result: { message: "done" } }; systemInfo = {}; view.dispose(); }
+});
+
+test("a quick service action does not ask for the host's state", async () => {
+  systemInfoCalls = 0;
+  const data = { ...profiledCollection(), services: [{ group: "api/web", path: "api/web/main", repo: "api", kind: "service", label: "preview", state: "absent" }] };
+  const { host, view } = await mount("panel", data);
+  try {
+    titled(host, "preview: absent. Start it").onclick({ preventDefault() {}, stopPropagation() {} });
+    for (let i = 0; i < 4; i++) await settle();
+    assert.equal(systemInfoCalls, 0);
+    assert.equal([...host.all()].some(n => n.className === "taba-activity-diagnostics"), false);
+  } finally { view.dispose(); }
+});
+
+for (const [label, fields, shown] of [
+  ["several status runs are in flight", { inFlight: 3 }, /3 status runs at once on this gateway/],
+  ["a run overlapped with others", { concurrent: 4 }, /4 status runs at once/],
+  ["the host stays loaded above its cores", { host: { cpuCount: 2, loadAverage: [3, 2.5, 2] } }, /host load 2\.5 on 2 cores over 5 minutes/],
+  ["the gateway is quiet", {}, null],
+]) test(`the card shows a busy badge only when ${label === "the gateway is quiet" ? "busy" : label}`, async () => {
+  const { host, view } = await mount("composer", profiledCollection(fields));
+  try {
+    const badge = [...host.all()].find(n => n.className === "taba-busy-badge");
+    if (!shown) { assert.equal(badge, undefined); return; }
+    assert.equal(badge.textContent, "Busy");
+    assert.match(badge.title, shown);
+    assert.equal(badge.ariaLabel, badge.title);
+    assert.match(badge.title, /closing idle conversations' collection panels/);
+  } finally { view.dispose(); }
+});
+
+test("a refresh that fails does not report the previous read's runs as its own", async () => {
+  const data = profiledCollection();
+  const card = await mount("composer", data);
+  detailViews.push(card.view);
+  collections.set(card.context.props.sessionKey, new Error("taba status timed out after 60 s"));
+  systemInfoCalls = 0;
+  await [...card.host.all()].find(n => n.tagName === "BUTTON" && /Updated .*Refresh/.test(n.title)).onclick({ preventDefault() {}, stopPropagation() {} });
+  for (let i = 0; i < 4; i++) await settle();
+  collections.set(card.context.props.sessionKey, data);
+  const panel = await mount("panel", data, undefined, card.context.props.sessionKey, { focus: "activity" });
+  detailViews.push(panel.view);
+  const [lines] = [...panel.host.all()].filter(n => n.className === "taba-activity-diagnostics").map(n => n.children.map(c => c.textContent));
+  assert.equal(lines.some(l => l.startsWith("Status:")), false);
+  assert.equal(systemInfoCalls, 1, "a timed-out refresh still asks for the host's state");
+  assert.equal(lines.at(-1), "Host: host load 0.5 on 4 cores (not saturated)");
 });

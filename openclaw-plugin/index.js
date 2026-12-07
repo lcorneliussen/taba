@@ -10,6 +10,7 @@
 // (openclaw-bitbucket) when it is installed.
 import { createHash } from "node:crypto";
 import { accessSync, constants, lstatSync, statSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { registerPublicationBridge } from "./publication.js";
 import { registerCheckoutRestore } from "./restore.js";
@@ -616,7 +617,7 @@ export default {
     // What this plugin changes that wtc status reads (a checkout restored, a
     // pull request enlisted, a catch-up, a service started or stopped) moves
     // the status generation on: a status run of an older generation is not
-    // shared (wtcStatus).
+    // shared (startStatusRun).
     let statusGeneration = 0;
     const statusChanged = () => { statusGeneration++; };
     const checkoutRestore = registerCheckoutRestore(api, { collectionOf, collectionIdentity, getSessionEntry, worktreeOf, worktreeRecovery, run, onSettled: () => { recoveryCache = null; statusChanged(); } });
@@ -795,6 +796,10 @@ export default {
     const statusSettled = new Map();
     const statusKnown = new Map();
     let statusRunSeq = 0;
+    // The plugin's own account of its status runs (#623): how many it
+    // started, how many reads joined one in flight or reused one that had
+    // just finished. Counts only, since the gateway started.
+    const statusCounts = { started: 0, joined: 0, reused: 0 };
     const remember = (map, key, value) => {
       if ((map.get(key)?.seq ?? -1) > value.seq) return;
       map.delete(key);
@@ -802,27 +807,34 @@ export default {
       // One entry per collection and its sub-sessions; a bound for the rest.
       if (map.size > 200) map.delete(map.keys().next().value);
     };
-    const wtcStatus = (argv, { fresh = false } = {}) => {
+    // A run also records when it started and the most status runs the
+    // gateway had going at once while it ran, for the card's profile.
+    const startStatusRun = (argv, { fresh = false } = {}) => {
       const key = JSON.stringify(argv);
       let shared = statusRuns.get(key);
+      let how = "joined";
       if (fresh || !shared || shared.generation !== statusGeneration) {
-        const own = { generation: statusGeneration, seq: ++statusRunSeq };
+        how = "started";
+        const own = { generation: statusGeneration, seq: ++statusRunSeq, startedAt: Date.now(), concurrent: 1 };
         own.pending = run(argv, { timeoutMs: STATUS_TIMEOUT_MS, env: { OPENCLAW_SHELL: "exec" } })
           .then(
             (r) => { try { return { text: JSON.stringify(commandJson("wtc status", r, STATUS_TIMEOUT_MS)) }; } catch (err) { return { error: err.message }; } },
             (err) => ({ error: `wtc status failed: ${err?.message || "is wtc on the gateway's PATH?"}` }),
           )
           .then((outcome) => {
-            Object.assign(outcome, { at: Date.now(), generation: own.generation, seq: own.seq });
+            const at = Date.now();
+            Object.assign(outcome, { at, generation: own.generation, seq: own.seq, runMs: Math.max(0, at - own.startedAt), concurrent: own.concurrent });
             remember(statusSettled, key, outcome);
             if (outcome.text && own.generation === statusGeneration) remember(statusKnown, key, outcome);
             return outcome;
           })
           .finally(() => { if (statusRuns.get(key) === own) statusRuns.delete(key); });
         statusRuns.set(key, own);
+        for (const r of statusRuns.values()) r.concurrent = Math.max(r.concurrent ?? 1, statusRuns.size);
         shared = own;
       }
-      return shared.pending;
+      statusCounts[how]++;
+      return { how, pending: shared.pending };
     };
     // The run a read waits for. A follow-up read, from a view that was shown
     // what was known while a run went on, joins that run, or takes the outcome
@@ -833,8 +845,18 @@ export default {
       const key = JSON.stringify(argv);
       const last = statusSettled.get(key);
       const running = statusRuns.get(key)?.generation === statusGeneration;
-      if (follow && !fresh && !running && last?.generation === statusGeneration && Date.now() - last.at < STATUS_FOLLOW_MS) return Promise.resolve(last);
-      return wtcStatus(argv, { fresh });
+      if (follow && !fresh && !running && last?.generation === statusGeneration && Date.now() - last.at < STATUS_FOLLOW_MS) {
+        statusCounts.reused++;
+        return { how: "reused", pending: Promise.resolve(last) };
+      }
+      return startStatusRun(argv, { fresh });
+    };
+    // What the gateway knows of its own load, for the card when OpenClaw's
+    // system.info cannot be read: the host's load averages and logical CPUs.
+    // All-zero averages (Windows) are unknown, not idle.
+    const gatewayHost = () => {
+      const load = os.loadavg();
+      return { cpuCount: os.cpus().length || null, loadAverage: load.some((n) => n > 0) ? load.map((n) => Math.round(n * 100) / 100) : null };
     };
     // What a read shows of one command line: the run's document when it
     // settled in time (complete); else, for a view (`useKnown`), the latest
@@ -904,17 +926,25 @@ export default {
         // The collection's status also compares the sub-sessions' worktrees
         // with its own checkouts.
         const argv = [bin, "status", name, "--json", ...(name === task ? subDirs.flatMap((d) => ["--sub", d]) : [])];
-        const pending = previous.then(() => statusRunFor(argv, { fresh, follow }));
-        previous = pending;
-        return { name, argv, pending };
+        const own = { name, argv, requestedAt: Date.now(), startedAt: null, how: null };
+        own.pending = previous.then(() => {
+          const r = statusRunFor(argv, { fresh, follow });
+          own.how = r.how; own.startedAt = Date.now();
+          return r.pending;
+        });
+        previous = own.pending;
+        return own;
       });
       let timer;
       const timeUp = waitMs > 0 ? new Promise((resolve) => { timer = setTimeout(() => resolve(null), waitMs); }) : null;
       const reads = new Map();
       try {
-        for (const { name, argv, pending } of runs) {
-          const read = statusRead(argv, timeUp ? await Promise.race([pending, timeUp]) : await pending, { useKnown: waitMs > 0 });
+        for (const run of runs) {
+          const { name, argv, pending } = run;
+          const outcome = timeUp ? await Promise.race([pending, timeUp]) : await pending;
+          const read = statusRead(argv, outcome, { useKnown: waitMs > 0 });
           reads.set(name, read);
+          run.outcome = outcome; run.read = read;
           if (read.error) result.warnings.push(read.error.slice(0, 400));
           const col = read.doc?.[name] ?? {};
           // After a failed run, the checkouts it last read stay as they were
@@ -945,6 +975,24 @@ export default {
       result.statusRead = {
         state: states.some((r) => r.state === "failed") ? "failed" : refreshing ? "refreshing" : "complete",
         at, ageMs: at == null ? null : Math.max(0, Date.now() - at), refreshing,
+      };
+      // Why the read took as long as it did (#623): per run, how it was
+      // obtained, how long it queued and ran, how many runs the gateway had
+      // going, and the CLI's own profile of a run that completed; then the
+      // gateway's counters and its host's load. Counts and durations only:
+      // no collection, repository or branch names.
+      result.statusProfile = {
+        schema: 1,
+        runs: runs.map((r) => ({
+          role: r.name === task ? "collection" : "worker",
+          how: r.how ?? "queued",
+          queuedMs: r.startedAt == null ? null : Math.max(0, r.startedAt - r.requestedAt),
+          outcome: r.read?.state ?? "refreshing",
+          runMs: r.outcome?.runMs ?? null,
+          concurrent: r.outcome?.concurrent ?? statusRuns.get(JSON.stringify(r.argv))?.concurrent ?? null,
+          profile: r.read?.state === "complete" ? r.read.doc?.[r.name]?.profile ?? null : null,
+        })),
+        gateway: { inFlight: statusRuns.size, ...statusCounts, host: gatewayHost() },
       };
       const byPath = new Map(checkouts.map((c) => [c.path, c]));
       const rows = (await Promise.all(children

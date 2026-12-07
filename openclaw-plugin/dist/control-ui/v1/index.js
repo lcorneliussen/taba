@@ -1,4 +1,5 @@
 import { renderPRPreview } from "./pr-preview.js";
+import { busynessFrom, busynessText, contentionBadge, refreshDiagnostics, slowOrTimedOut } from "./status-profile.js";
 // The Collection panel: everything a collection's session works with — its
 // repositories, their pull requests and the services running for it — in one
 // place. Plain ESM, no build step and no SDK import.
@@ -349,10 +350,26 @@ function watchCollection(host, sessionKey, agentId, onChange) {
       const generation = entry.generation ?? 0, id = uuid();
       const operation = { host, agentId };
       entry.manual = operation;
-      const finish = (state, status) => {
+      // From the click to the first data shown and to the end (#623).
+      const clickAt = Date.now();
+      let firstDataMs = null;
+      const finish = (state, status, extra = {}) => {
         if (entry.manual !== operation) return;
         entry.manual = null;
-        recordActivity(logKey, id, { state, status });
+        recordActivity(logKey, id, { state, status, ...extra });
+      };
+      // The Action log's account of a refresh that ended: its timing, each
+      // status run's profile, and, when it was slow or timed out, how busy
+      // the host was then (added when known; it never holds up the result).
+      const explain = (error) => {
+        const totalMs = Date.now() - clickAt;
+        // A failed load left the previous read in place: its runs are not this
+        // refresh's, though its host facts are still the best fallback.
+        const statusProfile = entry.data?.statusProfile;
+        const slow = slowOrTimedOut(totalMs, [error, ...(error ? [] : entry.data?.warnings ?? [])].filter(Boolean).join(" "));
+        const diagnostics = refreshDiagnostics({ firstDataMs, totalMs, statusProfile: error ? null : statusProfile });
+        if (slow) void hostBusyness(host, statusProfile?.gateway?.host).then(b => annotateActivity(logKey, id, { busyness: `Host: ${busynessText(b)}` }));
+        return diagnostics.length ? { diagnostics } : {};
       };
       // Ending this observation does not cancel the host read.
       operation.cancel = (status = "Refresh observation ended when the collection view closed.") => finish("cancelled", status);
@@ -361,6 +378,7 @@ function watchCollection(host, sessionKey, agentId, onChange) {
         // Done when the follow-ups are: a read answered with what was known
         // while its runs go on has not refreshed the collection yet.
         let result = await load(true);
+        if (result && !result.error) firstDataMs = Date.now() - clickAt;
         while (result && !result.error && entry.following && entry.manual === operation) result = await entry.following;
         return result;
       }).then(result => {
@@ -372,12 +390,12 @@ function watchCollection(host, sessionKey, agentId, onChange) {
           operation.cancel("Refresh was superseded by a collection action or a newer status read."); return null;
         }
         const error = result.error;
-        finish(error ? "failed" : "completed", error || "Collection status refreshed.");
+        finish(error ? "failed" : "completed", error || "Collection status refreshed.", explain(error));
         return { id, error };
       }, error => {
         if (entry.manual !== operation) return null;
         const message = String(error?.message ?? error);
-        finish("failed", message);
+        finish("failed", message, explain(message));
         return { id, error: message };
       });
       recordActivity(logKey, id, { repo: "Collection", action: "refresh", state: "running", status: "Refreshing collection status…" });
@@ -448,7 +466,13 @@ function syncTimeLabels(root, entry, { composer = false } = {}) {
 }
 // What a view shows of a read, without when it was read: the age is a label
 // that ticks on its own, and a newer read of the same facts changes nothing.
-const stampData = (data) => data?.statusRead ? { ...data, statusRead: { state: data.statusRead.state, refreshing: data.statusRead.refreshing } } : data;
+// The status profile changes with every read; what a view shows of it is the
+// busy badge, so that is all the stamp keeps.
+const stampData = (data) => {
+  if (!data) return data;
+  const { statusProfile, ...rest } = data;
+  return { ...rest, ...(data.statusRead ? { statusRead: { state: data.statusRead.state, refreshing: data.statusRead.refreshing } } : {}), busy: contentionBadge(statusProfile)?.title ?? null };
+};
 function collectionStamp(entry, sessionKey) {
   const key = entry?.data?.collection?.sessionKey ?? sessionKey;
   return JSON.stringify([stampData(entry?.data), entry?.error, feedbackStore.get(key), [...(activityStore.get(key)?.values() ?? [])], [...requestFeedback].filter(([id]) => id.startsWith(`${key}|`))]);
@@ -1012,6 +1036,8 @@ function recordActivity(collection, id, item) {
   const previous = records.get(id);
   // A late handoff response cannot undo a verified native recovery receipt.
   const updated = previous?.completedRecovery ? { ...previous, ...item, state:previous.state, status:previous.status, detail:previous.detail, followUp:undefined, at:previous.at } : { ...previous, ...item, at: Date.now() };
+  // When it started running, to tell a slow action when it ends (#623).
+  if (updated.startedAt == null && updated.state === "running") updated.startedAt = updated.at;
   records.set(id, updated);
   while (records.size > 100) {
     const removable = [...records.keys()].find(id => ![...requestFeedback.values()].some(state => state.id === id && ["running","pending","unconfirmed"].includes(state.phase)));
@@ -1020,7 +1046,34 @@ function recordActivity(collection, id, item) {
   }
   activityStore.set(collection, records);
   for (const [key, entry] of store) if (key === collection || entry.data?.collection?.sessionKey === collection) for (const notify of entry.listeners) notify(entry);
+  // An action other than a refresh (which explains itself) that ran slow or
+  // timed out is shown with how busy the host was when it ended.
+  if (previous?.state === "running" && updated.state !== "running" && updated.action !== "refresh" && updated.startedAt != null && !updated.busyness
+    && slowOrTimedOut(updated.at - updated.startedAt, `${updated.status ?? ""} ${updated.detail ?? ""}`)) {
+    const viewed = [...store].find(([key, entry]) => (key === collection || entry.data?.collection?.sessionKey === collection) && entry.readHost)?.[1];
+    if (viewed) void hostBusyness(viewed.readHost, viewed.data?.statusProfile?.gateway?.host).then(b => annotateActivity(collection, id, { busyness: `Host: ${busynessText(b)}` }));
+  }
   return updated;
+}
+// Adds what became known later to an entry, without making it newer.
+function annotateActivity(collection, id, fields) {
+  const records = activityStore.get(collection), item = records?.get(id);
+  if (!item) return;
+  records.set(id, { ...item, ...fields });
+  notifyFactFeedback(collection);
+}
+// How busy the host is now: OpenClaw's system.info when this connection may
+// read it, else the load the gateway plugin reported with the collection.
+// Never throws and never waits long; null when nothing is known.
+const SYSTEM_INFO_WAIT_MS = 3000;
+async function hostBusyness(host, gatewayHost) {
+  let timer;
+  const info = await Promise.race([
+    Promise.resolve().then(() => host?.request?.("system.info", {})).catch(() => null),
+    new Promise(resolve => { timer = setTimeout(() => resolve(null), SYSTEM_INFO_WAIT_MS); }),
+  ]);
+  clearTimeout(timer);
+  return busynessFrom(info, gatewayHost);
 }
 // Native completion is durable evidence; the surrounding activity remains
 // browser-session feedback. Never infer success merely from a missing marker.
@@ -1816,7 +1869,9 @@ function collectionTables(v) {
           css(el("span", {}, css(el("span", { textContent: failed ? "⚠" : label === "Done" ? "✓" : "", ariaHidden: "true" }), "display:inline-block;width:14px;flex:none"), css(el("span", { textContent: `${item.repo}${item.action ? ` · ${nextLabel({ step: item.action })}` : ""}` }), "overflow:hidden;text-overflow:ellipsis;min-width:0")), "display:flex;align-items:baseline;min-width:0;overflow:hidden;white-space:nowrap"),
           css(el("span", { textContent: label }), `font-size:11px;color:${failed ? TONE.failure : "var(--muted,#888)"};white-space:nowrap`),
           css(timeLabel(item.at), "font-size:11px;color:var(--muted,#888);white-space:nowrap"), el("span", { textContent: "⌄", ariaHidden: "true" })), "display:grid;grid-template-columns:minmax(0,1fr) 96px 48px 12px;gap:8px;align-items:baseline;cursor:pointer;min-height:28px;list-style:none"),
-        css(el("div", {}, el("span", { textContent: item.detail ?? item.status }), resultAction(item.followUp, v.say),
+        css(el("div", {}, el("span", { textContent: item.detail ?? item.status }),
+          item.diagnostics?.length || item.busyness ? css(el("div", { className: "taba-activity-diagnostics" }, ...[...(item.diagnostics ?? []), item.busyness].filter(Boolean).map(line => el("div", { textContent: line }))), "flex-basis:100%;display:grid;gap:2px;font-size:11px") : null,
+          resultAction(item.followUp, v.say),
           item.id && ["Failed","Unconfirmed","Sent to agent","Needs attention"].includes(label) ? nextButton(item.help === "sent" ? "Help requested" : item.help === "sending" ? "Requesting help…" : "Ask agent for help", "Ask this conversation's agent to diagnose the blocker without retrying the action", () => askForActionHelp(item), ["sending","sent"].includes(item.help)) : null,
           requestFeedback.get(`${key}|${item.repoSessionKey}`)?.id === item.id && requestFeedback.get(`${key}|${item.repoSessionKey}`)?.phase === "unconfirmed"
             ? nextButton("I checked: request has finished", "Only after checking the conversation: release this browser's action reservation. This does not cancel work, retry anything or verify a commit.", () => acknowledgeRequest(item)) : null,
@@ -3087,7 +3142,9 @@ function mountComposer(container, context) {
     headerFacts.style.cssText = "flex:1;min-width:0;overflow:hidden";
     headerControls.className = "wtc-header-controls";
     headerControls.style.cssText = "margin-left:auto;flex:none;display:flex;align-items:baseline;justify-content:flex-end;gap:4px;white-space:nowrap";
+    const busy = contentionBadge(entry.data.statusProfile);
     headerControls.replaceChildren(...[tables.actionToolbar(repos, true, { failed: headerFailed, text: headerNote }),
+      busy ? css(el("span", { className: "taba-busy-badge", role: "status", title: busy.title, ariaLabel: busy.title, textContent: busy.text }), `font-size:11px;line-height:16px;padding:0 6px;border-radius:8px;border:1px solid ${TONE.pending};color:${TONE.pending};align-self:center`) : null,
       iconButton("↻", refreshTitle(entry), () => trackedRefresh(watch, entry?.data?.collection?.sessionKey ?? key, say, () => entry?.data?.collection?.sessionKey ?? key, () => !disposed)),
       iconButton("⤢", headerNote ? "Open Activity in the taba Collection panel" : "Open the taba Collection panel", () => ctx.host.ui.openPanel("collection", { sessionKey: key, agentId: agentOf(ctx), ...(headerNote ? { focus:"activity" } : {}) })),
       css(el("span", { ariaHidden:"true" }, controlIcon(card.open ? "⌃" : "⌄")), "display:inline-flex;align-items:center;justify-content:center;color:var(--muted,#888);padding:0 2px")].filter(Boolean));

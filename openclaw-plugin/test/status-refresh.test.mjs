@@ -682,3 +682,70 @@ test("a run that started before a change is not what a later read knows", async 
   assert.equal(later.repos[0].error, "status unavailable");
   assert.equal(later.repos[0].ahead, undefined);
 });
+
+// #623: why a read took as long as it did, without names.
+const PROFILE = { schema: 1, outcome: "complete", wall_ms: 58000, phases: { fetch_ms: 0, git_ms: 6000, forge_ms: 49000, builds_ms: 0, services_ms: 3000, publish_ms: 0, other_ms: 0 }, forge_calls: [{ kind: "pr", client: "gh", count: 23, failed: 0, total_ms: 48000, max_ms: 7000 }], budget: { admitted: 0, deferred: 0, skipped: 0, rate_limited: 0, cached: 0 }, waits: { admissions: 0, admission_ms: 0, locks: 0, lock_ms: 0 } };
+const profiled = (name, path) => JSON.stringify({ [name]: { repos: [{ repo: "site", path, branch: `openclaw/${name}` }], profile: PROFILE } });
+
+test("a read carries each run's profile and the plugin's account of it, with counts and durations only", async () => {
+  const run = controlled();
+  const { collection } = register(one, run.status);
+  const first = collection("agent:main:c");
+  const second = collection(one[1].sessionKey);
+  await turns();
+  run.answer({ code: 0, stdout: profiled("9-x", "/worktrees/w1"), stderr: "" });
+  const [a, b] = await Promise.all([first, second]);
+  for (const r of [a, b]) {
+    assert.equal(r.statusProfile.schema, 1);
+    assert.equal(r.statusProfile.runs.length, 1);
+    const [only] = r.statusProfile.runs;
+    assert.equal(only.role, "collection");
+    assert.equal(only.outcome, "complete");
+    assert.deepEqual(only.profile, PROFILE, "the CLI's profile passes through unchanged");
+    assert.ok(Number.isFinite(only.runMs) && only.runMs >= 0);
+    assert.ok(Number.isFinite(only.queuedMs) && only.queuedMs >= 0);
+    assert.equal(only.concurrent, 1);
+    const host = r.statusProfile.gateway.host;
+    assert.ok(host.cpuCount > 0);
+    assert.ok(host.loadAverage === null || (host.loadAverage.length === 3 && host.loadAverage.every(Number.isFinite)));
+    // No collection, repository, branch or path appears in the profile.
+    const text = JSON.stringify(r.statusProfile);
+    for (const secret of ["9-x", "site", "/worktrees", "openclaw/", "agent:main"]) assert.ok(!text.includes(secret), secret);
+  }
+  assert.deepEqual([a.statusProfile.runs[0].how, b.statusProfile.runs[0].how].sort(), ["joined", "started"], "one read started the run, the other joined it");
+  assert.equal(b.statusProfile.gateway.started, 1);
+  assert.equal(b.statusProfile.gateway.joined, 1);
+  assert.equal(b.statusProfile.gateway.inFlight, 0, "nothing is running once both settled");
+});
+
+test("a follow-up read that reuses a run says so, and a failed run carries no profile", async () => {
+  let fail = false;
+  const { collection } = register(one, async () => (fail ? { code: 124, stdout: "", stderr: "", termination: "timeout" } : { code: 0, stdout: profiled("9-x", "/worktrees/w1"), stderr: "" }));
+  await collection("agent:main:c");
+  const reused = await collection("agent:main:c", { follow: true });
+  assert.equal(reused.statusProfile.runs[0].how, "reused");
+  assert.equal(reused.statusProfile.gateway.reused, 1);
+  fail = true;
+  const failed = await collection("agent:main:c");
+  const [r] = failed.statusProfile.runs;
+  assert.equal(r.how, "started");
+  assert.equal(r.outcome, "failed");
+  assert.equal(r.profile, null, "a failed run does not borrow the last good run's profile");
+  assert.ok(Number.isFinite(r.runMs));
+});
+
+test("status runs of different collections in flight at once are counted on each", async () => {
+  const entries = [
+    { sessionKey: "agent:main:a", entry: {} }, child("agent:main:a", "1-a", "wa"),
+    { sessionKey: "agent:main:b", entry: {} }, child("agent:main:b", "2-b", "wb"),
+    { sessionKey: "agent:main:c", entry: {} }, child("agent:main:c", "3-c", "wc"),
+  ];
+  const run = controlled();
+  const { collection, statusCalls } = register(entries, run.status);
+  const reads = ["agent:main:a", "agent:main:b", "agent:main:c"].map((k) => collection(k));
+  while (statusCalls.length < 3) await turns(1);
+  const names = statusCalls.map((c) => c.argv[2]);
+  for (const name of names) run.answer({ code: 0, stdout: statusOf(name, `/worktrees/w${name.slice(-1)}`), stderr: "" });
+  const results = await Promise.all(reads);
+  for (const r of results) assert.equal(r.statusProfile.runs[0].concurrent, 3);
+});
