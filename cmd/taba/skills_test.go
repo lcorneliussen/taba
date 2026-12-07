@@ -132,7 +132,8 @@ func TestSkillsRenderRunsHooksInCollectionAndLinksCursorHookFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The command runs from the package directory, not the collection.
+	// The command runs in the test's working directory (the package
+	// directory, as cmd.Dir is unset), not in the collection.
 	if out, err := exec.Command(testCLI(t), "skills", "render", "--collection", collection, "--dry-run").CombinedOutput(); err != nil {
 		t.Fatalf("dry run: %v\n%s", err, out)
 	}
