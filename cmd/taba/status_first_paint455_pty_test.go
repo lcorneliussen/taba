@@ -185,9 +185,9 @@ func TestStatus455StandaloneGitDoesNotHoldFirstPaint(t *testing.T) {
 	statusInteractiveTerminal = func() bool { return true }
 	t.Cleanup(func() { statusInteractiveTerminal, os.Args = interactive, args })
 	root := t.TempDir()
-	t.Setenv("WTC_CONFIG_ROOT", "")
+	t.Setenv("WTC_CONFIG_ROOT", "") // taba:allow-wtc: the legacy root alias is read too, so it is cleared
 	t.Setenv("TABA_CONFIG_ROOT", "")
-	t.Setenv("WTC_DATA_HOME", filepath.Join(root, "data"))
+	t.Setenv("WTC_DATA_HOME", filepath.Join(root, "data")) // taba:allow-wtc: the data-home name this test process reads
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("TABA_DEV_BUILD", "off")
 	checkout := filepath.Join(root, "app")
@@ -230,9 +230,9 @@ func TestStatus455StandaloneOpenCancelsAndFallsBack(t *testing.T) {
 	statusInteractiveTerminal = func() bool { return true }
 	t.Cleanup(func() { statusInteractiveTerminal, os.Args = interactive, args })
 	root := t.TempDir()
-	t.Setenv("WTC_CONFIG_ROOT", "")
+	t.Setenv("WTC_CONFIG_ROOT", "") // taba:allow-wtc: the legacy root alias is read too, so it is cleared
 	t.Setenv("TABA_CONFIG_ROOT", "")
-	t.Setenv("WTC_DATA_HOME", filepath.Join(root, "data"))
+	t.Setenv("WTC_DATA_HOME", filepath.Join(root, "data")) // taba:allow-wtc: the data-home name this test process reads
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("TABA_DEV_BUILD", "off")
 	if taba.StatusGitCheckoutLikely(root) {
@@ -295,7 +295,7 @@ func status455StartCommand(t *testing.T, terminal *status543Terminal, args ...st
 	statusProgramOptions = []tea.ProgramOption{tea.WithInput(input), tea.WithOutput(terminal.slave), tea.WithWindowSize(80, 24)}
 	statusTerminalOutput = terminal.slave
 	done := make(chan status543Run, 1)
-	os.Args = append([]string{"wtc"}, args...)
+	os.Args = append([]string{"taba"}, args...)
 	go func() { done <- status543Run{err: run()} }()
 	return keys, done
 }
@@ -308,7 +308,7 @@ func TestStatus455SavedViewPaintsWhileProviderBlocked(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("TMPDIR", t.TempDir())
-	for _, name := range []string{"WTC_CONFIG_ROOT", "TABA_CONFIG_ROOT", "WTC_FORGE_MIN_INTERVAL", "TABA_FORGE_MIN_INTERVAL",
+	for _, name := range []string{"WTC_CONFIG_ROOT", "TABA_CONFIG_ROOT", "WTC_FORGE_MIN_INTERVAL", "TABA_FORGE_MIN_INTERVAL", // taba:allow-wtc: both spellings are read, so both are cleared
 		"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST", "GH_REPO", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"} {
 		t.Setenv(name, "")
 	}
@@ -350,7 +350,7 @@ esac
 	}
 	// Forget the forge observations, keeping only the saved view and the
 	// key that scopes it, so the next refresh has to ask the provider.
-	cache := filepath.Join(os.TempDir(), "wtc-status-"+strconv.Itoa(os.Getuid()))
+	cache := filepath.Join(os.TempDir(), "wtc-status-"+strconv.Itoa(os.Getuid())) // taba:allow-wtc: the forge cache folder's on-disk name
 	entries, err := os.ReadDir(cache)
 	if err != nil {
 		t.Fatal(err)
