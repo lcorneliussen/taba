@@ -48,7 +48,7 @@ func (c *Context) tunnelProviders() *tunnelProviderRuntime {
 }
 
 func (p *tunnelProviderRuntime) effects() tunnelLifecycleEffects {
-	return tunnelLifecycleEffects{Authorize: p.authorize, Access: p.access, Provider: p.effect, Event: p.c.dispatchTunnelEvent, Publish: func(_ context.Context, s tunnelHostSnapshot) error { return p.c.publishTunnelSnapshot(s) }, Reload: p.c.reloadTunnelApps, Confirm: p.confirm}
+	return tunnelLifecycleEffects{Authorize: p.authorize, Access: p.access, Provider: p.effect, Event: p.c.dispatchTunnelEvent, Publish: func(_ context.Context, s tunnelHostSnapshot) error { return p.c.publishTunnelSnapshot(s) }, Reload: p.c.reloadTunnelApps, Confirm: p.confirm, HostEnded: p.hostEnded}
 }
 
 func (p *tunnelProviderRuntime) authorize(ctx context.Context, call tunnelEffectCall) error {
