@@ -73,14 +73,11 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 			var ask func(string, string) (string, error)
 			if !*asJSON && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stderr.Fd()) {
 				in := bufio.NewReader(os.Stdin)
-				ask = func(repo, suggested string) (string, error) {
-					// The question needs the line the spinner draws on.
-					adding.Step("")
+				ask = askBesideProgress(adding, func(repo, suggested string) (string, error) {
 					fmt.Fprintf(os.Stderr, "%s: development branch and PR target [%s]: ", repo, suggested)
 					answer, err := in.ReadString('\n')
-					adding.Step("registering " + repo)
 					return strings.TrimSpace(answer), err
-				}
+				})
 			}
 			repos = make([]string, 0, len(args))
 			for _, spec := range args {
@@ -102,4 +99,16 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 		return emit(envelope{OK: true, Data: result, Summary: "done: added repositories to " + result.Collection}, *asJSON)
 	}
 	root.AddCommand(cmd)
+}
+
+// askBesideProgress wraps a terminal question so the progress line steps
+// aside while it is asked, since the question needs the line the spinner
+// draws on, and comes back naming the registration it serves.
+func askBesideProgress(p *progress, ask func(repo, suggested string) (string, error)) func(repo, suggested string) (string, error) {
+	return func(repo, suggested string) (string, error) {
+		p.Step("")
+		answer, err := ask(repo, suggested)
+		p.Step("registering " + repo)
+		return answer, err
+	}
 }

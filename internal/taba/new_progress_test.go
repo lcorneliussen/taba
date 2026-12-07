@@ -90,7 +90,8 @@ func TestNewCollectionProgressNamesStepsAndHidesTheLineBeforeHooks(t *testing.T)
 	requireInOrder(t, lines, "hook:new.pre", "step:fetching repositories", "step:checking out harness",
 		"step:checking out widget", "step:writing the collection environment", "step:linking secrets",
 		"step:rendering skills", "step:running init in widget")
-	// The widget fixture's init hook writes to the terminal: hidden first.
+	// runRepoCommand hides the line before each init hook, whether or not
+	// the hook writes.
 	init := slices.Index(lines, "step:running init in widget")
 	if init < 0 || init+1 >= len(lines) || lines[init+1] != "step:" {
 		t.Fatalf("the line was not hidden before the init hook: %q", lines)
@@ -138,4 +139,20 @@ func TestReportProgressWithoutACallbackIsANoOp(t *testing.T) {
 	if c.withProgress(nil) != c {
 		t.Fatal("withProgress(nil) copied the context")
 	}
+}
+
+func TestAdHocNewProgressReachesTheNewCollection(t *testing.T) {
+	root := adHocFixture(t)
+	source := adHocSource(t, root, "widget", "develop")
+	c := initAdHoc(t, filepath.Join(root, "task"))
+	addAdHoc(t, c, AdHocRepoOptions{Spec: "file://" + source, Target: "develop"})
+	var steps []string
+	if _, err := c.NewCollection(NewOptions{Slug: "next", Repos: []string{"widget"},
+		Progress: func(step string) { steps = append(steps, "step:"+step) }}); err != nil {
+		t.Fatal(err)
+	}
+	// The checkout and setup run in the new collection's own context: they
+	// report only if the creation handed its progress on.
+	requireInOrder(t, steps, "step:creating next", "step:registering widget", "step:checking out widget",
+		"step:writing the collection environment", "step:rendering skills")
 }

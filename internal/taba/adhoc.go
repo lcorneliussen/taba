@@ -667,7 +667,6 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 	if err != nil {
 		return result, err
 	}
-	target.progress = c.progress
 	// The new standalone collection owns its own control root.
 	if _, err := target.ValidateControlRoot(); err != nil {
 		return result, err

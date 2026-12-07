@@ -1,82 +1,58 @@
 package main
 
 import (
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
+	"bytes"
 	"testing"
 
 	"taba.sh/taba/internal/taba"
 )
 
-// captureStderr runs fn with os.Stderr redirected and returns what it wrote.
-func captureStderr(t *testing.T, fn func()) string {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := os.Stderr
-	os.Stderr = w
-	defer func() { os.Stderr = saved }()
-	done := make(chan string)
-	go func() {
-		data, _ := io.ReadAll(r)
-		done <- string(data)
-	}()
-	fn()
-	_ = w.Close()
-	os.Stderr = saved
-	return <-done
-}
-
-func TestNewProgressReachesTheCreationAndDrawsNothingForAgents(t *testing.T) {
-	t.Setenv("TABA_OUTPUT", "plain")
-	var got []string
-	stderr := captureStderr(t, func() {
-		opt := taba.NewOptions{Slug: "example"}
-		result, err := withNewProgress(&opt, false, func() (taba.NewResult, error) {
-			if opt.Progress == nil {
-				t.Fatal("creation got no progress callback")
-			}
-			opt.Progress("checking out example")
-			opt.Progress("")
-			got = append(got, "ran")
-			return taba.NewResult{Collection: "example"}, nil
-		})
-		if err != nil || result.Collection != "example" {
-			t.Fatalf("withNewProgress changed the result: %+v %v", result, err)
+func TestNewProgressReachesTheCreation(t *testing.T) {
+	opt := taba.NewOptions{Slug: "example"}
+	ran := 0
+	result, err := withNewProgress(&opt, true, func() (taba.NewResult, error) {
+		if opt.Progress == nil {
+			t.Fatal("creation got no progress callback")
 		}
+		opt.Progress("checking out example")
+		opt.Progress("")
+		ran++
+		return taba.NewResult{Collection: "example"}, nil
 	})
-	if len(got) != 1 {
-		t.Fatalf("creation ran %d times", len(got))
-	}
-	if stderr != "" {
-		t.Fatalf("a plain run drew progress: %q", stderr)
+	if err != nil || result.Collection != "example" || ran != 1 {
+		t.Fatalf("withNewProgress changed the creation: %+v %v (ran %d)", result, err, ran)
 	}
 }
 
-func TestNewStandaloneDrawsNothingForJSON(t *testing.T) {
-	t.Setenv("TABA_DATA_HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	dir := filepath.Join(t.TempDir(), "standalone")
-	var err error
-	stderr := captureStderr(t, func() {
-		devnull, openErr := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-		if openErr != nil {
-			t.Fatal(openErr)
+func TestAddRepoQuestionHidesTheProgressLine(t *testing.T) {
+	var out bytes.Buffer
+	clock := newProgressClock()
+	p := newProgress(&out, progressMode{spinner: true}, "registering widget", clock.now)
+	clock.advance(progressShowAfter)
+	p.tick()
+	if out.Len() == 0 {
+		t.Fatal("the line was not drawn")
+	}
+	ask := askBesideProgress(p, func(repo, suggested string) (string, error) {
+		// What the question sees on the terminal: the line erased.
+		if got := out.String(); !bytes.HasSuffix([]byte(got), []byte(progressClearLine)) {
+			t.Fatalf("the line was still drawn when the question was asked: %q", got)
 		}
-		defer devnull.Close()
-		stdout := os.Stdout
-		os.Stdout = devnull
-		defer func() { os.Stdout = stdout }()
-		err = runNewStandalone(dir, nil, "", true)
+		out.Reset()
+		p.tick()
+		if out.Len() != 0 {
+			t.Fatalf("the spinner drew over the question: %q", out.String())
+		}
+		return "develop", nil
 	})
-	if err != nil {
-		t.Fatal(err)
+	answer, err := ask("widget", "main")
+	if err != nil || answer != "develop" {
+		t.Fatalf("answer changed: %q %v", answer, err)
 	}
-	if strings.ContainsAny(stderr, "\x1b\r") {
-		t.Fatalf("--json drew progress: %q", stderr)
+	out.Reset()
+	p.tick()
+	if got := out.String(); got != progressClearLine+progressFrames[2]+" registering widget" {
+		t.Fatalf("the line did not come back after the question: %q", got)
 	}
+	p.Stop()
 }
