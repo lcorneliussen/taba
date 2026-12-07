@@ -961,7 +961,7 @@ func TestMultiplexerSettingAppliesEverywhere(t *testing.T) {
 	if host, err := hostName(); host != "rex" || err != nil {
 		t.Fatalf("taba host in a Rex terminal without herdr: %q %v", host, err)
 	}
-	t.Setenv("WTC_MULTIPLEXER", "herdr")
+	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
 	if host, _ := hostName(); host != "terminal" {
 		t.Fatalf("taba host ignores WTC_MULTIPLEXER=herdr: %q", host)
 	}
@@ -1074,7 +1074,7 @@ func TestDoctorChecksTheMultiplexerTheCollectionUses(t *testing.T) {
 	if rows := checks(); rows["rex"]["ok"] != false {
 		t.Fatalf("a missing rex passed: %v", rows)
 	}
-	t.Setenv("WTC_MULTIPLEXER", "herdr")
+	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
 	if rows := checks(); rows["herdr"] == nil || rows["rex"] != nil {
 		t.Fatalf("herdr collection: %v", rows)
 	}
@@ -1239,7 +1239,7 @@ func TestRexMessagesLoseTheValuesTheArgumentsHide(t *testing.T) {
 func TestCollectionRuntimeBeatsMachineSetting(t *testing.T) {
 	c, _, bin, _, _ := openTestFixture(t)
 	rexTestSetup(t, bin)
-	t.Setenv("WTC_MULTIPLEXER", "herdr")
+	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
 	if kind, err := openMultiplexer(c); kind != "herdr" || err != nil {
 		t.Fatalf("without a record the machine setting applies: %q %v", kind, err)
 	}

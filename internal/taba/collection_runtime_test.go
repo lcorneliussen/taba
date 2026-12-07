@@ -21,7 +21,7 @@ func TestCollectionRuntimeRecord(t *testing.T) {
 	if err := RecordCollectionRuntime(dir, "tmux"); err == nil {
 		t.Fatal("an unknown runtime was recorded")
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".wtc", "runtime"), []byte("screen\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".wtc", "runtime"), []byte("screen\n"), 0o644); err != nil { // taba:allow-wtc: the collection state directory until 0.3
 		t.Fatal(err)
 	}
 	if _, err := CollectionRuntime(dir); err == nil || !strings.Contains(err.Error(), "expected herdr, rex") {
