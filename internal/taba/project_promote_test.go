@@ -343,6 +343,10 @@ func TestPromotionRefusesBeforeMovingAnything(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"owners folder in a collection that moves down": func(t *testing.T, f promoteFixture) {
+			fixtureFile(t, filepath.Join(f.workspace, "notes.txt"), "", 0o644)
+			fixtureFile(t, filepath.Join(f.source, ".bare", "app.git", "HEAD"), "ref: refs/heads/main\n", 0o644)
+		},
 		"secrets root pinned locally": func(t *testing.T, f promoteFixture) {
 			fixtureFile(t, filepath.Join(f.source, ".env.collection.local"), "TABA_CONFIG_ROOT="+filepath.Join(f.source, ".config")+"\n", 0o644)
 		},
@@ -427,7 +431,7 @@ func TestPromotionKeepsAnExternalSecretsRoot(t *testing.T) {
 	}
 }
 
-func TestPromotionToleratesAFetchByAnotherCollection(t *testing.T) {
+func TestPromotionToleratesChangesToASharedOwner(t *testing.T) {
 	f := newPromoteFixture(t, false)
 	before := adoptTestState(t, filepath.Join(f.source, "app"))
 	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
@@ -453,6 +457,12 @@ func TestPromotionToleratesAFetchByAnotherCollection(t *testing.T) {
 	adoptGit(t, upstream, "commit", "-q", "-m", "later")
 	adoptGit(t, upstream, "push", "-q", "origin", "main")
 	adoptGit(t, f.webCheckout, "fetch", "-q", "origin")
+	adoptGit(t, f.webCheckout, "add", "wip.txt")
+	adoptGit(t, f.webCheckout, "commit", "-q", "-m", "the user's own commit")
+	fixtureFile(t, filepath.Join(f.webCheckout, "stashed.txt"), "stashed\n", 0o644)
+	adoptGit(t, f.webCheckout, "add", "stashed.txt")
+	adoptGit(t, f.webCheckout, "stash", "push", "-q")
+	adoptGit(t, f.webCheckout, "tag", "later")
 	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
 	if err != nil {
 		t.Fatal(err)

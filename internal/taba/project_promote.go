@@ -308,6 +308,9 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 	}
 	p.Config = filepath.ToSlash(rel)
 	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
+	if p.Layout == PromoteMoveDown && exists(filepath.Join(p.Root, ".bare")) {
+		blocking = append(blocking, fmt.Sprintf("%s already exists in the collection; promotion makes the project's owners there", filepath.Join(p.Root, ".bare")))
+	}
 	if exists(filepath.Join(p.Root, promoteStaging)) {
 		blocking = append(blocking, fmt.Sprintf("%s exists without a promotion journal this version can read; move it aside first", filepath.Join(p.Root, promoteStaging)))
 	}
@@ -582,6 +585,17 @@ func applyPromote(plan InitPlan) error {
 			continue
 		}
 		owner := filepath.Join(root, ".bare", r.Name+".git")
+		if r.Record != "" {
+			if err := os.RemoveAll(owner); err != nil {
+				return err
+			}
+			if _, r.Refs, r.Stash, err = adoptFingerprint(current(*r), true); err != nil {
+				return fmt.Errorf("%s: %w", r.Name, err)
+			}
+			if err := writePromoteJournal(root, j); err != nil {
+				return err
+			}
+		}
 		if err := mirrorOwner(r.From, owner, r.Remote); err != nil {
 			return fmt.Errorf("%s: %w", r.Name, err)
 		}

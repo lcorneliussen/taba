@@ -438,8 +438,6 @@ func adoptHead(dir string) (string, error) {
 	return gitOutput("-C", dir, "rev-parse", "--verify", "HEAD")
 }
 
-// adoptFingerprint summarizes the Git state adoption must preserve: the
-// working tree and index as status reports them, every ref, and the stashes.
 func adoptFingerprint(dir string, localRefs bool) (status, refs, stash string, err error) {
 	sum := func(args ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
