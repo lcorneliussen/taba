@@ -303,10 +303,11 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		}
 		target, err := OpenCollectionContext(c.resourceContext(), filepath.Join(c.Workspace, name))
 		if err != nil && opt.RepairGeneratedRoots && collectionOpenFailure(err) == unreadableGeneratedRoot {
-			if !c.rolloutRepairGeneratedRoot(&report, name, opt) {
+			repaired := c.rolloutRepairGeneratedRoot(&report, name, opt)
+			if repaired == nil {
 				continue
 			}
-			target, err = OpenCollectionContext(c.resourceContext(), filepath.Join(c.Workspace, name))
+			target, err = repaired, nil
 		}
 		if err != nil {
 			// Keep the established prefix and add only a fixed class: the raw

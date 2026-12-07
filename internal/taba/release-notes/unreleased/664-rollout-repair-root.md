@@ -10,8 +10,10 @@
   `.env.collection.local` agrees with the policy, and the collection's agent is
   idle. `--rollout --dry-run` lists such a collection as `would repair control
   root <old> → <new>` and writes nothing. A real rollout rewrites only the
-  generated file, without hooks or secret access, reports a `repaired-root`
-  row and then sweeps the collection as usual. Otherwise the refusal stays: a
+  generated file and regenerates it without running hooks, so provider
+  identity hints such as `GH_CONFIG_DIR` return even when the collection's
+  env stage is skipped (for example for a dirty harness). It reports a
+  `repaired-root` row and then sweeps the collection as usual. Otherwise the refusal stays: a
   stale root in `.env.collection.local` is never rewritten and is reported
   `needs-owner`, a busy agent is `needs-owner`, and inconsistent generated
   roots stay `failed`. Plain `catch-up` never repairs roots

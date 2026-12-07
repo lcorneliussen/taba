@@ -26,7 +26,9 @@ func rolloutRepairFixture(t *testing.T) (*Context, string, string) {
 }
 
 // rolloutRepairOptions is the rollout sweep without the steps that reach
-// outside the fixture: tool installs, the release doctor and status panes.
+// outside the fixture or are irrelevant to the env: tool installs, the release
+// doctor, status pane reloads, and skills, MCP and secrets rendering. Agent
+// state comes from panes, a stub, instead of herdr.
 func rolloutRepairOptions(dryRun bool, panes CatchUpPanes) CatchUpOptions {
 	opt := RolloutOptions(dryRun)
 	opt.InstallTools, opt.UpgradeDoctor, opt.ReloadStatus = false, false, false
@@ -90,17 +92,20 @@ func TestRolloutRepairsGeneratedRootAndContinues664(t *testing.T) {
 	if len(rows) < 2 || rows[0].Outcome != "repaired-root" || rows[0].Reason != "repaired control root "+stale+" → "+root {
 		t.Fatalf("repair not reported first: %+v", rows)
 	}
-	swept := false
+	swept, env := false, false
 	for _, row := range rows[1:] {
-		if row.Kind == "repo" && row.Outcome != "failed" {
+		if row.Kind == "repo" && (row.Outcome == "updated" || row.Outcome == "current") {
 			swept = true
 		}
-		if row.Outcome == "failed" && row.Kind == "collection" {
-			t.Fatalf("repaired collection still refused: %+v", row)
+		if row.Kind == "hook" && row.Repo == "env" && row.Outcome == "ok" {
+			env = true
+		}
+		if row.Outcome == "failed" || row.Outcome == "needs-owner" {
+			t.Fatalf("repaired collection not swept cleanly: %+v", row)
 		}
 	}
-	if !swept {
-		t.Fatalf("rollout did not continue after the repair: %+v", rows)
+	if !swept || !env {
+		t.Fatalf("rollout did not continue through the env stage after the repair: %+v", rows)
 	}
 	if _, err := OpenCollectionContext(t.Context(), collection); err != nil {
 		t.Fatalf("repaired collection does not open: %v", err)
@@ -197,6 +202,69 @@ func TestGeneratedControlRootNeedsOneOldRoot664(t *testing.T) {
 		fixtureFile(t, filepath.Join(dir, ".env.collection"), tt.env, 0644)
 		if got, ok := generatedControlRoot(dir); got != tt.want || ok != tt.ok {
 			t.Fatalf("%q: got %q %v", tt.env, got, ok)
+		}
+	}
+}
+
+// rolloutRepairRendered is the generated env a fresh render of the repaired
+// collection produces.
+func rolloutRepairRendered(t *testing.T, collection string) string {
+	t.Helper()
+	target, err := OpenCollectionContext(t.Context(), collection)
+	if err != nil {
+		t.Fatalf("repaired collection does not open: %v", err)
+	}
+	data, err := target.RenderEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestRolloutRepairRestoresProviderHintsWithoutEnvStage664(t *testing.T) {
+	c, stale, root := rolloutRepairFixture(t)
+	collection := filepath.Join(c.Workspace, "conflict")
+	if err := os.MkdirAll(filepath.Join(root, "gh"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A dirty harness is left to its owner, so the env stage never runs here.
+	fixtureFile(t, filepath.Join(collection, "harness", "in-flight.txt"), "work in progress\n", 0644)
+	report, _ := c.CatchUp(rolloutRepairOptions(false, &fakeCatchUpPanes{}))
+	rows := rolloutRepairRows(report, "conflict")
+	if len(rows) < 2 || rows[0].Outcome != "repaired-root" {
+		t.Fatalf("repair not reported: %+v", rows)
+	}
+	for _, row := range rows {
+		if row.Kind == "hook" && row.Repo == "env" {
+			t.Fatalf("env stage ran for a dirty harness: %+v", rows)
+		}
+	}
+	if last := rows[len(rows)-1]; last.Kind != "repo" || last.Outcome != "needs-owner" {
+		t.Fatalf("dirty harness not left to its owner: %+v", rows)
+	}
+	env := readFixture(t, filepath.Join(collection, ".env.collection"))
+	if !strings.Contains(env, "GH_CONFIG_DIR='"+filepath.Join(root, "gh")+"'") || strings.Contains(env, stale) {
+		t.Fatalf("provider hints not restored after repair:\n%s", env)
+	}
+	if want := rolloutRepairRendered(t, collection); env != want {
+		t.Fatalf("repaired env differs from a fresh render:\n%s\nwant:\n%s", env, want)
+	}
+}
+
+func TestRolloutKeepsRefusalWhenRepairRefuses664(t *testing.T) {
+	c, _, _ := rolloutRepairFixture(t)
+	collection := filepath.Join(c.Workspace, "conflict")
+	env := filepath.Join(collection, ".env.collection")
+	fixtureFile(t, env, readFixture(t, env)+"EXTRA=\"$(id)\"\n", 0644)
+	generated := readFixture(t, env)
+	for _, dryRun := range []bool{true, false} {
+		report, _ := c.CatchUp(rolloutRepairOptions(dryRun, &fakeCatchUpPanes{}))
+		rows := rolloutRepairRows(report, "conflict")
+		if len(rows) != 1 || rows[0].Outcome != "failed" || rows[0].Reason != catchUpOpenFailurePrefix+rolloutRootRepairRefused {
+			t.Fatalf("dry run %v: nonliteral generated env repaired: %+v", dryRun, rows)
+		}
+		if got := readFixture(t, env); got != generated {
+			t.Fatalf("dry run %v: refused repair rewrote the env:\n%s", dryRun, got)
 		}
 	}
 }
