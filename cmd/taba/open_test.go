@@ -363,9 +363,10 @@ def beside(pane, target, direction):
     else:
         pane["x"], pane["y"] = target.get("x", 0), target.get("y", 0) + 1
 if args == ["workspace", "list"]:
-    emit({"workspaces": [{"label": "sample", "workspace_id": "ws1"}] if state["created"] else []})
+    emit({"workspaces": [{"label": state.get("label", "sample"), "workspace_id": "ws1"}] if state["created"] else []})
 elif args[:2] == ["workspace", "create"]:
     state["created"] = True
+    state["label"] = args[args.index("--label")+1]
     state["panes"] = [{"pane_id":"p1","tab_id":"t1","label":"1"}]
     state["tabs"] = [{"tab_id":"t1","label":"1"}]
     save(); emit({"workspace_id":"ws1", "pane_id":"p1"})
@@ -425,6 +426,8 @@ elif args[:2] == ["pane", "process-info"]:
 elif args[:2] == ["agent", "start"]:
     state.setdefault("running", {})[args[args.index("--pane")+1]] = ["claude"]
     save(); emit({})
+elif args[:2] == ["agent", "prompt"]:
+    emit({})
 elif args[:2] == ["pane", "run"]:
     if os.environ.get("OPEN_TEST_FAIL_PANE_RUN"):
         print("synthetic pane failure", file=sys.stderr)

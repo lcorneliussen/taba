@@ -218,14 +218,22 @@ func GatewayProjectDir(stateDir string, origin Origin) string {
 // GitHub, through gh and whatever login gh has, for each GitHub checkout's
 // pull request; a checkout it cannot ask about just has none.
 func CheckoutsStatus(paths []string, pullRequests bool) Collection {
+	return ProfiledCheckoutsStatus(paths, pullRequests, nil)
+}
+
+// ProfiledCheckoutsStatus is CheckoutsStatus recording into profile: the
+// reading as git time, and each pull request read as a forge call in the
+// forge phase. A nil profile records nothing.
+func ProfiledCheckoutsStatus(paths []string, pullRequests bool, profile *StatusProfile) Collection {
+	defer profile.Phase(ProfileGit)()
 	c := Collection{Schema: CollectionSchema, Repos: []CheckoutStatus{}}
 	for _, p := range paths {
-		c.Repos = append(c.Repos, checkoutStatus(p, pullRequests))
+		c.Repos = append(c.Repos, checkoutStatus(p, pullRequests, profile))
 	}
 	return c
 }
 
-func checkoutStatus(path string, pullRequests bool) CheckoutStatus {
+func checkoutStatus(path string, pullRequests bool, profile *StatusProfile) CheckoutStatus {
 	s := CheckoutStatus{Path: path}
 	top, err := git(path, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -308,10 +316,16 @@ func checkoutStatus(path string, pullRequests bool) CheckoutStatus {
 	}
 	s.Proposal = ReadProposal(top, s.Branch)
 	if pullRequests && origin.Forge == ForgeGitHub && s.Branch != "" {
-		s.PullRequest = gitHubPullRequest(top, origin, s.Branch)
+		s.PullRequest = gitHubPullRequest(top, origin, s.Branch, profile)
 	}
 	if pullRequests && origin.Forge == ForgeBitbucket && s.Branch != "" && BitbucketPullRequest != nil {
+		// taba's Bitbucket reader picks its client itself; the profile
+		// cannot see which, so it counts the read as other.
+		endPhase := profile.Phase(ProfileForge)
+		done := profile.ForgeCall(ProfileCallPR, ProfileClientOther)
 		s.PullRequest, s.PullRequestRefusal, s.PullRequestRead = BitbucketPullRequest(top, origin.Owner, origin.Repo, s.Branch)
+		done(s.PullRequestRefusal != nil)
+		endPhase()
 	}
 	if origin.Forge == ForgeBitbucket {
 		if gitDir, err := git(top, "rev-parse", "--absolute-git-dir"); err == nil {
@@ -384,13 +398,17 @@ func (s CheckoutStatus) facts(top string) next.Facts {
 
 // gitHubPullRequest is the newest pull request from branch, or nil: without
 // gh, without a login, or when there is none.
-func gitHubPullRequest(dir string, origin Origin, branch string) *PullRequest {
+func gitHubPullRequest(dir string, origin Origin, branch string, profile *StatusProfile) *PullRequest {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := forgecli.CommandContext(ctx, "gh", "pr", "list", "--repo", origin.Owner+"/"+origin.Repo, "--head", branch,
 		"--state", "all", "--limit", "1", "--json", "number,url,state,isDraft,title,statusCheckRollup,mergeable,reviewDecision,mergeCommit,headRefOid")
 	cmd.Dir = dir
+	endPhase := profile.Phase(ProfileForge)
+	done := profile.ForgeCall(ProfileCallPR, ProfileClientGH)
 	out, err := cmd.Output()
+	done(err != nil)
+	endPhase()
 	if err != nil {
 		return nil
 	}

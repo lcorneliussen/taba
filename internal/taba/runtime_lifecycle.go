@@ -410,7 +410,7 @@ func (c *Context) runtimeAction(action, target string, wait time.Duration, choic
 		live := map[string]bool{}
 		if action == "up" && target == "" {
 			for _, item := range c.runtimeStatus(m) {
-				if item.State == "ready" || item.State == "running" || item.State == "starting" {
+				if item.State == "ready" || item.State == "running" || item.State == "starting" || item.State == "waiting" {
 					live[item.Path] = true
 				}
 			}
@@ -633,7 +633,9 @@ func (c *Context) runtimeAction(action, target string, wait time.Duration, choic
 								ready = false
 							}
 						}
-					case "exited", "unknown", "missing", "failed", "absent":
+					case "exited", "unknown", "missing", "failed", "absent", "blocked":
+						// A blocked task waits on a dependency that will not
+						// get ready by itself: waiting longer cannot help.
 						return false, fmt.Errorf("%s: %s %s %s", item.Path, item.State, item.Reason, item.Error)
 					default:
 						ready = false
@@ -796,7 +798,7 @@ func (c *Context) runtimeWaitStopped(m *runtimeManifest, stopped map[string]bool
 				continue
 			}
 			switch item.State {
-			case "idle", "exited", "done", "absent":
+			case "idle", "exited", "done", "absent", "blocked":
 			case "unknown", "missing":
 				return false, fmt.Errorf("%s: shutdown not confirmed: %s", item.Path, item.State)
 			default:

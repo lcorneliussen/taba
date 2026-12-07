@@ -20,12 +20,12 @@ func TestCheckoutStatusReadsBitbucketPullRequestsThroughTheHook(t *testing.T) {
 		asked = owner + "/" + repo + "@" + branch
 		return &PullRequest{Number: 7, State: "open", Checks: "success"}, nil, &ReadFreshness{ReadIdentity: "k:a", ObservedAt: "2026-11-23T10:00:00Z"}
 	}
-	s := checkoutStatus(dir, true)
+	s := checkoutStatus(dir, true, nil)
 	if asked != "example-ws/widget@feature" || s.PullRequest == nil || s.PullRequest.Number != 7 || s.PullRequestRead == nil || s.PullRequestRead.ObservedAt != "2026-11-23T10:00:00Z" {
 		t.Fatalf("asked %q, pull request %+v", asked, s.PullRequest)
 	}
 	asked = ""
-	if s := checkoutStatus(dir, false); asked != "" || s.PullRequest != nil {
+	if s := checkoutStatus(dir, false, nil); asked != "" || s.PullRequest != nil {
 		t.Fatal("a status without pull requests must not read one")
 	}
 }

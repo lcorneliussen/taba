@@ -503,7 +503,7 @@
 5	internal/taba/worktree.go
 10	internal/testenv/testenv.go
 8	internal/testenv/testenv_test.go
-398	openclaw-plugin/dist/control-ui/v1/index.js
+393	openclaw-plugin/dist/control-ui/v1/index.js
 4	openclaw-plugin/dist/control-ui/v1/pr-preview.js
 2	openclaw-plugin/embed.go
 65	openclaw-plugin/index.js
