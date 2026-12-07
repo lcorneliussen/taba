@@ -173,7 +173,8 @@ type StatusProfileBudget struct {
 }
 
 // StatusProfileWaits is time spent waiting: for the forge budget to refill
-// before an explicit refresh was admitted, and for a contended cache lock.
+// before a settling read was admitted (an explicit refresh never waits), and
+// for a contended cache lock.
 type StatusProfileWaits struct {
 	Admissions  int   `json:"admissions"`
 	AdmissionMS int64 `json:"admission_ms"`

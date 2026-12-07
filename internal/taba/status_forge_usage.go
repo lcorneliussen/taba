@@ -191,7 +191,8 @@ func StatusForgeUsages() []StatusForgeUsageSummary {
 // StatusForgeUsageLine is the pane's one-line account of how status reads
 // the forges: the strategy, the reads that went through in the last hour,
 // the ones held back, 429 answers, and the quota a forge last reported.
-// warn is set while a forge is paused or reads are being held back.
+// warn is set while a forge is paused, or when reads were held back or
+// answered 429 in the last hour.
 func StatusForgeUsageLine(summaries []StatusForgeUsageSummary, now time.Time) (line string, warn bool) {
 	if len(summaries) == 0 {
 		return "", false

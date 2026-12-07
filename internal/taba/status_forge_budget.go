@@ -70,7 +70,8 @@ func statusRetryAfter(err error) time.Duration {
 }
 
 // statusForgeReserve is how many tokens of the shared burst a routine
-// background read leaves for explicit refreshes and settling reads. A custom
+// background read leaves for settling reads (an explicit refresh never needs
+// one). A custom
 // allowance (TABA_FORGE_MIN_INTERVAL) has a burst of one and reserves nothing.
 func statusForgeReserve(burst int) int {
 	if burst >= 1<<30 || burst < 4 {

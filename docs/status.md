@@ -328,7 +328,8 @@ deadline on what settles something. `r` also reads the
 checks of every open Bitbucket head again. It never waits for the shared
 request budget: each read takes a token when one is left and goes through
 without one otherwise, so `r` is counted against the budget but never held
-back by it. Only a provider cooldown after a 429 defers it. Repeated keys coalesce, and a
+back by it. A provider cooldown after a 429 defers it; a budget lock that
+cannot be taken safely, or its own cancellation, still stops it. Repeated keys coalesce, and a
 request made during collection runs immediately after that collection. Manual
 Refresh is not delayed by the background interval. A 30-second phase budget
 returns completed live observations alongside deferred outcomes for unfinished
@@ -462,7 +463,8 @@ from the batch query, and Bitbucket's `X-RateLimit-Limit` where it is sent
 recorded but not shown, since it jumps between responses. The status pane
 shows this under its header after each refresh, for example
 `forge batch · Bitbucket 66 calls/h · GitHub 2 calls/h, 4623/5000 left`, and
-turns it to a warning while reads are being held back or a forge is paused.
+turns it to a warning while a forge is paused, or when reads were held back
+or answered 429 in the last hour.
 `taba status --profile` prints the same line. Only releases with this record
 count, so on a machine that also runs older panes the numbers are low.
 

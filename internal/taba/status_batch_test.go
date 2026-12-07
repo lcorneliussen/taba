@@ -213,3 +213,23 @@ func TestStatusBatchGitHubReadsAllPRsInOneQuery(t *testing.T) {
 		t.Fatalf("usage: %+v", usage)
 	}
 }
+
+// A batch answer that conflicts with a retained merge is not shown; the PR
+// is left to the shared path, as a single read of it would be. (Both the
+// retained-merge check and the ordered cache write refuse it.)
+func TestStatusBatchRefusesAnswerConflictingWithARetainedMerge(t *testing.T) {
+	t.Setenv("TABA_STATUS_FORGE_STRATEGY", "batch")
+	t.Setenv("TMPDIR", t.TempDir())
+	statusWriteForgeCache("github.com", "example/widget", "7", []byte(`{"number":7,"state":"MERGED","title":"merged","mergedAt":"2026-11-30T09:00:00Z","mergeCommit":{"oid":"`+checkHeadB+`"}}`))
+	bin := t.TempDir()
+	answer := `{"data":{"rateLimit":{"remaining":4000,"limit":5000},"p0":{"pullRequest":{"number":7,"state":"OPEN","title":"open","isDraft":false,"headRefOid":"` + checkHeadA + `","reviewRequests":{"totalCount":0},"latestReviews":{"totalCount":0},"commits":{"nodes":[]}}}}}`
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncat <<'EOF'\n"+answer+"\nEOF\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	details := make([]statusPRDetail, 1)
+	resolved := statusBatchEnlisted(statusAuthOperation(context.Background()), StatusRefreshBackground, []PRRecord{{Repo: "widget", Number: "7"}}, [][2]string{{"example/widget", "github.com"}}, []int{0}, details)
+	if resolved[0] || details[0].State == "OPEN" {
+		t.Fatalf("OPEN answer shown over a retained merge: %v %+v", resolved, details[0])
+	}
+}

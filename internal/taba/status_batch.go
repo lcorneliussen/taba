@@ -13,9 +13,10 @@ import (
 const statusBatchChunk = 40
 
 // statusBatchEnlisted reads the pending enlisted PRs with the batch strategy:
-// one call per Bitbucket repository and one GraphQL query for GitHub, each
-// for up to statusBatchChunk PRs, only for the PRs this collection shows. It fills details for
-// the records it observed and reports them; the rest keep the shared path.
+// per Bitbucket repository one query, and for GitHub one GraphQL query, for
+// every statusBatchChunk PRs, only for the PRs this collection shows. It
+// fills details for the records it observed and reports them; the rest keep
+// the shared path.
 func statusBatchEnlisted(ctx context.Context, intent StatusRefreshIntent, records []PRRecord, identities [][2]string, pending []int, details []statusPRDetail) map[int]bool {
 	resolved := map[int]bool{}
 	bySlug := map[[2]string][]int{}
