@@ -24,6 +24,7 @@ func (c *Context) RunHook(event string, values map[string]string) error {
 	post := strings.HasSuffix(event, ".post")
 	fail := func(err error) error {
 		if post {
+			c.reportProgress("")
 			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: warning: hook %s failed: %v\n"), event, err)
 			return nil
 		}
@@ -58,6 +59,9 @@ func (c *Context) RunHook(event string, values map[string]string) error {
 	command.Stdin = bytes.NewReader(payload)
 	command.Stdout = os.Stderr
 	command.Stderr = os.Stderr
+	// A hook may write to the terminal: hide the line before every hook
+	// either way.
+	c.reportProgress("")
 	if err := command.Run(); err != nil {
 		return fail(err)
 	}

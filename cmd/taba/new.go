@@ -92,7 +92,7 @@ enlisted and inherits none of the project's settings or secrets.
 
 // runNew creates a collection from the one c describes, then opens it.
 func runNew(c *taba.Context, opt taba.NewOptions, open, noOpen, asJSON bool) error {
-	result, err := c.NewCollection(opt)
+	result, err := withNewProgress(&opt, asJSON, func() (taba.NewResult, error) { return c.NewCollection(opt) })
 	if err != nil {
 		return err
 	}
@@ -123,7 +123,11 @@ func newFromDirectory(dir string, opt taba.NewOptions, open, noOpen, asJSON bool
 
 // runNewAtRoot creates a collection from the project source a root records.
 func runNewAtRoot(root string, opt taba.NewOptions, open, noOpen, asJSON bool) error {
-	result, creating, err := taba.NewCollectionAtRoot(root, opt)
+	var creating *taba.Context
+	result, err := withNewProgress(&opt, asJSON, func() (result taba.NewResult, err error) {
+		result, creating, err = taba.NewCollectionAtRoot(root, opt)
+		return result, err
+	})
 	if err != nil {
 		return err
 	}
@@ -136,7 +140,11 @@ func runNewAtRoot(root string, opt taba.NewOptions, open, noOpen, asJSON bool) e
 // runNewInLocalProject creates a member collection from a local project's
 // own registry, with no other collection consulted.
 func runNewInLocalProject(root string, opt taba.NewOptions, open, noOpen, asJSON bool) error {
-	result, creating, err := taba.NewCollectionInLocalProject(root, opt)
+	var creating *taba.Context
+	result, err := withNewProgress(&opt, asJSON, func() (result taba.NewResult, err error) {
+		result, creating, err = taba.NewCollectionInLocalProject(root, opt)
+		return result, err
+	})
 	if err != nil {
 		return err
 	}
@@ -148,6 +156,8 @@ func runNewInLocalProject(root string, opt taba.NewOptions, open, noOpen, asJSON
 
 // runNewStandalone makes dir one ad-hoc collection, then adds repos to it.
 func runNewStandalone(dir string, repos []string, branch string, asJSON bool) error {
+	creating := startProgress("creating "+filepath.Base(dir), asJSON)
+	defer creating.Stop()
 	result, err := taba.InitAdHoc(dir)
 	if err != nil {
 		return err
@@ -159,16 +169,18 @@ func runNewStandalone(dir string, repos []string, branch string, asJSON bool) er
 			return err
 		}
 		for _, spec := range repos {
+			creating.Step("registering " + spec)
 			repo, err := c.RegisterAdHocRepo(taba.AdHocRepoOptions{Spec: spec})
 			if err != nil {
 				return fmt.Errorf("%w (ad-hoc collection at %s)", err, result.Collection)
 			}
 			added = append(added, repo.Name)
 		}
-		if _, err := c.AddRepositories(taba.AddRepoOptions{Repos: added, Branch: branch}); err != nil {
+		if _, err := c.AddRepositories(taba.AddRepoOptions{Repos: added, Branch: branch, Progress: creating.Step}); err != nil {
 			return fmt.Errorf("%w (ad-hoc collection at %s)", err, result.Collection)
 		}
 	}
+	creating.Stop()
 	data := struct {
 		taba.InitResult
 		Repositories []string `json:"repositories"`
@@ -178,6 +190,20 @@ func runNewStandalone(dir string, repos []string, branch string, asJSON bool) er
 		summary += branding.Text("\nnext: {{command}} add-repo <clone-url|path-to-checkout>")
 	}
 	return emit(envelope{OK: true, Data: data, Summary: summary}, asJSON)
+}
+
+// withNewProgress runs one collection creation with a terminal progress line
+// naming its slow steps, and clears the line before anything else is
+// printed: the result, an error, or opening the collection.
+func withNewProgress(opt *taba.NewOptions, asJSON bool, create func() (taba.NewResult, error)) (taba.NewResult, error) {
+	name := opt.Slug
+	if opt.PR != "" {
+		name = opt.PR
+	}
+	creating := startProgress("creating "+name, asJSON)
+	defer creating.Stop()
+	opt.Progress = creating.Step
+	return create()
 }
 
 func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen bool) error {

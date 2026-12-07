@@ -12,6 +12,11 @@ type AddRepoOptions struct {
 	Collection string
 	Repos      []string
 	Branch     string
+	// Progress, when set, receives a short name for each slow step as it
+	// starts, for a terminal's progress line. An empty name means a hook or
+	// a warning may write to the terminal now: hide the line until the next
+	// named step. It never changes the result.
+	Progress func(step string)
 }
 
 type AddRepoResult struct {
@@ -47,6 +52,7 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	if err != nil {
 		return result, err
 	}
+	target.progress = opt.Progress
 	result.Collection = target.Collection
 	if _, err := os.Stat(filepath.Join(target.Collection, ".env.collection")); os.IsNotExist(err) {
 		if _, err := target.ValidateControlRoot(); err != nil {
@@ -103,6 +109,7 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 		}
 	}
 	values := map[string]string{"repositories": strings.Join(toAdd, ","), "branch": opt.Branch}
+	target.reportProgress("running the add-repo.pre hook")
 	if err := target.RunHook("add-repo.pre", values); err != nil {
 		return result, err
 	}
@@ -110,6 +117,7 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 		if name == "harness" || name == harnessRepo {
 			continue
 		}
+		target.reportProgress("checking out " + name)
 		if err := target.AddWorktree(name, name, target.Collection, opt.Branch); err != nil {
 			if rollbackErr := target.removeAddedWorktrees(result.Added); rollbackErr != nil {
 				return result, fmt.Errorf("add %s: %w; rollback failed: %v", name, err, rollbackErr)
@@ -121,9 +129,11 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	}
 	// A repository may have been added to the registry after this collection
 	// was created. Refresh the environment before its init hook needs its port.
+	target.reportProgress("writing the collection environment")
 	if err := target.RunHook("env.pre", nil); err != nil {
 		return result, err
 	}
+	target.reportProgress("writing the collection environment")
 	env, err := target.RenderEnv()
 	if err != nil {
 		return result, err
@@ -146,9 +156,11 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	if err := target.RunHook("env.post", nil); err != nil {
 		return result, err
 	}
+	target.reportProgress("linking secrets")
 	if err := target.RunHook("secrets.link.pre", nil); err != nil {
 		return result, err
 	}
+	target.reportProgress("linking secrets")
 	for _, name := range result.Added {
 		if _, err := target.LinkSecrets(SecretLinkOptions{Repo: name}); err != nil {
 			return result, err
@@ -157,10 +169,12 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	if err := target.RunHook("secrets.link.post", nil); err != nil {
 		return result, err
 	}
+	target.reportProgress("rendering skills")
 	if _, err := target.RenderSkillsWithHooks(SkillRenderOptions{}); err != nil {
 		return result, err
 	}
 	if _, err := os.Stat(filepath.Join(target.Harness, ".mcp-servers.yml")); err == nil {
+		target.reportProgress("rendering MCP configuration")
 		outputs, err := target.RenderMCP()
 		if err != nil {
 			return result, err
@@ -172,9 +186,12 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 		return result, err
 	}
 	for _, name := range result.Added {
+		target.reportProgress("running init in " + name)
 		target.runRepoLifecycle(filepath.Join(target.Collection, name), "init")
 	}
+	target.reportProgress("resolving the agent toolchain")
 	_, _ = target.AgentToolchainPath(true)
+	target.reportProgress("running the add-repo.post hook")
 	if err := target.RunHook("add-repo.post", values); err != nil {
 		return result, err
 	}

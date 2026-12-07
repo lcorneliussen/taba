@@ -131,6 +131,9 @@ type Context struct {
 	harnessProvisioned bool
 	// ownerFetches is set only while NewCollection runs; see prefetchOwners.
 	ownerFetches *ownerFetches
+	// progress is set only while NewCollection or AddRepositories runs for a
+	// caller that asked for it; see reportProgress.
+	progress func(step string)
 	// AdHoc marks a collection without a harness repository. Its Harness is the
 	// collection-local config directory and its registry is tracked nowhere.
 	AdHoc bool `json:"ad_hoc,omitempty"`
@@ -400,4 +403,25 @@ func (c *Context) load() error {
 	}
 	envcompat.SettleLegacy(c.WTCCompat())
 	return nil
+}
+
+// reportProgress names the slow step c is starting, for a terminal's progress
+// line, if a caller listens. An empty step means something is about to write
+// to the terminal (a hook, a warning): hide the line until the next named
+// step. It never changes what the operation does.
+func (c *Context) reportProgress(step string) {
+	if c != nil && c.progress != nil {
+		c.progress(step)
+	}
+}
+
+// withProgress returns c, or a copy of it that reports progress to report.
+// The caller's context is left as it was.
+func (c *Context) withProgress(report func(string)) *Context {
+	if report == nil || c == nil {
+		return c
+	}
+	scoped := *c
+	scoped.progress = report
+	return &scoped
 }

@@ -26,6 +26,11 @@ type NewOptions struct {
 	// Review makes a PR collection review-only: pushing from the PR worktree
 	// is disabled and the author's review steps refuse to run.
 	Review bool
+	// Progress, when set, receives a short name for each slow step as it
+	// starts, for a terminal's progress line. An empty name means a hook or
+	// a warning may write to the terminal now: hide the line until the next
+	// named step. It never changes the result.
+	Progress func(step string) `json:"-"`
 }
 
 type NewResult struct {
@@ -49,6 +54,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 	if _, err := c.ValidateControlRoot(); err != nil {
 		return result, err
 	}
+	c = c.withProgress(opt.Progress)
 	if c.AdHoc {
 		if opt.Review {
 			return result, fmt.Errorf("review mode needs a harness collection")
@@ -91,6 +97,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 			return result, fmt.Errorf("PR collection requires a GitHub repository remote")
 		}
 		slug := strings.TrimSuffix(strings.TrimPrefix(url, "https://github.com/"), "/pull/"+parts[1])
+		c.reportProgress("reading pull request " + opt.PR)
 		output, err := forgecli.Command("gh", "pr", "view", parts[1], "--repo", slug, "--json", "headRefName,headRefOid,headRepository,isCrossRepository,title").Output()
 		if err != nil {
 			return result, fmt.Errorf("resolve PR head: %w", err)
@@ -201,6 +208,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		if err != nil {
 			return result, err
 		}
+		c.reportProgress("fetching " + repo.Name)
 		bare, err := c.ensureBare(repo)
 		if err != nil {
 			return result, err
@@ -213,6 +221,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		return result, err
 	}
 	values := map[string]string{"collection": result.Collection, "source": result.Source, "branch": result.IntendedBranch}
+	c.reportProgress("running the new.pre hook")
 	if err := c.RunHook("new.pre", values); err != nil {
 		return result, err
 	}
@@ -239,6 +248,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 	// Fetch the independent existing owners concurrently. The checkouts below
 	// stay in order and skip any owner this creation already fetched from its
 	// current origin.
+	c.reportProgress("fetching repositories")
 	c.prefetchOwners(result.Repositories)
 	// Preserve the shell command's ordering: harness first, then the primary
 	// issue/PR repository, then explicit siblings.
@@ -253,6 +263,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		if name == primary {
 			branch = primaryBranch
 		}
+		c.reportProgress("checking out " + directory)
 		if name == primary && prID != "" {
 			var checkout PRWorktreeCheckout
 			checkout, err = c.AddPRWorktree(name, directory, result.Collection, branch, prID, prHead, prRemote)
@@ -278,6 +289,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 	if err != nil {
 		return result, err
 	}
+	target.progress = c.progress
 	// New explicit intent must also be meaningful to the completed receiver.
 	for selector, ref := range opt.RepoBases {
 		name := selector
@@ -330,10 +342,12 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		return result, err
 	}
 	if prID != "" {
+		target.reportProgress("recording pull request " + opt.PR)
 		if _, err := target.EnlistPR(PRRecord{Repo: primary, Number: prID, Branch: result.LocalBranch, URL: prWebURL, Title: prTitle}); err != nil {
 			return result, err
 		}
 	}
+	c.reportProgress("running the new.post hook")
 	if err := c.RunHook("new.post", values); err != nil {
 		return result, err
 	}
@@ -370,9 +384,11 @@ func (c *Context) prepareCollection(paths []string) error {
 	if err := c.ValidateEnvSupport(); err != nil {
 		return err
 	}
+	c.reportProgress("writing the collection environment")
 	if err := c.RunHook("env.pre", nil); err != nil {
 		return err
 	}
+	c.reportProgress("writing the collection environment")
 	env, err := c.RenderEnv()
 	if err != nil {
 		return err
@@ -389,19 +405,23 @@ func (c *Context) prepareCollection(paths []string) error {
 	if err := c.RunHook("env.post", nil); err != nil {
 		return err
 	}
+	c.reportProgress("linking secrets")
 	if err := c.RunHook("secrets.link.pre", nil); err != nil {
 		return err
 	}
+	c.reportProgress("linking secrets")
 	if _, err := c.LinkSecrets(SecretLinkOptions{}); err != nil {
 		return err
 	}
 	if err := c.RunHook("secrets.link.post", nil); err != nil {
 		return err
 	}
+	c.reportProgress("rendering skills")
 	if _, err := c.RenderSkillsWithHooks(SkillRenderOptions{SeedScope: true}); err != nil {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(c.Harness, ".mcp-servers.yml")); err == nil {
+		c.reportProgress("rendering MCP configuration")
 		outputs, err := c.RenderMCP()
 		if err != nil {
 			return err
@@ -414,8 +434,10 @@ func (c *Context) prepareCollection(paths []string) error {
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
+		c.reportProgress("running init in " + filepath.Base(path))
 		c.runRepoLifecycle(path, "init")
 	}
+	c.reportProgress("resolving the agent toolchain")
 	_, _ = c.AgentToolchainPath(true) // A bare agent shell can fill this later.
 	return nil
 }

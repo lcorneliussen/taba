@@ -631,7 +631,11 @@ func (c *Context) worktreeReceiver(destination string) (*Context, error) {
 			return nil, err
 		}
 		if marked {
-			return OpenCollection(destination)
+			receiver, err := OpenCollection(destination)
+			if receiver != nil {
+				receiver.progress = c.progress
+			}
+			return receiver, err
 		}
 	}
 	receiver := *c
