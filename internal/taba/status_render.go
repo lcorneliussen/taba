@@ -200,7 +200,11 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 	if collection == "" {
 		collection = "(all)"
 	}
-	fmt.Fprintf(&b, "# %s\n\nGenerated: %s\nCLI: %s %s\n\n", collection, s.GeneratedAt, branding.Product, StatusVersionLabel(s.CLIVersion))
+	fmt.Fprintf(&b, "# %s\n\nGenerated: %s\nCLI: %s %s\n", collection, s.GeneratedAt, branding.Product, StatusVersionLabel(s.CLIVersion))
+	for _, notice := range s.VersionNotices() {
+		fmt.Fprintf(&b, "Version: %s\n", notice)
+	}
+	b.WriteString("\n")
 	if s.Standalone {
 		b.WriteString("_" + StatusStandaloneNote + "._\n\n")
 	}

@@ -23,7 +23,30 @@ Reading `--cached` preserves the producer's version; older snapshots without
 the field show an unknown producer. The live TUI always shows its own running
 version, even when it initially displays rows from an older snapshot.
 
-This slice covers version visibility for #92 and the local snapshot observation
-for #133. Dev source freshness, replaced-running-binary detection and ignored
-dev-build diagnostics remain open under #92. Existing gateway version and
-plugin mismatch displays are unchanged.
+## Version notices
+
+A collection's status also reports when the CLI it runs is not the one the
+collection would select now. The notices appear under the header in the live
+view and the one-shot table, as `Version:` lines in Markdown, and in the
+optional `version` object of local JSON snapshots, each with a stable `kind`:
+
+| Kind | Shown when | Text |
+|---|---|---|
+| `dev_source_ahead` | the selected one-shot dev build's source checkout has commits after the built commit | `dev build source N commit(s) ahead; run taba dev install` |
+| `dev_build_replaced` | a dev build installed after this process started would now be selected | `newer build V installed; restart status` |
+| `dev_build_ignored` | a one-shot dev build is older than the running release, so it is not used | `older dev build V ignored; R selected` |
+| `harness_tip_pin` | the fetched harness development tip pins a newer release than the collection's harness, including a release candidate the project pinned | `origin/main pins V, collection P; run taba catch-up --harness-only` |
+| `running_behind_pin` | the running CLI is older than the collection's pin | `collection selects P; restart status` |
+
+The `version` object also carries the observed `running`, `dev_build`,
+`dev_source_ahead`, `collection_pin`, `harness_tip_ref` and `harness_tip_pin`
+values. The observation reads local files and refs only: no fetch, install,
+rebuild or restart. It counts source commits with one `git rev-list` and reads
+the tip pin with one `git show`, only in a collection's status, never on other
+commands. Followed dev builds (`taba dev mode`) keep their own rebuild and
+handover and get no dev notices; `TABA_DEV_BUILD=off` suppresses them too.
+Workspace sweeps (`--all`) and standalone checkouts carry no `version` object.
+The live view drops the notices of a cached snapshot and shows its own after
+the first refresh.
+
+Existing gateway version and plugin mismatch displays are unchanged (#133).
