@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -55,47 +54,30 @@ func statusBatchAdmit(ctx context.Context, forge string) bool {
 	return err == nil
 }
 
-func statusBatchRateLimited(forge string, err error) {
+func statusBatchRateLimited(ctx context.Context, forge string, err error) {
 	if statusRateLimited(err) {
+		statusProfileFrom(ctx).rateLimited()
 		statusForgeCool(forge, statusRetryAfter(err))
 	}
 }
 
 func statusBatchBitbucket(ctx context.Context, intent StatusRefreshIntent, slug string, records []PRRecord, chunk []int, details []statusPRDetail, resolved map[int]bool) {
-	workspace, repo, err := splitBitbucketSlug(slug)
-	if err != nil {
+	if !statusBatchAdmit(ctx, "bitbucket.org") {
 		return
 	}
-	user, pass, err := bitbucketRESTCredentials(ctx, slug)
-	if err != nil || !statusBatchAdmit(ctx, "bitbucket.org") {
-		return
-	}
-	ids := make([]string, 0, len(chunk))
+	numbers := make([]string, 0, len(chunk))
 	for _, i := range chunk {
-		ids = append(ids, "id="+records[i].Number)
+		numbers = append(numbers, records[i].Number)
 	}
-	query := url.Values{"q": {strings.Join(ids, " OR ")}, "pagelen": {"50"}, "state": {"OPEN", "MERGED", "DECLINED", "SUPERSEDED"}}
-	endpoint := statusBBAPI + "/repositories/" + url.PathEscape(workspace) + "/" + url.PathEscape(repo) + "/pullrequests?" + query.Encode()
 	started := time.Now()
-	raw, err := statusBBGETContext(statusProfileKind(ctx, statusCallPR), intent, endpoint, user, pass)
+	raw, err := statusFetchBBPRBatchContext(ctx, slug, numbers)
 	if err != nil {
-		statusBatchRateLimited("bitbucket.org", err)
+		statusBatchRateLimited(ctx, "bitbucket.org", err)
 		return
 	}
-	var page struct {
-		Values []json.RawMessage `json:"values"`
-	}
-	if json.Unmarshal(raw, &page) != nil {
+	byNumber, err := statusParseBBPRBatch(raw)
+	if err != nil {
 		return
-	}
-	byNumber := map[string]json.RawMessage{}
-	for _, value := range page.Values {
-		var id struct {
-			ID int `json:"id"`
-		}
-		if json.Unmarshal(value, &id) == nil && id.ID > 0 {
-			byNumber[fmt.Sprint(id.ID)] = value
-		}
 	}
 	for _, i := range chunk {
 		value, ok := byNumber[records[i].Number]
@@ -106,20 +88,16 @@ func statusBatchBitbucket(ctx context.Context, intent StatusRefreshIntent, slug 
 		if err != nil {
 			continue
 		}
-		// Bitbucket's PR object has no merge or decline time; its last update
-		// is that event for a PR that has ended.
-		if detail.State == "MERGED" && detail.MergedOn == "" {
-			detail.MergedOn = detail.ClosedOn
-		}
-		if detail.State == "DECLINED" && detail.ClosedAt == "" {
-			detail.ClosedAt = detail.ClosedOn
-		}
+		statusResourceWriteSince(ctx, "pr", "bitbucket.org", slug, records[i].Number, value, started)
 		detail.Freshness = "live"
 		detail = statusObserveAt(detail, started, "batch", "bitbucket.org")
 		if detail.State == "OPEN" || detail.State == "DRAFT" {
 			evidence, _ := statusBBHeadChecksContext(ctx, intent, slug, detail.HeadCommit, false)
 			detail = statusWithBBChecks(detail, evidence)
 		}
+		// A merge or decline is dated from the PR's activity, once: the
+		// list's updated_on is not that event.
+		detail = statusBBCompleteMergeTimeContext(ctx, detail, slug)
 		details[i] = detail
 		resolved[i] = true
 	}
@@ -151,7 +129,7 @@ func statusBatchGitHub(ctx context.Context, records []PRRecord, identities [][2]
 	started := time.Now()
 	raw, err := statusJSONContext(statusProfileKind(ctx, statusCallPR), "gh", "api", "graphql", "-f", "query="+query.String())
 	if err != nil {
-		statusBatchRateLimited("github.com", err)
+		statusBatchRateLimited(ctx, "github.com", err)
 		return
 	}
 	var answer struct {
@@ -182,6 +160,7 @@ func statusBatchGitHub(ctx context.Context, records []PRRecord, identities [][2]
 		if err != nil {
 			continue
 		}
+		statusResourceWriteSince(ctx, "pr", "github.com", identities[i][0], records[i].Number, view, started)
 		detail.Freshness = "live"
 		details[i] = statusObserveAt(detail, started, "batch", "github.com")
 		resolved[i] = true

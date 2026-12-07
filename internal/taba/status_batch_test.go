@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +41,14 @@ func TestStatusBatchBitbucketReadsARepositoryInOneCall(t *testing.T) {
 			fmt.Fprint(w, `{"values":[]}`)
 		}
 	})
+	// The activity read that dates an ended PR goes through the CLI client.
+	bin := t.TempDir()
+	for _, name := range []string{"bb", "twg"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho '{\"values\":[]}'\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	records := []PRRecord{{Repo: "widget", Number: "7"}, {Repo: "widget", Number: "8"}, {Repo: "widget", Number: "9"}}
 	identities := [][2]string{{"example/widget", "bitbucket.org"}, {"example/widget", "bitbucket.org"}, {"example/widget", "bitbucket.org"}}
 	details := make([]statusPRDetail, len(records))
@@ -60,11 +70,16 @@ func TestStatusBatchBitbucketReadsARepositoryInOneCall(t *testing.T) {
 	if got := details[0]; got.State != "OPEN" || got.Checks != "SUCCESS" || got.Freshness != "live" {
 		t.Fatalf("open PR: %+v", got)
 	}
-	if got := details[1]; got.State != "MERGED" || got.MergedOn != "2026-12-01T10:00:00Z" || got.MergeCommit != checkHeadB {
+	// updated_on is not the merge or decline event: the batch never dates
+	// one from it (the activity read does, as on the shared path).
+	if got := details[1]; got.State != "MERGED" || got.MergedOn == "2026-12-01T10:00:00Z" || got.MergeCommit != checkHeadB {
 		t.Fatalf("merged PR: %+v", got)
 	}
-	if got := details[2]; got.State != "DECLINED" || got.ClosedAt != "2026-12-02T10:00:00Z" {
+	if got := details[2]; got.State != "DECLINED" || got.ClosedAt == "2026-12-02T10:00:00Z" {
 		t.Fatalf("declined PR: %+v", got)
+	}
+	if cached, ok := statusReadForgeEntryAny("pr", "bitbucket.org", "example/widget", "8"); !ok || !strings.Contains(string(cached), `"MERGED"`) {
+		t.Fatalf("batch answer not published to the shared cache: %s", cached)
 	}
 	usage := StatusForgeUsages()[0]
 	if usage.Forge != "bitbucket.org" || usage.Strategy != "batch" || usage.Admitted < 2 || usage.RequestCount == nil || *usage.RequestCount != 17 {
@@ -158,5 +173,40 @@ func TestStatusForgeUsageLineSaysWhatHoldsReadsBack(t *testing.T) {
 	}, now)
 	if !strings.Contains(line, "forge batch · Bitbucket rate-limited, paused until ") || !strings.Contains(line, "9 calls/h, 1×429") || strings.Contains(line, "GitHub") || !warn {
 		t.Fatalf("line %q (warn %v)", line, warn)
+	}
+}
+
+// One GraphQL query reads every GitHub PR; a PR it does not return is left to
+// the shared path, and the reported quota is recorded.
+func TestStatusBatchGitHubReadsAllPRsInOneQuery(t *testing.T) {
+	t.Setenv("TABA_STATUS_FORGE_STRATEGY", "batch")
+	t.Setenv("TMPDIR", t.TempDir())
+	bin := t.TempDir()
+	calls := filepath.Join(t.TempDir(), "calls")
+	answer := `{"data":{"rateLimit":{"remaining":4321,"limit":5000},` +
+		`"p0":{"pullRequest":{"number":7,"state":"OPEN","title":"open","isDraft":false,"reviewDecision":"APPROVED","mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","headRefOid":"` + checkHeadA + `","reviewRequests":{"totalCount":0},"latestReviews":{"totalCount":1},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","conclusion":"SUCCESS","status":"COMPLETED"}]}}}}]}}},` +
+		`"p1":{"pullRequest":null}}}`
+	script := "#!/bin/sh\necho call >> " + calls + "\ncat <<'EOF'\n" + answer + "\nEOF\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	records := []PRRecord{{Repo: "widget", Number: "7"}, {Repo: "gadget", Number: "9"}}
+	identities := [][2]string{{"example/widget", "github.com"}, {"example/gadget", "github.com"}}
+	details := make([]statusPRDetail, 2)
+	resolved := statusBatchEnlisted(statusAuthOperation(context.Background()), StatusRefreshBackground, records, identities, []int{0, 1}, details)
+	raw, _ := os.ReadFile(calls)
+	if n := strings.Count(string(raw), "call"); n != 1 {
+		t.Fatalf("%d gh calls, want one query", n)
+	}
+	if !resolved[0] || resolved[1] {
+		t.Fatalf("resolved %v, want only #7", resolved)
+	}
+	if got := details[0]; got.State != "OPEN" || got.Checks != "SUCCESS" || got.Review != "approved" || got.Freshness != "live" {
+		t.Fatalf("detail: %+v", got)
+	}
+	usage := StatusForgeUsages()[1]
+	if usage.Forge != "github.com" || usage.Remaining == nil || *usage.Remaining != 4321 || usage.Admitted != 1 {
+		t.Fatalf("usage: %+v", usage)
 	}
 }

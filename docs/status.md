@@ -444,8 +444,9 @@ forge for every pane for its `Retry-After`, or 15 minutes when it gives none.
   only for an open Bitbucket head. There is no budget and no scheduled reader:
   reads go through until a forge answers 429, which pauses that forge for every
   pane as above. A PR the answer lacks, or a failed batch, falls back to the
-  shared path. A Bitbucket PR that has ended takes its merge or decline time
-  from its last update, so no activity read is made.
+  shared path. Each answer is published to the shared cache, so a later
+  fallback has the last observation. A Bitbucket PR that has ended is dated
+  from its activity, once, as on the shared path; `updated_on` never stands in.
 
 The two can run side by side: the strategy is per process, the cooldown is
 shared.
@@ -556,9 +557,10 @@ arguments, repository or branch names, PR numbers, URLs, paths or credentials.
   `deferred` ones found the budget spent, `skipped` ones found the forge
   cooling down after a rate limit, `rate_limited` calls were answered with one,
   and `cached` reads used a current shared observation without a call.
-- `waits`: time an explicit refresh waited for the budget to refill
-  (`admissions`, `admission_ms`), and time spent waiting for a cache lock held
-  by another pane or process (`locks`, `lock_ms`).
+- `waits`: time a read that settles a PR waited for the budget to refill
+  (`admissions`, `admission_ms`; an explicit refresh never waits), and time
+  spent waiting for a cache lock held by another pane or process (`locks`,
+  `lock_ms`).
 - `reader`, present when the run asked a scheduled reader for anything:
   `scheduled` reads another pane's reader answered, `queued` reads left in the
   queue when the run stopped waiting, `led` reads this run made as the reader
