@@ -409,3 +409,33 @@ func TestRolloutTreatsBranchWithPrunedUpstreamAsPublished242(t *testing.T) {
 		t.Fatal("branch moved")
 	}
 }
+
+func TestRolloutSeesQuotedPathsAddedUpstream242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	fixtureFile(t, filepath.Join(c.Harness, ".gitignore"), "harness-secret.txt\nnotiz-*.txt\n", 0644)
+	name := "notiz-ä ö.txt"
+	fixtureFile(t, filepath.Join(c.Harness, name), "ignored but mine\n", 0600)
+	simulate242Upstream(t, c, map[string]string{name: "theirs\n"})
+	report, _ := c.CatchUp(simulate242Options(false))
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.Contains(row.Reason, name+" (untracked locally; added upstream)") {
+		t.Fatalf("quoted path added upstream not seen: %+v", row)
+	}
+	if simulate242File(t, filepath.Join(c.Harness, name)) != "ignored but mine\n" {
+		t.Fatal("ignored local file overwritten")
+	}
+}
+
+func TestPlainCatchUpNeverReplacesAnEarlierRecoveryPin242(t *testing.T) {
+	c, source := simulate242OverlapFixture(t)
+	fixtureGit(t, "-C", c.Harness, "update-ref", simulate242Pin, source)
+	report, _ := c.CatchUp(CatchUpOptions{Repos: []string{"harness"}, NoSkills: true, NoMCP: true, NoEnv: true, NoSecrets: true})
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "earlier recovery snapshot "+source) {
+		t.Fatalf("plain catch-up did not protect the earlier pin: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", simulate242Pin); got != source {
+		t.Fatalf("earlier pin replaced by %s", got)
+	}
+	if got, _ := catchUpGit(c.Harness, "rev-parse", "-q", "--verify", "refs/stash"); got != "" {
+		t.Fatalf("plain catch-up stashed beside an earlier pin: %s", got)
+	}
+}

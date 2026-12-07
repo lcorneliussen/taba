@@ -573,6 +573,9 @@ func (c *Context) catchUpReconcile(t catchUpTarget, ref gitref.Ref, target strin
 	}
 	stash := ""
 	if status != "" {
+		if earlier, err := catchUpGit(t.path, "rev-parse", "-q", "--verify", catchUpStashRef(t)); err == nil {
+			return "needs-owner", "earlier recovery snapshot " + earlier + " still pinned at " + catchUpStashRef(t) + "; restore it with git stash apply " + earlier + " or delete the ref, then retry; untouched"
+		}
 		before, _ := catchUpGit(t.path, "rev-parse", "-q", "--verify", "refs/stash")
 		if !catchUpGitOK(t.path, "stash", "push", "--include-untracked", "-m", "wtc-catch-up "+t.collection+"/"+t.repo) {
 			return "needs-owner", "stash failed; update skipped"
@@ -580,7 +583,7 @@ func (c *Context) catchUpReconcile(t catchUpTarget, ref gitref.Ref, target strin
 		after, _ := catchUpGit(t.path, "rev-parse", "-q", "--verify", "refs/stash")
 		if after != before {
 			stash = after
-			if !catchUpGitOK(t.path, "update-ref", catchUpStashRef(t), stash) {
+			if !catchUpGitOK(t.path, "update-ref", catchUpStashRef(t), stash, "") {
 				if restoreReason, ok := catchUpRestoreStash(t, stash); !ok {
 					return "needs-owner", "recovery stash pin failed; " + restoreReason
 				}

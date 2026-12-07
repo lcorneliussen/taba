@@ -23,11 +23,17 @@ type catchUpDirtyPlan struct {
 	snapshot    string
 }
 
-func catchUpLines(out string) []string {
-	if out == "" {
-		return nil
+func catchUpGitRaw(worktree string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", worktree}, args...)...).Output()
+	return string(out), err
+}
+
+func catchUpNulFields(out string) []string {
+	fields := strings.Split(out, "\x00")
+	if len(fields) > 0 && fields[len(fields)-1] == "" {
+		fields = fields[:len(fields)-1]
 	}
-	return strings.Split(out, "\n")
+	return fields
 }
 
 func catchUpUpstreamReason(status string) string {
@@ -52,7 +58,7 @@ func catchUpConflictList(conflicts []catchUpPathConflict) string {
 var errCatchUpMergeTreeUnavailable = errors.New("merge simulation unavailable; git 2.40 or newer runs merge-tree --write-tree --merge-base")
 
 func catchUpMergeTree(worktree, base, ours, theirs string) ([]string, error) {
-	cmd := exec.Command("git", "-C", worktree, "merge-tree", "--write-tree", "--name-only", "--no-messages", "--merge-base", base, ours, theirs)
+	cmd := exec.Command("git", "-C", worktree, "merge-tree", "-z", "--write-tree", "--name-only", "--no-messages", "--merge-base", base, ours, theirs)
 	out, err := cmd.Output()
 	if err == nil {
 		return nil, nil
@@ -61,7 +67,7 @@ func catchUpMergeTree(worktree, base, ours, theirs string) ([]string, error) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		return nil, errCatchUpMergeTreeUnavailable
 	}
-	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	lines := strings.Split(string(out), "\x00")
 	seen := map[string]bool{}
 	var paths []string
 	for _, line := range lines[1:] {
@@ -81,26 +87,26 @@ func catchUpMergeTree(worktree, base, ours, theirs string) ([]string, error) {
 
 func catchUpPlanDirty(t catchUpTarget, target string) (catchUpDirtyPlan, error) {
 	plan := catchUpDirtyPlan{upstream: map[string]string{}}
-	tracked, err := catchUpGit(t.path, "diff", "--name-only", "--no-renames", "HEAD")
+	tracked, err := catchUpGitRaw(t.path, "diff", "-z", "--name-only", "--no-renames", "HEAD")
 	if err != nil {
 		return plan, err
 	}
-	staged, err := catchUpGit(t.path, "diff", "--name-only", "--no-renames", "--cached", "HEAD")
+	staged, err := catchUpGitRaw(t.path, "diff", "-z", "--name-only", "--no-renames", "--cached", "HEAD")
 	if err != nil {
 		return plan, err
 	}
-	upstream, err := catchUpGit(t.path, "diff", "--name-status", "--no-renames", "HEAD", target)
+	upstream, err := catchUpGitRaw(t.path, "diff", "-z", "--name-status", "--no-renames", "HEAD", target)
 	if err != nil {
 		return plan, err
 	}
-	for _, line := range catchUpLines(upstream) {
-		status, path, ok := strings.Cut(line, "\t")
-		if ok {
-			plan.upstream[path] = status[:1]
+	fields := catchUpNulFields(upstream)
+	for i := 0; i+1 < len(fields); i += 2 {
+		if fields[i] != "" {
+			plan.upstream[fields[i+1]] = fields[i][:1]
 		}
 	}
 	seen := map[string]bool{}
-	for _, path := range append(catchUpLines(tracked), catchUpLines(staged)...) {
+	for _, path := range append(catchUpNulFields(tracked), catchUpNulFields(staged)...) {
 		if !seen[path] {
 			seen[path] = true
 			plan.tracked = append(plan.tracked, path)
