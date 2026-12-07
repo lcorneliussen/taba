@@ -84,6 +84,10 @@ type adoptJournal struct {
 	Attach     string   `json:"attach,omitempty"`
 	// Verified is set once the adopted worktree showed the recorded state.
 	Verified bool `json:"verified,omitempty"`
+	// Staged is set once every entry is in the staging folder. Until then a
+	// rerun stages what is left; after it, nothing at the top level is the
+	// checkout's any more, even a path it tracked such as main/app.
+	Staged bool `json:"staged,omitempty"`
 }
 
 func readAdoptJournal(root string) (*adoptJournal, error) {
@@ -151,8 +155,8 @@ var adoptOperations = []struct{ path, what string }{
 var adoptLocks = []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock"}
 
 // adoptBlockers lists why a checkout cannot be adopted in place, checked
-// before anything is moved. Every supported layout is one this code has
-// verified; anything else is refused with the reason and what to do instead.
+// before anything is moved: each layout below is one adoption cannot carry
+// over safely, refused with the reason and what to do instead.
 func adoptBlockers(root string) []string {
 	var blocking []string
 	block := func(format string, args ...any) { blocking = append(blocking, fmt.Sprintf(format, args...)) }
@@ -654,7 +658,7 @@ func applyAdopt(plan InitPlan) error {
 			return err
 		}
 	}
-	if !exists(worktree) {
+	if !j.Staged {
 		if err := os.MkdirAll(stagedTree, 0o755); err != nil {
 			return err
 		}
@@ -664,6 +668,10 @@ func applyAdopt(plan InitPlan) error {
 					return err
 				}
 			}
+		}
+		j.Staged = true
+		if err := writeAdoptJournal(root, j); err != nil {
+			return err
 		}
 	}
 	if err := adoptCheckpoint("staged"); err != nil {
@@ -828,8 +836,9 @@ func startAdoption(plan InitPlan) (*adoptJournal, error) {
 }
 
 // linkAdoptedWorktree turns the moved .git into a bare owner with one linked
-// worktree, named after the repository: the per-worktree state (HEAD, index,
-// HEAD's reflog and pseudo-refs) moves into its record.
+// worktree, named after the repository: HEAD is copied into its record, and
+// the rest of the per-worktree state (index, HEAD's reflog and pseudo-refs)
+// moves there.
 func linkAdoptedWorktree(owner, id, worktree string) error {
 	record := filepath.Join(owner, "worktrees", id)
 	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }

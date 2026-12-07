@@ -97,7 +97,7 @@ standalone collection, what {{command}} init used to make, is
 	cmd.Flags().StringArrayVar(&f.config, "config", nil, "With --adopt: move this ignored file to scoped configuration and link it back (repeatable)")
 	cmd.Flags().BoolVar(&f.promote, "promote", false, "Ad-hoc collection: promote it to a project (plan only in this version, #152)")
 	cmd.Flags().StringVar(&f.collection, "collection", "", "With --remote or --adopt: name of the first collection (default main)")
-	cmd.Flags().StringVar(&f.ref, "ref", "", "With --remote: start the first collection's project repository at this ref, such as origin/main (default: the ref its registry declares); with --adopt: the repository's development base (default: origin/HEAD)")
+	cmd.Flags().StringVar(&f.ref, "ref", "", "With --remote: start the first collection's project repository at this ref, such as origin/main (default: the ref its registry declares); with --adopt: the repository's development base (default: what origin/HEAD names, else origin/main or origin/master)")
 	cmd.Flags().BoolVarP(&f.yes, "yes", "y", false, "Apply the plan without asking")
 	cmd.Flags().BoolVar(&f.dryRun, "dry-run", false, "Show the plan and change nothing")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -183,7 +183,8 @@ func runInit(dir string, f initFlags, asJSON bool) error {
 		}
 	}
 	// On a terminal, adoption asks which configuration candidates move and
-	// whether to attach a project repository, unless flags already said.
+	// whether to attach a project repository. Either flag, --config or
+	// --remote, means the choices were made: then nothing is asked.
 	if interactive && !f.dryRun && !f.yes && plan.Choice == taba.InitAdopt && !plan.Resumed && plan.Adopt != nil && len(f.config) == 0 && f.remote == "" {
 		fmt.Fprint(os.Stderr, initText(plan))
 		opt.Config, opt.Remote = askAdoptDetails(plan, in)

@@ -299,10 +299,21 @@ func TestAdoptThenAttachProjectRepository(t *testing.T) {
 func TestAdoptAndAttachInOneRun(t *testing.T) {
 	base := initEnv(t)
 	root, appRemote := adoptFixture(t, base)
+	// The checkout itself tracks paths the new layout uses: its own main/app
+	// and .mise/config.toml move into the worktree like everything else.
+	writeFile(t, filepath.Join(root, "main", "app", "notes.txt"), "tracked\n")
+	writeFile(t, filepath.Join(root, ".mise", "config.toml"), "[tools]\n")
+	git(t, root, "add", "main/app/notes.txt", ".mise/config.toml")
+	git(t, root, "commit", "-q", "-m", "paths the layout also uses")
 	before := gitState(t, root)
 	project := adoptProjectRepository(t, base, "example-project", appRemote)
 	if _, _, err := initCLI(t, root, "init", "--adopt", "--remote", project, "--yes", "--json"); err != nil {
 		t.Fatal(err)
+	}
+	for _, path := range []string{"main/app/main/app/notes.txt", "main/app/.mise/config.toml"} {
+		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
+			t.Errorf("tracked %s did not move with the worktree: %v", path, err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(root, "main", "harness", ".harness-repos.yml")); err != nil {
 		t.Fatalf("no project repository checkout: %v", err)
@@ -328,6 +339,15 @@ func TestAdoptRefusesUnsupportedCheckouts(t *testing.T) {
 		_, checkout := syntheticRemote(t, filepath.Join(base, fmt.Sprint(n)), "app", map[string]string{"README.md": "app\n", ".gitignore": "*.local\n"})
 		return checkout
 	}
+	// diverge leaves branches main and other changing README differently.
+	diverge := func(t *testing.T, dir string) {
+		git(t, dir, "switch", "-q", "-c", "other")
+		writeFile(t, filepath.Join(dir, "README.md"), "other\n")
+		git(t, dir, "commit", "-q", "-am", "other")
+		git(t, dir, "switch", "-q", "main")
+		writeFile(t, filepath.Join(dir, "README.md"), "main\n")
+		git(t, dir, "commit", "-q", "-am", "main")
+	}
 	cases := []struct {
 		name, reason string
 		setup        func(t *testing.T, dir string) string
@@ -342,13 +362,44 @@ func TestAdoptRefusesUnsupportedCheckouts(t *testing.T) {
 			return extra
 		}},
 		{"a merge in progress", "a merge is in progress", func(t *testing.T, dir string) string {
-			git(t, dir, "switch", "-q", "-c", "other")
-			writeFile(t, filepath.Join(dir, "README.md"), "other\n")
-			git(t, dir, "commit", "-q", "-am", "other")
-			git(t, dir, "switch", "-q", "main")
-			writeFile(t, filepath.Join(dir, "README.md"), "main\n")
-			git(t, dir, "commit", "-q", "-am", "main")
+			diverge(t, dir)
 			_ = exec.Command("git", "-C", dir, "merge", "other").Run()
+			return dir
+		}},
+		{"a rebase in progress", "a rebase is in progress", func(t *testing.T, dir string) string {
+			diverge(t, dir)
+			_ = exec.Command("git", "-C", dir, "rebase", "other").Run()
+			return dir
+		}},
+		{"a cherry-pick in progress", "a cherry-pick is in progress", func(t *testing.T, dir string) string {
+			diverge(t, dir)
+			_ = exec.Command("git", "-C", dir, "cherry-pick", "other").Run()
+			return dir
+		}},
+		{"a revert in progress", "a revert is in progress", func(t *testing.T, dir string) string {
+			writeFile(t, filepath.Join(dir, "README.md"), "v2\n")
+			git(t, dir, "commit", "-q", "-am", "v2")
+			writeFile(t, filepath.Join(dir, "README.md"), "v3\n")
+			git(t, dir, "commit", "-q", "-am", "v3")
+			_ = exec.Command("git", "-C", dir, "revert", "--no-edit", "HEAD~1").Run()
+			return dir
+		}},
+		{"Git LFS", "Git LFS", func(t *testing.T, dir string) string {
+			if err := os.MkdirAll(filepath.Join(dir, ".git", "lfs", "objects"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}},
+		{"a sparse checkout", "a sparse checkout", func(t *testing.T, dir string) string {
+			git(t, dir, "config", "core.sparseCheckout", "true")
+			return dir
+		}},
+		{"per-worktree configuration", "per-worktree configuration", func(t *testing.T, dir string) string {
+			git(t, dir, "config", "extensions.worktreeConfig", "true")
+			return dir
+		}},
+		{"a split index", "a split index", func(t *testing.T, dir string) string {
+			git(t, dir, "config", "core.splitIndex", "true")
 			return dir
 		}},
 		{"a bisect in progress", "a bisect is in progress", func(t *testing.T, dir string) string {
@@ -436,5 +487,100 @@ func TestAdoptRefusesUnsupportedCheckouts(t *testing.T) {
 	t.Cleanup(func() { _ = sleeper.Process.Kill(); _ = sleeper.Wait() })
 	if _, _, err := initCLI(t, dir, "init", "--adopt", "--dry-run"); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("process %d works in sub", sleeper.Process.Pid)) {
 		t.Fatalf("a process in the checkout: %v", err)
+	}
+}
+
+// TestAttachRefusesWhatItCannotReuse: a project repository listing the
+// adopted repository with another remote, local configuration attaching
+// would drop, and a harness folder in the way are each refused with nothing
+// changed; an attach that stopped after its clone and checkout is completed
+// by a rerun.
+func TestAttachRefusesWhatItCannotReuse(t *testing.T) {
+	base := initEnv(t)
+	root, appRemote := adoptFixture(t, base)
+	if _, _, err := initCLI(t, root, "init", "--adopt", "--yes", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := adoptProjectRepository(t, base, "elsewhere-project", "https://example.invalid/example-org/app.git")
+	project := adoptProjectRepository(t, base, "example-project", appRemote)
+	refused := func(reason string, args ...string) {
+		t.Helper()
+		tree := treeOf(t, root)
+		if _, _, err := initCLI(t, root, append([]string{"init", "--yes", "--json"}, args...)...); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("attach %v: %v, want %q", args, err, reason)
+		}
+		if after := treeOf(t, root); !slices.Equal(tree, after) {
+			t.Fatalf("a refused attach changed files:\nbefore %v\nafter  %v", tree, after)
+		}
+	}
+	refused("lists app with remote https://example.invalid/example-org/app.git", "--remote", elsewhere)
+
+	local := filepath.Join(root, ".taba", "config", "taba.toml")
+	writeFile(t, local, "[secrets]\n")
+	refused("has its own configuration", "--remote", project)
+	if err := os.Remove(local); err != nil {
+		t.Fatal(err)
+	}
+
+	harness := filepath.Join(root, "main", "harness")
+	writeFile(t, filepath.Join(harness, "mine.txt"), "mine\n")
+	refused("is not a checkout of the project repository", "--remote", project)
+	if err := os.RemoveAll(harness); err != nil {
+		t.Fatal(err)
+	}
+
+	// An attach interrupted after cloning and checking out the project
+	// repository: the local project is still intact and a rerun completes it.
+	owner := filepath.Join(root, ".bare", "example-project.git")
+	git(t, root, "clone", "-q", "--bare", project, owner)
+	git(t, root, "--git-dir="+owner, "worktree", "add", "-q", "--detach", harness, "main")
+	dry, _, err := initCLI(t, root, "init", "--remote", project, "--dry-run", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range decodeInit(t, dry).Data.Steps {
+		if (s.Action == "clone" || s.Action == "checkout") && !s.Done {
+			t.Errorf("rerun would repeat %s %s", s.Action, s.Path)
+		}
+	}
+	if _, _, err := initCLI(t, root, "init", "--remote", project, "--yes", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, taba.ProjectDescriptorFile)); !os.IsNotExist(err) {
+		t.Fatalf("the local descriptor stayed: %v", err)
+	}
+	if got := entriesOf(t, filepath.Join(root, ".bare")); !slices.Equal(got, []string{"app.git", "example-project.git"}) {
+		t.Fatalf(".bare holds %v", got)
+	}
+}
+
+// TestAdoptAsksOnATerminal: on a terminal adoption asks per configuration
+// candidate and for an optional project repository; a no keeps the file in
+// the worktree, a yes moves it.
+func TestAdoptAsksOnATerminal(t *testing.T) {
+	base := initEnv(t)
+	initInteractive = func() bool { return true }
+	for _, tc := range []struct {
+		answer string
+		moved  bool
+	}{{"n", false}, {"y", true}} {
+		t.Run(tc.answer, func(t *testing.T) {
+			root, _ := adoptFixture(t, filepath.Join(base, tc.answer))
+			initInput = strings.NewReader(tc.answer + "\n\ny\n")
+			_, prompts, err := initCLI(t, root, "init", "--adopt")
+			if err != nil || !strings.Contains(prompts, "Move .env (ignored, 0600)") || !strings.Contains(prompts, "Attach an existing project repository now?") || !strings.Contains(prompts, "Apply this plan?") {
+				t.Fatalf("prompts: %v\n%s", err, prompts)
+			}
+			info, err := os.Lstat(filepath.Join(root, "main", "app", ".env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if moved := info.Mode()&os.ModeSymlink != 0; moved != tc.moved {
+				t.Fatalf(".env moved = %v, want %v", moved, tc.moved)
+			}
+			if _, err := os.Lstat(filepath.Join(root, ".config", "app", ".env")); (err == nil) != tc.moved {
+				t.Fatalf("scoped .env present = %v, want %v", err == nil, tc.moved)
+			}
+		})
 	}
 }
