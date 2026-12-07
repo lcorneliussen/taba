@@ -225,7 +225,8 @@ func folderContents(dir string) (kept, blocking []string, err error) {
 	for _, entry := range entries {
 		name := entry.Name()
 		switch {
-		case name == ".DS_Store":
+		case name == ".DS_Store": // Finder's, as InitAdHoc already allows
+
 		case slices.Contains(versionManagerFiles, name) && entry.Type().IsRegular():
 			kept = append(kept, name)
 		default:

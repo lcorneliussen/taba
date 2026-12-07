@@ -66,7 +66,7 @@ out where it runs, with the location kinds above, then offers what fits:
 
 A folder holding only a version-manager file (`mise.toml`, `.mise.toml` or
 `.tool-versions`), such as the one `mise use` writes to install taba, counts as
-empty. The file is kept; an ad-hoc project reuses the taba release it selects
+empty, as does macOS Finder's `.DS_Store`. The file is kept; an ad-hoc project reuses the taba release it selects
 instead of pinning another, and otherwise pins the running release in
 `.taba/config/.taba-version`.
 

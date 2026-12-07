@@ -584,8 +584,8 @@ func TestNewStandalone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(base, "named", "api", "README.md")); err != nil {
 		t.Fatalf("named folder lacks api: %v", err)
 	}
-	// Standalone collections use the isolated per-user registry, which also
-	// shows the ad-hoc project test checks the right place.
+	// A standalone collection records its repositories in the per-user
+	// registry, not a project registry; this checks that.
 	if data, err := os.ReadFile(filepath.Join(filepath.Dir(base), "data", "repos.yml")); err != nil || !strings.Contains(string(data), "api") {
 		t.Fatalf("per-user registry: %v\n%s", err, data)
 	}
@@ -680,9 +680,18 @@ func TestInitRemoteResumesAnInterruptedSetup(t *testing.T) {
 			t.Fatalf("rerun would skip the setup that failed:\n%s", again)
 		}
 	}
+	// The rerun repeats the setup itself, not only the install: an output of
+	// setup that went missing comes back.
+	env := filepath.Join(failed, "main", ".env.collection")
+	if err := os.Remove(env); err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, filepath.Join(base, "mise-ok"), "")
 	if _, _, err := initCLI(t, failed, "init", "--remote", remote, "--yes", "--json"); err != nil {
 		t.Fatalf("rerun: %v", err)
+	}
+	if _, err := os.Stat(env); err != nil {
+		t.Fatalf("rerun did not repeat the collection setup: %v", err)
 	}
 	log, _ := os.ReadFile(calls)
 	if strings.Count(string(log), "install\n") != 2 {

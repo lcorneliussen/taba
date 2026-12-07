@@ -56,7 +56,7 @@ func initCommand(use string, asJSON *bool) *cobra.Command {
   anything else              explains and refuses; nothing is guessed or moved
 
 A folder holding only a version-manager file such as the mise.toml that
-mise use writes counts as empty. The file is kept, and the {{command}} release
+mise use writes, or Finder's .DS_Store, counts as empty. The file is kept, and the {{command}} release
 it selects is reused rather than pinned a second time. Any other file is
 named in the refusal.
 
