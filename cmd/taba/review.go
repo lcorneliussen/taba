@@ -100,8 +100,6 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 		if *asJSON {
 			return emit(envelope{OK: true, Data: result, Summary: "hosted review activity"}, true)
 		}
-		// The hosted evidence never replaces the local gate, so report that
-		// gate as review ready would see it, for the head inspected above.
 		state, statusErr := c.GetReviewStatus(args[0], number, true)
 		fmt.Println(reviewActivityHeadLine(result.Head, state, statusErr))
 		for _, report := range result.Reports {
@@ -369,10 +367,6 @@ func reviewReadyAllowed(state taba.ReviewStatus) bool {
 		(state.Verdict == "pass" || state.Verdict == "pass-with-notes")
 }
 
-// reviewActivityHeadLine states whether the independent local review gate is
-// satisfied for head: a current, locally receipted passing review of exactly
-// that head, as review ready requires. Anything else, including an unreadable
-// status, keeps the requirement and says why.
 func reviewActivityHeadLine(head string, state taba.ReviewStatus, statusErr error) string {
 	prefix := "Head " + abbrevHead(head) + "; "
 	const required = "independent local review still required"
@@ -402,8 +396,6 @@ func reviewActivityHeadLine(head string, state taba.ReviewStatus, statusErr erro
 	}
 }
 
-// abbrevHead shortens a commit SHA for display without slicing past the end
-// of a short or empty one.
 func abbrevHead(head string) string {
 	if head == "" {
 		return "(unknown)"

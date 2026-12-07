@@ -56,8 +56,6 @@ func TestReviewActivityHeadLine(t *testing.T) {
 	}
 }
 
-// The command reports the local gate for the head it inspected, read through
-// a fake gh: the requirement until a receipted passing review of that head.
 func TestReviewActivityCommandReportsLocalGate(t *testing.T) {
 	head := "0123456789abcdef0123456789abcdef01234567"
 	stale := "fedcba9876543210fedcba9876543210fedcba98"
