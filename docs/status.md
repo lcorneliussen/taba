@@ -425,10 +425,32 @@ burst of 8 Bitbucket reads refilled at one every 8 seconds (450 an hour), and a
 burst of 16 GitHub reads refilled at one every 2 seconds. Every provider read
 (list pages, checks, builds, PR details, redirects) takes one token or is
 deferred. Routine background reads leave a quarter of the burst (2 Bitbucket
-tokens, 4 GitHub tokens) for `r` and for reads that settle a PR; nothing is
-queued, and no token above that reserve stays unspent while a routine read is
-deferred. A rate-limit response pauses that forge for
+tokens, 4 GitHub tokens) for `r` and for reads that settle a PR, and no token
+above that reserve stays unspent while a routine read is deferred. While `r`
+waits for a refill, reads that settle a PR leave the reserve too, so the refill
+goes to `r`. A rate-limit response pauses that forge for
 every pane for its `Retry-After`, or 15 minutes when it gives none.
+
+Background reads go through one scheduled reader per forge account instead of
+racing each other for the budget. A pane registers each read that the shared
+cache cannot answer (an open list, the final state of a PR, a Bitbucket head's
+checks, a build, a branch lookup) in the account's queue; the same read asked by any
+number of panes is one request. Whichever pane holds the queue's lock serves
+it, for every pane, in this order: reads that settle a PR, then open lists,
+then builds and checks that have not settled, then builds of repositories
+idle on their base branch. Within one of these, a read the serving pane is
+waiting for goes first. It publishes each answer to the shared cache. On
+Bitbucket, the settling reads of several PRs of one repository are one
+`q=id=… OR id=…` query; a query the forge finds too long is split, and a PR
+the reply lacks, or a failed query, is read on its own. The reader serves until
+the queue is empty, the next read finds no token it may take, or ten seconds
+have passed, and the lock then passes to whichever pane asks next. No daemon
+runs. A pane waits for its answer for up to one refill and a half, then shows
+its older observation, deferred with the reason, and reads the answer from the
+cache on its next pass. A request lives for one open-list age, and a queue holds
+at most 512. A request carries its credential context, and a reader in another
+context never reads it. Reads in an unknown credential context, `r`'s own
+reads, and older releases still take tokens directly.
 `WTC_FORGE_MIN_INTERVAL` replaces the budget with one read per that many seconds;
 `0` turns it off. Older releases share the same budget file and lock; the
 confirmation and waiter files they still write are ignored. A deferred PR that
@@ -503,6 +525,11 @@ arguments, repository or branch names, PR numbers, URLs, paths or credentials.
 - `waits`: time an explicit refresh waited for the budget to refill
   (`admissions`, `admission_ms`), and time spent waiting for a cache lock held
   by another pane or process (`locks`, `lock_ms`).
+- `reader`, present when the run asked a scheduled reader for anything:
+  `scheduled` reads another pane's reader answered, `queued` reads left in the
+  queue when the run stopped waiting, `led` reads this run made as the reader
+  for other panes, and time spent waiting for another pane's reader (`waits`,
+  `wait_ms`). The table adds a `reader:` line.
 
 `outcome` is `complete` for a run that finished. A run whose collection fails,
 is cancelled or times out still explains itself: with `--json` it writes its

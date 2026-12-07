@@ -29,6 +29,9 @@ const (
 	DiagnosisNoAnswer = "no-answer"
 	// The task failed or exited.
 	DiagnosisFailed = "failed"
+	// The task was started, or a started task needs it, but a dependency
+	// will not get ready by itself (dekit 0.11); the reason names it.
+	DiagnosisBlocked = "blocked"
 	// A tunnel's recorded lifecycle needs attention: missing, changed or
 	// retained effects.
 	DiagnosisTunnelLifecycle = "tunnel-lifecycle"
@@ -133,6 +136,10 @@ func runtimeDiagnosis(item RuntimeItem) *RuntimeDiagnosis {
 		d.Cause, d.Scope, d.Next, d.Target = DiagnosisRunnerUnavailable, DiagnosisScopeRunner, DiagnosisNextInspect, item.Collection
 	case item.State == "missing":
 		d.Cause, d.Next = DiagnosisTaskMissing, DiagnosisNextInspect
+	case item.State == "blocked":
+		// Before lifecycle: a blocked tunnel is not running for a reason
+		// that names its dependency.
+		d.Cause, d.Next = DiagnosisBlocked, DiagnosisNextInspect
 	case item.Lifecycle != "" && item.Lifecycle != "disabled":
 		// A tunnel whose lifecycle diverged has no safe deterministic fix.
 		d.Cause, d.Next = DiagnosisTunnelLifecycle, DiagnosisNextInvestigate

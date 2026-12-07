@@ -94,7 +94,7 @@ type statusRuntimeLayout struct {
 // explicit on choices and lifecycle problems.
 func statusRuntimeTunnelShown(item taba.RuntimeItem) bool {
 	switch item.State {
-	case "starting", "running", "ready", "failed", "exited":
+	case "starting", "running", "ready", "failed", "exited", "waiting", "blocked":
 		return true
 	}
 	return item.URL != "" || item.Autostart || item.TunnelIntent == "on" || item.Lifecycle != ""
@@ -422,7 +422,7 @@ func statusRuntimeMark(item taba.RuntimeItem) (string, string) {
 	switch item.State {
 	case "ready", "provision-hook-completed", "done":
 		tone = statusToneSuccess
-	case "starting", "running", "provision-attempted":
+	case "starting", "running", "waiting", "provision-attempted":
 		tone = statusToneWarning
 	case "absent", "unconfigured", "stopped", "idle", "checking", "unprovisioned":
 		tone = statusToneDim
