@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,26 +17,26 @@ import (
 // Status talks to Bitbucket and GitHub from every open status pane. Those
 // forges bill the calls to one user. A shared cache, one in-flight fetch per
 // record, and one token bucket per forge keep the panes from spending the
-// hour on the first few minutes. Every status provider read takes one token:
-// a routine background read without one is refused, and an explicit refresh
-// waits for the next refill, within one refill interval
-// (statusTakeForegroundToken). Routine background reads leave the last
-// tokens of the burst (statusForgeReserve) to explicit refreshes and to
+// hour on the first few minutes. The bucket refills at about 70% of the
+// forge's documented hourly limit (Bitbucket Cloud: 1,000 an hour per user
+// for repository endpoints; GitHub: 5,000), leaving the rest for the same
+// user's other tools. A routine background read without a token is refused.
+// Routine reads leave the last tokens of the burst (statusForgeReserve) to
 // settling reads (statusSettlingContext): a read that ends a PR's future cost
 // takes a reserved token, or waits up to one refill for one. An explicit
-// refresh that has to wait for a refill holds the reserve for itself for that
-// wait (statusForegroundHold), so a settling read does not take the refill it
-// waits for. Reads that panes register are served in priority order by one
-// scheduled reader per forge account (status_scheduled_reader.go). A
-// rate-limit response pauses that forge for its Retry-After and status keeps
-// showing the last saved record.
+// refresh (`r`) never waits for the bucket: it takes a token when one is
+// left and is admitted without one otherwise. Reads that panes register are
+// served in priority order by one scheduled reader per forge account
+// (status_scheduled_reader.go). A rate-limit response pauses that forge for
+// its Retry-After, explicit refreshes included, and status keeps showing the
+// last saved record.
 
 const (
 	statusForgeCoolDefault = 15 * time.Minute
-	statusBitbucketBurst   = 8
-	statusBitbucketEvery   = 8 * time.Second
-	statusGitHubBurst      = 16
-	statusGitHubEvery      = 2 * time.Second
+	statusBitbucketBurst   = 20
+	statusBitbucketEvery   = 5 * time.Second // 720 an hour
+	statusGitHubBurst      = 32
+	statusGitHubEvery      = 1 * time.Second // 3,600 an hour
 )
 
 var (
@@ -146,6 +145,7 @@ func statusForgeCoolContext(ctx context.Context, forge string, retry time.Durati
 		retry = statusForgeCoolDefault
 	}
 	until := statusForgeNow().Add(retry)
+	statusForgeUsageNote(forge, statusUsageRateLimited)
 	path := statusForgeStatePath("cool", forge)
 	unlock, err := statusLockCacheContext(ctx, path)
 	if err != nil {
@@ -218,26 +218,37 @@ type statusTokenClass int
 const (
 	// statusTokenRoutine leaves the reserve (statusForgeReserve).
 	statusTokenRoutine statusTokenClass = iota
-	// statusTokenSettling may take the reserve, except while an explicit
-	// refresh holds it (statusForegroundHold).
+	// statusTokenSettling may take the reserve.
 	statusTokenSettling
-	// statusTokenForeground may take the reserve.
+	// statusTokenForeground takes a token when one is left and is admitted
+	// without one otherwise.
 	statusTokenForeground
 )
 
-// statusForegroundHoldMargin is how long past the refill it waits for an
-// explicit refresh keeps the reserve: time to wake and take it.
-const statusForegroundHoldMargin = time.Second
-
-// statusTakeForgeTokenAs takes one token for class. An explicit refresh that
-// finds no token it may take holds the reserve until just after the refill
-// it will wait for, so no settling read takes that refill first.
+// statusTakeForgeTokenAs takes one token for class. Only a rate-limit
+// cooldown refuses an explicit refresh. Every decision is counted in the
+// forge's usage record (status_forge_usage.go).
 func statusTakeForgeTokenAs(ctx context.Context, forge string, class statusTokenClass) error {
+	err := statusAdmitForgeRead(ctx, forge, class)
+	switch {
+	case err == nil:
+		statusForgeUsageNote(forge, statusUsageAdmitted)
+	case errors.Is(err, errForgeBudget) || errors.Is(err, errForgeCooling):
+		statusForgeUsageNote(forge, statusUsageRefused)
+	}
+	return err
+}
+
+func statusAdmitForgeRead(ctx context.Context, forge string, class statusTokenClass) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if until := statusForgeCoolingUntil(forge); statusForgeNow().Before(until) {
 		return &statusAdmissionError{cause: errForgeCooling, retry: until}
+	}
+	if StatusForgeStrategy() == StatusForgeStrategyBatch {
+		// No bucket: reads go through until the forge answers 429.
+		return nil
 	}
 	burst, every := statusForgeAllowance(forge)
 	if burst >= 1<<30 {
@@ -249,21 +260,16 @@ func statusTakeForgeTokenAs(ctx context.Context, forge string, class statusToken
 		return err
 	}
 	defer unlock()
-	now := statusForgeNow()
 	kept := 0
-	switch {
-	case class == statusTokenRoutine:
-		kept = statusForgeReserve(burst)
-	case class == statusTokenSettling && now.Before(statusForegroundHeld(forge)):
+	if class == statusTokenRoutine {
 		kept = statusForgeReserve(burst)
 	}
-	tokens, updated := statusReadForgeBudget(path, burst, every, now)
+	tokens, updated := statusReadForgeBudget(path, burst, every, statusForgeNow())
+	if class == statusTokenForeground && tokens < 1 {
+		return nil
+	}
 	if tokens < 1+kept {
-		retry := updated.Add(time.Duration(1+kept-tokens) * every)
-		if class == statusTokenForeground {
-			statusForegroundHold(forge, retry.Add(statusForegroundHoldMargin))
-		}
-		return &statusAdmissionError{cause: errForgeBudget, retry: retry}
+		return &statusAdmissionError{cause: errForgeBudget, retry: updated.Add(time.Duration(1+kept-tokens) * every)}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -271,59 +277,16 @@ func statusTakeForgeTokenAs(ctx context.Context, forge string, class statusToken
 	return os.WriteFile(path, []byte(fmt.Sprintf("%d %d\n", tokens-1, updated.UnixNano())), 0600)
 }
 
-// statusTakeForegroundToken admits an explicit refresh from the same bucket,
-// reserve included. When the bucket is empty it waits for the next refill, at
-// most one standard provider interval at a time, until its request deadline.
-// A routine background read cannot take a refill while the bucket is at or
-// below the reserve, so the refill goes to the explicit refresh or to a
-// settling read.
+// statusTakeForegroundToken admits an explicit refresh at once: with a token
+// when one is left, without one otherwise. Only a rate-limit cooldown refuses
+// it.
 func statusTakeForegroundToken(ctx context.Context, forge string) error {
-	ctx, cancel := statusRefreshContext(ctx)
-	defer cancel()
 	if forge != "github.com" && forge != "bitbucket.org" {
 		return errors.New("unsupported forge")
 	}
-	profile := statusProfileFrom(ctx)
-	waited, err := statusTakeForegroundTokenWaiting(ctx, forge)
-	profile.admission(err)
-	if waited > 0 {
-		profile.waitedAdmission(waited)
-	}
+	err := statusTakeForgeTokenAs(ctx, forge, statusTokenForeground)
+	statusProfileFrom(ctx).admission(err)
 	return err
-}
-
-// statusTakeForegroundTokenWaiting also returns how long it waited for refills.
-func statusTakeForegroundTokenWaiting(ctx context.Context, forge string) (time.Duration, error) {
-	limit := statusGitHubEvery
-	if forge == "bitbucket.org" {
-		limit = statusBitbucketEvery
-	}
-	return statusTakeTokenWaiting(ctx, forge, statusTokenForeground, limit)
-}
-
-// statusTakeTokenWaiting takes a token, waiting for refills of at most limit
-// each until ctx ends.
-func statusTakeTokenWaiting(ctx context.Context, forge string, class statusTokenClass, limit time.Duration) (time.Duration, error) {
-	var waited time.Duration
-	for {
-		err := statusTakeForgeTokenAs(ctx, forge, class)
-		var refused *statusAdmissionError
-		if !errors.Is(err, errForgeBudget) || !errors.As(err, &refused) {
-			return waited, err
-		}
-		// A custom interval longer than a provider refill defers honestly
-		// instead of waiting minutes.
-		delay := refused.retry.Sub(statusForgeNow())
-		if delay > limit {
-			return waited, err
-		}
-		started := time.Now()
-		err = statusWaitRefresh(ctx, max(0, delay))
-		waited += time.Since(started)
-		if err != nil {
-			return waited, err
-		}
-	}
 }
 
 func statusWaitRefresh(ctx context.Context, delay time.Duration) error {
@@ -417,49 +380,6 @@ func statusReadForgeBudget(path string, burst int, every time.Duration, now time
 	return tokens, updated
 }
 
-// statusForegroundHeld is until when an explicit refresh holds forge's
-// reserve. The caller holds the budget lock. The hold has its own file, so
-// the budget keeps the format older releases read.
-func statusForegroundHeld(forge string) time.Time {
-	raw, err := os.ReadFile(statusForgeStatePath("hold", forge))
-	if err != nil {
-		return time.Time{}
-	}
-	until, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
-	if err != nil {
-		return time.Time{}
-	}
-	return time.Unix(0, until)
-}
-
-// statusForegroundHold keeps forge's reserve for an explicit refresh until
-// until; a later hold already in place stands. The caller holds the budget
-// lock. A hold ends by itself at its deadline, at most one provider refill
-// of forge and a second away, even when the refresh that set it has exited.
-func statusForegroundHold(forge string, until time.Time) {
-	if !statusForegroundHeld(forge).Before(until) {
-		return
-	}
-	every := statusGitHubEvery
-	if forge == "bitbucket.org" {
-		every = statusBitbucketEvery
-	}
-	if limit := statusForgeNow().Add(every + statusForegroundHoldMargin); until.After(limit) {
-		until = limit
-	}
-	path := statusForgeStatePath("hold", forge)
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".hold-")
-	if err != nil {
-		return
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.WriteString(strconv.FormatInt(until.UnixNano(), 10))
-	if tmp.Close() != nil || err != nil {
-		return
-	}
-	_ = os.Rename(tmp.Name(), path)
-}
-
 type statusLockContendedKey struct{}
 
 // statusLockContended marks, once, when a profiled lock acquisition found the
@@ -522,7 +442,7 @@ func statusRefusalFor(err error) statusRefusal {
 	return refusal
 }
 
-// An explicit refresh waits for the next refill (statusTakeForegroundToken);
+// An explicit refresh never waits for the budget (statusTakeForegroundToken);
 // background reads take a token or are refused.
 func statusWithForgeAdmissionContext(ctx context.Context, intent StatusRefreshIntent, forge string, stale []byte, fetch func() ([]byte, error)) (body []byte, live bool, refused statusRefusal, err error) {
 	ctx = statusAuthOperation(ctx)

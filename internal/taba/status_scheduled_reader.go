@@ -35,9 +35,7 @@ import (
 //  4. builds of repositories idle on their base branch.
 //
 // An explicit refresh (`r`) goes ahead of all of them without the queue: its
-// reads are made at once, and while one waits for a refill it holds the
-// budget's reserve (statusForegroundHold), so the queue does not take that
-// refill.
+// reads are made at once and never wait for the budget.
 //
 // Only reads in a known credential context are scheduled: their cache is
 // shared across panes, and a request names the context it was made in, so a
@@ -186,13 +184,15 @@ func statusReaderScope(ctx context.Context, kind, forge, slug string) (string, b
 }
 
 // statusReaderFor is the queue and request for a background read of one
-// cache entry, when the scheduled reader serves it: a limited forge budget
-// and a credential context shared across panes.
+// cache entry, when the scheduled reader serves it: the shared strategy with
+// a limited forge budget, and a credential context shared across panes.
 func statusReaderFor(ctx context.Context, kind, forge, slug, key string) (*statusReaderQueue, statusReadRequest, bool) {
 	if !statusReaderKinds[kind] || forge != "github.com" && forge != "bitbucket.org" || statusReaderServing(ctx) {
 		return nil, statusReadRequest{}, false
 	}
-	if burst, _ := statusForgeAllowance(forge); burst >= 1<<30 {
+	if burst, _ := statusForgeAllowance(forge); burst >= 1<<30 || StatusForgeStrategy() == StatusForgeStrategyBatch {
+		// Without a bucket there is nothing to schedule: each pane reads its
+		// own PRs.
 		return nil, statusReadRequest{}, false
 	}
 	if !statusAuthSelectionMatches(ctx, forge) {

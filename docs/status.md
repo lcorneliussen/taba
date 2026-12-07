@@ -325,11 +325,10 @@ A PR that the last complete list already lacked, and that has no final
 observation, is read first, before any list: one that has ended needs no other
 read, and one found open again is shown from that read, so `r` spends its
 deadline on what settles something. `r` also reads the
-checks of every open Bitbucket head again. It uses the same shared request
-budget and provider cooldown as background readers, including the tokens
-routine reads leave. When the budget is empty it waits for the next refill, at
-most one refill interval at a time; routine background reads cannot take a
-refill while the budget is at its reserve. Repeated keys coalesce, and a
+checks of every open Bitbucket head again. It never waits for the shared
+request budget: each read takes a token when one is left and goes through
+without one otherwise, so `r` is counted against the budget but never held
+back by it. Only a provider cooldown after a 429 defers it. Repeated keys coalesce, and a
 request made during collection runs immediately after that collection. Manual
 Refresh is not delayed by the background interval. A 30-second phase budget
 returns completed live observations alongside deferred outcomes for unfinished
@@ -398,7 +397,7 @@ observations sooner. Unchanged service declarations reuse validated local
 inventory instead of running Git discovery on every service read. Working-tree
 changes without a local change signal are caught by the bounded full refresh.
 `WTC_STATUS_WATCH` and `WTC_STATUS_WATCH_BG` tune full refresh intervals; manual
-`r` keeps its bounded budget wait, coalescing and shared cooldown behavior.
+`r` never waits for the budget, and keeps its coalescing and shared cooldown behavior.
 Read-only identity requests share a process-local cache of at most 128 entries.
 Each reuse rechecks current canonical paths, ownership, worktree and Git
 configuration inputs; it does not reuse branch, working-tree, provider,
@@ -420,16 +419,51 @@ status reports deferred or unavailable observations instead of dispatching
 without shared accounting. The same rule applies to background and one-shot
 status reads; it does not increase provider limits.
 
-Each forge has one request budget, shared by every status pane of the user: a
-burst of 8 Bitbucket reads refilled at one every 8 seconds (450 an hour), and a
-burst of 16 GitHub reads refilled at one every 2 seconds. Every provider read
-(list pages, checks, builds, PR details, redirects) takes one token or is
-deferred. Routine background reads leave a quarter of the burst (2 Bitbucket
-tokens, 4 GitHub tokens) for `r` and for reads that settle a PR, and no token
-above that reserve stays unspent while a routine read is deferred. While `r`
-waits for a refill, reads that settle a PR leave the reserve too, so the refill
-goes to `r`. A rate-limit response pauses that forge for
-every pane for its `Retry-After`, or 15 minutes when it gives none.
+Each forge has one request budget, shared by every status pane of the user. It
+refills at about 70% of the forge's documented hourly limit, leaving the rest
+for the same user's other tools: Bitbucket Cloud allows 1,000 requests an hour
+per user on repository endpoints, so status refills one token every 5 seconds
+(720 an hour) with a burst of 20; GitHub allows 5,000, so status refills one a
+second (3,600 an hour) with a burst of 32. Every provider read (list pages,
+checks, builds, PR details, redirects) takes one token or is deferred. Routine
+background reads leave a quarter of the burst (5 Bitbucket tokens, 8 GitHub
+tokens) for reads that settle a PR, and no token above that reserve stays
+unspent while a routine read is deferred. A rate-limit response pauses that
+forge for every pane for its `Retry-After`, or 15 minutes when it gives none.
+
+### Forge strategies
+
+`TABA_STATUS_FORGE_STRATEGY` chooses how a status process reads PR facts:
+
+- `shared` (default): the open lists, shared cache, budget and scheduled
+  reader described here.
+- `batch`: each pane asks only for the PRs it shows. All of a Bitbucket
+  repository's enlisted PRs are one
+  `GET /repositories/{workspace}/{repo}/pullrequests?q=id=… OR id=…` with every
+  state; all GitHub PRs are one GraphQL query, chunked by 40. Checks are read
+  only for an open Bitbucket head. There is no budget and no scheduled reader:
+  reads go through until a forge answers 429, which pauses that forge for every
+  pane as above. A PR the answer lacks, or a failed batch, falls back to the
+  shared path. A Bitbucket PR that has ended takes its merge or decline time
+  from its last update, so no activity read is made.
+
+The two can run side by side: the strategy is per process, the cooldown is
+shared.
+
+### Forge usage
+
+Every status process that takes a forge read through admission counts it in a
+machine-wide usage record per forge: reads that went through, reads the budget
+or a cooldown held back, and 429 answers, per minute over the last hour. It
+also keeps the quota a forge last reported: GitHub's remaining and hourly limit
+from the batch query, and Bitbucket's `X-RateLimit-Limit` where it is sent
+(only for access tokens). Bitbucket's undocumented `X-Request-Count` is
+recorded but not shown, since it jumps between responses. The status pane
+shows this under its header after each refresh, for example
+`forge batch · Bitbucket 66 calls/h · GitHub 2 calls/h, 4623/5000 left`, and
+turns it to a warning while reads are being held back or a forge is paused.
+`taba status --profile` prints the same line. Only releases with this record
+count, so on a machine that also runs older panes the numbers are low.
 
 Background reads go through one scheduled reader per forge account instead of
 racing each other for the budget. A pane registers each read that the shared

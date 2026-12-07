@@ -523,6 +523,7 @@ func statusBBGETRequestContext(parent context.Context, intent StatusRefreshInten
 			endpoint = location.String()
 			continue
 		}
+		statusBBNoteQuota(response.Header)
 		raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 		response.Body.Close()
 		if err != nil {
@@ -559,4 +560,17 @@ func statusSameOrigin(left, right string) bool {
 		return false
 	}
 	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
+}
+
+// statusBBNoteQuota records what Bitbucket said about the user's hourly
+// quota: X-RateLimit-Limit where it is sent (access tokens only), and the
+// undocumented X-Request-Count, which it sends on every response.
+func statusBBNoteQuota(header http.Header) {
+	number := func(name string) *int {
+		if n, err := strconv.Atoi(strings.TrimSpace(header.Get(name))); err == nil && n >= 0 {
+			return &n
+		}
+		return nil
+	}
+	statusForgeUsageQuota("bitbucket.org", nil, number("X-RateLimit-Limit"), number("X-Request-Count"))
 }

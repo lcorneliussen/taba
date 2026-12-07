@@ -69,6 +69,7 @@ func newRetained545Flow(t *testing.T, forge string) *retained545Flow {
 	}
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$RETAINED545/calls\"\n" +
 		"if [ -f \"$RETAINED545/fail\" ]; then echo 'synthetic provider failure' >&2; exit 7; fi\n" +
+		"if [ -f \"$RETAINED545/ratelimit\" ] && [ \"$2\" = view ]; then echo 'HTTP 429: API rate limit exceeded' >&2; exit 1; fi\n" +
 		"if [ \"$2\" = list ]; then cat \"$RETAINED545/list\"; exit 0; fi\n" +
 		"cat \"$RETAINED545/view\"\n"
 	for _, name := range []string{"gh", "bb"} {
@@ -115,6 +116,24 @@ func (f *retained545Flow) budget(exhausted bool) {
 	}
 	f.t.Setenv("WTC_FORGE_MIN_INTERVAL", interval)
 	f.t.Setenv("TABA_FORGE_MIN_INTERVAL", interval)
+}
+
+// rateLimited makes the provider answer 429 to PR reads (and lifts the
+// pause it causes).
+func (f *retained545Flow) rateLimited(on bool) {
+	f.t.Helper()
+	path := filepath.Join(f.dir, "ratelimit")
+	if on {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			f.t.Fatal(err)
+		}
+		return
+	}
+	_ = os.Remove(path)
+	cool, _ := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), "*-status-*", "cool-*"))
+	for _, file := range cool {
+		_ = os.Remove(file)
+	}
 }
 
 func (f *retained545Flow) failing(on bool) {
@@ -255,11 +274,13 @@ func TestStatusRetainedClosure545CollectorToRender(t *testing.T) {
 		live := f.foreground()
 		retained545Render(t, "live", live, retained545Expect{"CLOSED", "live", ""})
 
-		f.budget(true)
+		// An explicit refresh never waits for the budget; a forge that
+		// answered 429 defers it.
+		f.rateLimited(true)
 		f.enlist("8", "Never observed")
 		deferred := f.foreground()
-		row := retained545Render(t, "deferred", deferred, retained545Expect{"CLOSED", "deferred", "shared-budget"})
-		if row.StateSource != "detail-cache" || !strings.Contains(taba.StatusPRObservationDetail(row), "recheck reason shared-budget") {
+		row := retained545Render(t, "deferred", deferred, retained545Expect{"CLOSED", "deferred", "provider-cooldown"})
+		if row.StateSource != "detail-cache" || !strings.Contains(taba.StatusPRObservationDetail(row), "recheck reason provider-cooldown") {
 			t.Fatalf("deferred closure provenance: %+v", row)
 		}
 		// The retained closure sorts with completed work, after an open PR and
@@ -290,7 +311,7 @@ func TestStatusRetainedClosure545CollectorToRender(t *testing.T) {
 				unobserved.PRs[i].State, unobserved.PRs[i].ObservedAt, unobserved.PRs[i].StateSource = "", "", ""
 			}
 		}
-		pane := retained545Render(t, "pane-deferred", taba.StatusPreferNewerObservations(unobserved, live), retained545Expect{"CLOSED", "deferred", "shared-budget"})
+		pane := retained545Render(t, "pane-deferred", taba.StatusPreferNewerObservations(unobserved, live), retained545Expect{"CLOSED", "deferred", "provider-cooldown"})
 		if pane.ObservedAt != retained545Row(t, live, "7").ObservedAt {
 			t.Fatalf("pane retention changed the observation time: %+v", pane)
 		}
@@ -305,7 +326,7 @@ func TestStatusRetainedClosure545CollectorToRender(t *testing.T) {
 		}
 		retained545Render(t, "stale", stale, retained545Expect{"CLOSED", "stale", "observation-expired"})
 
-		f.budget(false)
+		f.rateLimited(false)
 		f.failing(true)
 		failed := f.foreground()
 		retained545Render(t, "failed", failed, retained545Expect{"CLOSED", "unavailable", "refresh-failed"})
