@@ -482,8 +482,9 @@ func removeRetiredGeneratedFiles(target string, adHoc bool) error {
 				return err
 			}
 		}
-		// review-hooks holds the pre-push hook of a review-only collection.
-		for _, generated := range []string{"instructions", "skills", "dev", "dev-generations", "review-hooks"} {
+		// review-hooks holds the pre-push hook of a review-only collection;
+		// agent-runtime records where taba open put the collection.
+		for _, generated := range []string{"instructions", "skills", "dev", "dev-generations", "review-hooks", "agent-runtime"} {
 			if err := os.RemoveAll(filepath.Join(root, generated)); err != nil {
 				return err
 			}

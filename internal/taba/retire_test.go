@@ -53,6 +53,10 @@ func TestRetireCollectionRunsTeardownAndKeepsRemoteRefs(t *testing.T) {
 	// So are a review-only collection's mode file and pre-push hook.
 	fixtureFile(t, filepath.Join(target, ReviewModeFile), "{}\n", 0644)
 	fixtureFile(t, filepath.Join(target, ".wtc", "review-hooks", "pre-push"), "#!/bin/sh\nexit 1\n", 0755)
+	// So is the runtime the collection was opened in.
+	if err := RecordCollectionRuntime(target, "rex"); err != nil {
+		t.Fatal(err)
+	}
 	widget := filepath.Join(target, "widget")
 	if err := os.Remove(filepath.Join(widget, "init-ran")); err != nil {
 		t.Fatal(err)
