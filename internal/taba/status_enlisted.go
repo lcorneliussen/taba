@@ -805,6 +805,17 @@ func (c *Context) statusEnrichRecordsWithIntent(ctx context.Context, intent Stat
 	if recorded != 0 {
 		c.statusProgress(fmt.Sprintf("Using %d recorded merges", recorded))
 	}
+	if len(pending) != 0 && StatusForgeStrategy() == StatusForgeStrategyBatch {
+		c.statusProgress(fmt.Sprintf("Reading %d pull requests in batches", len(pending)))
+		resolved := statusBatchEnlisted(ctx, intent, records, identities, pending, details)
+		rest := pending[:0:0]
+		for _, i := range pending {
+			if !resolved[i] {
+				rest = append(rest, i)
+			}
+		}
+		pending = rest
+	}
 	if len(pending) != 0 {
 		c.statusProgress(fmt.Sprintf("Collecting %d pull request facts", len(pending)))
 	}

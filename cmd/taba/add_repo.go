@@ -16,7 +16,7 @@ import (
 
 func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 	var collection, branch, name, target, worktree, base, harness, worker, work string
-	var tip, separate, adHoc bool
+	var tip, separate, adHoc, replaceMissing bool
 	cmd := &cobra.Command{
 		Use:   "add-repo <repo|clone-url|path> [...]",
 		Short: "Add repository worktrees to a collection",
@@ -42,9 +42,10 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 	}
 	cmd.Flags().BoolVar(&adHoc, "ad-hoc", false, "Under OpenClaw: add repositories the collection's wtc project does not list, as ad hoc ones beside it, once the person chose that")
 	cmd.Flags().BoolVar(&separate, "separate", false, "Under OpenClaw: a GitHub repository the gateway has not cloned yet becomes a conversation of its own")
+	cmd.Flags().BoolVar(&replaceMissing, "replace-missing", false, "Under OpenClaw, once the person agreed: plan a fresh worktree for a missing checkout nothing can restore, continuing from its pushed branch")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if currentHost() == openclaw.HostOpenClaw {
-			return addRepoIntents(args, worktree, base, harness, separate, adHoc, worker, work)
+			return addRepoIntents(args, worktree, base, harness, separate, adHoc, worker, work, replaceMissing)
 		}
 		if tip {
 			_, _ = os.Stderr.WriteString("note: --tip is already the default\n")
@@ -58,6 +59,8 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 			return err
 		}
 		repos := args
+		adding := startProgress("adding "+strings.Join(args, ", "), *asJSON)
+		defer adding.Stop()
 		if c.AdHoc && collection != "" {
 			// Refuse before anything is registered or prompted for.
 			if err := c.RequireWorkspace("add-repo --collection"); err != nil {
@@ -71,14 +74,15 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 			var ask func(string, string) (string, error)
 			if !*asJSON && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stderr.Fd()) {
 				in := bufio.NewReader(os.Stdin)
-				ask = func(repo, suggested string) (string, error) {
+				ask = askBesideProgress(adding, func(repo, suggested string) (string, error) {
 					fmt.Fprintf(os.Stderr, "%s: development branch and PR target [%s]: ", repo, suggested)
 					answer, err := in.ReadString('\n')
 					return strings.TrimSpace(answer), err
-				}
+				})
 			}
 			repos = make([]string, 0, len(args))
 			for _, spec := range args {
+				adding.Step("registering " + spec)
 				repo, err := c.RegisterAdHocRepo(taba.AdHocRepoOptions{Spec: spec, Name: name, Target: target, Ask: ask})
 				if err != nil {
 					return err
@@ -88,11 +92,24 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 		} else if name != "" || target != "" {
 			return fmt.Errorf("--name and --target apply to ad-hoc collections and local projects; edit the harness registry instead")
 		}
-		result, err := c.AddRepositories(taba.AddRepoOptions{Collection: collection, Repos: repos, Branch: branch})
+		result, err := c.AddRepositories(taba.AddRepoOptions{Collection: collection, Repos: repos, Branch: branch, Progress: adding.Step})
+		adding.Stop()
 		if err != nil {
 			return err
 		}
 		return emit(envelope{OK: true, Data: result, Summary: "done: added repositories to " + result.Collection}, *asJSON)
 	}
 	root.AddCommand(cmd)
+}
+
+// askBesideProgress wraps a terminal question so the progress line steps
+// aside while it is asked, since the question needs the line the spinner
+// draws on, and comes back naming the registration it serves.
+func askBesideProgress(p *progress, ask func(repo, suggested string) (string, error)) func(repo, suggested string) (string, error) {
+	return func(repo, suggested string) (string, error) {
+		p.Step("")
+		answer, err := ask(repo, suggested)
+		p.Step("registering " + repo)
+		return answer, err
+	}
 }

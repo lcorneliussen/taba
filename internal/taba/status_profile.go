@@ -173,7 +173,8 @@ type StatusProfileBudget struct {
 }
 
 // StatusProfileWaits is time spent waiting: for the forge budget to refill
-// before an explicit refresh was admitted, and for a contended cache lock.
+// before a settling read was admitted (an explicit refresh never waits), and
+// for a contended cache lock.
 type StatusProfileWaits struct {
 	Admissions  int   `json:"admissions"`
 	AdmissionMS int64 `json:"admission_ms"`
@@ -570,6 +571,9 @@ func (r StatusProfileReport) Table() string {
 	if r.Reader != nil {
 		fmt.Fprintf(&b, "reader: %d answered by the shared reader, %d left queued, %d read for other panes, waited %s (%d)\n",
 			r.Reader.Scheduled, r.Reader.Queued, r.Reader.Led, statusProfileSeconds(r.Reader.WaitMS), r.Reader.Waits)
+	}
+	if line, _ := StatusForgeUsageLine(StatusForgeUsages(), time.Now()); line != "" {
+		fmt.Fprintf(&b, "machine, last hour: %s\n", line)
 	}
 	return b.String()
 }

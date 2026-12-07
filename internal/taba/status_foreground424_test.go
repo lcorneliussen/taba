@@ -2,7 +2,6 @@ package taba
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -65,6 +64,14 @@ func TestStatusForeground424CooldownAndCustomBudgetAreHonest(t *testing.T) {
 					foreground424Budget(t, forge, 0, time.Now())
 				}
 				got, out := foreground424Refresh(context.Background(), PRRecord{Number: "7"}, "example/widget", forge)
+				if reason == "shared-budget" {
+					// An explicit refresh is never held back by the budget:
+					// it reads, and here the provider fails.
+					if got.State != "OPEN" || got.Freshness == "deferred" || foreground424Count(calls) == 0 {
+						t.Fatalf("explicit refresh held back by the budget: %+v %+v calls=%d", got, out, foreground424Count(calls))
+					}
+					return
+				}
 				retry, err := time.Parse(time.RFC3339Nano, out.RetryAt)
 				if got.State != "OPEN" || got.Freshness != "deferred" || out.Reason != reason || err != nil || !retry.After(time.Now()) || foreground424Count(calls) != 0 {
 					t.Fatalf("%+v %+v retryError=%v", got, out, err)
@@ -89,17 +96,15 @@ func TestStatusForeground424ProviderRetryAfter(t *testing.T) {
 }
 
 func TestStatusForeground424CancellationNeverStartsLater(t *testing.T) {
-	for _, blocked := range []string{"list-lock", "budget-lock", "refill"} {
+	for _, blocked := range []string{"list-lock", "budget-lock"} {
 		t.Run(blocked, func(t *testing.T) {
 			calls := foreground424Fixture(t, `printf '%s' '{"number":7,"state":"OPEN"}'`)
 			forge := "github.com"
 			var unlock func()
 			if blocked == "list-lock" {
 				unlock, _ = statusLockCache(statusForgeEntryPath("openprs", forge, "example/widget", "open"))
-			} else if blocked == "budget-lock" {
-				unlock, _ = statusLockCache(statusForgeStatePath("budget", forge))
 			} else {
-				foreground424Budget(t, forge, 0, time.Now())
+				unlock, _ = statusLockCache(statusForgeStatePath("budget", forge))
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
 			defer cancel()
@@ -122,7 +127,9 @@ func TestStatusForeground424CancellationNeverStartsLater(t *testing.T) {
 	}
 }
 
-func TestStatusForeground424ConcurrentRequestsStayWithinBurst(t *testing.T) {
+// Concurrent explicit refreshes all go through: they take the tokens left
+// and never drive the bucket below empty.
+func TestStatusForeground424ConcurrentRequestsTakeTheTokensLeft(t *testing.T) {
 	foreground424Fixture(t, "exit 99\n")
 	forge := "github.com"
 	foreground424Budget(t, forge, 4, time.Now())
@@ -132,23 +139,19 @@ func TestStatusForeground424ConcurrentRequestsStayWithinBurst(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			defer cancel()
-			results <- statusTakeForegroundToken(ctx, forge)
+			results <- statusTakeForegroundToken(context.Background(), forge)
 		}()
 	}
 	wg.Wait()
 	close(results)
-	admitted := 0
 	for err := range results {
-		if err == nil {
-			admitted++
-		} else if !errors.Is(err, context.DeadlineExceeded) {
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if admitted != 4 {
-		t.Fatalf("admitted=%d want 4", admitted)
+	burst, every := statusForgeAllowance(forge)
+	if tokens, _ := statusReadForgeBudget(statusForgeStatePath("budget", forge), burst, every, time.Now()); tokens != 0 {
+		t.Fatalf("tokens left = %d, want 0", tokens)
 	}
 }
 
@@ -171,18 +174,16 @@ func TestStatusForeground424UnsafeLockFailsClosed(t *testing.T) {
 	}
 }
 
-func TestStatusForeground562AdmittedAfterRefill(t *testing.T) {
+func TestStatusForeground562NeverWaitsForARefill(t *testing.T) {
 	foreground424Fixture(t, "exit 99\n")
 	t.Setenv("WTC_FORGE_MIN_INTERVAL", "1")
 	forge := "github.com"
 	foreground424Budget(t, forge, 0, time.Now())
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	start := time.Now()
-	if err := statusTakeForegroundToken(ctx, forge); err != nil {
-		t.Fatalf("foreground refresh not admitted after the refill: %v", err)
+	if err := statusTakeForegroundToken(context.Background(), forge); err != nil {
+		t.Fatalf("explicit refresh refused by an empty bucket: %v", err)
 	}
-	if waited := time.Since(start); waited < 500*time.Millisecond {
-		t.Fatalf("admitted after %s from an empty bucket; want a wait for the refill", waited)
+	if waited := time.Since(start); waited > 200*time.Millisecond {
+		t.Fatalf("explicit refresh waited %s for a refill", waited)
 	}
 }

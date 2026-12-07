@@ -1746,8 +1746,8 @@ test("a captured batch cannot duplicate an in-flight individual author handoff",
 
 
 test("publication preparation checks cancellation after revalidation and account lookup", async () => {
- for(const kind of ["composer","panel"])for(const boundary of ["revalidation","options"]){
-  const step={step:"push",by:"wtc",approve:"person",gateway:"github_publish",key:"push:h1",reason:"Push exact commits"};
+ for(const kind of ["composer","panel"])for(const boundary of ["revalidation","options"])for(const cli of ["taba","wtc"]){ // taba:allow-wtc: steps from a CLI before the rename
+  const step={step:"push",by:cli,approve:"person",gateway:"github_publish",key:"push:h1",reason:"Push exact commits"};
   const r=repo("api",{ahead:1,unpublished:1,next:step,choices:{recommended:step.key,actions:[{...step,available:true}]}});
   personal={state:"connected",account:{login:"demo"},generation:"g1"};
   const {host,view}=await mount(kind,collection([r]));let release;
@@ -1800,8 +1800,8 @@ test("catch-up selections dispatch on one click without redundant single-choice 
 
 
 test("manual catch-up with alternatives promises Run rather than an agent handoff", async () => {
- for(const kind of ["composer","panel"]){
-  const step={step:"catch-up",by:"wtc",approve:"agent",command:["wtc","catch-up"],key:"catchup:h1",reason:"Merge the current base cleanly"};
+ for(const kind of ["composer","panel"])for(const cli of ["taba","wtc"]){ // taba:allow-wtc: steps from a CLI before the rename
+  const step={step:"catch-up",by:cli,approve:"agent",command:[cli,"catch-up"],key:"catchup:h1",reason:"Merge the current base cleanly"};
   const r=repo("api",{next:step,choices:{recommended:step.key,actions:[{...step,available:true},{step:"follow-pr",by:"agent",skill:"wtc-follow",key:"follow:h1",available:true}]}});
   const {host,view}=await mount(kind,collection([r]));
   try{
@@ -1936,7 +1936,7 @@ test("running compact batch controls show disabled state while cancellation stay
 
 test("collapsed card exposes the top action without expanding for local work", async () => {
  const rows = ["api", "docs"].map(name => {
-  const next = { step: "catch-up", by: "wtc", command: ["wtc", "catch-up"], key: `${name}:catchup:h1`, reason: "Behind main" };
+  const next = { step: "catch-up", by: "taba", command: ["taba", "catch-up"], key: `${name}:catchup:h1`, reason: "Behind main" };
   return repo(name, { next, choices: { recommended: next.key, actions: [{ ...next, available: true }] } });
  });
  const { host, view } = await mount("composer", collection(rows));

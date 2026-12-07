@@ -577,6 +577,9 @@ func NewCollectionAtRoot(root string, opt NewOptions) (NewResult, *Context, erro
 		return result, nil, err
 	}
 	owner := filepath.Join(root, ".bare", recorded.Harness+".git")
+	if opt.Progress != nil {
+		opt.Progress("fetching " + recorded.Harness)
+	}
 	if _, err := gitOutput("--git-dir="+owner, "fetch", "--prune", "origin"); err != nil {
 		return result, nil, err
 	}
@@ -620,6 +623,9 @@ func NewCollectionAtRoot(root string, opt NewOptions) (NewResult, *Context, erro
 		}
 		_ = os.RemoveAll(harness)
 		_ = os.Remove(target)
+	}
+	if opt.Progress != nil {
+		opt.Progress("checking out harness")
 	}
 	if _, err := gitOutput(args...); err != nil {
 		cleanup()

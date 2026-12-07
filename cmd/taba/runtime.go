@@ -39,6 +39,20 @@ func startContext() (*taba.Context, error) {
 	return c, nil
 }
 
+// serviceContext is startContext for what starts, enlists or provisions
+// services, or opens their tunnels. Services run from every checkout: an
+// evicted one is explained, not left to fail on a missing path (#327).
+func serviceContext() (*taba.Context, error) {
+	c, err := startContext()
+	if err != nil {
+		return nil, err
+	}
+	if err := refuseMissingGatewayCheckouts(c.Collection, "services need every checkout of this collection"); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
 // refuseWorkerServices refuses a worker's collection under OpenClaw: one
 // named <task>--<worker> beside its task's collection.
 func refuseWorkerServices(collection string, getenv func(string) string) error {
@@ -101,6 +115,9 @@ A name without its repository works when only one repository has it.`),
 		if err != nil {
 			return err
 		}
+		if err := refuseMissingGatewayCheckouts(c.Collection, "rendering reads every checkout of this collection"); err != nil {
+			return err
+		}
 		result, err := c.RenderRuntime(dryRun)
 		if err != nil {
 			return err
@@ -137,7 +154,7 @@ A name without its repository works when only one repository has it.`),
 	}
 	provision := &cobra.Command{Use: "provision [repo/task-or-group]", Short: "Run idempotent resource hooks without starting services", Args: cobra.MaximumNArgs(1)}
 	provision.RunE = func(cmd *cobra.Command, args []string) error {
-		c, err := startContext()
+		c, err := serviceContext()
 		if err != nil {
 			return err
 		}
@@ -178,7 +195,7 @@ func runtimeActionCommand(action string, asJSON *bool) *cobra.Command {
 		if wait < 0 {
 			return fmt.Errorf("--wait must be nonnegative")
 		}
-		load := startContext
+		load := serviceContext
 		if action == "down" {
 			load = runtimeContext
 		}

@@ -8,6 +8,7 @@ import { renderPRPreview } from "./pr-preview.js";
 // this panel publishes through that owner, the way the chat's own Publish PR
 // button does for a session's single checkout.
 const PLUGIN_ID = "wtc";
+const CLI_NAMES = ["taba", "wtc"]; // taba:allow-wtc: steps from a CLI before the rename still name it
 const HOME = "https://taba.sh/";
 const TITLE = "taba Collection";
 
@@ -1363,13 +1364,16 @@ function collectionTables(v) {
     } finally { acting.delete(r.sessionKey); }
   }
   const nextLabel = (s) => ({ "refresh": "Refresh", "svc-up": "Start service", "svc-down": "Stop service", "svc-restart": "Restart service", "svc-tunnel": "Tunnel", "svc-portal": "Portal", "return-to-tip": "Return to tip", "catch-up": "Catch up", "new-branch": "Create a branch", resolve: "Resolve conflicts", merge: "Merge the base", "fix-checks": "Fix checks", "address-review": "Address review", push: "Push", "merge-pr": "Open pull request", commit: "Commit changes", "follow-pr": "Check PR progress", review: "Run independent review" })[s.step] ?? s.step;
+  // A step the CLI takes names it as taba, or as wtc from a CLI before the rename.
+  const byCli = (name) => CLI_NAMES.includes(name);
+  const catchUpCommand = (c) => Array.isArray(c) && c.length === 2 && byCli(c[0]) && c[1] === "catch-up";
   const nextRoute = (s) => s.by === "person" && s.step === "merge-pr" ? "pr"
-    : s.by === "wtc" && s.approve === "person" && s.gateway === "github_publish" ? "publish"
+    : byCli(s.by) && s.approve === "person" && s.gateway === "github_publish" ? "publish"
     : s.by === "agent" && (!s.approve || s.approve === "agent") && s.skill ? "agent"
-    : s.by === "wtc" && s.approve === "agent" && s.command?.[0] === "wtc" && s.command?.[1] === "catch-up" ? "run"
-    : s.by === "wtc" && !s.approve && JSON.stringify(s.command) === JSON.stringify(["wtc", "catch-up"]) ? "run" : null;
+    : byCli(s.by) && s.approve === "agent" && byCli(s.command?.[0]) && s.command?.[1] === "catch-up" ? "run"
+    : byCli(s.by) && !s.approve && catchUpCommand(s.command) ? "run" : null;
   const nextPayload = (r, step) => ({ ownerSessionKey: r.sessionKey, key: step.key,
-    ...(step.step === "catch-up" && step.by === "wtc" && step.approve === "agent" ? { approveCatchUp: true } : {}) });
+    ...(step.step === "catch-up" && byCli(step.by) && step.approve === "agent" ? { approveCatchUp: true } : {}) });
   async function actNext(r, logId = uuid()) {
     if (r.next?.step === "commit" && commitBlocked(r)) return;
     if (batchIsRunning() || v.alive?.() === false) return;

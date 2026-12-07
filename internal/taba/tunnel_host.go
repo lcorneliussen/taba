@@ -160,6 +160,98 @@ func (p *tunnelProviderRuntime) confirmHostStopped(call tunnelEffectCall) error 
 	return nil
 }
 
+// tunnelHostTaskIdle names the task states, read from a running runner's own
+// task list, in which the host is not running and will not run without a new
+// start. "missing" means the list does not name the task. Runner states such
+// as "absent" are excluded: status copies them onto every task when the runner
+// is gone, and a runner that stops between reads proves nothing about a host.
+func tunnelHostTaskIdle(state string) bool {
+	switch state {
+	case "idle", "exited", "done", "failed", "missing", "blocked":
+		return true
+	}
+	return false
+}
+
+// hostEnded observes whether a pending host start's session effect is over.
+// A running runner must report the host task not running; without a runner,
+// the host's own process record must prove its processes gone. A recorded
+// observation, when present, must always show parent and child absent.
+// False with no error means the host may still be running: keep the start.
+func (p *tunnelProviderRuntime) hostEnded(ctx context.Context, call tunnelEffectCall) (tunnelEffectResult, bool, error) {
+	result := tunnelEffectResult{}
+	m, task, err := p.hostTask(call)
+	if err != nil {
+		return result, false, err
+	}
+	receipts := []tunnelResourceRef{}
+	for _, r := range call.Entry.Resources {
+		if r.Kind != "host-task" {
+			continue
+		}
+		if r.Ownership != "owned" || r.Owner != call.Owner || r.Scope != call.Owner || r.ID != task.Path || r.Lifetime != "session" || r.Instance != call.OperationID {
+			return result, false, fmt.Errorf("exact owned host start receipt required")
+		}
+		receipts = append(receipts, r)
+	}
+	if len(receipts) == 0 {
+		return result, false, fmt.Errorf("exact owned host start receipt required")
+	}
+	runner, err := runtimeRunnerStateContext(ctx, m)
+	if err != nil {
+		return result, false, fmt.Errorf("owned runner state unknown; retain session")
+	}
+	observed := false
+	switch runner {
+	case "running":
+		for _, item := range p.c.runtimeStatusContext(ctx, m) {
+			if item.Path != task.Path {
+				continue
+			}
+			if !tunnelHostTaskIdle(item.State) {
+				return result, false, nil
+			}
+			observed = true
+		}
+		if !observed {
+			return result, false, fmt.Errorf("owned host task state unknown; retain session")
+		}
+	case "absent":
+	default:
+		return result, false, fmt.Errorf("owned runner is %s; retry once it settles", runner)
+	}
+	path := filepath.Join(p.c.tunnelHostDir(call.Entry.Key), "ready.json")
+	if err = runtimeSafeParents(p.c.runtimeRoot(), path); err != nil {
+		return result, false, err
+	}
+	data, err := readTunnelBoundedFile(path, 8192)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// The host writes its record before it launches a provider child, so
+		// none was launched. Only the runner can say the parent is gone.
+		if !observed {
+			return result, false, fmt.Errorf("host process observation missing; retain session receipt")
+		}
+	case err != nil:
+		return result, false, fmt.Errorf("host process observation unreadable; retain session receipt")
+	default:
+		var ready tunnelHostReady
+		d := json.NewDecoder(bytes.NewReader(data))
+		d.DisallowUnknownFields()
+		if !tunnelUniqueJSONKeys(json.NewDecoder(bytes.NewReader(data))) || d.Decode(&ready) != nil || ready.Schema != 1 || ready.Owner != call.Owner {
+			return result, false, fmt.Errorf("host process observation differs from retained start")
+		}
+		if !observed && (ready.OperationID != call.OperationID || ready.Definition != call.Entry.Definition) {
+			return result, false, fmt.Errorf("host process observation differs from retained start")
+		}
+		if err = ready.disposed(); err != nil {
+			return result, false, err
+		}
+	}
+	result.Remove = receipts
+	return result, true, nil
+}
+
 func (p *tunnelProviderRuntime) stopHostTask(ctx context.Context, call tunnelEffectCall) error {
 	for _, receipt := range call.Entry.Resources {
 		if receipt.Kind != "host-task" {

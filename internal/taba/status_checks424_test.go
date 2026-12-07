@@ -102,7 +102,9 @@ func TestStatusChecks424FallbackMetadataFailureKeepsChecks(t *testing.T) {
 }
 
 func TestStatusChecks424CancelBeforeLockAndHTTP(t *testing.T) {
-	for _, where := range []string{"lock", "http", "refill"} {
+	// An explicit refresh never waits for a refill, so only a held lock or
+	// an HTTP request in flight can be cancelled.
+	for _, where := range []string{"lock", "http"} {
 		t.Run(where, func(t *testing.T) {
 			entered := make(chan struct{}, 1)
 			var hits atomic.Int32
@@ -119,9 +121,6 @@ func TestStatusChecks424CancelBeforeLockAndHTTP(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer unlock()
-			}
-			if where == "refill" {
-				foreground424Budget(t, "bitbucket.org", 0, time.Now())
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -140,9 +139,6 @@ func TestStatusChecks424CancelBeforeLockAndHTTP(t *testing.T) {
 				case <-time.After(2 * time.Second):
 					t.Fatal("no HTTP request")
 				}
-			} else if where == "refill" {
-				// The empty bucket refills in 8 s; the request is waiting for it.
-				time.Sleep(100 * time.Millisecond)
 			}
 			cancel()
 			select {

@@ -44,6 +44,19 @@ type statusLoadedMsg struct {
 	fetched   taba.StatusFetchReport
 	err       error
 	at        time.Time
+	// forgeUsage is the machine's forge usage line after this refresh.
+	forgeUsage statusForgeUsage
+}
+
+// statusForgeUsage is the pane's line about how status reads the forges.
+type statusForgeUsage struct {
+	line string
+	warn bool
+}
+
+func statusReadForgeUsage() statusForgeUsage {
+	line, warn := taba.StatusForgeUsageLine(taba.StatusForgeUsages(), time.Now())
+	return statusForgeUsage{line: line, warn: warn}
 }
 
 type statusOpenedMsg struct{ err error }
@@ -98,6 +111,7 @@ type statusTUIModel struct {
 	background        time.Duration
 	nextRefresh       time.Time
 	lastRefresh       time.Time
+	forgeUsage        statusForgeUsage
 	paintAt           time.Time // UI clock only; never an observation timestamp
 	width             int
 	height            int
@@ -321,7 +335,7 @@ func statusTUIRefreshID(ctx context.Context, c *taba.Context, all, procs, noFetc
 			return statusLoadedMsg{err: err, at: time.Now()}
 		}
 		snapshot, report, err := receiver.StatusLiveSnapshotWithFetchAge(all, noFetch, fetchAge)
-		return statusLoadedMsg{receiver: receiver, snapshot: snapshot, fetched: report, err: err, at: time.Now()}
+		return statusLoadedMsg{receiver: receiver, snapshot: snapshot, fetched: report, err: err, at: time.Now(), forgeUsage: statusReadForgeUsage()}
 	})
 }
 func statusTUIRefreshWithCollector(c *taba.Context, procs bool, collect func(*taba.Context) statusLoadedMsg) tea.Cmd {
@@ -402,7 +416,7 @@ func (m *statusTUIModel) startForegroundRefresh() tea.Cmd {
 				snapshot, err = receiver.StatusForegroundSnapshot(ctx)
 			}
 			select {
-			case events <- statusLoadedMsg{receiver: receiver, requestID: id, intent: taba.StatusRefreshForeground, snapshot: snapshot, err: err, at: time.Now()}:
+			case events <- statusLoadedMsg{receiver: receiver, requestID: id, intent: taba.StatusRefreshForeground, snapshot: snapshot, err: err, at: time.Now(), forgeUsage: statusReadForgeUsage()}:
 			case <-ctx.Done():
 			}
 		}()
@@ -741,6 +755,9 @@ func (m statusTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			for _, row := range msg.snapshot.PRs {
 				m.progressLog = append(m.progressLog, statusTUISafe(taba.StatusPRObservationDetail(row)))
 			}
+		}
+		if msg.forgeUsage.line != "" {
+			m.forgeUsage = msg.forgeUsage
 		}
 		if msg.err == nil {
 			m.lastRefresh = statusSnapshotTime(msg.snapshot)
@@ -2299,6 +2316,13 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		header += statusTUIFitANSI(suffix, remaining)
 	}
 	lines := []string{header, ""}
+	if m.forgeUsage.line != "" {
+		tone := statusToneDim
+		if m.forgeUsage.warn {
+			tone = statusToneWarning
+		}
+		lines[1] = statusTUIStyle(statusTUIFitANSI(statusTUISafe(m.forgeUsage.line), width), tone)
+	}
 	if m.refreshing && m.progressStep != "" {
 		elapsed := time.Since(m.startedAt).Truncate(time.Second)
 		if m.startedAt.IsZero() {

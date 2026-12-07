@@ -228,7 +228,9 @@ func (c *Context) ensureBare(repo Repo) (string, error) {
 			return "", err
 		}
 		if changed {
+			c.reportProgress("")
 			fmt.Fprintf(os.Stderr, "%s: origin now follows the registry remote %s\n", repo.Name, repo.Remote)
+			c.reportProgress("fetching " + repo.Name)
 		}
 	}
 	if c.ownerFetches.current(bare) {
@@ -532,6 +534,7 @@ func runRepoLifecycle(worktree, hook string) {
 func (c *Context) runRepoLifecycle(worktree, hook string) {
 	env, err := c.ReceivingEnvironment(os.Environ())
 	if err != nil {
+		c.reportProgress("")
 		fmt.Fprintln(os.Stderr, "lifecycle hook refused:", err)
 		return
 	}
@@ -558,6 +561,9 @@ func (c *Context) runRepoLifecycle(worktree, hook string) {
 }
 
 func (c *Context) runRepoCommand(worktree, hook, program string, args ...string) {
+	// A hook may write to the terminal, and so may its refusal: hide the line
+	// before every hook either way.
+	c.reportProgress("")
 	cmd, err := c.ReceivingCommand(program, args...)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "lifecycle hook refused:", err)

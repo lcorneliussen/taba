@@ -183,47 +183,28 @@ func TestStatusReader634ServesInPriorityOrder(t *testing.T) {
 	}
 }
 
-// An explicit refresh waiting for a refill holds the reserve: a settling
-// read that asks after the refill does not take it, and the refresh does.
-func TestStatusReader634ExplicitRefreshKeepsItsRefill(t *testing.T) {
+// An explicit refresh never waits for the budget: on an empty bucket it is
+// admitted at once, and only a rate-limit cooldown refuses it.
+func TestStatusExplicitRefreshBypassesAnEmptyBudget(t *testing.T) {
 	reader634Fixture(t)
-	advance := budget634Clock(t)
+	budget634Clock(t)
 	const forge = "bitbucket.org"
-	_, every := statusForgeAllowance(forge)
-	// An empty bucket whose next token comes in two seconds.
-	foreground424Budget(t, forge, 0, statusForgeNow().Add(-every+2*time.Second))
+	foreground424Budget(t, forge, 0, statusForgeNow())
 	ctx := context.Background()
-	done := make(chan error, 1)
-	go func() { done <- statusTakeForegroundToken(ctx, forge) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for statusForegroundHeldLocked(t, forge).IsZero() {
-		if time.Now().After(deadline) {
-			t.Fatal("explicit refresh holds no reserve while it waits")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	advance(2 * time.Second)
 	if err := statusTakeForgeTokenAs(ctx, forge, statusTokenSettling); !errors.Is(err, errForgeBudget) {
-		t.Fatalf("settling read took the refill an explicit refresh waits for: %v", err)
+		t.Fatalf("settling read on an empty bucket: %v, want budget spent", err)
 	}
-	if err := <-done; err != nil {
-		t.Fatalf("explicit refresh lost its refill: %v", err)
+	started := time.Now()
+	if err := statusTakeForegroundToken(ctx, forge); err != nil {
+		t.Fatalf("explicit refresh on an empty bucket: %v", err)
 	}
-	// Once the hold is over, settling reads take the reserve again.
-	advance(every + 2*statusForegroundHoldMargin)
-	if err := statusTakeForgeTokenAs(ctx, forge, statusTokenSettling); err != nil {
-		t.Fatalf("settling read after the hold: %v", err)
+	if waited := time.Since(started); waited > time.Second {
+		t.Fatalf("explicit refresh waited %s for the budget", waited)
 	}
-}
-
-func statusForegroundHeldLocked(t *testing.T, forge string) time.Time {
-	t.Helper()
-	unlock, err := statusLockCache(statusForgeStatePath("budget", forge))
-	if err != nil {
-		t.Fatal(err)
+	statusForgeCool(forge, time.Minute)
+	if err := statusTakeForegroundToken(ctx, forge); !errors.Is(err, errForgeCooling) {
+		t.Fatalf("explicit refresh while the forge cools down: %v, want cooling", err)
 	}
-	defer unlock()
-	return statusForegroundHeld(forge)
 }
 
 // reader634BB is a Bitbucket repository example/r1 behind a fake REST API

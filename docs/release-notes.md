@@ -31,6 +31,9 @@ instead. It commits nothing; the rest of this section is the review it leaves
 to you. After the harness PR merges, `wtc upgrade --rollout` catches every
 collection's harness up: clean worktrees and idle agents only, with `mise
 install`, reporting the collections left for their owners.
+A collection that sat idle while the control root moved is re-pointed to the
+receiving policy's root when that is unambiguous; see
+[commands](commands.md) for the conditions.
 
 The [rename configuration-input groundwork](rename-config-inputs.md) also
 accepts `.taba-version` and `taba.toml`. When only those names exist, upgrade

@@ -90,11 +90,15 @@ type InitPlan struct {
 	Next     []string   `json:"next,omitempty"`
 	DryRun   bool       `json:"dry_run"`
 	Applied  bool       `json:"applied"`
-	// Target is the folder a remote setup creates its first collection in.
+	// Target is the collection folder that a remote setup or an adoption
+	// creates.
 	Target string `json:"target,omitempty"`
-	// Resumed marks a remote setup that completes an earlier, interrupted one.
+	// Resumed marks a setup that completes an earlier, interrupted one.
 	Resumed bool `json:"resumed,omitempty"`
-	name    string
+	// Adopt details adopting a checkout: what moves, what stays, and the
+	// ignored files that may move to scoped configuration.
+	Adopt *AdoptPlan `json:"adopt,omitempty"`
+	name  string
 }
 
 // InitOptions selects what init plans and does.
@@ -104,7 +108,10 @@ type InitOptions struct {
 	Remote     string
 	Collection string
 	Ref        string
-	DryRun     bool
+	// Config selects ignored files of a checkout to adopt into scoped
+	// configuration.
+	Config []string
+	DryRun bool
 }
 
 // Refused reports a location where init can do nothing, and says why.
@@ -146,6 +153,11 @@ func DetectInit(dir string) (InitPlan, error) {
 	} else if statErr != nil && !os.IsNotExist(statErr) {
 		return plan, statErr
 	}
+	// An interrupted adoption is recognized before the project inspection:
+	// part way it may look like a project root or like an unrelated folder.
+	if resumableAdopt(&plan) {
+		return plan, nil
+	}
 	inspection, err := InspectProject(plan.Directory, false)
 	plan.Location, plan.Collection, plan.Project = inspection.Location, inspection.Collection, inspection.Project
 	if err != nil {
@@ -162,6 +174,9 @@ func DetectInit(dir string) (InitPlan, error) {
 		plan.Place = InitProjectRoot
 		plan.Reason = "this is a project root: nothing to initialize"
 		plan.Next = initializedNext("")
+		if plan.Project != nil && plan.Project.Mode == "local" {
+			plan.Next = append(plan.Next, branding.Text("{{command}} init --remote <url> — attach an existing project repository, keeping this project's owners and checkouts"))
+		}
 		return plan, nil
 	case LocationCollection:
 		plan.Place = InitMemberCollection
@@ -191,7 +206,13 @@ func DetectInit(dir string) (InitPlan, error) {
 			return plan, nil
 		}
 		plan.Place = InitGitCheckout
-		plan.Options = append(plan.Options, InitOption{Choice: InitAdopt, Flag: "--adopt", Label: "Adopt this checkout in place into a project, keeping local work", Default: true, Planned: true, Issue: "#569"})
+		if blocking := adoptBlockers(plan.Directory); len(blocking) > 0 {
+			plan.Blocking = blocking
+			plan.Reason = "this checkout cannot be adopted in place: " + strings.Join(blocking, "; ") + ". Nothing was changed"
+			plan.Next = []string{branding.Text("{{command}} new --standalone <folder> " + plan.Directory + " — work on it in an ad-hoc collection instead, leaving the checkout where it is")}
+			return plan, nil
+		}
+		plan.Options = append(plan.Options, InitOption{Choice: InitAdopt, Flag: "--adopt", Label: "Adopt this checkout in place into a local project, keeping local work; attach a project repository now with --remote <url> or later", Default: true})
 		return plan, nil
 	}
 	plan.Kept, plan.Blocking, err = folderContents(plan.Directory)
@@ -339,7 +360,17 @@ func PlanInit(opt InitOptions) (InitPlan, error) {
 	if opt.Choice == InitRemote && !plan.Offers(InitRemote) {
 		if resumed, ok := resumableRemote(plan, opt.Remote); ok {
 			plan = resumed
+		} else if plan.Place == InitProjectRoot && plan.Project != nil && plan.Project.Mode == "local" {
+			if opt.Collection != "" || opt.Ref != "" {
+				return plan, errors.New("attaching a project repository keeps the existing collections: --collection and --ref do not apply")
+			}
+			plan.Choice = InitRemote
+			plan.Reason = "attaching a project repository to this local project"
+			return plan, planAttach(&plan, opt.Remote, nil)
 		}
+	}
+	if len(opt.Config) > 0 && opt.Choice != InitAdopt {
+		return plan, errors.New("--config applies to --adopt")
 	}
 	if !plan.Offers(opt.Choice) {
 		return plan, &InitChoiceError{Plan: plan, Choice: opt.Choice}
@@ -646,42 +677,6 @@ func applyRemote(plan InitPlan) (*Context, error) {
 	return c, nil
 }
 
-func planAdopt(plan *InitPlan, opt InitOptions) error {
-	root := plan.Directory
-	collection := opt.Collection
-	if collection == "" {
-		collection = DefaultInitCollection
-	}
-	name := filepath.Base(root)
-	if origin, err := gitOutput("-C", root, "remote", "get-url", "origin"); err == nil {
-		if derived, err := remoteName(origin); err == nil {
-			name = derived
-		}
-	}
-	branch, _ := gitOutput("-C", root, "branch", "--show-current")
-	if branch == "" {
-		branch = "its detached HEAD"
-	}
-	changes, _ := gitOutput("-C", root, "status", "--porcelain")
-	dirty := 0
-	if changes != "" {
-		dirty = len(strings.Split(changes, "\n"))
-	}
-	plan.Target = filepath.Join(root, collection)
-	plan.Steps = []InitStep{
-		{Action: "move", Path: filepath.Join(root, ".bare", name+".git"), Detail: "the checkout's .git becomes the project's shared owner; history, refs, local branches, stashes, hooks and config stay"},
-		{Action: "write", Path: filepath.Join(root, ".taba", "config", "repos.yml"), Detail: "the project registry, listing " + name},
-		{Action: "write", Path: filepath.Join(root, ProjectDescriptorFile), Detail: "marks the folder as a local project root"},
-		{Action: "move", Path: filepath.Join(plan.Target, name), Detail: fmt.Sprintf("the working files become a worktree of that owner, still on %s; uncommitted changes (%d paths, staged, unstaged or untracked) stay as they are", branch, dirty)},
-		{Action: "write", Path: filepath.Join(plan.Target, CollectionDescriptorFile), Detail: "makes " + collection + " the project's first collection"},
-	}
-	plan.Next = []string{
-		"adopting a checkout in place lands with #569; this version shows the plan and changes nothing",
-		branding.Text("{{command}} new --standalone <folder> <path-to-this-checkout> — work on it in an ad-hoc collection today, leaving the checkout where it is"),
-	}
-	return nil
-}
-
 func planPromote(plan *InitPlan) error {
 	c, err := OpenCollection(plan.Collection)
 	if err != nil {
@@ -709,8 +704,8 @@ func planPromote(plan *InitPlan) error {
 	return nil
 }
 
-// ApplyInit carries out a plan PlanInit made. Adopting and promoting only
-// show their plan in this version and change nothing.
+// ApplyInit carries out a plan PlanInit made. Promoting only shows its plan
+// in this version and changes nothing.
 func ApplyInit(plan InitPlan) (InitPlan, error) {
 	if plan.DryRun {
 		return plan, nil
@@ -721,11 +716,19 @@ func ApplyInit(plan InitPlan) (InitPlan, error) {
 			return plan, err
 		}
 	case InitRemote:
+		if plan.Place == InitProjectRoot && plan.Project != nil && plan.Project.Mode == "local" {
+			if err := applyAttach(plan.Directory, plan.Remote, nil); err != nil {
+				return plan, err
+			}
+			break
+		}
 		if _, err := applyRemote(plan); err != nil {
 			return plan, err
 		}
 	case InitAdopt:
-		return plan, errors.New("adopting a checkout in place is not available in this version (#569); nothing was changed. --dry-run shows the plan")
+		if err := applyAdopt(plan); err != nil {
+			return plan, err
+		}
 	case InitPromote:
 		return plan, errors.New("promoting an ad-hoc collection is not available in this version (#152); nothing was changed. --dry-run shows the plan")
 	default:

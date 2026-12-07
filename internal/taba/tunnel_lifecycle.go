@@ -72,6 +72,10 @@ type tunnelLifecycleEffects struct {
 	// Confirmation queries are explicit actions, never status behavior. False
 	// leaves the original intent untouched. There is no automatic hook retry.
 	Confirm func(context.Context, tunnelEffectCall) (tunnelEffectResult, bool, error)
+	// HostEnded observes a pending host start whose local session effect is
+	// over: the runner does not run the host task and its recorded processes
+	// are gone. True returns the session host receipts to forget.
+	HostEnded func(context.Context, tunnelEffectCall) (tunnelEffectResult, bool, error)
 }
 
 type tunnelLifecycle struct {
@@ -758,9 +762,110 @@ func (l tunnelLifecycle) finish(ctx context.Context, key tunnelKey, id, stage st
 	})
 }
 
+// lifecycleHostOnlyStart reports, from the journal alone, whether a pending
+// start's only remaining effect is the local session host it was launching:
+// an uncertain start step under a start-host intent, no confirmed address, and
+// no session or unverified receipt beyond the host task. Registration receipts
+// stay. Whether that host has ended is observed only by settleEndedHostStart.
+func lifecycleHostOnlyStart(e tunnelEntryState) bool {
+	op := e.Operation
+	if op == nil || op.Lifecycle == nil || op.Action != "start" || e.Active != nil || len(op.Steps) == 0 {
+		return false
+	}
+	last := op.Steps[len(op.Steps)-1]
+	if last.Name != "start" || last.Status == "complete" || op.Lifecycle.ProviderIntent == nil || op.Lifecycle.ProviderIntent.Kind != "start-host" {
+		return false
+	}
+	for _, step := range op.Steps[:len(op.Steps)-1] {
+		if step.Status != "complete" {
+			return false
+		}
+	}
+	host := false
+	for _, r := range e.Resources {
+		switch {
+		case r.Ownership == "unverified":
+			return false
+		case r.Kind == "host-task" && r.Lifetime == "session":
+			host = true
+		case r.Lifetime == "session":
+			return false
+		}
+	}
+	return host
+}
+
+// settleEndedHostStart closes a pending start whose session host is gone. The
+// start never confirmed an address, so there is nothing to publish or announce:
+// the uncertain step is withdrawn, the host receipt forgotten, and the
+// operation cancelled, which also revokes the host task's admission. It needs
+// receiver scope, not the start's consent: no effect is replayed. False with
+// no error means the host may still run; the caller keeps the normal path.
+func (l tunnelLifecycle) settleEndedHostStart(ctx context.Context, key tunnelKey, id string) (bool, error) {
+	if err := l.validate(); err != nil {
+		return false, err
+	}
+	if l.Effects.HostEnded == nil {
+		return false, nil
+	}
+	s, err := l.Store.Read(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err = s.validate(l.Owner); err != nil {
+		return false, err
+	}
+	e := lifecycleEntry(&s, key)
+	if e == nil || e.Operation == nil || e.Operation.ID != id || !lifecycleHostOnlyStart(*e) {
+		return false, nil
+	}
+	call, err := l.call(s, *e, "stop")
+	if err != nil {
+		return false, err
+	}
+	if err = l.Effects.Authorize(ctx, call); err != nil {
+		return false, fmt.Errorf("scoped tunnel effect authorization refused: %w", err)
+	}
+	if err = l.Store.Fence(ctx); err != nil {
+		return false, fmt.Errorf("tunnel forward schema could not be persisted")
+	}
+	result, ended, err := l.Effects.HostEnded(ctx, call)
+	if err != nil || !ended {
+		return false, err
+	}
+	for _, r := range result.Remove {
+		if r.Kind != "host-task" || r.Lifetime != "session" {
+			return false, fmt.Errorf("ended host start may forget only its session host receipt")
+		}
+	}
+	return true, l.update(ctx, func(latest *tunnelState) error {
+		current := lifecycleEntry(latest, key)
+		if current == nil || !reflect.DeepEqual(*current, *e) {
+			return errTunnelReconcile
+		}
+		if err := lifecycleApply(current, l.Owner, "stop", tunnelEffectResult{Remove: result.Remove}, true); err != nil {
+			return err
+		}
+		if lifecycleSessionResources(*current) {
+			return fmt.Errorf("tunnel session cleanup receipts remain")
+		}
+		op := current.Operation
+		op.Steps = op.Steps[:len(op.Steps)-1]
+		op.Lifecycle.Cancelled = true
+		// The intent named the host launch now known to be over. Clearing it
+		// keeps the journal readable by builds that know only earlier outcomes.
+		op.Lifecycle.ProviderIntent = nil
+		op.Lifecycle.View = nil
+		op.Lifecycle.Event = nil
+		return nil
+	})
+}
+
 // Reconcile confirms the exact original pending effect, including its persisted
 // event payload. It never interprets absence as permission to replay an effect
-// that an interrupted process might still complete.
+// that an interrupted process might still complete. One case is settled
+// instead of confirmed: a start whose only remaining effect is a session host
+// that is provably gone (settleEndedHostStart) is cancelled, not completed.
 func (l tunnelLifecycle) Reconcile(ctx context.Context, key tunnelKey, id string) error {
 	if err := l.validate(); err != nil {
 		return err
@@ -775,6 +880,9 @@ func (l tunnelLifecycle) Reconcile(ctx context.Context, key tunnelKey, id string
 	e := lifecycleEntry(&s, key)
 	if e == nil || e.Operation == nil || e.Operation.ID != id || e.Operation.Lifecycle == nil {
 		return errTunnelReconcile
+	}
+	if settled, err := l.settleEndedHostStart(ctx, key, id); settled || err != nil {
+		return err
 	}
 	op := e.Operation
 	if len(op.Steps) == 0 {

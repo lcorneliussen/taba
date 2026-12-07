@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+
+	"taba.sh/taba/internal/branding"
 )
 
 func tunnelTaskPath(dir string, key tunnelKey) string {
@@ -86,12 +88,8 @@ func (c *Context) planManagedTunnels(plan *runtimeManifest, native map[string]an
 					if saved.Key != entry.Key {
 						continue
 					}
-					live := saved.Active != nil
-					for _, r := range saved.Resources {
-						live = live || r.Kind == "host-task"
-					}
-					if live {
-						return fmt.Errorf("stop owned named host before replacing its supervisor build")
+					if err := tunnelSupervisorBuildBlocker(saved); err != nil {
+						return err
 					}
 				}
 			}
@@ -100,6 +98,33 @@ func (c *Context) planManagedTunnels(plan *runtimeManifest, native map[string]an
 		plan.Tasks = append(plan.Tasks, item)
 	}
 	return nil
+}
+
+// tunnelSupervisorBuildBlocker refuses a new host task spec while the entry
+// still holds an address or a host receipt. The receipt is bound to the old
+// spec, so the old build must stop or settle it first; the refusal names the
+// entry and the command that does so.
+func tunnelSupervisorBuildBlocker(saved tunnelEntryState) error {
+	live := saved.Active != nil
+	for _, r := range saved.Resources {
+		live = live || r.Kind == "host-task"
+	}
+	if !live {
+		return nil
+	}
+	service := saved.Key.Repo + "/" + saved.Key.Service
+	if saved.Operation != nil && saved.Operation.Lifecycle != nil && saved.Operation.Lifecycle.Definition.Directory != "" {
+		service = saved.Operation.Lifecycle.Definition.Directory + "/" + saved.Key.Service
+	}
+	command := branding.Text("{{command}}") + " svc tunnel " + service + " --name " + saved.Key.Name
+	if lifecycleHostOnlyStart(saved) {
+		return fmt.Errorf("tunnel %s records an unfinished host start; settle it with `%s --action reconcile` before replacing its supervisor build", saved.Key.String(), command)
+	}
+	if saved.Operation != nil && !lifecycleComplete(saved.Operation) {
+		// An uncertain operation refuses stop until it is reconciled.
+		return fmt.Errorf("tunnel %s has an unfinished operation; reconcile it with `%s --action reconcile`, then stop it, before replacing its supervisor build", saved.Key.String(), command)
+	}
+	return fmt.Errorf("tunnel %s still owns its host; stop it with `%s --stop` before replacing its supervisor build", saved.Key.String(), command)
 }
 
 func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {

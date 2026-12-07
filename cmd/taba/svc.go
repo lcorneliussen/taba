@@ -64,7 +64,7 @@ counts as ready once the port answers, and {{command}} svc tunnel can expose it.
 		if cmd.ArgsLenAtDash() != 1 {
 			return errors.New(branding.Text("put the command after --, such as {{command}} svc add web -- npm run dev"))
 		}
-		c, err := startContext()
+		c, err := serviceContext()
 		if err != nil {
 			return err
 		}
@@ -116,7 +116,7 @@ requires --public for the current definition. Status never logs into providers.`
 	tunnel.Flags().BoolVar(&topt.Stop, "stop", false, "Close the tunnel")
 	tunnel.Flags().DurationVar(&topt.Wait, "wait", 60*time.Second, "Wait until the tunnel answers (0 returns immediately)")
 	tunnel.RunE = func(cmd *cobra.Command, args []string) error {
-		load := startContext
+		load := serviceContext
 		if topt.Stop || topt.Action == "stop" || topt.Action == "unregister" || topt.Action == "reconcile" {
 			load = runtimeContext
 		}
