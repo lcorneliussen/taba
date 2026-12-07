@@ -259,8 +259,22 @@ func applyAttach(root, remote string, collections []string) error {
 		return err
 	}
 	_ = os.Remove(filepath.Join(root, ".taba"))
-	// Every collection is set up before mise installs the pinned release, so
-	// a failed install leaves no collection half configured.
+	if err := setupAttached(collections); err != nil {
+		// The root is now a project of the project repository, whose rerun
+		// completes one named collection (main unless --collection says).
+		retry := make([]string, 0, len(collections))
+		for _, collection := range collections {
+			retry = append(retry, branding.Text("{{command}} init --remote "+remote+" --collection "+filepath.Base(collection)))
+		}
+		return fmt.Errorf("the project repository is attached, but setting its collections up failed: %w. Complete it from %s with: %s", err, root, strings.Join(retry, "; "))
+	}
+	return nil
+}
+
+// setupAttached sets every collection up with the attached project
+// repository's configuration, before mise installs the pinned release, so a
+// failed install leaves no collection half configured.
+func setupAttached(collections []string) error {
 	var opened []*Context
 	for _, collection := range collections {
 		c, err := OpenCollection(collection)

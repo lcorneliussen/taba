@@ -584,3 +584,39 @@ func TestAdoptAsksOnATerminal(t *testing.T) {
 		})
 	}
 }
+
+// TestAttachNamesTheCollectionToComplete: an attach whose collection setup
+// fails after the project repository took over says how to complete it,
+// naming the collection, and that rerun completes it.
+func TestAttachNamesTheCollectionToComplete(t *testing.T) {
+	base := initEnv(t)
+	root, appRemote := adoptFixture(t, base)
+	if _, _, err := initCLI(t, root, "init", "--adopt", "--collection", "work", "--yes", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	project := adoptProjectRepository(t, base, "example-project", appRemote)
+	// A receiving environment that is not a regular file stops the setup.
+	blocker := filepath.Join(root, "work", ".env.collection.local")
+	if err := os.Remove(blocker); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(blocker, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := initCLI(t, root, "init", "--remote", project, "--yes", "--json")
+	if err == nil || !strings.Contains(err.Error(), "init --remote "+project+" --collection work") {
+		t.Fatalf("no completion hint naming the collection: %v", err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := initCLI(t, root, "init", "--remote", project, "--collection", "work", "--yes", "--json"); err != nil {
+		t.Fatalf("completing: %v", err)
+	}
+	if out, _, err := initCLI(t, filepath.Join(root, "work"), "project", "show", "--json"); err != nil || decodeInspection(t, out).Data.Location != "member-collection" {
+		t.Fatalf("work after completing: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, "work", ".env.collection")); err != nil {
+		t.Fatalf("work was not set up: %v", err)
+	}
+}

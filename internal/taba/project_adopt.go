@@ -259,14 +259,15 @@ func absoluteLinkInto(root, rel string) string {
 }
 
 // adoptProcesses lists other processes working inside root below its top
-// level, which a move would pull the files out from under. The top level
-// itself stays where it is. On systems where this cannot be checked it
+// level, which a move would pull the files out from under. That includes
+// the shell that started this command, when it works in a subfolder: it is
+// asked to move to the top level, which itself stays where it is. On systems where this cannot be checked it
 // reports nothing.
 func adoptProcesses(root string) []string {
 	self := os.Getpid()
 	var found []string
 	consider := func(pid int, cwd string) {
-		if pid == self || pid == os.Getppid() || cwd == "" || sameCanonicalPath(cwd, root) {
+		if pid == self || cwd == "" || sameCanonicalPath(cwd, root) {
 			return
 		}
 		if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
