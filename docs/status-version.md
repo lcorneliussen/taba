@@ -45,7 +45,9 @@ rebuild or restart. It counts source commits with one `git rev-list` and reads
 the tip pin with one `git show` (two when the tip renamed the pin file), only
 in a single collection's status, never on other commands or in workspace
 sweeps. Followed dev builds (`taba dev mode`) keep their own rebuild and
-handover and get no dev or `running_behind_pin` notices; `TABA_DEV_BUILD=off` suppresses them too.
+handover and get no dev or `running_behind_pin` notices. `TABA_DEV_BUILD=off`
+suppresses the dev notices only, since a restart then selects the pinned
+release.
 Workspace sweeps (`--all`) and standalone checkouts carry no `version` object.
 The live view drops the notices of a cached snapshot and shows its own after
 the first refresh.
