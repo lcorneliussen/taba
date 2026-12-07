@@ -426,3 +426,41 @@ func TestPromotionKeepsAnExternalSecretsRoot(t *testing.T) {
 		t.Fatal("the external secrets root was touched")
 	}
 }
+
+func TestPromotionToleratesAFetchByAnotherCollection(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	before := adoptTestState(t, filepath.Join(f.source, "app"))
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("interrupted")
+	promoteCheckpoint = func(at string) error {
+		if at == "owner" {
+			return stop
+		}
+		return nil
+	}
+	t.Cleanup(func() { promoteCheckpoint = func(string) error { return nil } })
+	if _, err := ApplyInit(plan); !errors.Is(err, stop) {
+		t.Fatalf("not interrupted: %v", err)
+	}
+	promoteCheckpoint = func(string) error { return nil }
+	upstream := filepath.Join(f.base, "upstream-web")
+	adoptGit(t, f.base, "clone", "-q", filepath.Join(f.base, "remotes", "web.git"), upstream)
+	fixtureFile(t, filepath.Join(upstream, "later.txt"), "later\n", 0o644)
+	adoptGit(t, upstream, "add", "-A")
+	adoptGit(t, upstream, "commit", "-q", "-m", "later")
+	adoptGit(t, upstream, "push", "-q", "origin", "main")
+	adoptGit(t, f.webCheckout, "fetch", "-q", "origin")
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatalf("a fetch of the shared owner broke the rerun: %v", err)
+	}
+	if after := adoptTestState(t, filepath.Join(f.source, "app")); after != before {
+		t.Fatalf("app state changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}

@@ -703,7 +703,7 @@ func applyPromote(plan InitPlan) error {
 				continue
 			}
 			worktree := filepath.Join(collection, r.Worktree)
-			if err := verifyAdoption(worktree, &adoptJournal{Head: r.Head, Status: r.Status, Refs: r.Refs, Stash: r.Stash}); err != nil {
+			if err := verifyAdoption(worktree, &adoptJournal{Head: r.Head, Status: r.Status, Refs: r.Refs, Stash: r.Stash}, true); err != nil {
 				return fmt.Errorf("%s: %w; %s keeps the journal: inspect %s, then rerun to verify again", r.Name, err, staging, worktree)
 			}
 		}
@@ -769,7 +769,7 @@ func startPromotion(plan InitPlan) (*promoteJournal, error) {
 		jr := promoteJournalRepo{Name: r.Name, Remote: r.Remote, From: r.From, Record: r.Record, Head: r.Head}
 		if r.Record != "" {
 			jr.Worktree = filepath.Base(r.Worktree)
-			if jr.Status, jr.Refs, jr.Stash, err = adoptFingerprint(filepath.Join(p.Source, jr.Worktree)); err != nil {
+			if jr.Status, jr.Refs, jr.Stash, err = adoptFingerprint(filepath.Join(p.Source, jr.Worktree), true); err != nil {
 				return nil, err
 			}
 		}

@@ -440,7 +440,7 @@ func adoptHead(dir string) (string, error) {
 
 // adoptFingerprint summarizes the Git state adoption must preserve: the
 // working tree and index as status reports them, every ref, and the stashes.
-func adoptFingerprint(dir string) (status, refs, stash string, err error) {
+func adoptFingerprint(dir string, localRefs bool) (status, refs, stash string, err error) {
 	sum := func(args ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 		var stderr bytes.Buffer
@@ -448,6 +448,16 @@ func adoptFingerprint(dir string) (status, refs, stash string, err error) {
 		out, err := cmd.Output()
 		if err != nil {
 			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		}
+		if localRefs && args[0] == "for-each-ref" {
+			var kept []string
+			for _, line := range strings.SplitAfter(string(out), "\n") {
+				_, name, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+				if ref, err := gitref.Parse(name); err != nil || !ref.IsRemoteBranch() {
+					kept = append(kept, line)
+				}
+			}
+			out = []byte(strings.Join(kept, ""))
 		}
 		h := sha256.Sum256(out)
 		return hex.EncodeToString(h[:]), nil
@@ -775,7 +785,7 @@ func applyAdopt(plan InitPlan) error {
 	}
 	// 6. Verify before anything runs in the worktree.
 	if !j.Verified {
-		if err := verifyAdoption(worktree, j); err != nil {
+		if err := verifyAdoption(worktree, j, false); err != nil {
 			return fmt.Errorf("%w; %s keeps the journal: inspect %s, then rerun to verify again", err, staging, worktree)
 		}
 		j.Verified = true
@@ -834,7 +844,7 @@ func startAdoption(plan InitPlan) (*adoptJournal, error) {
 			j.Config = append(j.Config, c.Path)
 		}
 	}
-	if j.Status, j.Refs, j.Stash, err = adoptFingerprint(root); err != nil {
+	if j.Status, j.Refs, j.Stash, err = adoptFingerprint(root, false); err != nil {
 		return nil, err
 	}
 	entries, err := os.ReadDir(root)
@@ -948,7 +958,7 @@ func moveAdoptConfig(root, repo, worktree, rel string) error {
 
 // verifyAdoption checks the worktree against the journal: its own top
 // level, the same HEAD and the same status, refs and stashes.
-func verifyAdoption(worktree string, j *adoptJournal) error {
+func verifyAdoption(worktree string, j *adoptJournal, localRefs bool) error {
 	top, err := gitOutput("-C", worktree, "rev-parse", "--path-format=absolute", "--show-toplevel")
 	if err != nil || !sameCanonicalPath(top, worktree) {
 		return fmt.Errorf("%s is not a working Git worktree after the move", worktree)
@@ -957,7 +967,7 @@ func verifyAdoption(worktree string, j *adoptJournal) error {
 	if err != nil || head != j.Head {
 		return fmt.Errorf("HEAD is %q after the move, not %q", head, j.Head)
 	}
-	status, refs, stash, err := adoptFingerprint(worktree)
+	status, refs, stash, err := adoptFingerprint(worktree, localRefs)
 	if err != nil {
 		return err
 	}
