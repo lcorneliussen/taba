@@ -261,8 +261,8 @@ func absoluteLinkInto(root, rel string) string {
 // adoptProcesses lists other processes working inside root below its top
 // level, which a move would pull the files out from under. That includes
 // the shell that started this command, when it works in a subfolder: it is
-// asked to move to the top level, which itself stays where it is. On systems where this cannot be checked it
-// reports nothing.
+// asked to move to the top level, which itself stays where it is. On
+// systems where this cannot be checked it reports nothing.
 func adoptProcesses(root string) []string {
 	self := os.Getpid()
 	var found []string
@@ -799,6 +799,10 @@ func applyAdopt(plan InitPlan) error {
 	}
 	if a != nil && a.Attach != "" {
 		if err := applyAttach(root, a.Attach, []string{collection}); err != nil {
+			var setup attachSetupError
+			if errors.As(err, &setup) {
+				return fmt.Errorf("%s is adopted into %s, but %w", j.Repo, worktree, err)
+			}
 			return fmt.Errorf("%s is adopted into %s, but %w. %s", j.Repo, worktree, err, branding.Text("To retry, run {{command}} init --remote "+a.Attach+" at the project root"))
 		}
 	}

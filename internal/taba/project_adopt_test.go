@@ -2,9 +2,11 @@ package taba
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -171,5 +173,40 @@ func TestAdoptionRefusesAChangedCheckout(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(root, adoptStaging)); !os.IsNotExist(err) {
 		t.Fatalf("staging folder created: %v", err)
+	}
+}
+
+// TestAdoptProcessesSeesTheParentShell: the shell that started the command
+// is reported when it works in a subfolder of the checkout, since that
+// folder moves. The test runs itself as the command, from such a shell.
+func TestAdoptProcessesSeesTheParentShell(t *testing.T) {
+	if root := os.Getenv("TABA_TEST_ADOPT_PROCESSES_ROOT"); root != "" {
+		fmt.Printf("parent=%d\n%s\n", os.Getppid(), strings.Join(adoptProcesses(root), "\n"))
+		return
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("processes are only checked on Linux and macOS")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The shell waits for the command instead of replacing itself with it.
+	shell := exec.Command("/bin/sh", "-c", `"$0" -test.run='^TestAdoptProcessesSeesTheParentShell$'; exit $?`, os.Args[0])
+	shell.Dir = filepath.Join(root, "sub")
+	shell.Env = append(os.Environ(), "TABA_TEST_ADOPT_PROCESSES_ROOT="+root)
+	out, err := shell.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var parent int
+	if _, err := fmt.Sscanf(string(out), "parent=%d", &parent); err != nil {
+		t.Fatalf("no parent reported: %v\n%s", err, out)
+	}
+	if want := fmt.Sprintf("process %d works in sub", parent); !strings.Contains(string(out), want) {
+		t.Fatalf("parent shell not reported, want %q:\n%s", want, out)
 	}
 }

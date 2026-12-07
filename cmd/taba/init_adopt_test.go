@@ -620,3 +620,32 @@ func TestAttachNamesTheCollectionToComplete(t *testing.T) {
 		t.Fatalf("work was not set up: %v", err)
 	}
 }
+
+// TestAdoptAndAttachNamesTheCollectionToComplete: when adopting and
+// attaching in one run fails in the collection setup, the error gives the
+// one completion that names the collection, not a plain rerun.
+func TestAdoptAndAttachNamesTheCollectionToComplete(t *testing.T) {
+	base := initEnv(t)
+	root, appRemote := adoptFixture(t, base)
+	// The project repository's env.pre hook is not executable, which stops
+	// the collection setup only once that repository has taken over.
+	project, _ := syntheticRemote(t, base, "example-project", map[string]string{
+		".harness-repos.yml":   "schema_version: 1\nrepos:\n  - name: example-project\n    remote: {remote}\n    default_ref: origin/main\n  - name: app\n    remote: " + appRemote + "\n    default_ref: origin/main\n",
+		".taba-version":        "0.2.12\n",
+		"taba.toml":            "",
+		"hooks/wtc/env.pre.sh": "#!/bin/sh\nexit 0\n", // taba:allow-wtc: the hook directory the CLI reads
+	})
+	_, _, err := initCLI(t, root, "init", "--adopt", "--collection", "work", "--remote", project, "--yes", "--json")
+	if err == nil || !strings.Contains(err.Error(), "init --remote "+project+" --collection work") || strings.Contains(err.Error(), "at the project root") {
+		t.Fatalf("want only the completion naming the collection: %v", err)
+	}
+	if err := os.Chmod(filepath.Join(root, "work", "harness", "hooks", "wtc", "env.pre.sh"), 0o755); err != nil { // taba:allow-wtc: the hook directory the CLI reads
+		t.Fatal(err)
+	}
+	if _, _, err := initCLI(t, root, "init", "--remote", project, "--collection", "work", "--yes", "--json"); err != nil {
+		t.Fatalf("completing: %v", err)
+	}
+	if out, _, err := initCLI(t, filepath.Join(root, "work"), "project", "show", "--json"); err != nil || decodeInspection(t, out).Data.Location != "member-collection" {
+		t.Fatalf("work after completing: %v\n%s", err, out)
+	}
+}

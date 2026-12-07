@@ -158,8 +158,9 @@ func planAttach(plan *InitPlan, remote string, adopted *attachAdoption) error {
 
 // applyAttach attaches the project repository at remote. Until its registry
 // is verified to list every repository of the local project with the same
-// remote, nothing but its clone is written, and a clone this run made is
-// removed again on refusal. Then, in order: the project repository is
+// remote, the local project is left as it is: only the bare owner is
+// cloned, or an existing one gets the origin fetch refspec and a fetch, and
+// a clone this run made is removed again on refusal. Then, in order: the project repository is
 // checked out in each collection, the root selection is written, the
 // collections' descriptors are removed, then the project's local registry,
 // pin and descriptor, and last every collection is set up and mise installs
@@ -266,10 +267,17 @@ func applyAttach(root, remote string, collections []string) error {
 		for _, collection := range collections {
 			retry = append(retry, branding.Text("{{command}} init --remote "+remote+" --collection "+filepath.Base(collection)))
 		}
-		return fmt.Errorf("the project repository is attached, but setting its collections up failed: %w. Complete it from %s with: %s", err, root, strings.Join(retry, "; "))
+		return attachSetupError{fmt.Errorf("the project repository is attached, but setting its collections up failed: %w. Complete it from %s with: %s", err, root, strings.Join(retry, "; "))}
 	}
 	return nil
 }
+
+// attachSetupError is a failure after the project repository took over:
+// its message already says how to complete the attach, so a caller adds no
+// retry hint of its own.
+type attachSetupError struct{ error }
+
+func (e attachSetupError) Unwrap() error { return e.error }
 
 // setupAttached sets every collection up with the attached project
 // repository's configuration, before mise installs the pinned release, so a
