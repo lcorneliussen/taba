@@ -421,9 +421,10 @@ func countMentions(line string) int {
 	return n
 }
 
-// countMigratableVariables counts the old-prefix variables on a line that
-// have a TABA_ form. The ones without one stay as they are until taba gives
-// them one, so doctor does not ask for them to be migrated.
+// countMigratableVariables counts the old-prefix variables on a line, except
+// those the harness-references convention lists as having no TABA_ form yet:
+// they stay as they are until taba gives them one, so doctor does not ask for
+// them to be migrated.
 func countMigratableVariables(line string) int {
 	n := 0
 	for _, name := range wtcVariable.FindAllString(line, -1) {
