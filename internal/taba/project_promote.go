@@ -383,6 +383,10 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 	}
 	if !sameCanonicalPath(scope.Root, newSecrets) && !(c.Config.Secrets.Root == "" && sameCanonicalPath(scope.Root, filepath.Join(c.Collection, ".config"))) {
 		blocking = append(blocking, fmt.Sprintf("its [secrets].root resolves to %s, which would change from the project's configuration; set it as an absolute path first", scope.Root))
+	} else if c.Config.Secrets.Root != "" && withinPath(c.Collection, scope.Root) && !(p.Layout == PromoteMoveDown && sameCanonicalPath(scope.Root, filepath.Join(c.Collection, ".config"))) {
+		// The folder it names would move with the collection, while the
+		// setting kept naming the old place.
+		blocking = append(blocking, fmt.Sprintf("its [secrets].root names %s inside the collection, which moves with the promotion; remove the setting to use the default .config, or point it outside the collection first", scope.Root))
 	}
 	if c.Config.Secrets.Root == "" && p.Layout == PromoteParent {
 		if exists(newSecrets) {
@@ -883,8 +887,10 @@ func startPromotion(plan InitPlan) (*promoteJournal, error) {
 // hard-linked or copied as Git's local clone does, then what a clone does
 // not carry: the reflogs (a stash list beyond its newest entry lives there),
 // the repository's own Git configuration such as branch upstreams, and its
-// hooks. It then fetches like any project owner. A rerun completes a mirror
-// that stopped part way and redoes one that never got its name.
+// hooks. Origin and the fetch refspec are set as for any project owner, so
+// later fetches behave like theirs; nothing is fetched here. A rerun
+// completes a mirror that stopped part way and redoes one that never got its
+// name.
 func mirrorOwner(from, owner, remote string) error {
 	if _, err := os.Lstat(owner); os.IsNotExist(err) {
 		tmp := owner + ".promoting"
@@ -944,7 +950,12 @@ func copyOwnerConfig(from, owner string) error {
 	values := map[string][]string{}
 	var keys []string
 	for _, entry := range strings.Split(string(out), "\x00") {
-		key, value, _ := strings.Cut(entry, "\n")
+		// A key listed without a value is a valueless boolean, which Git
+		// reads as true; an empty value would read as false.
+		key, value, hasValue := strings.Cut(entry, "\n")
+		if !hasValue {
+			value = "true"
+		}
 		lower := strings.ToLower(key)
 		if key == "" || strings.HasPrefix(lower, "core.") || strings.HasPrefix(lower, "extensions.") || strings.HasPrefix(lower, "remote.") {
 			continue

@@ -129,6 +129,9 @@ sibling ad-hoc collection <slug> beside it, reusing its repositories.
 			}
 		}
 		if promote {
+			if source, err := taba.Discover(cwd); err == nil && source.AdHoc {
+				return fmt.Errorf("--promote cannot be combined with --issue or --pr: they need a project registry; promote first with %s init --promote", branding.Name())
+			}
 			return fmt.Errorf("--promote applies in an ad-hoc collection; this is not one")
 		}
 		return newFromDirectory(cwd, opt, open, noOpen, *asJSON)

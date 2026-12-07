@@ -83,6 +83,11 @@ func newPromoteFixture(t *testing.T, crowded bool) promoteFixture {
 	adoptGit(t, wt, "commit", "-q", "-m", "unpublished")
 	adoptGit(t, wt, "branch", "-q", "--set-upstream-to=origin/main", "feature")
 	fixtureFile(t, filepath.Join(f.appOwner, "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", 0o755)
+	// A valueless key is a boolean true; it must not become an empty false.
+	fixtureFile(t, filepath.Join(f.appOwner, "config"), string(mustRead(t, filepath.Join(f.appOwner, "config")))+"[promote]\n\tflag\n", 0o644)
+	// Settings and hooks of the collection's own configuration folder.
+	fixtureFile(t, filepath.Join(f.source, ".wtc", "config", "wtc.toml"), "[status]\nreturn_merged = false\n", 0o644) // taba:allow-wtc: the legacy config folder of an existing ad-hoc collection
+	fixtureFile(t, filepath.Join(f.source, ".wtc", "config", "hooks", "env.post"), "#!/bin/sh\nexit 0\n", 0o755)      // taba:allow-wtc: the legacy config folder of an existing ad-hoc collection
 	for i, name := range []string{"stash-a.txt", "stash-b.txt"} {
 		fixtureFile(t, filepath.Join(wt, name), strings.Repeat("s", i+1)+"\n", 0o644)
 		adoptGit(t, wt, "add", name)
@@ -155,6 +160,18 @@ func checkPromoted(t *testing.T, f promoteFixture, crowded bool, before, webBefo
 	}
 	if info, err := os.Stat(filepath.Join(root, ".bare", "app.git", "hooks", "pre-commit")); err != nil || info.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("the owner's hook was not carried over: %v", err)
+	}
+	if got := adoptGit(t, app, "config", "--bool", "promote.flag"); got != "true" {
+		t.Fatalf("a valueless boolean became %q", got)
+	}
+	if settings := string(mustRead(t, filepath.Join(root, ".taba", "config", "wtc.toml"))); !strings.Contains(settings, "return_merged = false") { // taba:allow-wtc: the carried legacy settings file keeps its name
+		t.Fatalf("settings were not carried over: %q", settings)
+	}
+	if c, err := OpenCollection(collection); err != nil || c.Config.Status.ReturnMerged == nil || *c.Config.Status.ReturnMerged {
+		t.Fatalf("the member collection does not read the carried settings: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(root, ".taba", "config", "hooks", "env.post")); err != nil || info.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("the configuration folder's hook was not carried over: %v", err)
 	}
 	if got := adoptTestState(t, filepath.Join(collection, "web")); got != webBefore {
 		t.Fatalf("web state changed:\nbefore:\n%s\nafter:\n%s", webBefore, got)
@@ -271,7 +288,7 @@ func TestPromotionResumesAfterEveryStep(t *testing.T) {
 	}
 	steps := map[bool][]string{
 		false: {"owner", "owners", "relink", "linked", "config", "secrets", "metadata", "verified"},
-		true:  {"owner", "relink", "linked", "staging", "staged", "moved", "config", "metadata", "verified"},
+		true:  {"owner", "owners", "relink", "linked", "staging", "staged", "moved", "config", "secrets", "metadata", "verified"},
 	}
 	for _, crowded := range []bool{false, true} {
 		for _, step := range steps[crowded] {
@@ -343,6 +360,12 @@ func TestPromotionRefusesBeforeMovingAnything(t *testing.T) {
 			fixtureFile(t, filepath.Join(f.workspace, "notes.txt"), "", 0o644)
 			fixtureFile(t, filepath.Join(f.source, promoteStaging, "notes"), "", 0o644)
 		},
+		"secrets root set inside the collection": func(t *testing.T, f promoteFixture) {
+			fixtureFile(t, filepath.Join(f.source, ".wtc", "config", "wtc.toml"), "[secrets]\nroot = \""+filepath.Join(f.source, "secrets")+"\"\n", 0o644) // taba:allow-wtc: the legacy config folder of an existing ad-hoc collection
+			if _, err := RepairGeneratedEnvironment(f.source, false); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"secrets root pinned locally": func(t *testing.T, f promoteFixture) {
 			fixtureFile(t, filepath.Join(f.source, ".env.collection.local"), "TABA_CONFIG_ROOT="+filepath.Join(f.source, ".config")+"\n", 0o644)
 		},
@@ -405,4 +428,31 @@ func TestPromoteThenNew(t *testing.T) {
 	}
 	// The unpublished branch is in the project's owner, for every collection.
 	adoptGit(t, filepath.Join(result.Collection, "app"), "rev-parse", "--verify", "feature")
+}
+
+// TestPromotionKeepsAnExternalSecretsRoot: an absolute [secrets].root
+// outside the collection, allowed as external, resolves the same from the
+// project and is left where it is.
+func TestPromotionKeepsAnExternalSecretsRoot(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	external := filepath.Join(f.base, "vault")
+	fixtureFile(t, filepath.Join(external, "app", ".env"), "fixture\n", 0o600)
+	fixtureFile(t, filepath.Join(f.source, ".wtc", "config", "wtc.toml"), "[secrets]\nroot = \""+external+"\"\nallow_external = true\n", 0o644) // taba:allow-wtc: the legacy config folder of an existing ad-hoc collection
+	if _, err := RepairGeneratedEnvironment(f.source, false); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	c, err := OpenCollection(f.source)
+	if err != nil || !sameCanonicalPath(c.ConfigRoot, external) {
+		t.Fatalf("the member's secrets root is not the external one: %v %+v", err, c)
+	}
+	if _, err := os.Stat(filepath.Join(external, "app", ".env")); err != nil {
+		t.Fatal("the external secrets root was touched")
+	}
 }

@@ -116,6 +116,9 @@ func TestNewStandaloneFromAdHocCollectionMakesASibling(t *testing.T) {
 	if _, _, err := initCLI(t, source, "new", "--standalone", "--promote", "yz"); err == nil {
 		t.Fatal("--standalone and --promote were combined")
 	}
+	if _, _, err := initCLI(t, source, "new", "--promote", "--issue", "api-1", "yz"); err == nil || !strings.Contains(err.Error(), "cannot be combined with --issue or --pr") {
+		t.Fatalf("--promote with --issue: %v", err)
+	}
 }
 
 // TestNewInAdHocCollectionAsksOnATerminal: the default promotes, asking the
