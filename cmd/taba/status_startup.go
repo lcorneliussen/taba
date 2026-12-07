@@ -13,13 +13,22 @@ import (
 )
 
 type statusStartupOptions struct {
-	// standalone is a checkout outside every collection, already opened.
-	standalone                                            *taba.Context
+	// standalone opens the Git checkout at cwd, outside every collection,
+	// behind the loading frame.
+	standalone                                            bool
 	all, procs, reposOnly, noFetch, noClick, click, mouse bool
 	reposChanged, noClickChanged                          bool
 	watchSeconds, fetchAgeSeconds                         int
 	incompatible                                          bool
 }
+
+// The loading view's discovery steps. Tests replace them to hold discovery
+// open and prove the frame and its keys do not wait on it.
+var (
+	statusDiscover       = taba.DiscoverContext
+	statusOpenStandalone = taba.OpenStandaloneContext
+)
+
 type statusDiscoveredMsg struct {
 	receiver *taba.Context
 	err      error
@@ -39,14 +48,23 @@ type statusStartupModel struct {
 }
 
 func (m statusStartupModel) Init() tea.Cmd {
-	if m.options.standalone != nil {
-		c := m.options.standalone.WithStatusContext(m.ctx)
-		return func() tea.Msg { return statusDiscoveredMsg{c, nil} }
-	}
+	// Discovery runs as a command: the loading frame paints, and help and
+	// quit answer, while it reads the file system or waits on Git.
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
 		defer cancel()
-		c, err := taba.DiscoverContext(ctx, m.cwd)
+		if m.options.standalone {
+			c, ok, err := statusOpenStandalone(ctx, m.cwd)
+			if err == nil && ok {
+				return statusDiscoveredMsg{c.WithStatusContext(m.ctx), nil}
+			}
+			if err != nil {
+				return statusDiscoveredMsg{nil, err}
+			}
+			// Not a checkout after all: discovery reports why, as the
+			// one-shot path does.
+		}
+		c, err := statusDiscover(ctx, m.cwd)
 		if err == nil && len(m.args) != 0 {
 			name := m.args[0]
 			if name == "." || name == ".." || filepath.Base(name) != name {

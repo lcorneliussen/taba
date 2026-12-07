@@ -108,26 +108,36 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		// Outside every collection, a Git checkout's own status is the same
 		// status of a standalone one-repository context; see
 		// wtc.OpenStandaloneContext. A collection argument, --all, --cached and
-		// --procs still need a collection. Anything else outside a collection
-		// is an error from discovery, returned without starting the live
-		// view: no alternate screen and no terminal queries whose replies
-		// could outlive the process.
+		// --procs still need a collection. Outside a collection and with no
+		// sign of Git, the error from discovery is returned without starting
+		// the live view: no alternate screen and no terminal queries whose
+		// replies could outlive the process.
+		//
+		// The live view opens a likely checkout (a Git marker at or above
+		// cwd, or GIT_DIR or GIT_WORK_TREE set) itself, behind its loading
+		// frame: opening runs Git, which must not hold back the first paint
+		// (#455). When it turns out not to be a work tree (a stray .git, a
+		// bare repository, a refused safe.directory), the same discovery
+		// error ends the live view after its loading frame; the program's
+		// exit still reads the terminal's pending answers.
 		var c *taba.Context
+		standalone := false
 		if taba.StatusOutsideCollection(cwd) {
 			if len(args) == 0 && !all && !cached && !procs {
-				c, _, err = taba.OpenStandaloneContext(context.Background(), cwd)
-				if err != nil {
+				if interactive && taba.StatusGitCheckoutLikely(cwd) {
+					standalone = true
+				} else if c, _, err = taba.OpenStandaloneContext(context.Background(), cwd); err != nil {
 					return err
 				}
 			}
-			if c == nil {
+			if c == nil && !standalone {
 				interactive = false
 			}
 		}
 		switch {
 		case interactive:
 			var handled bool
-			c, handled, err = runStatusStartup(cwd, args, statusStartupOptions{standalone: c, all: all, procs: procs, reposOnly: reposOnly, noFetch: noFetch, noClick: noClick, click: click, mouse: mouse, reposChanged: cmd.Flags().Changed("repos"), noClickChanged: cmd.Flags().Changed("no-click"), watchSeconds: watchSeconds, fetchAgeSeconds: fetchAgeSeconds, incompatible: local || forge || cached || md || ansi || *asJSON})
+			c, handled, err = runStatusStartup(cwd, args, statusStartupOptions{standalone: standalone, all: all, procs: procs, reposOnly: reposOnly, noFetch: noFetch, noClick: noClick, click: click, mouse: mouse, reposChanged: cmd.Flags().Changed("repos"), noClickChanged: cmd.Flags().Changed("no-click"), watchSeconds: watchSeconds, fetchAgeSeconds: fetchAgeSeconds, incompatible: local || forge || cached || md || ansi || *asJSON})
 			if handled || err != nil {
 				return err
 			}
