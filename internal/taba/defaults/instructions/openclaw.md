@@ -27,13 +27,26 @@ separate conversation per repository is only for when the person asks for one
 (`--separate`, or a spawn of your own with `visible: true`). Parallel work is
 a collection of its own (below).
 
-If `wtc add-repo` refuses because an existing collection retains a repository
-link to a missing checkout, do not rerun it as a repair or choose another name
-to bypass the refusal. Inspect the existing collection's native controls or
-ask an authorized gateway operator. A missing checkout does not establish its
-owner or whether recovery is available. This check covers retained local links;
-it does not detect every existing owner or prevent duplicate plans when the
-checkout is healthy. A sandbox may not have this local evidence.
+OpenClaw's idle cleanup can evict a collection's worktrees: the folder stays,
+its repository links point at checkouts that are gone. `taba status <name>`
+lists them under `missing`, each with its `recovery` and what to do. Never
+rerun `taba add-repo` to repair a collection, and never choose another name to
+get around its refusal: a spawn of the same name is refused while the old
+owner holds it, and another name splits the collection's branch.
+
+- `restorable`: ask the person to use **Restore** on the Collection card, or a
+  gateway admin to run `openclaw worktrees restore <worktreeId>` (it needs
+  `operator.admin`). Do not restore it yourself.
+- `snapshot-expired`, `snapshot-unavailable`, `no-record`: nothing can restore
+  it. Tell the person what `remoteBranch` it would continue from (or that
+  nothing was pushed), and only once they agree run
+  `taba add-repo <repo> --worktree <name> --replace-missing`.
+- `unknown`: ask the person to check the card, or a gateway admin to check
+  `openclaw worktrees list`.
+
+`taba svc up` stops while a checkout is missing; start services once it is
+back. `taba add-repo` for a repository already live in the collection plans
+nothing. A sandbox has no local evidence of missing checkouts.
 
 ## Parallel work: a collection of its own
 

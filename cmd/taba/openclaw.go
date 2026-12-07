@@ -196,7 +196,12 @@ pull request with them. One left out keeps what was recorded before.`,
 // the worktrees, so that it owns them and can publish them. A collection with
 // a harness resolves names through the harness's registry, and gets a
 // worktree of the harness itself first; a worker never does.
-func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separate, adHoc bool, worker, work string) error {
+//
+// A repository that already has a live worktree of that name is not planned
+// again. A collection with a missing checkout is refused with what the
+// gateway's records say about recovering it, unless replaceMissing confirms a
+// fresh worktree for checkouts nothing can restore (#327).
+func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separate, adHoc bool, worker, work string, replaceMissing bool) error {
 	sandbox := openclaw.GatewayFromEnv(os.Getenv) != nil
 	// A sandbox emits intents only. Gateway base and project records must
 	// never be written into a sandbox's private filesystem.
@@ -256,13 +261,22 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 	}
 	// Check all retained repository links, including the harness, before a
 	// selected repository can record a base or produce even a partial plan.
+	var missing []missingCheckout
 	if localFolder != "" {
-		if err := checkRetainedPlannerLinks(gatewayStateDir(), localFolder); err != nil {
+		if missing, err = missingGatewayCheckouts(gatewayStateDir(), localFolder, target, onceNativeRecords()); err != nil {
 			return err
 		}
 	}
+	if err := gateMissingCheckouts(missing, replaceMissing); err != nil {
+		return err
+	}
+	var live map[string][]string
+	if !sandbox {
+		live, _ = openclaw.ManagedCollections(gatewayStateDir())
+	}
 	var intents []openclaw.Intent
-	var projects []string
+	var projects, present, replaced []string
+	replacedLinks := map[string]bool{}
 	for _, add := range adds {
 		arg, branch := add.arg, add.branch
 		// The gateway takes a base by its short name.
@@ -274,6 +288,13 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 		if err != nil {
 			return err
 		}
+		// A live worktree of this name already belongs to an owner: a
+		// second spawn of it would be refused, so there is nothing to plan.
+		if !sandbox && hasLiveWorktree(live[target], project, gitURL) {
+			present = append(present, repo)
+			continue
+		}
+		replacing := missingFor(missing, repo, gitURL)
 		instructions := "You own the " + repo + " worktree of collection " + target + branding.Text(". The collection's session works in it; do nothing until it asks you to. When asked to publish, run {{command}} publish in your worktree and carry out its plan.")
 		if worker != "" {
 			instructions = workerTask(target, repo, work)
@@ -353,6 +374,17 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 				}
 			}
 		}
+		if replacing != nil {
+			replacedLinks[replacing.Repo] = true
+			// The fresh worktree continues the collection's branch where it
+			// was pushed; its publication base stays as recorded.
+			if replacing.RemoteBranch != "" {
+				base = replacing.RemoteBranch
+				replaced = append(replaced, repo+" continues from "+replacing.RemoteBranch)
+			} else {
+				replaced = append(replaced, repo+" starts afresh: no pushed "+replacing.Branch+" exists, so work that was never pushed is not in it")
+			}
+		}
 		in, err := openclaw.AddRepo(repo, project, gitURL, target, base, instructions)
 		if err != nil {
 			return err
@@ -364,6 +396,12 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 		if project != "" && !add.resolved {
 			projects = append(projects, project)
 		}
+	}
+	if len(intents) == 0 && len(present) > 0 {
+		// Nothing to do: no binding, no records, no spawn.
+		plan := openclaw.NewPlan()
+		plan.Warnings = append(plan.Warnings, strings.Join(present, ", ")+" already in collection "+target+": nothing to add.")
+		return printPlan(plan)
 	}
 	if worker == "" && recordsGatewayState {
 		// Only a plan that can be carried out binds the collection: to its
@@ -380,6 +418,17 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 		}
 	}
 	plan := openclaw.NewPlan(intents...)
+	if len(present) > 0 {
+		plan.Warnings = append(plan.Warnings, strings.Join(present, ", ")+" already in collection "+target+": not added again.")
+	}
+	for _, r := range replaced {
+		plan.Warnings = append(plan.Warnings, "Replacing a missing checkout: "+r+".")
+	}
+	for _, m := range missing {
+		if !replacedLinks[m.Repo] {
+			plan.Warnings = append(plan.Warnings, m.Repo+" is still missing: add it too to replace it.")
+		}
+	}
 	if len(projects) > 0 {
 		plan.Warnings = append(plan.Warnings, "Each of "+strings.Join(projects, ", ")+" must be a project on the gateway under that name. For a GitHub repository that is not, pass owner/name instead: the gateway clones it.")
 	}
@@ -470,47 +519,6 @@ func plannerObservationWithin(stateDir, path string) error {
 	rel, err := filepath.Rel(root, resolved)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return errors.New("cannot inspect retained checkout: link or collection folder escapes the gateway state directory; ownership and recovery availability are unknown")
-	}
-	return nil
-}
-
-func checkRetainedPlannerLinks(stateDir, folder string) error {
-	c, err := taba.OpenCollection(folder)
-	if err != nil {
-		return fmt.Errorf("cannot inspect retained collection links: %w", err)
-	}
-	for _, repo := range c.Registry.Repos {
-		link := filepath.Join(folder, repo.Name)
-		info, err := os.Lstat(link)
-		if os.IsNotExist(err) {
-			continue // No retained link: this check makes no ownership claim.
-		}
-		if err != nil {
-			return fmt.Errorf("cannot inspect retained repository link: %w", err)
-		}
-		if info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		target, err := os.Readlink(link)
-		if err != nil {
-			return fmt.Errorf("cannot inspect retained repository link: %w", err)
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(folder, target)
-		}
-		if err := plannerObservationWithin(stateDir, target); err != nil {
-			return err
-		}
-		checkout, err := os.Stat(link)
-		if os.IsNotExist(err) {
-			return fmt.Errorf("repository %s has a retained link to a missing checkout; ownership and recovery availability are unknown. Do not rerun add-repo as a repair: inspect the existing collection's native controls or ask an authorized gateway operator", repo.Name)
-		}
-		if err != nil {
-			return fmt.Errorf("cannot inspect retained checkout: %w", err)
-		}
-		if !checkout.IsDir() {
-			return errors.New("cannot inspect retained checkout: repository link does not point to a directory; ownership and recovery availability are unknown")
-		}
 	}
 	return nil
 }
@@ -988,15 +996,38 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 	if err != nil {
 		return err
 	}
+	read := onceNativeRecords()
 	if len(names) == 0 {
 		for name := range all {
 			names = append(names, name)
+		}
+		// A collection whose worktrees were all evicted has no managed
+		// worktree left, only its folder of links to them (#327).
+		for _, name := range gatewayCollectionFolders(gatewayStateDir()) {
+			if _, ok := all[name]; ok {
+				continue
+			}
+			if folder := openclaw.CollectionFolder(gatewayStateDir(), name); folder != "" {
+				if missing, err := retainedMissingLinks(gatewayStateDir(), folder); err == nil && len(missing) > 0 {
+					names = append(names, name)
+				}
+			}
 		}
 		sort.Strings(names)
 	}
 	result := map[string]gatewayCollection{}
 	for _, name := range names {
-		result[name] = gatewayCollectionStatus(name, all, subs, openclaw.NewStatusProfile())
+		col := gatewayCollectionStatus(name, all, subs, openclaw.NewStatusProfile())
+		if col.Folder != "" {
+			missing, err := missingGatewayCheckouts(gatewayStateDir(), col.Folder, name, read)
+			switch {
+			case err != nil:
+				col.MissingError = err.Error()
+			case len(missing) > 0:
+				col.Missing = missing
+			}
+		}
+		result[name] = col
 	}
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -1023,8 +1054,20 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 		for _, wk := range result[name].Workers {
 			fmt.Fprintf(w, "  %s\n", wk)
 		}
+		for _, m := range result[name].Missing {
+			id := ""
+			if m.WorktreeID != "" {
+				id = ", worktree " + m.WorktreeID
+			}
+			fmt.Fprintf(w, "  missing %s: checkout %s is gone; recovery %s (%s%s)\n    to recover: %s\n", m.Repo, m.Path, m.Recovery, m.Reason, id, m.Recover)
+		}
+		if e := result[name].MissingError; e != "" {
+			fmt.Fprintf(w, "  checkouts: %s\n", e)
+		}
 		if len(repos) == 0 {
-			fmt.Fprintln(w, "  (no repositories)")
+			if len(result[name].Missing) == 0 {
+				fmt.Fprintln(w, "  (no repositories)")
+			}
 			continue
 		}
 		fmt.Fprintln(w, "  REPO\tBRANCH\tAGAINST BASE\tTO PUBLISH\tPR")
@@ -1111,6 +1154,11 @@ type gatewayCollection struct {
 	SubSessions []openclaw.WorkerRepo `json:"subSessions,omitempty"`
 	Services    []taba.RuntimeItem    `json:"services"`
 	Error       string                `json:"error,omitempty"`
+	// Missing are the repositories whose managed worktree is gone, with
+	// what the gateway's records say about recovering each (#327).
+	Missing []missingCheckout `json:"missing,omitempty"`
+	// MissingError says why the folder's links could not be inspected.
+	MissingError string `json:"missingError,omitempty"`
 	// Profile is where reading this collection spent its time, as counts
 	// and durations only.
 	Profile *taba.StatusProfileReport `json:"profile,omitempty"`

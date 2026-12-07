@@ -16,7 +16,7 @@ import (
 
 func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 	var collection, branch, name, target, worktree, base, harness, worker, work string
-	var tip, separate, adHoc bool
+	var tip, separate, adHoc, replaceMissing bool
 	cmd := &cobra.Command{
 		Use:   "add-repo <repo|clone-url|path> [...]",
 		Short: "Add repository worktrees to a collection",
@@ -42,9 +42,10 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 	}
 	cmd.Flags().BoolVar(&adHoc, "ad-hoc", false, "Under OpenClaw: add repositories the collection's wtc project does not list, as ad hoc ones beside it, once the person chose that")
 	cmd.Flags().BoolVar(&separate, "separate", false, "Under OpenClaw: a GitHub repository the gateway has not cloned yet becomes a conversation of its own")
+	cmd.Flags().BoolVar(&replaceMissing, "replace-missing", false, "Under OpenClaw, once the person agreed: plan a fresh worktree for a missing checkout nothing can restore, continuing from its pushed branch")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if currentHost() == openclaw.HostOpenClaw {
-			return addRepoIntents(args, worktree, base, harness, separate, adHoc, worker, work)
+			return addRepoIntents(args, worktree, base, harness, separate, adHoc, worker, work, replaceMissing)
 		}
 		if tip {
 			_, _ = os.Stderr.WriteString("note: --tip is already the default\n")

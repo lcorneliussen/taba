@@ -36,6 +36,11 @@ func startContext() (*taba.Context, error) {
 	if err := refuseWorkerServices(c.Collection, os.Getenv); err != nil {
 		return nil, err
 	}
+	// Services run from every checkout: an evicted one is explained, not
+	// left to fail on a missing path (#327).
+	if err := refuseMissingGatewayCheckouts(c.Collection, "services need every checkout of this collection"); err != nil {
+		return nil, err
+	}
 	return c, nil
 }
 
@@ -99,6 +104,9 @@ A name without its repository works when only one repository has it.`),
 	render.RunE = func(cmd *cobra.Command, args []string) error {
 		c, err := runtimeContext()
 		if err != nil {
+			return err
+		}
+		if err := refuseMissingGatewayCheckouts(c.Collection, "rendering reads every checkout of this collection"); err != nil {
 			return err
 		}
 		result, err := c.RenderRuntime(dryRun)
