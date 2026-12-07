@@ -261,8 +261,9 @@ func absoluteLinkInto(root, rel string) string {
 // adoptProcesses lists other processes working inside root below its top
 // level, which a move would pull the files out from under. That includes
 // the shell that started this command, when it works in a subfolder: it is
-// asked to move to the top level, which itself stays where it is. On
-// systems where this cannot be checked it reports nothing.
+// asked to move to the top level, which itself stays where it is. It sees
+// only processes whose working directory this user can read (/proc on
+// Linux, lsof on macOS); elsewhere, or when lsof fails, it reports nothing.
 func adoptProcesses(root string) []string {
 	self := os.Getpid()
 	var found []string

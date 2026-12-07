@@ -90,7 +90,8 @@ type InitPlan struct {
 	Next     []string   `json:"next,omitempty"`
 	DryRun   bool       `json:"dry_run"`
 	Applied  bool       `json:"applied"`
-	// Target is the folder a remote setup creates its first collection in.
+	// Target is the collection folder that a remote setup or an adoption
+	// creates.
 	Target string `json:"target,omitempty"`
 	// Resumed marks a setup that completes an earlier, interrupted one.
 	Resumed bool `json:"resumed,omitempty"`
