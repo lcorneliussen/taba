@@ -191,7 +191,7 @@ func TestProjectShowLocations(t *testing.T) {
 			show: []string{"Location: ad-hoc collection " + adhoc, "Project:  none (ad hoc)", "Repositories: none listed yet"},
 			list: []string{"No project: " + adhoc + " is a standalone ad-hoc collection", "project show"}},
 		{name: "uninitialized", tree: plain, dir: plain, location: "uninitialized",
-			show: []string{"Location: uninitialized", "init", "not a\ncommand yet", "no machine-wide project list"},
+			show: []string{"Location: uninitialized", "init", "new --standalone", "no machine-wide project list"},
 			list: []string{"not in a", "no machine-wide project list"}},
 		{name: "shared owners", tree: owners, dir: underOwners, location: "uninitialized",
 			show: []string{"Location: uninitialized", owners + " holds shared owners in .bare/", "env root --harness <owner>"},
@@ -283,12 +283,12 @@ func TestProjectHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"project root", "member collection", "ad-hoc collection", "uninitialized", "no machine-wide list", "  list ", "  show ", "  configure ", "not\ncommands yet", "conflict or\nincomplete"} {
+	for _, want := range []string{"project root", "member collection", "ad-hoc collection", "uninitialized", "no machine-wide list", "  list ", "  show ", "  configure ", "  init ", "same command as", "conflict or\nincomplete"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("project help lacks %q:\n%s", want, help)
 		}
 	}
-	for _, unwanted := range []string{"  init ", "  adopt ", "  scaffold ", ".harness-repos.yml"} {
+	for _, unwanted := range []string{"  adopt ", "  scaffold ", ".harness-repos.yml"} {
 		if strings.Contains(help, unwanted) {
 			t.Errorf("project help shows %q:\n%s", unwanted, help)
 		}

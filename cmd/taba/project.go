@@ -38,10 +38,10 @@ WTC_GATEWAY_GIT names the gateway's service.
 configure writes defaults to the project root's .config folder; a
 collection's own configuration still overrides them.
 
-Initializing a new project and adopting an existing checkout as one are not
-commands yet. {{command}} init makes an ad-hoc collection.`),
+init sets a project up where it runs; it is the same command as
+{{command}} init. One standalone ad-hoc collection is {{command}} new --standalone.`),
 		Args: cobra.NoArgs}
-	project.AddCommand(projectListCommand(asJSON), projectShowCommand(asJSON))
+	project.AddCommand(projectListCommand(asJSON), projectShowCommand(asJSON), initCommand("init [directory]", asJSON))
 	configure := &cobra.Command{Use: "configure", Short: "Write a project default", Args: cobra.NoArgs}
 
 	var opt taba.ProjectTunnelOptions
@@ -271,9 +271,9 @@ func locationPhrase(kind taba.LocationKind, collection string) string {
 
 func uninitializedText(sharedOwners string) string {
 	text := branding.Text(`This directory is not in a {{command}} project or collection. Run this from a
-project root or one of its collections, or make an ad-hoc collection here with
-{{command}} init. Initializing a project or adopting a checkout is not a
-command yet.
+project root or one of its collections, or set a project up with
+{{command}} init, which offers what fits here. One standalone ad-hoc
+collection is {{command}} new --standalone.
 `)
 	if sharedOwners != "" {
 		text += fmt.Sprintf(branding.Text(`%s holds shared owners in .bare/ but records no project harness. If it is a

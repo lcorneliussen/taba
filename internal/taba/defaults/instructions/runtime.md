@@ -30,7 +30,7 @@ newer release before changing that constraint. A legacy mprocs binary named
 An optional `[runtime] binary = "/absolute/path/to/dekit"` selects an isolated
 trial binary. Relative binary paths resolve from the harness directory.
 
-An ad-hoc collection (`taba init`) has no harness repository: put the same
+An ad-hoc collection (`taba new --standalone`) has no harness repository: put the same
 `[runtime]` table in its `.wtc/config/wtc.toml`, where relative binary paths
 resolve from `.wtc/config`. Services, tunnels, status and logs then work as in a
 harness collection, and `taba retire .` stops the runner and removes the

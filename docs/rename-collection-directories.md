@@ -20,7 +20,7 @@ Updating existing user configuration happens in place, as with other
 [configuration inputs](rename-config-inputs.md); it does not create a legacy
 directory that would hide the selected configuration.
 
-Fresh `init` and `new` collections still use `.wtc/config`. A new ad-hoc sibling
+Fresh `new --standalone` and `new` collections still use `.wtc/config`. A new ad-hoc sibling
 copies the selected source configuration into its fresh legacy destination.
 `dev install` still builds `.wtc/dev/wtc`, and generated skills, instructions
 and the default collection entry still render into `.wtc`. Rendering recognizes

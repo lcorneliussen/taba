@@ -26,17 +26,41 @@ variable names such as `.wtc/` and `WTC_CONFIG_ROOT` stay as they are.
 The workspace root is an ordinary folder. Each collection contains a worktree
 of your harness and the application repos needed for its task.
 
-## Ad-hoc collection, no harness
+## Ad-hoc project, no harness
 
-For one task across a few repositories, skip the harness:
+To work across a few repositories without a harness repository, make the
+folder an ad-hoc project:
+
+```sh
+mkdir example && cd example
+taba init                           # empty folder: choose the ad-hoc project
+taba new payments-fix
+cd payments-fix
+taba add-repo git@github.com:example-org/api.git
+taba add-repo ~/code/web            # an existing checkout seeds the project's owner
+cd .. && taba new refunds api       # the next task reuses api
+```
+
+`taba init` shows what it found and the plan, and asks before writing; in a
+script use `taba init --local --yes`. The project keeps its registry in
+`.taba/config/repos.yml`, its clones in `.bare/` and its secrets in `.config/`,
+all under the folder, and any number of collections beside them. See
+[projects](projects.md#setting-a-project-up) for every place `taba init`
+recognizes, including setting up from an existing project repository with
+`taba init --remote <url>`.
+
+## Standalone collection
+
+For exactly one task folder that belongs to no project:
 
 ```sh
 mkdir payments-fix && cd payments-fix
-taba init
+taba new --standalone
 taba add-repo git@github.com:example-org/api.git
 taba add-repo ~/code/web            # an existing checkout becomes the owner
 ```
 
+`taba new --standalone <folder> [repo ...]` does the same in a new folder.
 The folder is the collection. Its registry, `.wtc/config/repos.yml`, is local
 and tracked nowhere. The first time a repository is added, `taba add-repo`
 asks for the branch worktrees rest on and pull requests target, suggesting the
