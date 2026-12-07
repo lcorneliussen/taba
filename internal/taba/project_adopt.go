@@ -30,7 +30,8 @@ const adoptStaging = ".taba-adopting"
 
 const adoptJournalFile = "journal.json"
 
-// adoptCheckpoint runs after each step of an adoption. Tests stop an
+// adoptCheckpoint runs after each step of an adoption up to its
+// verification. Tests stop an
 // adoption there to check that a rerun completes it.
 var adoptCheckpoint = func(step string) error { return nil }
 
@@ -804,7 +805,9 @@ func applyAdopt(plan InitPlan) error {
 }
 
 // startAdoption records the checkout's state in a new journal, after
-// checking again that nothing changed since the plan.
+// checking again for blockers and other processes and that HEAD is where the
+// plan found it. The status, refs and stashes it records are the baseline the
+// moved worktree is verified against.
 func startAdoption(plan InitPlan) (*adoptJournal, error) {
 	root, a := plan.Directory, plan.Adopt
 	if blocking := adoptBlockers(root); len(blocking) > 0 {
