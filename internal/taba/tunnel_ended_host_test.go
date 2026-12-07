@@ -14,8 +14,9 @@ import (
 
 // endedHostFixture leaves a collection-scoped cloudflare quick entry the way
 // an interrupted start does (#670): the start step needs reconciliation under
-// a start-host intent, and the only receipt is the session host task. Nothing
-// is launched; the runner and its task list are the fake dekit's files.
+// a start-host intent, and the only receipt is the session host task. No host
+// or provider is launched; the runner and its task list are the fake dekit's
+// files. One disposal case starts a local sleep as a live "provider child".
 type endedHostFixture struct {
 	c       *Context
 	p       *tunnelProviderRuntime
@@ -265,4 +266,81 @@ func TestTunnelSupervisorReplacementNamesEntryAndCommand(t *testing.T) {
 	if err = tunnelSupervisorBuildBlocker(active); err == nil || !strings.Contains(err.Error(), "--name quick --stop") {
 		t.Fatal("live host refusal lacks its stop command", err)
 	}
+}
+
+func TestTunnelSupervisorReplacementAdvisesReconcileForUncertainOperation(t *testing.T) {
+	f := newEndedHostFixture(t)
+	e := f.entry(t)
+	// Still uncertain, but not a host start: stop would refuse it first.
+	e.Operation.Lifecycle.ProviderIntent = nil
+	err := tunnelSupervisorBuildBlocker(e)
+	if err == nil || !strings.Contains(err.Error(), "unfinished operation") || !strings.Contains(err.Error(), "--name quick --action reconcile") {
+		t.Fatal("uncertain operation refusal does not advise reconcile", err)
+	}
+}
+
+func TestTunnelEndedSessionHostGuards(t *testing.T) {
+	extra := func(f endedHostFixture, ownership, lifetime string) tunnelResourceRef {
+		r := tunnelResourceRef{Provider: "cloudflare", Kind: "synthetic-extra", Scope: f.c.tunnelOwner(), ID: "synthetic-" + lifetime, Ownership: ownership, Owner: f.c.tunnelOwner(), Fingerprint: tunnelDigest([]byte(lifetime)), Lifetime: lifetime}
+		if ownership == "unverified" {
+			r.Owner, r.Fingerprint = "", ""
+		}
+		return r
+	}
+	add := func(t *testing.T, f endedHostFixture, r tunnelResourceRef) {
+		t.Helper()
+		if err := f.c.tunnelRuntimeStore().Update(context.Background(), func(s *tunnelState) error {
+			e := lifecycleEntry(s, f.key)
+			e.Resources = append(e.Resources, r)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ name, ownership, lifetime string }{{"other-session-receipt", "owned", "session"}, {"unverified-receipt", "unverified", "registration"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newEndedHostFixture(t)
+			add(t, f, extra(f, tc.ownership, tc.lifetime))
+			f.runner(t, "idle")
+			if lifecycleEndedHostStart(f.entry(t)) {
+				t.Fatal("start with another uncertain effect treated as host-only")
+			}
+			if err := f.c.runManagedTunnel(context.Background(), TunnelOptions{Service: "web", Name: "quick"}, "reconcile", f.p); err == nil {
+				t.Fatal("start with another uncertain effect was settled")
+			}
+			if e := f.entry(t); len(e.Resources) != 2 || !lifecycleUncertain(e.Operation) {
+				t.Fatalf("receipts or pending step discarded: %+v", e)
+			}
+		})
+	}
+	t.Run("runner-gone-foreign-record", func(t *testing.T) {
+		f := newEndedHostFixture(t)
+		f.runner(t, "")
+		r := f.observation(t, nil)
+		r.OperationID = "another-start"
+		f.observe(t, r)
+		if err := f.c.runManagedTunnel(context.Background(), TunnelOptions{Service: "web", Name: "quick"}, "reconcile", f.p); err == nil {
+			t.Fatal("another operation's record proved this host gone")
+		}
+		f.requireRetained(t)
+	})
+	t.Run("registration-receipt-survives", func(t *testing.T) {
+		f := newEndedHostFixture(t)
+		registration := extra(f, "owned", "registration")
+		add(t, f, registration)
+		f.runner(t, "idle")
+		if !lifecycleEndedHostStart(f.entry(t)) {
+			t.Fatal("registration receipt hid the ended host start")
+		}
+		if err := f.c.runManagedTunnel(context.Background(), TunnelOptions{Service: "web", Name: "quick"}, "stop", f.p); err != nil {
+			t.Fatal(err)
+		}
+		e := f.entry(t)
+		if len(e.Resources) != 1 || e.Resources[0] != registration || !lifecycleComplete(e.Operation) || e.Active != nil {
+			t.Fatalf("settle did not keep exactly the registration receipt: %+v", e)
+		}
+		if err := tunnelSupervisorBuildBlocker(e); err != nil {
+			t.Fatal("registration receipt blocks a supervisor build", err)
+		}
+	})
 }

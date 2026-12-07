@@ -862,7 +862,9 @@ func (l tunnelLifecycle) settleEndedHostStart(ctx context.Context, key tunnelKey
 
 // Reconcile confirms the exact original pending effect, including its persisted
 // event payload. It never interprets absence as permission to replay an effect
-// that an interrupted process might still complete.
+// that an interrupted process might still complete. One case is settled
+// instead of confirmed: a start whose only remaining effect is a session host
+// that is provably gone (settleEndedHostStart) is cancelled, not completed.
 func (l tunnelLifecycle) Reconcile(ctx context.Context, key tunnelKey, id string) error {
 	if err := l.validate(); err != nil {
 		return err

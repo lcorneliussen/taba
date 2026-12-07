@@ -120,6 +120,10 @@ func tunnelSupervisorBuildBlocker(saved tunnelEntryState) error {
 	if lifecycleEndedHostStart(saved) {
 		return fmt.Errorf("tunnel %s records an unfinished host start; settle it with `%s --action reconcile` before replacing its supervisor build", saved.Key.String(), command)
 	}
+	if saved.Operation != nil && !lifecycleComplete(saved.Operation) {
+		// An uncertain operation refuses stop until it is reconciled.
+		return fmt.Errorf("tunnel %s has an unfinished operation; reconcile it with `%s --action reconcile`, then stop it, before replacing its supervisor build", saved.Key.String(), command)
+	}
 	return fmt.Errorf("tunnel %s still owns its host; stop it with `%s --stop` before replacing its supervisor build", saved.Key.String(), command)
 }
 
