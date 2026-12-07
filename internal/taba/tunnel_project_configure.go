@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 
 	"taba.sh/taba/internal/branding"
 )
@@ -95,7 +98,7 @@ func ProjectTunnelChoiceError(repo, service, name string) error {
 	if name == "" {
 		name = "<name>"
 	}
-	table := fmt.Sprintf("tunnels.%s.%s.%s", repo, service, name)
+	table := "tunnels." + projectTunnelKeyPart(repo) + "." + projectTunnelKeyPart(service) + "." + projectTunnelKeyPart(name)
 	return fmt.Errorf(`give exactly one of --definition <file> with the complete entry or --disable.
 The file is a tunnel policy document holding schema = 1 and exactly one
 [%[1]s] table, such as
@@ -113,4 +116,13 @@ The file is a tunnel policy document holding schema = 1 and exactly one
 
 A project default may leave out options.listener_port: each collection then
 listens on its own service port.`, table)
+}
+
+var projectTunnelBareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func projectTunnelKeyPart(part string) string {
+	if projectTunnelBareKey.MatchString(part) || strings.HasPrefix(part, "<") {
+		return part
+	}
+	return strconv.Quote(part)
 }

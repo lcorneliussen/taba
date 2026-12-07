@@ -186,4 +186,18 @@ func TestProjectTunnelChoiceErrorTemplateIsDefinition(t *testing.T) {
 	if msg := ProjectTunnelChoiceError("", "web", "tailnet").Error(); !strings.Contains(msg, "[tunnels.<repo>.web.tailnet]") {
 		t.Errorf("unresolved repository not left as a placeholder:\n%s", msg)
 	}
+	msg := ProjectTunnelChoiceError("my.repo", "web", "tail.net").Error()
+	var template []string
+	for _, line := range strings.Split(msg, "\n") {
+		if strings.HasPrefix(line, "  ") {
+			template = append(template, strings.TrimPrefix(line, "  "))
+		}
+	}
+	path := filepath.Join(t.TempDir(), "work", "dotted.toml")
+	filled := strings.NewReplacer("<host node id>", "synthetic-node", "<host>.<tailnet>.ts.net", "host.example.ts.net").Replace(strings.Join(template, "\n"))
+	fixtureFile(t, path, filled+"\n", 0600)
+	policy, err := readTunnelPolicyFile(path)
+	if _, ok := policy.Entries[tunnelKey{"my.repo", "web", "tail.net"}]; err != nil || !ok || len(policy.Entries) != 1 {
+		t.Fatalf("dotted names do not template one entry: %v %+v\n%s", err, policy.Entries, filled)
+	}
 }
