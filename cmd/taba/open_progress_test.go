@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -116,7 +117,12 @@ func recordOpenProgress(t *testing.T) *recordedProgress {
 	previous := openStartProgress
 	openStartProgress = func(step string, machine bool) (func(string), func()) {
 		got.started = append(got.started, step)
-		return func(step string) { got.steps = append(got.steps, step) }, func() { got.stops++ }
+		return func(step string) { got.steps = append(got.steps, step) }, func() {
+			if got.stops == 0 {
+				fmt.Print("<progress stopped>\n")
+			}
+			got.stops++
+		}
 	}
 	t.Cleanup(func() { openStartProgress = previous })
 	return got
@@ -126,8 +132,13 @@ func TestOpenCommandReportsStepsAndStopsTheLine(t *testing.T) {
 	_, _, _, _, collection := openTestFixture(t)
 	countSettleSleeps(t)
 	got := recordOpenProgress(t)
-	if _, stderr, err := initCLI(t, collection, "open", "--no-agent", "--no-status"); err != nil {
+	stdout, stderr, err := initCLI(t, collection, "open", "--no-agent", "--no-status")
+	if err != nil {
 		t.Fatalf("open: %v\n%s", err, stderr)
+	}
+	stopped, result := strings.Index(stdout, "<progress stopped>"), strings.Index(stdout, "==> sample:")
+	if stopped < 0 || result < 0 || stopped > result {
+		t.Fatalf("open printed its results before stopping the line:\n%s", stdout)
 	}
 	if len(got.started) != 1 || got.started[0] != "opening sample" {
 		t.Fatalf("open started %q", got.started)
