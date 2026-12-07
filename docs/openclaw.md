@@ -1011,8 +1011,9 @@ recognises that state and never repairs it by itself:
   `origin/openclaw/<name>`, or says none was pushed. Once the person agrees,
   `taba add-repo <repo> --worktree <name> --replace-missing` plans that fresh
   worktree, starting from the pushed branch, or from the recorded base when
-  nothing was pushed; the publication base stays as recorded. `--replace-missing` refuses while any missing checkout is
-  restorable or its recovery is unknown. If the gateway still binds the name
+  nothing was pushed; the publication base stays as recorded.
+  `--replace-missing` refuses while any missing checkout is restorable or its
+  recovery is unknown. If the gateway still binds the name
   to the old record, its spawn is refused and a gateway admin has to release
   that record first.
 
