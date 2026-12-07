@@ -218,10 +218,7 @@ func main(){if len(os.Args)==4&&os.Args[1]=="--json"&&os.Args[2]=="dev"&&os.Args
 
 func buildVersioned(t *testing.T, out, version string) {
 	t.Helper()
-	cmd := exec.Command("go", "build", "-ldflags", "-X main.version="+version, "-o", out, ".")
-	if raw, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, raw)
-	}
+	buildTestBinary(t, out, version)
 }
 
 // The pinned binary hands over to a newer dev build, runs itself when the dev

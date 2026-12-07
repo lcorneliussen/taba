@@ -16,9 +16,7 @@ import (
 func TestDoctorAllReportsConventionsFromTheWorkspaceRoot(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "taba")
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %s: %v", out, err)
-	}
+	buildTestBinary(t, binary, "")
 	workspace := filepath.Join(root, "workspace")
 	write := func(path, body string) {
 		t.Helper()

@@ -9,6 +9,9 @@ import (
 )
 
 func TestRecoverySerializesDeliveryAndWorkerMerges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays gateway recovery on Git fixtures case by case")
+	}
 	for _, operation := range []string{"delivery", "worker-merge"} {
 		for _, barrier := range []string{"active-marker", "malformed-marker", "held-lock"} {
 			t.Run(operation+"/"+barrier, func(t *testing.T) {

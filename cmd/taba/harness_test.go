@@ -14,9 +14,7 @@ import (
 func TestHarnessCommandsWorkOutsideCollection(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "wtc")
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %s: %v", out, err)
-	}
+	buildTestBinary(t, binary, "")
 	run := func(args ...string) (string, error) {
 		cmd := exec.Command(binary, args...)
 		cmd.Dir = root

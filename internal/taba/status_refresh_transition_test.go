@@ -510,6 +510,9 @@ func status319AssertMerged(t *testing.T, event status319Event) {
 }
 
 func TestStatus319ProductionRefreshTransitionsAcrossProcesses(t *testing.T) {
+	if testing.Short() {
+		t.Skip("refreshes across real collector processes")
+	}
 	t.Setenv("TMPDIR", t.TempDir())
 	statusHideBitbucketLogin(t)
 	primary, head, base := status319Collection(t, "widget")
@@ -801,6 +804,9 @@ func status319ReleasedConsumer() {
 }
 
 func TestStatus319RefreshCoexistsWithReleasedBudgetConsumer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("refreshes across real collector processes")
+	}
 	t.Setenv("TMPDIR", t.TempDir())
 	statusHideBitbucketLogin(t)
 	primary, head, base := status319Collection(t, "widget")
@@ -1097,6 +1103,9 @@ func status319ReleasedEntryPath(kind, forge, slug, key string) string {
 }
 
 func TestStatus319ProductionReleasedCacheWriter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("refreshes across real collector processes")
+	}
 	for _, order := range []string{"active-first", "active-last"} {
 		for _, allowance := range []string{"available", "spent", "cooling"} {
 			t.Run(order+"/"+allowance, func(t *testing.T) {

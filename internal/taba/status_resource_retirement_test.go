@@ -280,6 +280,9 @@ exec "$RETIRE_TEST_GIT" "$@"
 }
 
 func TestStatusResourceRetirementBatchAndFallbackShareCallerBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out a real caller budget")
+	}
 	for _, phase := range []string{"batch", "fallback"} {
 		t.Run(phase, func(t *testing.T) {
 			c := newWorkspaceFixture(t)

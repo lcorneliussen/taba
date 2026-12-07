@@ -26,6 +26,9 @@ func TestStatus424NativeChild(t *testing.T) {
 }
 
 func TestStatus424NativeForegroundFeedback(t *testing.T) {
+	if testing.Short() {
+		t.Skip("drives the native TUI in a real PTY")
+	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Fatal("Python3 required for synthetic PTY acceptance")

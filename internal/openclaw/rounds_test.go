@@ -30,6 +30,9 @@ func mergedPRCommand(t *testing.T, head, merge string) {
 }
 
 func TestCatchUpReturnsMergedBranchesToTip(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays gateway catch-up on Git fixtures case by case")
+	}
 	for _, mode := range []string{"merge", "squash", "already-at-tip", "old-catch-up", "base-advanced-after-old-catch-up"} {
 		t.Run(mode, func(t *testing.T) {
 			c, git := managedWorktree(t, "https://github.com/example-org/docs.git")

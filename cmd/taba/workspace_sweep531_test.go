@@ -132,9 +132,7 @@ func sweep531ExplicitRoot(t *testing.T, workspace string) {
 
 func TestWorkspaceSweepCommandsSkipControlRoot531(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "taba")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	buildTestBinary(t, bin, "")
 	for _, layout := range []string{"default", "explicit"} {
 		t.Run(layout, func(t *testing.T) {
 			workspace := sweep531Workspace(t)

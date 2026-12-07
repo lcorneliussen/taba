@@ -357,6 +357,9 @@ func reloadPipeCleanup(t *testing.T, state string) {
 }
 
 func TestCatchUpReloadSelectedCommand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the real reload budget in real subprocesses; TestCatchUpReloadLogical covers the logic")
+	}
 	if catchUpStatusReloadTimeout != 7500*time.Millisecond || catchUpReloadWaitDelay != 200*time.Millisecond {
 		t.Fatal("production budget or cleanup limit changed")
 	}

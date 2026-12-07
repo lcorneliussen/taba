@@ -105,9 +105,11 @@ func (f *retained545Flow) enlist(number, title string) {
 	}
 }
 
-// budget exhausts (or restores) the shared request allowance.
+// budget exhausts the shared request allowance, or lifts it. A zero minimum
+// interval admits each later read at once; the provider default would make
+// every later pass wait out real token refills (#658).
 func (f *retained545Flow) budget(exhausted bool) {
-	interval := ""
+	interval := "0"
 	if exhausted {
 		interval = "3600"
 	}

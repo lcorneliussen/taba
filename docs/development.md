@@ -18,6 +18,40 @@ then reads no system configuration, and a global configuration that holds
 only a fixture identity. Name a new test setting `WTC_TEST_*` or
 `TABA_TEST_*` so that it reaches the tests.
 
+## Fast tests before a push
+
+```sh
+go test -short ./...
+python3 tools/ci/test-timings.py --shards 4 -short ./...   # the same tests, split
+```
+
+`-short` skips the heavy tests and runs every other one. A heavy test runs
+real processes end to end (a built CLI, a PTY, collector processes, runtime
+tools), waits out a real production timeout or budget, or replays a whole
+multi-repository Git flow case by case. Each skip names its reason. CI runs
+the full suite, so a skipped test still gates the merge.
+
+Go runs the tests of one package one after another. Most tests change the
+process environment or working directory (`t.Setenv`, `t.Chdir`), which
+`t.Parallel()` does not allow; a test whose cases share nothing they change can
+run them in parallel. `--shards N` splits
+each package's top-level tests into N groups by a hash of their names and runs
+each group as its own `go test` process, so the groups run at once and stay
+isolated from each other. Every test is in exactly one group. CI runs the large
+packages the same way, one group per job (`--shard I/N`); see `.github/workflows/ci.yml`.
+
+A new test that is heavy in this sense starts with:
+
+```go
+if testing.Short() {
+	t.Skip("waits out the real reload budget")
+}
+```
+
+Prefer a fake clock or a short test interval where the code has a seam for
+one: such a test stays in the fast tier. Tests that run the CLI binary build it
+once per package with `buildTestBinary` (`cmd/taba/testbinary_test.go`).
+
 ## Dense status tables
 
 The repository, PR and service tables in `taba status` are dense fact tables.

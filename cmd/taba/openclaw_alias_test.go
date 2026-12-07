@@ -12,6 +12,9 @@ import (
 )
 
 func TestOpenClawRenameOldAndNewCollectionsReuseProject(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays add-repo on Git worktrees for 8 inputs")
+	}
 	state, git := harnessGateway(t)
 	withGatewayConfig(t, `{"harnesses":[{"name":"platform","remote":"https://github.com/example-org/platform-harness.git"}]}`)
 	root := filepath.Join(state, "repos", "api")

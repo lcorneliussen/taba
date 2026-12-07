@@ -1013,6 +1013,9 @@ func TestDevRetirementLockOnlyRetryEligibility(t *testing.T) {
 }
 
 func TestDevOneShotFailedPublishKeepsPair(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a dev CLI with the Go toolchain")
+	}
 	collection, source := devFollowFixture(t)
 	old, err := InstallDevBuild(collection, source)
 	if err != nil {
@@ -1134,6 +1137,9 @@ func TestDevFingerprintIncludesCompilerVersionArguments(t *testing.T) {
 }
 
 func TestDevOneShotFailedPublishPreservesLegacyPair(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a dev CLI with the Go toolchain")
+	}
 	collection, source := devFollowFixture(t)
 	if _, err := InstallDevBuild(collection, source); err != nil {
 		t.Fatal(err)

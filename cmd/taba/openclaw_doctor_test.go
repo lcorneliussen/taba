@@ -173,9 +173,7 @@ func TestOpenClawDoctorErrorBranches(t *testing.T) {
 func TestOpenClawDoctorCommand(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "wtc")
-	if out, err := exec.Command("go", "build", "-ldflags", "-X main.version=0.1.43", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %s: %v", out, err)
-	}
+	buildTestBinary(t, binary, "0.1.43")
 	bin := filepath.Join(root, "bin")
 	ws := filepath.Join(root, "ws")
 	for _, dir := range []string{bin, ws} {
