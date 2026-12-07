@@ -58,6 +58,8 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 			return err
 		}
 		repos := args
+		adding := startProgress("adding "+strings.Join(args, ", "), *asJSON)
+		defer adding.Stop()
 		if c.AdHoc && collection != "" {
 			// Refuse before anything is registered or prompted for.
 			if err := c.RequireWorkspace("add-repo --collection"); err != nil {
@@ -72,13 +74,17 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 			if !*asJSON && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stderr.Fd()) {
 				in := bufio.NewReader(os.Stdin)
 				ask = func(repo, suggested string) (string, error) {
+					// The question needs the line the spinner draws on.
+					adding.Step("")
 					fmt.Fprintf(os.Stderr, "%s: development branch and PR target [%s]: ", repo, suggested)
 					answer, err := in.ReadString('\n')
+					adding.Step("registering " + repo)
 					return strings.TrimSpace(answer), err
 				}
 			}
 			repos = make([]string, 0, len(args))
 			for _, spec := range args {
+				adding.Step("registering " + spec)
 				repo, err := c.RegisterAdHocRepo(taba.AdHocRepoOptions{Spec: spec, Name: name, Target: target, Ask: ask})
 				if err != nil {
 					return err
@@ -88,7 +94,8 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 		} else if name != "" || target != "" {
 			return fmt.Errorf("--name and --target apply to ad-hoc collections and local projects; edit the harness registry instead")
 		}
-		result, err := c.AddRepositories(taba.AddRepoOptions{Collection: collection, Repos: repos, Branch: branch})
+		result, err := c.AddRepositories(taba.AddRepoOptions{Collection: collection, Repos: repos, Branch: branch, Progress: adding.Step})
+		adding.Stop()
 		if err != nil {
 			return err
 		}

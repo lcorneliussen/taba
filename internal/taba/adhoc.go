@@ -620,9 +620,11 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 		}
 	}
 	values := map[string]string{"collection": result.Collection, "source": result.Source, "branch": result.IntendedBranch}
+	c.reportProgress("running the new.pre hook")
 	if err := c.RunHook("new.pre", values); err != nil {
 		return result, err
 	}
+	c.reportProgress("creating " + name)
 	if _, err := initializeAdHoc(result.Collection, true); err != nil {
 		return result, err
 	}
@@ -665,6 +667,7 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 	if err != nil {
 		return result, err
 	}
+	target.progress = c.progress
 	// The new standalone collection owns its own control root.
 	if _, err := target.ValidateControlRoot(); err != nil {
 		return result, err
@@ -678,6 +681,7 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 	}
 	result.Repositories = []string{}
 	for _, spec := range opt.Repos {
+		c.reportProgress("registering " + spec)
 		if repo, err := c.Repository(spec); err == nil {
 			if _, err := target.Repository(repo.Name); err == nil {
 				continue // An earlier URL or path spec already named it.
@@ -707,7 +711,7 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 	}
 	registered = true
 	if len(result.Repositories) > 0 {
-		if _, err := target.AddRepositories(AddRepoOptions{Repos: result.Repositories, Branch: opt.Branch}); err != nil {
+		if _, err := target.AddRepositories(AddRepoOptions{Repos: result.Repositories, Branch: opt.Branch, Progress: c.progress}); err != nil {
 			return result, fmt.Errorf("%w (partial collection at %s)", err, result.Collection)
 		}
 	}
@@ -726,6 +730,7 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 	if err := writeLaunchNote(result.Collection, handoff); err != nil {
 		return result, err
 	}
+	c.reportProgress("running the new.post hook")
 	if err := c.RunHook("new.post", values); err != nil {
 		return result, err
 	}

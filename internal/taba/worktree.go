@@ -228,6 +228,7 @@ func (c *Context) ensureBare(repo Repo) (string, error) {
 			return "", err
 		}
 		if changed {
+			c.reportProgress("")
 			fmt.Fprintf(os.Stderr, "%s: origin now follows the registry remote %s\n", repo.Name, repo.Remote)
 		}
 	}
@@ -532,6 +533,7 @@ func runRepoLifecycle(worktree, hook string) {
 func (c *Context) runRepoLifecycle(worktree, hook string) {
 	env, err := c.ReceivingEnvironment(os.Environ())
 	if err != nil {
+		c.reportProgress("")
 		fmt.Fprintln(os.Stderr, "lifecycle hook refused:", err)
 		return
 	}
@@ -558,6 +560,8 @@ func (c *Context) runRepoLifecycle(worktree, hook string) {
 }
 
 func (c *Context) runRepoCommand(worktree, hook, program string, args ...string) {
+	// The hook writes to the terminal itself, and so may its refusal.
+	c.reportProgress("")
 	cmd, err := c.ReceivingCommand(program, args...)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "lifecycle hook refused:", err)

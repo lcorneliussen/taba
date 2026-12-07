@@ -24,11 +24,13 @@ the description indented below it. Help that is captured or piped uses
 headings are bold unless `NO_COLOR` is set or `TERM=dumb`.
 
 Slow steps say what they are doing. At a terminal, the dev-mode rebuild,
-`catch-up`, a one-shot `status` pass and `upgrade` show a spinner with one line
-naming the current step (for example `rebuilding taba (dev mode)` or `fetching
-repositories`) on stderr, and erase it when the step ends, so the command's
-own output is unchanged. Nothing is drawn for a step that ends within a quarter
-of a second. Under Ghostty 1.2 or newer, Windows Terminal and ConEmu the same
+`catch-up`, a one-shot `status` pass, `upgrade`, `new` and `add-repo` show a
+spinner with one line naming the current step (for example `rebuilding taba
+(dev mode)`, `fetching repositories` or `checking out api`) on stderr, and
+erase it when the step ends, so the command's own output is unchanged. Nothing
+is drawn for a step that ends within a quarter of a second. The line steps
+aside whenever a hook, a repository's init or a question writes to the
+terminal, and comes back with the next step. Under Ghostty 1.2 or newer, Windows Terminal and ConEmu the same
 run also reports progress with OSC 9;4, which the terminal shows as a native
 bar or tab indicator, and clears it on every exit, including errors and
 Ctrl-C; other terminals, and any terminal inside herdr, Rex, tmux, screen or
