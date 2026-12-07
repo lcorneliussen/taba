@@ -425,7 +425,7 @@ func (c *Context) statusLocalSnapshot(all, includeChoices bool) (StatusSnapshot,
 		}
 		snapshot.Repos = append(snapshot.Repos, row)
 	}
-	if !all && !c.Standalone {
+	if !all && !c.Standalone && !c.statusSweep {
 		snapshot.Version = c.statusVersion(c.resourceContext(), snapshot.Repos)
 	}
 	if all {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -41,5 +42,22 @@ func TestStatusTUIShowsLoadedVersionNotices(t *testing.T) {
 	view := ansi.Strip(model.View().Content)
 	if !strings.Contains(view, "⚠ newer build 0.2.13-dev.1 installed; restart status") || !strings.Contains(view, "taba catch-up --harness-only") {
 		t.Fatalf("TUI lost version notices:\n%s", view)
+	}
+}
+
+func TestStatusTUIStartupDropsCachedProducerVersionNotices(t *testing.T) {
+	c, snapshot := statusAuth441ModelFixture(t)
+	snapshot.Version = statusVersionFixture().Version
+	if err := c.WriteStatusSnapshot(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if cached, err := c.ReadScopedStatusSnapshot(); err != nil || cached.Version == nil {
+		t.Fatalf("fixture cache lost its version observation: %+v (%v)", cached.Version, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	model := newStatusTUIModel(c, false, false, false, true, true, false, time.Minute, 5*time.Minute, time.Minute, ctx, cancel)
+	if !model.snapshotLoaded || model.snapshot.Version != nil {
+		t.Fatalf("startup showed the cached producer's version notices: loaded=%v %+v", model.snapshotLoaded, model.snapshot.Version)
 	}
 }

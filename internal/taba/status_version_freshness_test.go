@@ -71,7 +71,7 @@ func TestStatusSnapshotObservesHarnessTipPinWithoutFetching(t *testing.T) {
 	CLIVersion = "0.1.8"
 	c := newWorkspaceFixture(t)
 	source := filepath.Join(filepath.Dir(c.Collection), "source-agent-harness")
-	fixtureFile(t, filepath.Join(source, ".wtc-cli-version"), "0.2.0-rc.1\n", 0644)
+	fixtureFile(t, filepath.Join(source, ".wtc-cli-version"), "0.2.0-rc.1\n", 0644) // taba:allow-wtc: the fixture harness uses the legacy pin file
 	fixtureGit(t, "-C", source, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "pin rc")
 	fixtureGit(t, "--git-dir="+filepath.Join(filepath.Dir(c.Collection), ".bare", "agent-harness.git"), "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*")
 
@@ -93,8 +93,30 @@ func TestStatusSnapshotObservesHarnessTipPinWithoutFetching(t *testing.T) {
 	if md := snapshot.Markdown(); !strings.Contains(md, "Version: origin/main pins 0.2.0-rc.1, collection 0.1.9; run "+branding.Text("{{command}}")+" catch-up --harness-only") {
 		t.Fatalf("markdown lost notice:\n%s", md)
 	}
+	sweep := *c
+	sweep.statusSweep = true
+	if part, err := sweep.StatusLocalSnapshot(false); err != nil || part.Version != nil {
+		t.Fatalf("swept collection observed its version: %+v (%v)", part.Version, err)
+	}
 	if all, err := c.StatusLocalSnapshot(true); err != nil || all.Version != nil {
 		t.Fatalf("workspace sweep observed one collection's version: %+v (%v)", all.Version, err)
+	}
+}
+
+func TestStatusHarnessTipPinFollowsRenamedPinFile(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	source := filepath.Join(filepath.Dir(c.Collection), "source-agent-harness")
+	fixtureGit(t, "-C", source, "rm", "-q", ".wtc-cli-version") // taba:allow-wtc: the fixture harness uses the legacy pin file
+	fixtureFile(t, filepath.Join(source, ".taba-version"), "0.2.0\n", 0644)
+	fixtureGit(t, "-C", source, "add", "-A")
+	fixtureGit(t, "-C", source, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "rename pin")
+	fixtureGit(t, "--git-dir="+filepath.Join(filepath.Dir(c.Collection), ".bare", "agent-harness.git"), "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*")
+	snapshot, err := c.StatusLocalSnapshot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := snapshot.Version; v == nil || v.CollectionPin != "0.1.9" || v.HarnessTipPin != "0.2.0" {
+		t.Fatalf("renamed tip pin missed: %+v", v)
 	}
 }
 
@@ -117,8 +139,8 @@ func TestStatusSnapshotObservesOneShotDevBuild(t *testing.T) {
 	commit("one")
 	commit("two")
 	devVersion := "0.1.10-dev.1+dev.g" + built
-	fixtureFile(t, filepath.Join(c.Collection, ".wtc", "dev", "wtc"), "#!/bin/sh\n", 0755)
-	fixtureFile(t, filepath.Join(c.Collection, ".wtc", "dev", "version"), devVersion+"\n"+source+"\n", 0644)
+	fixtureFile(t, filepath.Join(c.Collection, ".wtc", "dev", "wtc"), "#!/bin/sh\n", 0755) // taba:allow-wtc: the one-shot dev build directory keeps its legacy name
+	fixtureFile(t, filepath.Join(c.Collection, ".wtc", "dev", "version"), devVersion+"\n"+source+"\n", 0644) // taba:allow-wtc: the one-shot dev build directory keeps its legacy name
 	if ReadDevBuild(c.Collection) == nil {
 		t.Fatal("fixture dev build is not readable")
 	}
@@ -148,6 +170,29 @@ func TestStatusSnapshotObservesOneShotDevBuild(t *testing.T) {
 	}
 	if v := snapshot.Version; v.DevSourceAhead != 0 || !reflect.DeepEqual(statusVersionKinds(v), []string{StatusVersionDevBuildIgnored}) {
 		t.Fatalf("ignored build observation = %+v", v)
+	}
+
+	cli := filepath.Join(t.TempDir(), "followed")
+	if err := os.Mkdir(cli, 0755); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, filepath.Join(cli, "go.mod"), "module taba.sh/taba\n", 0644)
+	fixtureGit(t, "-C", cli, "init", "-q", "-b", "main")
+	for _, policy := range []string{`{"mode":"on","source":"` + cli + `","revision":"1"}`, `{"mode":"off","revision":"1"}`} {
+		fixtureFile(t, filepath.Join(c.Collection, devPolicyFile), policy, 0600)
+		if follow, err := DevFollowConfiguration(c.Collection); err != nil || follow.Active != strings.Contains(policy, `"on"`) {
+			t.Fatalf("fixture dev policy %s = %+v (%v)", policy, follow, err)
+		}
+		snapshot, err = c.StatusLocalSnapshot(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := snapshot.Version; v.DevBuild != "" || len(v.Notices) != 0 {
+			t.Fatalf("dev policy %s observed a one-shot build: %+v", policy, v)
+		}
+	}
+	if err := os.Remove(filepath.Join(c.Collection, devPolicyFile)); err != nil {
+		t.Fatal(err)
 	}
 
 	t.Setenv(DevBuildDisableEnv, "off")

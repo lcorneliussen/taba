@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -172,13 +173,20 @@ func statusDevSourceAhead(ctx context.Context, build *DevBuild) int {
 }
 
 func statusHarnessTipPin(ctx context.Context, harness string, ref gitref.Ref, name string) string {
-	out, err := statusGitContext(ctx, harness, "show", ref.String()+":"+name)
-	if err != nil {
-		return ""
+	names := []string{name, ".taba-version", ".wtc-cli-version"} // taba:allow-wtc: the tip may still use the legacy pin file
+	for i, candidate := range names {
+		if slices.Contains(names[:i], candidate) {
+			continue
+		}
+		out, err := statusGitContext(ctx, harness, "show", ref.String()+":"+candidate)
+		if err != nil {
+			continue
+		}
+		version, err := releaseVersion(strings.TrimSpace(out))
+		if err != nil {
+			return ""
+		}
+		return version.String()
 	}
-	version, err := releaseVersion(strings.TrimSpace(out))
-	if err != nil {
-		return ""
-	}
-	return version.String()
+	return ""
 }
