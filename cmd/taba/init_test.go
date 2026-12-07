@@ -335,27 +335,34 @@ func TestInitDryRunMatchesWhatIsWritten(t *testing.T) {
 	}
 }
 
-// TestInitPlansOnlyWhereItCannotApply: promoting an ad-hoc collection shows
-// its plan, and applying it changes nothing.
-func TestInitPlansOnlyWhereItCannotApply(t *testing.T) {
+func TestInitPromotesAnAdHocCollection(t *testing.T) {
 	places := initPlaces(t, initEnv(t))
-	for place, flag := range map[taba.InitPlace]string{taba.InitAdHocCollection: "--promote"} {
-		dir := places[place]
-		before := treeOf(t, dir)
-		dry, _, err := initCLI(t, dir, "init", flag, "--dry-run", "--json")
-		dryLong, _, _ := initCLI(t, dir, "project", "init", flag, "--dry-run", "--json")
-		if err != nil || dry != dryLong {
-			t.Fatalf("%s dry run: %v\n%s\n%s", flag, err, dry, dryLong)
-		}
-		if plan := decodeInit(t, dry).Data; len(plan.Steps) == 0 || plan.Choice != taba.InitChoice(strings.TrimPrefix(flag, "--")) {
-			t.Fatalf("%s: no plan: %+v", flag, plan)
-		}
-		if _, _, err := initCLI(t, dir, "init", flag, "--yes"); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
-			t.Fatalf("%s applied: %v", flag, err)
-		}
-		if after := treeOf(t, dir); !slices.Equal(before, after) {
-			t.Fatalf("%s changed files:\nbefore %v\nafter  %v", flag, before, after)
-		}
+	dir := places[taba.InitAdHocCollection]
+	before := treeOf(t, dir)
+	dry, _, err := initCLI(t, dir, "init", "--promote", "--dry-run", "--json")
+	dryLong, _, _ := initCLI(t, dir, "project", "init", "--promote", "--dry-run", "--json")
+	if err != nil || dry != dryLong {
+		t.Fatalf("dry run: %v\n%s\n%s", err, dry, dryLong)
+	}
+	plan := decodeInit(t, dry).Data
+	if plan.Choice != taba.InitPromote || plan.Promote == nil || plan.Promote.Layout != taba.PromoteMoveDown || plan.Promote.Collection != filepath.Join(dir, "main") {
+		t.Fatalf("plan: %+v", plan.Promote)
+	}
+	if after := treeOf(t, dir); !slices.Equal(before, after) {
+		t.Fatalf("dry run changed files:\nbefore %v\nafter  %v", before, after)
+	}
+	if _, _, err := initCLI(t, dir, "init", "--promote"); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("applied without --yes: %v", err)
+	}
+	if _, _, err := initCLI(t, dir, "init", "--promote", "--collection", "first", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	member := filepath.Join(dir, "first")
+	if out, _, err := initCLI(t, member, "project", "show", "--json"); err != nil || decodeInspection(t, out).Data.Location != "member-collection" {
+		t.Fatalf("not a member: %v\n%s", err, out)
+	}
+	if out, _, err := initCLI(t, dir, "init"); err != nil || !strings.Contains(out, "nothing to initialize") {
+		t.Fatalf("rerun at the new root: %v\n%s", err, out)
 	}
 }
 

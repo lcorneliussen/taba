@@ -123,6 +123,8 @@ func (r Ref) Branch() string {
 // IsLocalBranch reports whether r is refs/heads/<branch>.
 func (r Ref) IsLocalBranch() bool { return strings.HasPrefix(r.name, heads) }
 
+func (r Ref) IsRemoteBranch() bool { return strings.HasPrefix(r.name, remotes) }
+
 // RemotePrefix is refs/remotes/<remote>/, the for-each-ref pattern for all
 // of remote's branches, also those with a slash in their name.
 func RemotePrefix(remote string) string { return remotes + remote + "/" }

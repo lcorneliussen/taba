@@ -31,6 +31,12 @@ With `--tracker`, the linking issue does **not** exist yet — create it while
 consuming the launch note, with `tracker: <KEY>` in its frontmatter. Branch names
 stay issue-based everywhere else; the issue carries the tracker link.
 
+From an **ad-hoc collection** (no project), `taba new <slug>` first offers to
+promote it to a local project and create `<slug>` there; without a terminal it
+lists the choice and exits non-zero. Promotion restructures folders, so ask
+the user, then rerun with `--promote` or with `--standalone <slug>` for an
+ad-hoc sibling as before.
+
 ## 2. Pick the repos
 
 Name only what the task touches — extra worktrees are extra catch-up. Names
