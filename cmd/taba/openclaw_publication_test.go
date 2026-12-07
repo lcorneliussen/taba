@@ -24,7 +24,7 @@ func TestNativePublicationRuntimeAssetsAreInstalled(t *testing.T) {
 	if err := writeOpenClawPlugin(dir, "test"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"publication.js", "dist/control-ui/v1/pr-preview.js", "dist/control-ui/v1/vendor/marked.esm.js", "dist/control-ui/v1/vendor/marked.LICENSE"} {
+	for _, name := range []string{"publication.js", "dist/control-ui/v1/pr-preview.js", "dist/control-ui/v1/status-profile.js", "dist/control-ui/v1/vendor/marked.esm.js", "dist/control-ui/v1/vendor/marked.LICENSE"} {
 		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || len(data) == 0 {
 			t.Fatalf("runtime asset %s: %v", name, err)
 		}

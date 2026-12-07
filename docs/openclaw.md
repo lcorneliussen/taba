@@ -659,6 +659,36 @@ timed from the start of its own reading, and `outcome` is always `complete`: the
 gateway path has no partial profile. Like the command's profile, it holds counts
 and durations only, never names, paths, URLs or credentials.
 
+The Collection card turns this into an answer to “why was that slow?”:
+
+- **A refresh's Action log entry** lists how long the first data took to
+  arrive, how long the whole refresh took, and for each status run how the
+  plugin got it (started, joined a run already in flight, or reused one that
+  had just finished). It also gives the time the run queued behind the
+  collection's other runs, how long it ran, and how many status runs the
+  gateway had going at once. For a run that completed, it adds the profile in
+  one line, for example
+  `58 s: forge 49 s (23 gh calls, max 7 s), git 6 s, services 3 s`.
+- **Host busyness on slow actions.** When a refresh or another action (a
+  service start, say) takes 10 seconds or more, or times out, its entry also
+  gets the host's state at that moment from OpenClaw's `system.info`: load
+  relative to cores, host CPU, gateway CPU in cores and event-loop p99 delay.
+  If the connection may not read `system.info`, the entry falls back to the
+  load average and core count the gateway plugin reported with the
+  collection. If neither is known, it says *host busyness unavailable*. An
+  unknown reading is never shown as zero.
+- **A *Busy* badge** appears in the card's header when three or more status
+  runs overlap on the gateway, or when the host's 5-minute load average is
+  above its core count. Its tooltip says which, and suggests closing idle
+  conversations' collection panels.
+
+The collection read carries this as `statusProfile` (`schema: 1`): per run its
+`role` (`collection` or `worker`), `how`, `queuedMs`, `outcome`, `runMs`,
+`concurrent` and the CLI's `profile`, and for the gateway its `inFlight` runs,
+`started`/`joined`/`reused` counters, and the host's `cpuCount` and
+`loadAverage`. Like the profile, it holds no collection, repository or branch
+names.
+
 ## Install
 
 The plugin's visible name is **taba**, formerly wtc, with the bundled SVG mark and selectable
