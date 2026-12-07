@@ -428,9 +428,11 @@ func TestRolloutSeesQuotedPathsAddedUpstream242(t *testing.T) {
 func TestPlainCatchUpNeverReplacesAnEarlierRecoveryPin242(t *testing.T) {
 	c, source := simulate242OverlapFixture(t)
 	fixtureGit(t, "-C", c.Harness, "update-ref", simulate242Pin, source)
-	report, _ := c.CatchUp(CatchUpOptions{Repos: []string{"harness"}, NoSkills: true, NoMCP: true, NoEnv: true, NoSecrets: true})
-	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "earlier recovery snapshot "+source) {
-		t.Fatalf("plain catch-up did not protect the earlier pin: %+v", row)
+	for _, dryRun := range []bool{true, false} {
+		report, _ := c.CatchUp(CatchUpOptions{Repos: []string{"harness"}, DryRun: dryRun, NoSkills: true, NoMCP: true, NoEnv: true, NoSecrets: true})
+		if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "earlier recovery snapshot "+source) {
+			t.Fatalf("dry run %v: plain catch-up did not protect the earlier pin: %+v", dryRun, row)
+		}
 	}
 	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", simulate242Pin); got != source {
 		t.Fatalf("earlier pin replaced by %s", got)

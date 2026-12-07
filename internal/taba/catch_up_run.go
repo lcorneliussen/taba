@@ -565,6 +565,11 @@ func (c *Context) catchUpReconcile(t catchUpTarget, ref gitref.Ref, target strin
 			return "needs-owner", reason
 		}
 	}
+	if status != "" {
+		if earlier, err := catchUpGit(t.path, "rev-parse", "-q", "--verify", catchUpStashRef(t)); err == nil {
+			return "needs-owner", "earlier recovery snapshot " + earlier + " still pinned at " + catchUpStashRef(t) + "; restore it with git stash apply " + earlier + " or delete the ref, then retry; untouched"
+		}
+	}
 	if opt.DryRun {
 		if localOnlyMerge {
 			return "planned", "would merge local " + ref.Short() + " into local-only " + branch + " without pushing; simulated merge is clean (remote not fetched)"
@@ -573,9 +578,6 @@ func (c *Context) catchUpReconcile(t catchUpTarget, ref gitref.Ref, target strin
 	}
 	stash := ""
 	if status != "" {
-		if earlier, err := catchUpGit(t.path, "rev-parse", "-q", "--verify", catchUpStashRef(t)); err == nil {
-			return "needs-owner", "earlier recovery snapshot " + earlier + " still pinned at " + catchUpStashRef(t) + "; restore it with git stash apply " + earlier + " or delete the ref, then retry; untouched"
-		}
 		before, _ := catchUpGit(t.path, "rev-parse", "-q", "--verify", "refs/stash")
 		if !catchUpGitOK(t.path, "stash", "push", "--include-untracked", "-m", "wtc-catch-up "+t.collection+"/"+t.repo) {
 			return "needs-owner", "stash failed; update skipped"
