@@ -624,7 +624,7 @@ func planAdopt(plan *InitPlan, opt InitOptions) error {
 	if opt.Remote != "" {
 		a.Attach = opt.Remote
 		next := slices.Delete(slices.Clone(plan.Next), 2, 3) // attaching is part of this run
-		if err := planAttach(plan, opt.Remote, []string{a.Repo}, []string{plan.Target}); err != nil {
+		if err := planAttach(plan, opt.Remote, &attachAdoption{repo: a.Repo, collection: plan.Target}); err != nil {
 			return err
 		}
 		plan.Next = next

@@ -17,6 +17,10 @@ import (
 // user's configuration, which would stop applying, so attaching refuses it.
 var localProjectFiles = []string{"repos.yml", ".taba-version"}
 
+// attachAdoption names the repository and collection an adoption is about
+// to create, for an attach planned together with it.
+type attachAdoption struct{ repo, collection string }
+
 // localProjectMembers lists the member collections of the local project at
 // root, and those an interrupted attach already gave the project repository's
 // checkout.
@@ -75,9 +79,11 @@ func localProjectRepos(root string) ([]Repo, error) {
 
 // planAttach plans attaching an existing project repository to a local
 // project: its owner joins .bare, every collection gets its checkout, and
-// the project repository's registry takes over from the local one. repos and
-// collections are given when adoption has not created them yet.
-func planAttach(plan *InitPlan, remote string, repos, collections []string) error {
+// the project repository's registry takes over from the local one. An
+// attach after the project exists reads its repositories and collections;
+// one planned together with an adoption is given them through adopted, since
+// they do not exist yet.
+func planAttach(plan *InitPlan, remote string, adopted *attachAdoption) error {
 	name, err := remoteName(remote)
 	if err != nil {
 		return err
@@ -87,8 +93,11 @@ func planAttach(plan *InitPlan, remote string, repos, collections []string) erro
 	// During an adoption the root and its collection still hold the
 	// checkout's own files, which move away first: there is nothing of the
 	// project's to check at their places yet.
-	adopting := repos != nil
-	if !adopting {
+	adopting := adopted != nil
+	var repos, collections []string
+	if adopting {
+		repos, collections = []string{adopted.repo}, []string{adopted.collection}
+	} else {
 		listed, err := localProjectRepos(root)
 		if err != nil {
 			return err

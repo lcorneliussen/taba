@@ -152,8 +152,8 @@ func DetectInit(dir string) (InitPlan, error) {
 	} else if statErr != nil && !os.IsNotExist(statErr) {
 		return plan, statErr
 	}
-	// An interrupted adoption is completed before anything else: part way it
-	// may look like a project root or like an unrelated folder.
+	// An interrupted adoption is recognized before the project inspection:
+	// part way it may look like a project root or like an unrelated folder.
 	if resumableAdopt(&plan) {
 		return plan, nil
 	}
@@ -365,7 +365,7 @@ func PlanInit(opt InitOptions) (InitPlan, error) {
 			}
 			plan.Choice = InitRemote
 			plan.Reason = "attaching a project repository to this local project"
-			return plan, planAttach(&plan, opt.Remote, nil, nil)
+			return plan, planAttach(&plan, opt.Remote, nil)
 		}
 	}
 	if len(opt.Config) > 0 && opt.Choice != InitAdopt {
