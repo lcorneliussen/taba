@@ -392,8 +392,9 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 			} else {
 				// Nothing pushed: start where the collection is compared and
 				// published, its recorded base; without one, the base planned
-				// above (the --base given, or the registry's default).
-				if dir := openclaw.GatewayProjectDirByName(gatewayStateDir(), project); dir != "" {
+				// above (the --base given, or the registry's default). A
+				// worker keeps the start planned above: its task's work.
+				if dir := openclaw.GatewayProjectDirByName(gatewayStateDir(), project); dir != "" && worker == "" {
 					if recorded := openclaw.RecordedBase(dir, target); recorded != "" {
 						base = gitref.RemoteBranch("origin", recorded).Short()
 					}

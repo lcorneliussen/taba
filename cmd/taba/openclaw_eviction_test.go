@@ -482,3 +482,40 @@ func TestGatewayStatusInSandboxReadsNoRecords(t *testing.T) {
 		t.Fatalf("sandbox status reported local evidence: %s", out)
 	}
 }
+
+func TestMissingForMatchesTheSameRepositoryOnly(t *testing.T) {
+	missing := []missingCheckout{{Repo: "api", remote: "https://github.com/example-org/api.git"}}
+	if missingFor(missing, "api", "https://github.com/other-org/api.git") != nil {
+		t.Error("a different repository with the same short name replaced the checkout")
+	}
+	if missingFor(missing, "service-api", "git@github.com:example-org/api.git") == nil {
+		t.Error("the same repository by another URL form was not matched")
+	}
+	if missingFor(missing, "api", "") == nil {
+		t.Error("a project name without a URL was not matched by name")
+	}
+}
+
+// A worker's fresh worktree starts from its task's work, not from the
+// worker's recorded publication base, when nothing of its own was pushed.
+func TestAddRepoReplaceWorkerKeepsTaskStart(t *testing.T) {
+	state := evictionGateway(t)
+	stubNativeWorktrees(t, nativeListing(t), nil) // no record: owner gone
+	retainedFixture(t, state, "327-probe--probe", map[string]bool{"api": true})
+	api := filepath.Join(state, "repos", "api")
+	gitIn(t, api, "branch", "openclaw/327-probe", "HEAD") // the task's unpushed work
+	gitIn(t, api, "update-ref", "refs/remotes/origin/release/2", "HEAD")
+	for _, name := range []string{"327-probe", "327-probe--probe"} {
+		if err := openclaw.RecordBase(api, name, "release/2"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out string
+	var err error
+	out, err = captureStdout(t, func() error {
+		return addRepoIntents([]string{"api"}, "327-probe", "", "", false, false, "probe", "synthetic task", true)
+	})
+	if err != nil || !strings.Contains(out, `"worktreeBaseRef": "openclaw/327-probe"`) {
+		t.Fatalf("worker replacement should start from the task's branch: %s %v", out, err)
+	}
+}

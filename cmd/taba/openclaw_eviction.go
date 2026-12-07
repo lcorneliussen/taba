@@ -319,10 +319,16 @@ func gateMissingCheckouts(missing []missingCheckout, replaceMissing bool) error 
 }
 
 // missingFor is the missing checkout an add-repo request replaces: the link
-// of that registry name, or of the same repository.
+// of the same repository when both remotes are known, else of that name.
 func missingFor(missing []missingCheckout, repo, gitURL string) *missingCheckout {
 	for i, m := range missing {
-		if m.Repo == repo || (gitURL != "" && m.remote != "" && openclaw.SameRepository(gitURL, m.remote)) {
+		if gitURL != "" && m.remote != "" {
+			if openclaw.SameRepository(gitURL, m.remote) {
+				return &missing[i]
+			}
+			continue
+		}
+		if m.Repo == repo {
 			return &missing[i]
 		}
 	}
