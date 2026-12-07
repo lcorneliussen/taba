@@ -3,6 +3,7 @@ package taba
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -53,6 +54,31 @@ func StatusOutsideCollection(start string) bool {
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return true
+		}
+		dir = parent
+	}
+}
+
+// StatusGitCheckoutLikely reports, from the file system alone, whether start
+// may lie in a Git work tree: a .git entry at start or above it, an entry it
+// cannot inspect, or Git's own environment naming a repository. It runs no
+// Git, so the live view can decide before its first paint whether to open the
+// checkout itself (#455); OpenStandaloneContext still decides what it is.
+func StatusGitCheckoutLikely(start string) bool {
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		return true
+	}
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return false
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); !os.IsNotExist(err) {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
 		}
 		dir = parent
 	}
