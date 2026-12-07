@@ -139,7 +139,7 @@ func TestStatusSnapshotObservesOneShotDevBuild(t *testing.T) {
 	commit("one")
 	commit("two")
 	devVersion := "0.1.10-dev.1+dev.g" + built
-	fixtureFile(t, filepath.Join(c.Collection, ".wtc", "dev", "wtc"), "#!/bin/sh\n", 0755) // taba:allow-wtc: the one-shot dev build directory keeps its legacy name
+	fixtureFile(t, filepath.Join(c.Collection, ".wtc", "dev", "wtc"), "#!/bin/sh\n", 0755)                   // taba:allow-wtc: the one-shot dev build directory keeps its legacy name
 	fixtureFile(t, filepath.Join(c.Collection, ".wtc", "dev", "version"), devVersion+"\n"+source+"\n", 0644) // taba:allow-wtc: the one-shot dev build directory keeps its legacy name
 	if ReadDevBuild(c.Collection) == nil {
 		t.Fatal("fixture dev build is not readable")
