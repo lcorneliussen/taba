@@ -4467,3 +4467,20 @@ test("time spent outside running, such as awaiting a person's confirmation, does
     assert.equal(publishing.startedAt, 9_121_000, "running again starts the clock again");
   } finally { t.mock.timers.reset(); }
 });
+
+test("a refresh that got data and then failed on its follow-up still shows the runs behind that data", async () => {
+  const data = profiledCollection();
+  const card = await mount("composer", data);
+  detailViews.push(card.view);
+  let reads = 0;
+  controlledCollection = () => (++reads === 1 ? { ok: true, result: { ...data, statusRead: { state: "refreshing", refreshing: true, at: null, ageMs: null } } } : { ok: false, error: "Synthetic follow-up failure" });
+  try {
+    await [...card.host.all()].find(n => n.tagName === "BUTTON" && /Updated .*Refresh/.test(n.title)).onclick({ preventDefault() {}, stopPropagation() {} });
+    assert.equal(reads, 2, "the follow-up ran");
+  } finally { controlledCollection = undefined; }
+  const panel = await mount("panel", data, undefined, card.context.props.sessionKey, { focus: "activity" });
+  detailViews.push(panel.view);
+  const [lines] = [...panel.host.all()].filter(n => n.className === "taba-activity-diagnostics").map(n => n.children.map(c => c.textContent));
+  assert.match(lines[0], /^Refresh: first data after /);
+  assert.ok(lines.some(l => l.startsWith("Status: started; took 58 s")), lines.join("\n"));
+});

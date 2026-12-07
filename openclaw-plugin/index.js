@@ -797,6 +797,7 @@ export default {
     const statusKnown = new Map();
     let statusRunSeq = 0;
     const statusCounts = { started: 0, joined: 0, reused: 0 };
+    const liveStatusRuns = new Set();
     const remember = (map, key, value) => {
       if ((map.get(key)?.seq ?? -1) > value.seq) return;
       map.delete(key);
@@ -823,13 +824,14 @@ export default {
             if (outcome.text && own.generation === statusGeneration) remember(statusKnown, key, outcome);
             return outcome;
           })
-          .finally(() => { if (statusRuns.get(key) === own) statusRuns.delete(key); });
+          .finally(() => { liveStatusRuns.delete(own); if (statusRuns.get(key) === own) statusRuns.delete(key); });
         statusRuns.set(key, own);
-        for (const r of statusRuns.values()) r.concurrent = Math.max(r.concurrent ?? 1, statusRuns.size);
+        liveStatusRuns.add(own);
+        for (const r of liveStatusRuns) r.concurrent = Math.max(r.concurrent ?? 1, liveStatusRuns.size);
         shared = own;
       }
       statusCounts[how]++;
-      return { how, pending: shared.pending };
+      return { how, run: shared, pending: shared.pending };
     };
     // The run a read waits for. A follow-up read, from a view that was shown
     // what was known while a run went on, joins that run, or takes the outcome
@@ -921,7 +923,7 @@ export default {
         const own = { name, argv, requestedAt: Date.now(), startedAt: null, how: null };
         own.pending = previous.then(() => {
           const r = statusRunFor(argv, { fresh, follow });
-          own.how = r.how; own.startedAt = Date.now();
+          own.how = r.how; own.run = r.run; own.startedAt = Date.now();
           return r.pending;
         });
         previous = own.pending;
@@ -976,10 +978,10 @@ export default {
           queuedMs: r.startedAt == null ? null : Math.max(0, r.startedAt - r.requestedAt),
           outcome: r.read?.state ?? "refreshing",
           runMs: r.outcome?.runMs ?? null,
-          concurrent: r.outcome?.concurrent ?? statusRuns.get(JSON.stringify(r.argv))?.concurrent ?? null,
+          concurrent: r.outcome?.concurrent ?? r.run?.concurrent ?? null,
           profile: r.read?.state === "complete" ? r.read.doc?.[r.name]?.profile ?? null : null,
         })),
-        gateway: { inFlight: statusRuns.size, ...statusCounts, host: gatewayHost() },
+        gateway: { inFlight: liveStatusRuns.size, ...statusCounts, host: gatewayHost() },
       };
       const byPath = new Map(checkouts.map((c) => [c.path, c]));
       const rows = (await Promise.all(children

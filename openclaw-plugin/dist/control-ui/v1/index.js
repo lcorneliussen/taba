@@ -360,8 +360,8 @@ function watchCollection(host, sessionKey, agentId, onChange) {
       const explain = (error) => {
         const totalMs = Date.now() - clickAt;
         const statusProfile = entry.data?.statusProfile;
-        const slow = slowOrTimedOut(totalMs, [error, ...(error ? [] : entry.data?.warnings ?? [])].filter(Boolean).join(" "));
-        const diagnostics = refreshDiagnostics({ firstDataMs, totalMs, statusProfile: error ? null : statusProfile });
+        const slow = slowOrTimedOut(totalMs, [error, ...(firstDataMs == null ? [] : entry.data?.warnings ?? [])].filter(Boolean).join(" "));
+        const diagnostics = refreshDiagnostics({ firstDataMs, totalMs, statusProfile: firstDataMs == null ? null : statusProfile });
         if (slow) void hostBusyness(host, statusProfile?.gateway?.host).then(b => annotateActivity(logKey, id, { busyness: `Host: ${busynessText(b)}` }));
         return diagnostics.length ? { diagnostics } : {};
       };

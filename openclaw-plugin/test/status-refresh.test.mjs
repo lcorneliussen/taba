@@ -769,3 +769,19 @@ test("a worker's run queued behind the collection's says how long it queued, and
   run.answer({ code: 0, stdout: statusOf("9-x--worker", "/worktrees/w4"), stderr: "" });
   await turns();
 });
+
+test("a fresh recheck beside a run of the same command line counts both as in flight", async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const { collection, act, statusCalls } = register(one, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1"), stderr: "" }; });
+  const refresh = collection("agent:main:c");
+  await turns();
+  const next = act("next", "agent:main:c", { ownerSessionKey: one[1].sessionKey, key: "none" });
+  await turns();
+  assert.equal(statusCalls.length, 2);
+  release();
+  const r = await refresh;
+  await next;
+  assert.equal(r.statusProfile.runs[0].concurrent, 2, "the recheck's run overlapped the refresh's");
+  assert.equal(r.statusProfile.gateway.started, 2);
+});
