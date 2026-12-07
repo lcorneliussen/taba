@@ -154,7 +154,7 @@ func browseHere(c *taba.Context) error {
 	probeContext, stopProbe := context.WithTimeout(context.Background(), browseProbeTimeout)
 	probe := exec.CommandContext(probeContext, "nvim", "--server", socket, "--remote-expr", "1")
 	probeErr := probe.Run()
-	probeTimedOut := probeErr != nil && probeContext.Err() != nil
+	probeTimedOut := probeContext.Err() != nil
 	stopProbe()
 	if probeTimedOut {
 		return fmt.Errorf("browse Neovim at %s did not answer within %s", socket, browseProbeTimeout)

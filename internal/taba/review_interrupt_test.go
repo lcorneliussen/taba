@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -150,8 +151,12 @@ func review487DeadlineFromReady(t *testing.T, ready string) {
 	t.Helper()
 	old := reviewAgentDeadline
 	t.Cleanup(func() { reviewAgentDeadline = old })
+	var launched atomic.Bool
 	reviewAgentDeadline = func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(parent)
+		if launched.Swap(true) {
+			return ctx, cancel
+		}
 		go func() {
 			tick := time.NewTicker(10 * time.Millisecond)
 			defer tick.Stop()
