@@ -242,8 +242,8 @@ func recoverAdvice(m missingCheckout, name string) string {
 }
 
 // missingCheckoutsError explains missing checkouts as one error: what the
-// gateway records show for each and how to recover it. what says what was
-// refused.
+// gateway records show for each and how to recover it. what leads the
+// message, naming what was refused and why.
 func missingCheckoutsError(what string, missing []missingCheckout) error {
 	sort.Slice(missing, func(i, j int) bool { return missing[i].Repo < missing[j].Repo })
 	var b strings.Builder

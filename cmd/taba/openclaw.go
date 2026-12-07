@@ -197,8 +197,8 @@ pull request with them. One left out keeps what was recorded before.`,
 // a harness resolves names through the harness's registry, and gets a
 // worktree of the harness itself first; a worker never does.
 //
-// A repository that already has a live worktree of that name is not planned
-// again. A collection with a missing checkout is refused with what the
+// Outside a sandbox, a repository that already has a live worktree of that
+// name is not planned again. A collection with a missing checkout is refused with what the
 // gateway's records say about recovering it, unless replaceMissing confirms a
 // fresh worktree for checkouts nothing can restore (#327).
 func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separate, adHoc bool, worker, work string, replaceMissing bool) error {
@@ -295,6 +295,14 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 			continue
 		}
 		replacing := missingFor(missing, repo, gitURL)
+		// A replaced checkout keeps the publication base it was recorded
+		// with: only where its fresh worktree starts changes.
+		recordBase := func(dir, name, base string) error {
+			if replacing != nil {
+				return nil
+			}
+			return openclaw.RecordBase(dir, name, base)
+		}
 		instructions := "You own the " + repo + " worktree of collection " + target + branding.Text(". The collection's session works in it; do nothing until it asks you to. When asked to publish, run {{command}} publish in your worktree and carry out its plan.")
 		if worker != "" {
 			instructions = workerTask(target, repo, work)
@@ -320,7 +328,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 				if branch != "" {
 					// What the worktree is compared with, caught up from and
 					// published to, not only where it starts.
-					if err := openclaw.RecordBase(dir, target, branch); err != nil {
+					if err := recordBase(dir, target, branch); err != nil {
 						return fmt.Errorf("recording %s as the base of %s: %w", branch, repo, err)
 					}
 				}
@@ -342,7 +350,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 		}
 		if recordsGatewayState && gitURL == "" && branch != "" {
 			if dir := openclaw.GatewayProjectDirByName(gatewayStateDir(), project); dir != "" {
-				if err := openclaw.RecordBase(dir, target, branch); err != nil {
+				if err := recordBase(dir, target, branch); err != nil {
 					return fmt.Errorf("recording %s as the base of %s: %w", branch, repo, err)
 				}
 			}
@@ -353,7 +361,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 			// It is still measured and caught up against the task's base.
 			if dir := openclaw.GatewayProjectDirByName(gatewayStateDir(), project); dir != "" && openclaw.HasBranch(dir, baseFlag) && !openclaw.HasRemoteBranch(dir, baseFlag) {
 				base = baseFlag
-				if err := openclaw.RecordBase(dir, target, openclaw.RecordedBase(dir, task)); err != nil {
+				if err := recordBase(dir, target, openclaw.RecordedBase(dir, task)); err != nil {
 					return fmt.Errorf("recording the base of %s: %w", repo, err)
 				}
 			}
@@ -364,7 +372,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 			// against the task's base.
 			if dir := openclaw.GatewayProjectDirByName(gatewayStateDir(), project); dir != "" {
 				if taskBase := openclaw.RecordedBase(dir, task); taskBase != "" {
-					if err := openclaw.RecordBase(dir, target, taskBase); err != nil {
+					if err := recordBase(dir, target, taskBase); err != nil {
 						return fmt.Errorf("recording %s as the base of %s: %w", taskBase, repo, err)
 					}
 					base = gitref.RemoteBranch("origin", taskBase).Short()

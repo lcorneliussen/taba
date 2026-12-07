@@ -10,6 +10,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+	"taba.sh/taba/internal/openclaw"
 )
 
 // Missing checkouts of a gateway collection after idle eviction (#327):
@@ -248,7 +251,7 @@ func TestServicesRefuseMissingCheckouts(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			state := c.setup(t)
 			t.Chdir(filepath.Join(state, "wtc", "platform", "327-probe"))
-			_, err := startContext()
+			_, err := serviceContext()
 			if err == nil || !strings.Contains(err.Error(), "services need every checkout") || !strings.Contains(err.Error(), "recovery "+c.recovery["api"]) {
 				t.Fatalf("want an explanation of the missing checkout, got %v", err)
 			}
@@ -383,4 +386,66 @@ func TestAddRepoLiveOwnerIsNoOp(t *testing.T) {
 	if err != nil || strings.Count(out, `"tool": "sessions_spawn"`) != 1 || !strings.Contains(out, `"repo": "web"`) || !strings.Contains(out, "not added again") {
 		t.Fatalf("want web only: %s %v", out, err)
 	}
+}
+
+func TestServicesRenderRefusesAndProjectTunnelIsNotGated(t *testing.T) {
+	c := evictionCases()[1]
+	state := c.setup(t)
+	t.Chdir(filepath.Join(state, "wtc", "platform", "327-probe"))
+	var asJSON bool
+	root := &cobra.Command{Use: "taba", SilenceUsage: true, SilenceErrors: true}
+	addRuntimeCommands(root, &asJSON)
+	root.SetArgs([]string{"svc", "render", "--dry-run"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "rendering reads every checkout") || !strings.Contains(err.Error(), "recovery restorable") {
+		t.Fatalf("render: want the missing-checkout explanation, got %v", err)
+	}
+	// Configuring a project tunnel needs no checkout.
+	if _, err := startContext(); err != nil {
+		t.Fatalf("startContext gated by a missing checkout: %v", err)
+	}
+}
+
+func TestAddRepoReplaceKeepsRecordedBase(t *testing.T) {
+	c := evictionCases()[2] // expired snapshot
+	state := c.setup(t)
+	liveWorktree(t, state, "platform-harness", "327-probe")
+	api := filepath.Join(state, "repos", "api")
+	gitIn(t, api, "update-ref", "refs/remotes/origin/release/2", "HEAD")
+	if err := openclaw.RecordBase(api, "327-probe", "release/2"); err != nil {
+		t.Fatal(err)
+	}
+	recorded := openclaw.RecordedBase(api, "327-probe")
+	out, err := evictionPlanWith(t, []string{"api"}, true)
+	if err != nil || !strings.Contains(out, "sessions_spawn") {
+		t.Fatalf("replace: %s %v", out, err)
+	}
+	if got := openclaw.RecordedBase(api, "327-probe"); got != recorded || recorded == "" {
+		t.Fatalf("publication base changed from %q to %q", recorded, got)
+	}
+}
+
+func TestAddRepoReplaceMissingHarnessAndWarnsForTheRest(t *testing.T) {
+	t.Run("harness-replaced", func(t *testing.T) {
+		c := evictionCase{name: "all-gone", missing: map[string]bool{"api": true, "platform-harness": true},
+			records: func(string) []map[string]any { return nil }}
+		state := c.setup(t)
+		gitIn(t, filepath.Join(state, "repos", "api"), "update-ref", "refs/remotes/origin/openclaw/327-probe", "HEAD")
+		out, err := evictionPlanWith(t, []string{"api"}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(out, `"tool": "sessions_spawn"`) != 2 || !strings.Contains(out, "api continues from origin/openclaw/327-probe") ||
+			!strings.Contains(out, "platform-harness starts afresh") || strings.Contains(out, "still missing") {
+			t.Fatalf("want the harness and api replaced: %s", out)
+		}
+	})
+	t.Run("unrequested-still-missing", func(t *testing.T) {
+		c := evictionCases()[4] // api: no record
+		state := c.setup(t)
+		liveWorktree(t, state, "platform-harness", "327-probe")
+		out, err := evictionPlanWith(t, []string{"web"}, true)
+		if err != nil || !strings.Contains(out, `"repo": "web"`) || !strings.Contains(out, "api is still missing: add it too to replace it") {
+			t.Fatalf("want web planned and api still missing: %s %v", out, err)
+		}
+	})
 }
