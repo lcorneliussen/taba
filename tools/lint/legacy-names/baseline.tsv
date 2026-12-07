@@ -502,7 +502,7 @@
 5	internal/taba/worktree.go
 10	internal/testenv/testenv.go
 8	internal/testenv/testenv_test.go
-393	openclaw-plugin/dist/control-ui/v1/index.js
+388	openclaw-plugin/dist/control-ui/v1/index.js
 4	openclaw-plugin/dist/control-ui/v1/pr-preview.js
 2	openclaw-plugin/embed.go
 60	openclaw-plugin/index.js
@@ -513,7 +513,7 @@
 17	openclaw-plugin/sandbox-git.js
 6	openclaw-plugin/skills/taba/SKILL.md
 8	openclaw-plugin/skills/wtc/SKILL.md
-358	openclaw-plugin/test/control-ui.test.mjs
+353	openclaw-plugin/test/control-ui.test.mjs
 16	openclaw-plugin/test/decisions-live.test.mjs
 15	openclaw-plugin/test/diagnostic-interaction.test.mjs
 13	openclaw-plugin/test/env-compat.test.mjs
