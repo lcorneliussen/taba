@@ -219,7 +219,7 @@
 3	internal/taba/bitbucket_transport.go
 8	internal/taba/bitbucket_transport_test.go
 1	internal/taba/bitbucket_write.go
-3	internal/taba/catch_up.go
+2	internal/taba/catch_up.go
 12	internal/taba/catch_up_dev_follow_test.go
 2	internal/taba/catch_up_lookup_diagnostics_test.go
 8	internal/taba/catch_up_pane.go

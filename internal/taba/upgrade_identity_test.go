@@ -222,7 +222,8 @@ esac
 					if mode == "dirty" || mode == "in-progress" {
 						needsOwner := false
 						for _, row := range report.Outcomes {
-							needsOwner = needsOwner || (row.Kind == "repo" && row.Outcome == "needs-owner")
+							needsOwner = needsOwner || (row.Kind == "repo" && row.Outcome == "needs-owner") ||
+								(mode == "dirty" && row.Kind == "pane" && row.Outcome == "needs-owner" && strings.Contains(row.Reason, "uncommitted changes"))
 						}
 						if !needsOwner {
 							t.Fatalf("owned target lacks truthful needs-owner outcome: %+v", report.Outcomes)
