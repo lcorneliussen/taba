@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"taba.sh/taba/internal/branding"
 )
@@ -43,9 +42,6 @@ func (c *Context) ConfigureProjectTunnel(opt ProjectTunnelOptions) (ProjectTunne
 	if opt.Name == "" {
 		return result, fmt.Errorf("name the project tunnel default")
 	}
-	if opt.Disable == (opt.DefinitionFile != "") {
-		return result, ProjectTunnelChoiceError(opt.Service, opt.Name)
-	}
 	project, _, err := c.tunnelPolicyPaths()
 	if err != nil {
 		return result, err
@@ -59,6 +55,9 @@ func (c *Context) ConfigureProjectTunnel(opt ProjectTunnelOptions) (ProjectTunne
 		return result, err
 	}
 	result.Repo, result.Service = repo.repo, service
+	if opt.Disable == (opt.DefinitionFile != "") {
+		return result, ProjectTunnelChoiceError(repo.repo, service, opt.Name)
+	}
 	// Resolution falls back to the only repository, so a mistyped service
 	// would otherwise get a default that never matches, and the intended
 	// entry would stay as it was. Discovery does not source the env files.
@@ -86,19 +85,18 @@ func (c *Context) ConfigureProjectTunnel(opt ProjectTunnelOptions) (ProjectTunne
 	return result, err
 }
 
-func ProjectTunnelChoiceError(service, name string) error {
-	repo, svc := "<repo>", service
-	if r, s, ok := strings.Cut(service, "/"); ok && r != "" && s != "" {
-		repo, svc = r, s
+func ProjectTunnelChoiceError(repo, service, name string) error {
+	if repo == "" {
+		repo = "<repo>"
 	}
-	if svc == "" {
-		svc = "<service>"
+	if service == "" {
+		service = "<service>"
 	}
 	if name == "" {
 		name = "<name>"
 	}
-	table := fmt.Sprintf("tunnels.%s.%s.%s", repo, svc, name)
-	return fmt.Errorf(`give either --definition <file> with the complete entry or --disable.
+	table := fmt.Sprintf("tunnels.%s.%s.%s", repo, service, name)
+	return fmt.Errorf(`give exactly one of --definition <file> with the complete entry or --disable.
 The file is a tunnel policy document holding schema = 1 and exactly one
 [%[1]s] table, such as
 

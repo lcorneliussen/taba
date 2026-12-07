@@ -150,18 +150,20 @@ func TestProjectConfigureTunnelRefusesWithoutProjectRoot(t *testing.T) {
 }
 
 func TestProjectTunnelChoiceErrorTemplateIsDefinition(t *testing.T) {
-	for service, key := range map[string]tunnelKey{
-		"widget/web": {"widget", "web", "tailnet"},
-		"web":        {"<repo>", "web", "tailnet"},
+	f := newDerivedFixture(t)
+	for _, opt := range []ProjectTunnelOptions{
+		{Service: "web", Name: "tailnet"},
+		{Service: "widget/web", Name: "tailnet", Disable: true, DefinitionFile: "entry.toml"},
 	} {
-		msg := ProjectTunnelChoiceError(service, "tailnet").Error()
-		for _, want := range []string{"--definition", "--disable", "schema = 1", "[tunnels." + key.Repo + "." + key.Service + ".tailnet]", "listener_port"} {
-			if !strings.Contains(msg, want) {
-				t.Errorf("%s: message lacks %q:\n%s", service, want, msg)
-			}
+		_, err := f.alpha.ConfigureProjectTunnel(opt)
+		if err == nil {
+			t.Fatalf("%+v accepted", opt)
 		}
-		if key.Repo == "<repo>" {
-			continue
+		msg := err.Error()
+		for _, want := range []string{"exactly one of --definition", "--disable", "schema = 1", "[tunnels.widget.web.tailnet]", "listener_port"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("%+v: message lacks %q:\n%s", opt, want, msg)
+			}
 		}
 		var template []string
 		for _, line := range strings.Split(msg, "\n") {
@@ -169,17 +171,19 @@ func TestProjectTunnelChoiceErrorTemplateIsDefinition(t *testing.T) {
 				template = append(template, strings.TrimPrefix(line, "  "))
 			}
 		}
-		dir := t.TempDir()
-		path := filepath.Join(dir, "work", "tailnet.toml")
+		path := filepath.Join(t.TempDir(), "work", "tailnet.toml")
 		filled := strings.NewReplacer("<host node id>", "synthetic-node", "<host>.<tailnet>.ts.net", "host.example.ts.net").Replace(strings.Join(template, "\n"))
 		fixtureFile(t, path, filled+"\n", 0600)
 		policy, err := readTunnelPolicyFile(path)
 		if err != nil {
-			t.Fatalf("template does not parse: %v\n%s", err, strings.Join(template, "\n"))
+			t.Fatalf("template does not parse: %v\n%s", err, filled)
 		}
-		entry, ok := policy.Entries[key]
+		entry, ok := policy.Entries[tunnelKey{"widget", "web", "tailnet"}]
 		if !ok || len(policy.Entries) != 1 || entry.Provider != "tailscale" || entry.Mode != "serve" || entry.Options.ListenerPort != 0 {
 			t.Fatalf("template is not the one selected entry: %+v", policy.Entries)
 		}
+	}
+	if msg := ProjectTunnelChoiceError("", "web", "tailnet").Error(); !strings.Contains(msg, "[tunnels.<repo>.web.tailnet]") {
+		t.Errorf("unresolved repository not left as a placeholder:\n%s", msg)
 	}
 }

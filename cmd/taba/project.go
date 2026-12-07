@@ -287,11 +287,15 @@ project root, {{command}} env root --harness <owner> records it from there.
 
 func configureProjectTunnel(opt taba.ProjectTunnelOptions) (taba.ProjectTunnelResult, error) {
 	result := taba.ProjectTunnelResult{Scope: "project", Name: opt.Name, Disabled: opt.Disable}
-	if opt.Disable == (opt.DefinitionFile != "") {
-		return result, taba.ProjectTunnelChoiceError(opt.Service, opt.Name)
-	}
 	c, err := startContext()
 	if err != nil {
+		if opt.Disable == (opt.DefinitionFile != "") {
+			service := opt.Service
+			if _, name, ok := strings.Cut(service, "/"); ok {
+				service = name
+			}
+			return result, taba.ProjectTunnelChoiceError("", service, opt.Name)
+		}
 		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
 			if location, locErr := taba.DiscoverLocation(cwd); locErr == nil && location.Kind == taba.LocationProject {
 				return result, fmt.Errorf(branding.Text("run {{command}} project configure tunnel in one of this project's collections, which resolves %s to its repository: %w"), opt.Service, err)

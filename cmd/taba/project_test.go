@@ -68,7 +68,7 @@ func TestProjectConfigureTunnelCommandShape(t *testing.T) {
 			t.Errorf("%s accepted: %v", label, args)
 		}
 	}
-	if _, _, err := projectCLI(t, dir, "project", "configure", "tunnel", "web", "tailnet"); err == nil || !strings.Contains(err.Error(), "--definition") || !strings.Contains(err.Error(), "--disable") || !strings.Contains(err.Error(), "schema = 1") || !strings.Contains(err.Error(), "[tunnels.<repo>.web.tailnet]") {
+	if _, _, err := projectCLI(t, dir, "project", "configure", "tunnel", "web", "tailnet"); err == nil || !strings.Contains(err.Error(), "exactly one of --definition") || !strings.Contains(err.Error(), "--disable") || !strings.Contains(err.Error(), "schema = 1") || !strings.Contains(err.Error(), "[tunnels.<repo>.web.tailnet]") {
 		t.Errorf("missing choice not explained: %v", err)
 	}
 }
