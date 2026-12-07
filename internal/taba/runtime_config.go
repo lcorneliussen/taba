@@ -67,6 +67,13 @@ func runtimeEnvValue(collection, name string) (string, error) {
 }
 
 func (c *Context) runtimeBinary() (string, error) {
+	path, _, err := c.runtimeBinaryVersion()
+	return path, err
+}
+
+// runtimeBinaryVersion resolves the pinned dekit and returns its path and the
+// version it reports, refusing a version outside the supported range.
+func (c *Context) runtimeBinaryVersion() (string, string, error) {
 	name := c.Config.Runtime.Binary
 	if name == "" {
 		name = "dekit"
@@ -81,25 +88,35 @@ func (c *Context) runtimeBinary() (string, error) {
 	}
 	path, err := exec.LookPath(name)
 	if err != nil {
-		return "", fmt.Errorf("dekit 0.10.x is required; install the harness's pinned runtime tool: %w", err)
+		return "", "", fmt.Errorf("dekit %s is required; install the harness's pinned runtime tool: %w", runtimeSupportedDekit, err)
 	}
 	path, err = filepath.Abs(path)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	out, err := statusCommand(5*time.Second, path, "--version")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) != 2 || fields[0] != "dekit" {
-		return "", fmt.Errorf("expected dekit 0.10.x, got %q", strings.TrimSpace(string(out)))
+		return "", "", fmt.Errorf("expected dekit %s, got %q", runtimeSupportedDekit, strings.TrimSpace(string(out)))
 	}
 	v, err := semver.NewVersion(fields[1])
-	if err != nil || v.Major() != 0 || v.Minor() != 10 {
-		return "", fmt.Errorf("this runtime adapter requires dekit 0.10.x, got %s", fields[1])
+	if err != nil || !runtimeDekitSupported(v) {
+		return "", "", fmt.Errorf("this runtime adapter requires dekit %s, got %s", runtimeSupportedDekit, fields[1])
 	}
-	return path, nil
+	return path, v.String(), nil
+}
+
+// runtimeSupportedDekit names the dekit minors this adapter is verified
+// against; runtimeDekitSupported is its check. Both runner and client are
+// read through the same JSON contract (ls, runner status, reload), which
+// 0.11 extends with wanted/live without changing what 0.10 reports.
+const runtimeSupportedDekit = "0.10.x or 0.11.x"
+
+func runtimeDekitSupported(v *semver.Version) bool {
+	return v.Major() == 0 && (v.Minor() == 10 || v.Minor() == 11)
 }
 
 // runtimePlan copies native dekit task definitions, rebasing only filesystem
@@ -483,7 +500,7 @@ func (c *Context) renderRuntime() (*runtimeManifest, error) {
 	if err := c.runtimePathsSafe(); err != nil {
 		return nil, err
 	}
-	binary, err := c.runtimeBinary()
+	binary, version, err := c.runtimeBinaryVersion()
 	if err != nil {
 		return nil, err
 	}
@@ -491,6 +508,7 @@ func (c *Context) renderRuntime() (*runtimeManifest, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.dekitVersion = version
 	old, err := c.runtimeManifest()
 	if err != nil {
 		return nil, err
@@ -531,7 +549,7 @@ func (c *Context) renderRuntime() (*runtimeManifest, error) {
 				}) {
 					return nil, fmt.Errorf("%s: shutdown not confirmed: unknown", item.Path)
 				}
-				if item.State != "ready" && item.State != "running" && item.State != "starting" {
+				if item.State != "ready" && item.State != "running" && item.State != "starting" && item.State != "waiting" {
 					continue
 				}
 				for _, task := range m.Tasks {
@@ -700,6 +718,9 @@ func runtimeReloadUnsupported(err error) bool {
 // error passes through, as before, and the later reload --yes reports it
 // after the write.
 func runtimeReloadPreflight(m *runtimeManifest) error {
+	if err := runtimeRunnerBehindPin(m); err != nil {
+		return err
+	}
 	if _, err := runtimeCommand(m, false, "reload"); err == nil || !runtimeReloadUnsupported(err) {
 		// Supported, or failing for another reason the reload will report.
 		return nil
@@ -708,6 +729,47 @@ func runtimeReloadPreflight(m *runtimeManifest) error {
 		return fmt.Errorf(branding.Text("changed runtime config was not applied and not written: %w. Run {{command}} down, then start the services again"), err)
 	}
 	return nil
+}
+
+// runtimeRunnerBehindPin refuses to apply a change while a dekit 0.10 runner
+// keeps running under a 0.11 pin, as after the harness moved its pin. Such a
+// runner may lack reload, and where it takes one it keeps 0.10's states and
+// dependency lifetime, so the change must wait for the runner to move. It
+// names both ways to move it: dekit runner upgrade with the pinned binary
+// (the generated config still names the old kernel, so a bare upgrade keeps
+// the old binary), or down then up. A runner status that cannot be read or
+// carries no version is left to the reload that follows.
+func runtimeRunnerBehindPin(m *runtimeManifest) error {
+	pinned, err := semver.NewVersion(m.dekitVersion)
+	if err != nil || pinned.Major() != 0 || pinned.Minor() != 11 {
+		return nil
+	}
+	data, err := runtimeCommand(m, false, "runner", "status")
+	if err != nil {
+		return nil
+	}
+	var runner struct {
+		Status  string `json:"status"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(data, &runner) != nil || runner.Status != "running" || !runtimeRunnerVersion.MatchString(runner.Version) {
+		return nil
+	}
+	running, err := semver.NewVersion(runner.Version)
+	if err != nil || running.Major() != 0 || running.Minor() != 10 {
+		return nil
+	}
+	return fmt.Errorf(branding.Text("changed runtime config was not applied and not written: the running dekit runner is %s, and the harness now pins dekit %s. Move the runner first: {{command}} svc dekit -- runner upgrade --binary %s keeps its tasks running; or run {{command}} svc down, then {{command}} svc up"), running, pinned, runtimeShellWord(m.Binary))
+}
+
+// runtimeShellWord quotes a path for a command line only when it needs it.
+func runtimeShellWord(value string) string {
+	if value != "" && strings.IndexFunc(value, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+@:", r))
+	}) < 0 {
+		return value
+	}
+	return shellQuote(value)
 }
 
 // runtimeLegacyRestartVersions are the runner versions verified to import

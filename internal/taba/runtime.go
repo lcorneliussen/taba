@@ -142,6 +142,9 @@ type runtimeManifest struct {
 	// collection in a workspace sweep: runner observations are read, never
 	// recorded.
 	observeOnly bool
+	// dekitVersion is the pinned client's version, read when a render
+	// validated it; empty for a manifest read from disk.
+	dekitVersion string
 }
 
 type RuntimeResult struct {
@@ -513,15 +516,16 @@ func (c *Context) runtimeStatusContext(ctx context.Context, m *runtimeManifest) 
 	}()
 	data, err := runtimeCommandContext(ctx, m, false, "ls")
 	var response struct {
-		Tasks []RuntimeItem `json:"tasks"`
+		Tasks []runtimeListedTask `json:"tasks"`
 	}
 	if err == nil {
 		err = json.Unmarshal(data, &response)
 	}
 	states := map[string]RuntimeItem{}
 	for _, task := range response.Tasks {
-		states[task.Path] = task
+		states[task.Path] = task.item()
 	}
+	runtimeBlockedReasons(m, states)
 	for i := range m.Tasks {
 		item := &items[i]
 		if err != nil {
@@ -542,6 +546,55 @@ func (c *Context) runtimeStatusContext(ctx context.Context, m *runtimeManifest) 
 		}
 	}
 	return items
+}
+
+// runtimeListedTask is one task of dekit ls. Dekit 0.11 adds wanted, for a
+// task that was started or that a started task needs, and live, while dekit
+// will run it or keep it running without anyone acting. Dekit 0.10 reports
+// neither.
+type runtimeListedTask struct {
+	RuntimeItem
+	Wanted bool `json:"wanted"`
+	Live   bool `json:"live"`
+}
+
+// item names the two idle states dekit 0.11 tells apart: an idle task that
+// is wanted is waiting on its deps while it is live, and blocked when a dep
+// will not get ready by itself. Every other state is dekit's own.
+func (t runtimeListedTask) item() RuntimeItem {
+	item := t.RuntimeItem
+	if item.State == "idle" && t.Wanted {
+		item.State = "blocked"
+		if t.Live {
+			item.State = "waiting"
+		}
+	}
+	return item
+}
+
+// runtimeBlockedReasons names, for each blocked task, the deps that are not
+// ready, done or on their way; a blocked task whose deps all look fine keeps
+// dekit's general wording.
+func runtimeBlockedReasons(m *runtimeManifest, states map[string]RuntimeItem) {
+	for _, task := range m.Tasks {
+		item, ok := states[task.Path]
+		if !ok || item.State != "blocked" || item.Reason != "" {
+			continue
+		}
+		var holding []string
+		for _, dep := range task.Deps {
+			switch states[dep].State {
+			case "ready", "running", "starting", "done", "waiting":
+			default:
+				holding = append(holding, dep)
+			}
+		}
+		item.Reason = "blocked by deps"
+		if len(holding) > 0 {
+			item.Reason += ": " + strings.Join(holding, ", ")
+		}
+		states[task.Path] = item
+	}
 }
 
 // runtimeLogURL returns the newest safe URL matching pattern near the end of a

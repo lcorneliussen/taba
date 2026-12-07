@@ -94,7 +94,7 @@ func statusRetirementFacts(snapshot *StatusSnapshot) {
 				continue
 			}
 			switch resource.State {
-			case "ready", "running", "starting", "provision-hook-completed":
+			case "ready", "running", "starting", "waiting", "provision-hook-completed":
 				add(fmt.Sprintf("%s: resource %s requires lifecycle follow-up (%s).", resource.Repo, resource.Path, resource.State))
 			}
 		}
