@@ -193,6 +193,19 @@ func TestAgentEnvEvalAndWrap(t *testing.T) {
 	if len(AgentEnvWrap(wrapped, "/tmp/path", true)) != 0 {
 		t.Fatal("wrapped command twice")
 	}
+	var off struct {
+		HookSpecificOutput struct {
+			UpdatedInput struct {
+				Command string `json:"command"`
+			} `json:"updatedInput"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(AgentEnvWrap(raw, "/tmp/path", false), &off); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := off.HookSpecificOutput.UpdatedInput.Command; !strings.Contains(cmd, "TABA_TOOLCHAIN_PATH='/tmp/path'") || strings.Contains(cmd, "WTC_TOOLCHAIN_PATH") { // taba:allow-wtc: the old name must be gone with the switch off
+		t.Fatalf("hook with the old names off: %s", cmd)
+	}
 	older := []byte(`{"toolInput":{"command":"# wtc-agent-env\nruby -v"}}`) // taba:allow-wtc: a command an older CLI wrapped
 	if len(AgentEnvWrap(older, "/tmp/path", false)) != 0 {
 		t.Fatal("wrapped a command an older CLI already wrapped")

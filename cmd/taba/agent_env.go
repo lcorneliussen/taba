@@ -15,7 +15,7 @@ func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
 	cmd := &cobra.Command{Use: "agent-env", Short: "Apply sibling toolchain bins to agent shells", Args: cobra.NoArgs}
 	cmd.Flags().StringVar(&collection, "collection", "", "Collection directory (default: current)")
 	cmd.Flags().BoolVar(&write, "write", false, "Refresh the machine-local cache without printing")
-	cmd.Flags().BoolVar(&printPath, "print-path", false, "Print only WTC_TOOLCHAIN_PATH")
+	cmd.Flags().BoolVar(&printPath, "print-path", false, "Print the toolchain PATH value only")
 	cmd.Flags().BoolVar(&wrap, "wrap", false, "Wrap a PreToolUse event from stdin")
 	cmd.Flags().BoolVar(&eval, "eval", false, "Print shell exports (default)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {

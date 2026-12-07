@@ -7,7 +7,6 @@
 6	README.md
 3	cmd/taba/add_repo.go
 5	cmd/taba/adhoc_test.go
-1	cmd/taba/agent_env.go
 18	cmd/taba/branding_test.go
 7	cmd/taba/browse.go
 11	cmd/taba/browse_test.go
