@@ -55,6 +55,15 @@ repos:
 				if err != nil {
 					t.Fatal(err)
 				}
+				if task == "old-task" && i != 3 {
+					// Its live worktree, by any old or new name, is already
+					// in the collection: no colliding spawn (#327). Input 3
+					// asks for a worker, whose own collection is still planned.
+					if len(plan) != 0 {
+						t.Fatalf("live repository planned again: %s", summary(plan))
+					}
+					return
+				}
 				var got *spawned
 				for j := range plan {
 					if plan[j].Args.ProjectID == "api" {

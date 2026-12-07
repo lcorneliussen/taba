@@ -242,3 +242,8 @@ func SameRepository(a, b string) bool {
 func CheckoutOf(dir, remote string) bool {
 	return projectMatchesOrigin(dir, ParseOrigin(remote))
 }
+
+// CheckoutOfOrigin is CheckoutOf for an origin already parsed.
+func CheckoutOfOrigin(dir string, origin Origin) bool {
+	return projectMatchesOrigin(dir, origin)
+}
