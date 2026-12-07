@@ -133,7 +133,7 @@ func planAttach(plan *InitPlan, remote string, adopted *attachAdoption) error {
 	}
 	plan.Steps = append(plan.Steps,
 		InitStep{Action: "clone", Path: owner, Detail: "bare clone of the project repository " + remote + ", fetching every branch to origin/*", Done: ownerErr == nil},
-		InitStep{Action: "check", Path: owner, Detail: "it is a project repository, and its registry lists " + listed + " with the same remote, so the existing owners and checkouts are reused; otherwise nothing more changes and the clone is removed"},
+		InitStep{Action: "check", Path: owner, Detail: "it is a project repository, and its registry lists " + listed + " with the same remote, so the existing owners and checkouts are reused; otherwise the local project stays as it is, and a clone this run made is removed (an existing owner keeps what it fetched)"},
 	)
 	for _, collection := range collections {
 		harness := filepath.Join(collection, "harness")

@@ -616,20 +616,21 @@ func planAdopt(plan *InitPlan, opt InitOptions) error {
 		InitStep{Action: "check", Path: a.Worktree, Detail: "HEAD, git status, every ref and the stashes match what they were before; until they do, " + adoptStaging + " keeps the journal a rerun completes from"},
 		InitStep{Action: "run", Path: plan.Target, Detail: "collection setup: environment, secrets links, skills, MCP configuration and the repository's init hook; a rerun repeats it"},
 	)
-	plan.Next = []string{
+	next := []string{
 		"cd " + a.Worktree + " — the same checkout, branch and uncommitted work",
 		branding.Text("{{command}} new <name> " + a.Repo + " — from the project root, another collection on the same owner"),
-		branding.Text("{{command}} init --remote <url> — from the project root, attach an existing project repository later"),
-		branding.Text("{{command}} project show — this project and its repositories"),
 	}
+	if opt.Remote == "" {
+		next = append(next, branding.Text("{{command}} init --remote <url> — from the project root, attach an existing project repository later"))
+	}
+	next = append(next, branding.Text("{{command}} project show — this project and its repositories"))
 	if opt.Remote != "" {
 		a.Attach = opt.Remote
-		next := slices.Delete(slices.Clone(plan.Next), 2, 3) // attaching is part of this run
 		if err := planAttach(plan, opt.Remote, &attachAdoption{repo: a.Repo, collection: plan.Target}); err != nil {
 			return err
 		}
-		plan.Next = next
 	}
+	plan.Next = next
 	return nil
 }
 
