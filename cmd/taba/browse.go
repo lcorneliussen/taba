@@ -130,6 +130,8 @@ func browseCallerIsAgent(c *taba.Context) (bool, error) {
 	return false, nil
 }
 
+var browseProbeTimeout = 3 * time.Second
+
 func browseHere(c *taba.Context) error {
 	body, err := browseView(c)
 	if err != nil {
@@ -149,13 +151,13 @@ func browseHere(c *taba.Context) error {
 	}
 	socket := browseSocket(c.Workspace, filepath.Base(c.Collection))
 	argv := []string{}
-	probeContext, stopProbe := context.WithTimeout(context.Background(), 3*time.Second)
+	probeContext, stopProbe := context.WithTimeout(context.Background(), browseProbeTimeout)
 	probe := exec.CommandContext(probeContext, "nvim", "--server", socket, "--remote-expr", "1")
 	probeErr := probe.Run()
-	probeTimedOut := probeContext.Err() != nil
+	probeTimedOut := probeErr != nil && probeContext.Err() != nil
 	stopProbe()
 	if probeTimedOut {
-		return fmt.Errorf("browse Neovim at %s did not answer within three seconds", socket)
+		return fmt.Errorf("browse Neovim at %s did not answer within %s", socket, browseProbeTimeout)
 	}
 	if probeErr != nil {
 		if err := os.Remove(socket); err != nil && !os.IsNotExist(err) {

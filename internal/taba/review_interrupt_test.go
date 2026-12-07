@@ -146,6 +146,35 @@ func review487WaitFor(t *testing.T, what string, within time.Duration, done func
 	}
 }
 
+func review487DeadlineFromReady(t *testing.T, ready string) {
+	t.Helper()
+	old := reviewAgentDeadline
+	t.Cleanup(func() { reviewAgentDeadline = old })
+	reviewAgentDeadline = func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(parent)
+		go func() {
+			tick := time.NewTicker(10 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				if _, err := os.Stat(ready); err == nil {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+				}
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(timeout):
+				cancel()
+			}
+		}()
+		return ctx, cancel
+	}
+}
+
 func review487Pid(t *testing.T, path string) int {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -357,6 +386,7 @@ func TestReviewRunTimeoutStopsGroupAndContinues(t *testing.T) {
 	f := newReview487Fixture(t, false)
 	review487Cleanup(t, f.ev)
 	t.Setenv("REVIEW487_BLOCK", "concern")
+	review487DeadlineFromReady(t, filepath.Join(f.ev, "concern.ready"))
 	opt := review487Options
 	opt.Timeout = time.Second
 	got, err := f.c.RunReviewBundle(f.bundle, opt)
