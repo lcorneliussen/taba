@@ -158,3 +158,41 @@ func TestCatchUpProgressHidesTheLineBeforeHooksWrite(t *testing.T) {
 		t.Fatalf("want fetch, then the target, then the hook: %q", lines)
 	}
 }
+
+type herdrRoutingPanes struct {
+	*fakeCatchUpPanes
+	inHerdr bool
+}
+
+func (r herdrRoutingPanes) InHerdr(string) bool { return r.inHerdr }
+
+// A router hands herdr collections back to catch-up's own herdr path, so the
+// reload keeps its skip when herdr is missing; other collections use its panes.
+func TestCatchUpReloadHandsHerdrCollectionsBackFromARouter(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	t.Setenv("PATH", t.TempDir()) // no herdr
+	reload := func(inHerdr bool) (CatchUpReport, *fakeCatchUpPanes) {
+		panes := &fakeCatchUpPanes{foreground: []string{"taba", "status", "--tui"}}
+		start := time.Unix(1700000000, 0)
+		now := start
+		ctx := reloadLogicalContext{Context: context.Background(), deadline: start.Add(catchUpStatusReloadTimeout)}
+		ops := catchUpReloadOps{ctx: ctx, now: func() time.Time { return now }, wait: func(context.Context) error { now = now.Add(time.Second); return nil }}
+		ops.run = func(_ context.Context, name, _ string, args ...string) ([]byte, error) {
+			t.Fatalf("reload ran %s %v without herdr installed", name, args)
+			return nil, nil
+		}
+		report := CatchUpReport{Initiator: c.Collection}
+		c.catchUpReloadStatusWithOps(&report, reloadTarget(c), CatchUpOptions{ReloadStatus: true, Panes: herdrRoutingPanes{panes, inHerdr}}, ops)
+		return report, panes
+	}
+	report, panes := reload(true)
+	reloadAssert(t, report, "skipped", "herdr unavailable; no pane control attempted")
+	if len(panes.interrupts)+len(panes.runs) != 0 {
+		t.Fatalf("a herdr collection was reloaded through the router's panes: %q %q", panes.interrupts, panes.runs)
+	}
+	report, panes = reload(false)
+	reloadAssert(t, report, "restarted", "observed status process in block:status")
+	if len(panes.runs) != 1 {
+		t.Fatalf("another runtime's collection was not reloaded through the router: %q", panes.runs)
+	}
+}

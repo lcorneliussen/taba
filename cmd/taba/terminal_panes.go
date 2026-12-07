@@ -32,7 +32,9 @@ func catchUpPanes(c *taba.Context) (taba.CatchUpPanes, error) {
 }
 
 // workspaceRecordsOtherRuntime reports whether a collection in c's workspace
-// records a runtime other than kind.
+// records a runtime other than kind. A record that cannot be read or names
+// an unknown runtime counts as another one, so catch-up routes and reports
+// it; a workspace that cannot be listed counts as having none.
 func workspaceRecordsOtherRuntime(c *taba.Context, kind string) bool {
 	if c == nil || c.Workspace == "" {
 		return false

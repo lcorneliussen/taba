@@ -101,7 +101,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		groups, refused, err := openRuntimeGroups(c, names, opt.Runtime, opt.List || opt.DryRun || opt.Trim)
+		groups, refused, err := openRuntimeGroups(c, names, opt.Runtime, opt.Session, opt.List || opt.DryRun || opt.Trim)
 		if err != nil {
 			return err
 		}
@@ -114,9 +114,6 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 			run.Multiplexer = group.kind
 			got, failed, hint, note, err := openRunGroup(c, group.names, run, cmd, asJSON)
 			if err != nil {
-				if opt.Trim {
-					return err
-				}
 				// One runtime failing leaves the other groups' results standing.
 				for _, name := range group.names {
 					items = append(items, openItem{Collection: name, Actions: []string{}, Error: err.Error()})
@@ -143,11 +140,12 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 			}
 			notes = append(notes, note...)
 		}
+		verb, failed := "", "could not be opened"
 		if opt.Trim {
-			return nil
+			verb, failed = " trimmed", "could not be trimmed"
 		}
 		if *asJSON {
-			summary := fmt.Sprintf("%d collection(s), %d failed", len(items), failures)
+			summary := fmt.Sprintf("%d collection(s)%s, %d failed", len(items), verb, failures)
 			for _, note := range notes {
 				summary += "; " + note
 			}
@@ -169,7 +167,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 			}
 		}
 		if failures != 0 {
-			return fmt.Errorf("%d collection(s) could not be opened", failures)
+			return fmt.Errorf("%d collection(s) %s", failures, failed)
 		}
 		return nil
 	}

@@ -4,24 +4,31 @@ Rex is a terminal multiplexer with a native app; its server keeps sessions,
 tabs and panes alive while no app is attached. `taba open` drives it the way
 it drives herdr (`instructions/herdr.md`): the same panes, layouts, repair,
 trim and retirement. This guide lists only what differs. Like herdr, it is
-**ergonomics only**: closing a collection's session must cost nothing.
+**ergonomics only**: closing a collection's tabs must cost nothing.
 
 ## When taba uses Rex
 
-herdr stays the multiplexer wherever it is installed. Rex is used:
+Each collection records the runtime it was last opened in, and every taba
+command, run from anywhere, finds it there. `taba open --runtime rex` (or `herdr`) opens a collection in that
+runtime and records it, so herdr and Rex collections live side by side.
+A collection that still has a workspace in the other runtime is refused:
+close it there first, since a running agent cannot move.
+
+A collection without a record follows the machine default. herdr stays the
+default wherever it is installed. Rex is the default:
 
 - with `WTC_MULTIPLEXER=rex`, in the environment or the machine settings
   file (`WTC_MULTIPLEXER=herdr` chooses herdr);
 - in a Rex terminal (`REX_BLOCK` set) on a machine without herdr on `PATH`.
 
-Any other value of `WTC_MULTIPLEXER` is an error. `taba host` prints `rex`
-exactly when `taba open` would use Rex. `taba open`, `taba new` (which opens
-the new collection once one of the project's collections is in Rex, as it
-joins a running herdr session) and retirement from a collection's own pane
-then use Rex. A Rex terminal taba did not open counts as a plain terminal,
-so an ad-hoc collection retires in place there. `taba retire <other>`
-closes the collection's herdr workspace and its Rex session, whichever
-exist.
+Any other value of `WTC_MULTIPLEXER` is an error. `taba host` prints where
+the caller runs (`rex` in a Rex terminal), not where a collection is open.
+`taba new` opens the new collection in the runtime of the collection it was
+run from and records it. Catch-up and `taba upgrade --rollout` reach each
+collection in its own runtime. A Rex terminal taba did not open counts as a
+plain terminal, so an ad-hoc collection retires in place there.
+`taba retire <other>` closes the collection's workspace in its runtime and
+removes the record with the folder.
 
 taba never starts or stops the Rex server. A missing server is an error:
 start Rex (the app, `rex server start`, or `rex server run` on a machine
@@ -30,18 +37,22 @@ without a desktop session) first.
 ## Shape
 
 ```text
-Rex server                              one per user, shared by everything
-└─ session "<project>/<collection>"     one per collection; cwd = collection root
-   ├─ tab main    agent | status, and in wide browse, review, shell
-   └─ tab tools   browse / review / shell (narrow only, once one is added)
+Rex server                          one per user, shared by everything
+└─ session "<project>"              one per project, like the herdr session
+   ├─ tab "<collection>"            agent | status, and in wide browse, review, shell
+   ├─ tab "<collection>/tools"      browse / review / shell (narrow only, once one is added)
+   └─ tab "<other collection>"      …
 ```
 
-A Rex session is what herdr calls a workspace. Rex has no level between the
-server and a session, so the herdr session name (`<project>`, `--session`,
-`$HARNESS_HERDR_SESSION`, the `[herdr] session` setting) becomes the label
-prefix that groups a workspace root's collections. Other Rex sessions are
-never touched. herdr names the first tab `main` only in narrow; Rex names it
-`main` in both layouts, since Rex would call it `Window <id>`.
+A collection's first tab is what herdr calls a workspace, so a Rex sidebar
+lists the collections as one flat list, as herdr does. The session is named
+like the herdr session (`<project>`, `--session`, `$HARNESS_HERDR_SESSION`,
+the `[herdr] session` setting). Other Rex sessions are never touched.
+
+Earlier versions opened each collection in its own session
+`<project>/<collection>`. `taba open` refuses a collection that still has
+such a session, because its agent still runs there: close it
+(`rex close <id>`), then open again.
 
 Wide, narrow, `auto`, `--add`, `--full`, `--trim`, `--list` and `--dry-run`
 behave as in herdr. `auto` measures the Rex window taba runs in and picks
@@ -79,13 +90,13 @@ it as under herdr; an agent that reports nothing is `unknown`, never `idle`.
 
 `taba catch-up`'s status pane reload and `taba status --procs` work as under
 herdr; `--procs` lists the processes in the panes of the project's Rex
-sessions.
+session.
 
 ## Retirement
 
-`taba retire .` from a collection's own pane hands off to a
-`<project>/--cleanup--` session, which waits for the agent to finish its
-turn, closes the collection's session and removes the folder. An agent that
+`taba retire .` from a collection's own pane hands off to a `--cleanup--`
+tab in the project session, which waits for the agent to finish its turn,
+closes the collection's tabs and removes the folder. An agent that
 reports `blocked` is waiting for you and has not finished. One that reports
 nothing counts as finished once its visible screen has not changed for a
 minute; taba cannot tell it apart from one that waits for an answer without
@@ -102,8 +113,9 @@ saying so.
 ## Inspecting by hand
 
 ```bash
-rex ls                                   # sessions; collections are <project>/<name>
-rex session inspect <session> --json     # tabs, panes and their labels
+rex ls                                   # sessions; one per project
+rex window ls -s <project>               # tabs; one per collection, plus <name>/tools
+rex session inspect <project> --json     # tabs, panes and their labels
 rex block call -b <pane> program_status  # what the agent reports
 rex capture -b <pane> --trim             # a pane's screen
 ```

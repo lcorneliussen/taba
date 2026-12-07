@@ -1268,11 +1268,11 @@ func TestCollectionRuntimeBeatsMachineSetting(t *testing.T) {
 	if _, ok := panes.(*routedCatchUpPanes); !ok {
 		t.Fatalf("a mixed workspace does not route catch-up per collection: %T", panes)
 	}
-	groups, refused, err := openRuntimeGroups(c, []string{filepath.Base(c.Collection), "another"}, "", true)
+	groups, refused, err := openRuntimeGroups(c, []string{filepath.Base(c.Collection), "another"}, "", "", true)
 	if err != nil || len(refused) != 0 || len(groups) != 2 || groups[0].kind != "rex" || groups[1].kind != "herdr" {
 		t.Fatalf("open does not group by runtime: %+v %+v %v", groups, refused, err)
 	}
-	if _, _, err := openRuntimeGroups(c, []string{"another"}, "tmux", true); err == nil {
+	if _, _, err := openRuntimeGroups(c, []string{"another"}, "tmux", "", true); err == nil {
 		t.Fatal("--runtime accepted an unknown runtime")
 	}
 }

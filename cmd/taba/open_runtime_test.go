@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -98,5 +101,98 @@ func TestRoutedCatchUpPanesHandHerdrBackAndKeepRexPanes(t *testing.T) {
 	}
 	if _, ok := panes.(rexCatchUpPanes); !ok {
 		t.Fatalf("a Rex collection is not routed to Rex: %T", panes)
+	}
+}
+
+func TestOpenRefusesAMoveWhileOpenInAnotherSession(t *testing.T) {
+	_, _, bin, _, collection := openTestFixture(t)
+	rexTestSetup(t, bin)
+	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
+	quiet := []string{"--no-agent", "--no-status", "--no-browse", "--session", "elsewhere"}
+	if _, stderr, err := initCLI(t, collection, append([]string{"open", "--runtime", "rex"}, quiet...)...); err != nil {
+		t.Fatalf("open in Rex session elsewhere: %v\n%s", err, stderr)
+	}
+	_, stderr, err := initCLI(t, collection, append([]string{"open", "--runtime", "herdr"}, quiet...)...)
+	if err == nil || !strings.Contains(stderr, "close that workspace first") {
+		t.Fatalf("a move while open in session elsewhere was not refused: %v\n%s", err, stderr)
+	}
+}
+
+// openTestSecondCollection adds a collection named another beside sample.
+func openTestSecondCollection(t *testing.T, root string) string {
+	t.Helper()
+	another := filepath.Join(root, "another")
+	for path, data := range map[string]string{
+		"harness/.harness-repos.yml": "repos:\n  - name: example\n    remote: https://github.com/example/example.git\n    default_ref: origin/main\n",
+		".env.collection":            "# generated\nTABA_COLLECTION='another'\n",
+	} {
+		fixtureWrite(t, filepath.Join(another, path), data)
+	}
+	return another
+}
+
+func fixtureWrite(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One runtime failing must not hide what the other one did, and trim
+// reports every runtime in one result.
+func TestOpenAcrossRuntimesKeepsEachGroupsResult(t *testing.T) {
+	_, root, bin, _, collection := openTestFixture(t)
+	rexTestSetup(t, bin)
+	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
+	another := openTestSecondCollection(t, root)
+	if err := taba.RecordCollectionRuntime(another, "rex"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WTC_TEST_REX_DOWN", "1") // taba:allow-wtc: the Rex fake's existing switch
+	decode := func(stdout string) envelope {
+		t.Helper()
+		var result envelope
+		decoder := json.NewDecoder(strings.NewReader(stdout))
+		if err := decoder.Decode(&result); err != nil {
+			t.Fatalf("no JSON result: %v\n%s", err, stdout)
+		}
+		if decoder.More() {
+			t.Fatalf("more than one JSON result:\n%s", stdout)
+		}
+		return result
+	}
+	errors := func(result envelope) map[string]string {
+		t.Helper()
+		data, _ := json.Marshal(result.Data)
+		var items []openItem
+		if err := json.Unmarshal(data, &items); err != nil {
+			t.Fatal(err)
+		}
+		byName := map[string]string{}
+		for _, item := range items {
+			byName[item.Collection] = item.Error
+		}
+		return byName
+	}
+
+	stdout, _, err := initCLI(t, collection, "open", "--all", "--json", "--no-agent", "--no-status", "--no-browse")
+	if err == nil {
+		t.Fatal("a failed runtime was not reported as a failure")
+	}
+	got := errors(decode(stdout))
+	if got["sample"] != "" || got["another"] == "" || len(got) != 2 {
+		t.Fatalf("herdr's result was lost or Rex's failure hidden: %+v", got)
+	}
+
+	stdout, _, err = initCLI(t, collection, "open", "--trim", "--all", "--json")
+	if err == nil {
+		t.Fatal("trimming a stopped runtime was not reported as a failure")
+	}
+	got = errors(decode(stdout))
+	if _, ok := got["sample"]; !ok || !strings.Contains(got["another"], "not running") {
+		t.Fatalf("trim did not report both runtimes in one result: %+v", got)
 	}
 }
