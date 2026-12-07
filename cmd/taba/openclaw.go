@@ -390,7 +390,14 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 				base = replacing.RemoteBranch
 				replaced = append(replaced, repo+" continues from "+replacing.RemoteBranch)
 			} else {
-				replaced = append(replaced, repo+" starts afresh: no pushed "+replacing.Branch+" exists, so work that was never pushed is not in it")
+				// Nothing pushed: start where the collection is compared and
+				// published, its recorded base, not the registry's default.
+				if dir := openclaw.GatewayProjectDirByName(gatewayStateDir(), project); dir != "" {
+					if recorded := openclaw.RecordedBase(dir, target); recorded != "" {
+						base = gitref.RemoteBranch("origin", recorded).Short()
+					}
+				}
+				replaced = append(replaced, repo+" starts afresh from "+base+": no pushed "+replacing.Branch+" exists, so work that was never pushed is not in it")
 			}
 		}
 		in, err := openclaw.AddRepo(repo, project, gitURL, target, base, instructions)
@@ -1005,6 +1012,8 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 		return err
 	}
 	read := onceNativeRecords()
+	// A sandbox has no gateway records to read, and no local evidence.
+	native := openclaw.GatewayFromEnv(os.Getenv) == nil
 	if len(names) == 0 {
 		for name := range all {
 			names = append(names, name)
@@ -1012,7 +1021,7 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 		// A collection whose worktrees were all evicted has no managed
 		// worktree left, only its folder of links to them (#327).
 		for _, name := range gatewayCollectionFolders(gatewayStateDir()) {
-			if _, ok := all[name]; ok {
+			if _, ok := all[name]; ok || !native {
 				continue
 			}
 			if folder := openclaw.CollectionFolder(gatewayStateDir(), name); folder != "" {
@@ -1026,7 +1035,7 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 	result := map[string]gatewayCollection{}
 	for _, name := range names {
 		col := gatewayCollectionStatus(name, all, subs, openclaw.NewStatusProfile())
-		if col.Folder != "" {
+		if native && col.Folder != "" {
 			missing, err := missingGatewayCheckouts(gatewayStateDir(), col.Folder, name, read)
 			switch {
 			case err != nil:

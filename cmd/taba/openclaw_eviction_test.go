@@ -103,7 +103,7 @@ func liveWorktree(t *testing.T, state, repo, name string) string {
 }
 
 // The eviction cases each test checks: what the gateway's records show for
-// the missing api checkout.
+// the missing checkouts, api in every case and the harness too in the first.
 type evictionCase struct {
 	name     string
 	missing  map[string]bool
@@ -448,4 +448,37 @@ func TestAddRepoReplaceMissingHarnessAndWarnsForTheRest(t *testing.T) {
 			t.Fatalf("want web planned and api still missing: %s %v", out, err)
 		}
 	})
+}
+
+func TestAddRepoReplaceWithoutPushStartsFromRecordedBase(t *testing.T) {
+	c := evictionCases()[4] // owner gone, nothing pushed
+	state := c.setup(t)
+	liveWorktree(t, state, "platform-harness", "327-probe")
+	api := filepath.Join(state, "repos", "api")
+	gitIn(t, api, "update-ref", "refs/remotes/origin/release/2", "HEAD")
+	if err := openclaw.RecordBase(api, "327-probe", "release/2"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := evictionPlanWith(t, []string{"api"}, true)
+	if err != nil || !strings.Contains(out, `"worktreeBaseRef": "origin/release/2"`) || !strings.Contains(out, "starts afresh from origin/release/2") {
+		t.Fatalf("want the fresh worktree to start from the recorded base: %s %v", out, err)
+	}
+	if got := openclaw.RecordedBase(api, "327-probe"); got != "release/2" {
+		t.Fatalf("recorded base changed to %q", got)
+	}
+}
+
+func TestGatewayStatusInSandboxReadsNoRecords(t *testing.T) {
+	c := evictionCases()[1]
+	c.setup(t)
+	stubNativeWorktrees(t, "", nil)
+	listNativeWorktrees = func() ([]byte, error) { t.Fatal("a sandbox read the gateway's worktree records"); return nil, nil }
+	t.Setenv(openclaw.GatewayGitEnv, "http://127.0.0.1:9/sandbox-gateway")
+	out, err := captureStdout(t, func() error { return gatewayStatus([]string{"327-probe"}, nil, true) })
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.Contains(out, `"missing"`) {
+		t.Fatalf("sandbox status reported local evidence: %s", out)
+	}
 }

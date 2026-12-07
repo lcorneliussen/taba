@@ -39,8 +39,8 @@ func startContext() (*taba.Context, error) {
 	return c, nil
 }
 
-// serviceContext is startContext for what starts services or opens their
-// tunnels. Services run from every checkout: an evicted one is explained, not
+// serviceContext is startContext for what starts, enlists or provisions
+// services, or opens their tunnels. Services run from every checkout: an evicted one is explained, not
 // left to fail on a missing path (#327).
 func serviceContext() (*taba.Context, error) {
 	c, err := startContext()
