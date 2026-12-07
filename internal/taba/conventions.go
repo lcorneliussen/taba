@@ -421,9 +421,9 @@ func countMentions(line string) int {
 	return n
 }
 
-// countMigratableVariables counts the WTC_ variables on a line that have a // taba:allow-wtc: names the old variables doctor looks for
-// TABA_ form. The ones without one stay as they are until taba gives them
-// one, so doctor does not ask for them to be migrated.
+// countMigratableVariables counts the old-prefix variables on a line that
+// have a TABA_ form. The ones without one stay as they are until taba gives
+// them one, so doctor does not ask for them to be migrated.
 func countMigratableVariables(line string) int {
 	n := 0
 	for _, name := range wtcVariable.FindAllString(line, -1) {
@@ -434,8 +434,8 @@ func countMigratableVariables(line string) int {
 	return n
 }
 
-// variableWithoutTabaForm lists the variables the harness-references
-// convention names as having no TABA_ form yet.
+// variableWithoutTabaForm reports whether the harness-references convention
+// names the variable as having no TABA_ form yet.
 func variableWithoutTabaForm(name string) bool {
 	switch {
 	case name == "WTC_GATEWAY_GIT", name == "WTC_REVIEW_STATS_FILE", name == "WTC_AGENT_ENV": // taba:allow-wtc: names the old variables doctor looks for
