@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -113,13 +114,25 @@ func catchUpPlanDirty(t catchUpTarget, target string) (catchUpDirtyPlan, error) 
 		}
 	}
 	sort.Strings(plan.tracked)
+	inTheWay := map[string]string{}
 	for path, status := range plan.upstream {
 		if status != "A" || seen[path] {
 			continue
 		}
 		if _, err := os.Lstat(filepath.Join(t.path, filepath.FromSlash(path))); err == nil {
-			plan.conflicts = append(plan.conflicts, catchUpPathConflict{path, "untracked locally; added upstream"})
+			inTheWay[path] = "untracked locally; added upstream"
 		}
+		for parent := pathpkg.Dir(path); parent != "."; parent = pathpkg.Dir(parent) {
+			if plan.upstream[parent] == "D" {
+				continue
+			}
+			if info, err := os.Lstat(filepath.Join(t.path, filepath.FromSlash(parent))); err == nil && !info.IsDir() {
+				inTheWay[parent] = "untracked locally; upstream adds paths beneath it"
+			}
+		}
+	}
+	for path, reason := range inTheWay {
+		plan.conflicts = append(plan.conflicts, catchUpPathConflict{path, reason})
 	}
 	sort.Slice(plan.conflicts, func(i, j int) bool { return plan.conflicts[i].path < plan.conflicts[j].path })
 	for _, path := range plan.tracked {
@@ -129,6 +142,19 @@ func catchUpPlanDirty(t catchUpTarget, target string) (catchUpDirtyPlan, error) 
 	}
 	if len(plan.overlapping) == 0 {
 		return plan, nil
+	}
+	unstaged, err := catchUpGitRaw(t.path, "diff", "-z", "--name-only", "--no-renames")
+	if err != nil {
+		return plan, err
+	}
+	stagedSet := map[string]bool{}
+	for _, path := range catchUpNulFields(staged) {
+		stagedSet[path] = true
+	}
+	for _, path := range catchUpNulFields(unstaged) {
+		if stagedSet[path] {
+			plan.conflicts = append(plan.conflicts, catchUpPathConflict{path, "staged differently from the working tree; reapplying would keep only the working tree"})
+		}
 	}
 	plan.snapshot, err = catchUpGit(t.path, "stash", "create")
 	if err != nil || plan.snapshot == "" {

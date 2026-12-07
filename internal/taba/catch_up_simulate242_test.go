@@ -441,3 +441,35 @@ func TestPlainCatchUpNeverReplacesAnEarlierRecoveryPin242(t *testing.T) {
 		t.Fatalf("plain catch-up stashed beside an earlier pin: %s", got)
 	}
 }
+
+func TestRolloutKeepsIgnoredFileWhereUpstreamAddsADirectory242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	fixtureFile(t, filepath.Join(c.Harness, "local-note"), "dirty\n", 0644)
+	fixtureFile(t, filepath.Join(c.Harness, ".gitignore"), "harness-secret.txt\ncache\n", 0644)
+	fixtureFile(t, filepath.Join(c.Harness, "cache"), "ignored but mine\n", 0600)
+	simulate242Upstream(t, c, map[string]string{"cache/entry.txt": "theirs\n"})
+	report, _ := c.CatchUp(simulate242Options(false))
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "cache (untracked locally; upstream adds paths beneath it)") {
+		t.Fatalf("ignored parent path not protected: %+v", row)
+	}
+	if simulate242File(t, filepath.Join(c.Harness, "cache")) != "ignored but mine\n" {
+		t.Fatal("ignored file where upstream adds a directory was removed")
+	}
+}
+
+func TestRolloutKeepsPartiallyStagedFileWithItsOwner242(t *testing.T) {
+	c, source := simulate242OverlapFixture(t)
+	fixtureFile(t, filepath.Join(c.Harness, "collection-AGENTS.md"), "# staged version\n", 0644)
+	fixtureGit(t, "-C", c.Harness, "add", "collection-AGENTS.md")
+	fixtureFile(t, filepath.Join(c.Harness, "collection-AGENTS.md"), "# working version\n", 0644)
+	report, _ := c.CatchUp(simulate242Options(false))
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "collection-AGENTS.md (staged differently from the working tree") {
+		t.Fatalf("partially staged file carried through reapply: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != source {
+		t.Fatal("harness moved")
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "show", ":collection-AGENTS.md"); got != "# staged version" {
+		t.Fatalf("staged content lost: %q", got)
+	}
+}
