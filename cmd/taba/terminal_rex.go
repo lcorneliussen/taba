@@ -354,6 +354,19 @@ func (c rexCreated) block() string {
 // Rex would call a new block "shell", the shell tool pane's label.
 const rexUnassignedPane = "pane"
 
+func (h *rexHost) legacySession(collection string) (string, error) {
+	sessions, err := h.sessions()
+	if err != nil {
+		return "", err
+	}
+	for _, s := range sessions {
+		if s.Label == rexLegacySessionLabel(h.session, collection) {
+			return s.ID, nil
+		}
+	}
+	return "", nil
+}
+
 func (h *rexHost) CreateWorkspace(label, cwd string, env []string) (string, string, error) {
 	sessions, err := h.sessions()
 	if err != nil {

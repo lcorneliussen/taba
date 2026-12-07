@@ -235,3 +235,63 @@ func TestCatchUpRoutesPastAnUnreadableOwnRecord(t *testing.T) {
 		t.Fatalf("a bad record is not routed per collection: %T", panes)
 	}
 }
+
+func TestOpenRefusesAMoveWhileAnOldLayoutRexSessionHoldsIt(t *testing.T) {
+	_, _, bin, _, collection := openTestFixture(t)
+	rexTestSetup(t, bin)
+	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
+	if err := taba.RecordCollectionRuntime(collection, "rex"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newTerminalHost("rex", "elsewhere").(*rexHost).rex("new", rexLegacySessionLabel("elsewhere", "sample"), "--window", "main"); err != nil {
+		t.Fatal(err)
+	}
+	for _, preview := range [][]string{nil, {"--dry-run"}} {
+		args := append([]string{"open", "--runtime", "herdr", "--session", "elsewhere", "--no-agent", "--no-status", "--no-browse"}, preview...)
+		if _, stderr, err := initCLI(t, collection, args...); err == nil || !strings.Contains(stderr, "close that workspace first") {
+			t.Fatalf("open %v: an old-layout Rex session did not stop the move: %v\n%s", preview, err, stderr)
+		}
+	}
+	if kind, _ := taba.CollectionRuntime(collection); kind != "rex" {
+		t.Fatalf("a refused move changed the record to %q", kind)
+	}
+}
+
+func TestOpenRefusesAMoveWhenItCannotListTheCurrentRuntime(t *testing.T) {
+	_, _, bin, _, collection := openTestFixture(t)
+	rexTestSetup(t, bin)
+	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
+	quiet := []string{"--no-agent", "--no-status", "--no-browse"}
+	if _, stderr, err := initCLI(t, collection, append([]string{"open", "--runtime", "rex"}, quiet...)...); err != nil {
+		t.Fatalf("open in Rex: %v\n%s", err, stderr)
+	}
+	t.Setenv("WTC_TEST_REX_FAIL_INSPECT", "1") // taba:allow-wtc: the Rex fake's existing switch prefix
+	_, stderr, err := initCLI(t, collection, append([]string{"open", "--runtime", "herdr"}, quiet...)...)
+	if err == nil || !strings.Contains(stderr, "cannot tell whether sample is still open in rex") {
+		t.Fatalf("a failed listing allowed the move: %v\n%s", err, stderr)
+	}
+	if kind, _ := taba.CollectionRuntime(collection); kind != "rex" {
+		t.Fatalf("a refused move changed the record to %q", kind)
+	}
+}
+
+func TestOpenFocusesOnlyTheLastSelectedCollectionAcrossRuntimes(t *testing.T) {
+	_, root, bin, log, collection := openTestFixture(t)
+	rexCalls := rexTestSetup(t, bin)
+	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
+	openTestSecondCollection(t, root)
+	if err := taba.RecordCollectionRuntime(collection, "rex"); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, err := initCLI(t, collection, "open", "another", "sample", "--focus", "--no-agent", "--no-status", "--no-browse"); err != nil {
+		t.Fatalf("open: %v\n%s", err, stderr)
+	}
+	herdrCalls, _ := os.ReadFile(log)
+	if strings.Contains(string(herdrCalls), "workspace focus") {
+		t.Fatalf("an earlier runtime group took the focus:\n%s", herdrCalls)
+	}
+	calls, _ := os.ReadFile(rexCalls)
+	if !strings.Contains(string(calls), "session.select") {
+		t.Fatalf("the last selected collection was not focused:\n%s", calls)
+	}
+}

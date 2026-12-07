@@ -104,9 +104,13 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		groups, refused, err := openRuntimeGroups(c, names, opt.Runtime, opt.Session, opt.List || opt.DryRun || opt.Trim)
+		groups, refused, err := openRuntimeGroups(c, names, opt.Runtime, opt.Session)
 		if err != nil {
 			return err
+		}
+		focus := ""
+		if len(names) > 0 {
+			focus = names[len(names)-1]
 		}
 		items := refused
 		failures := len(refused)
@@ -115,7 +119,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		for _, group := range groups {
 			run := opt
 			run.Multiplexer = group.kind
-			got, failed, hint, note, err := openRunGroup(c, group.names, run, cmd, asJSON)
+			got, failed, hint, note, err := openRunGroup(c, group.names, focus, run, cmd, asJSON)
 			if err != nil {
 				for _, name := range group.names {
 					items = append(items, openItem{Collection: name, Actions: []string{}, Error: err.Error()})

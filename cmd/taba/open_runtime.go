@@ -15,7 +15,7 @@ type openRuntimeGroup struct {
 	names []string
 }
 
-func openRuntimeGroups(c *taba.Context, names []string, requested, session string, inspectOnly bool) ([]openRuntimeGroup, []openItem, error) {
+func openRuntimeGroups(c *taba.Context, names []string, requested, session string) ([]openRuntimeGroup, []openItem, error) {
 	if requested != "" && !taba.ValidCollectionRuntime(requested) {
 		return nil, nil, fmt.Errorf("--runtime %q: expected %s", requested, taba.CollectionRuntimeNames())
 	}
@@ -31,11 +31,19 @@ func openRuntimeGroups(c *taba.Context, names []string, requested, session strin
 		kind := current
 		if requested != "" {
 			kind = requested
-			if kind != current && !inspectOnly && openRuntimeHolds(current, openSession(c, session), name) {
-				refused = append(refused, openItem{Collection: name, Actions: []string{}, Error: fmt.Sprintf(
-					"%s is open in %s; close that workspace first (an agent cannot move between runtimes), then open it with --runtime %s",
-					name, current, kind)})
-				continue
+			if kind != current {
+				holds, err := openRuntimeHolds(current, openSession(c, session), name)
+				if err != nil {
+					refused = append(refused, openItem{Collection: name, Actions: []string{}, Error: fmt.Sprintf(
+						"cannot tell whether %s is still open in %s: %v", name, current, err)})
+					continue
+				}
+				if holds {
+					refused = append(refused, openItem{Collection: name, Actions: []string{}, Error: fmt.Sprintf(
+						"%s is open in %s; close that workspace first (an agent cannot move between runtimes), then open it with --runtime %s",
+						name, current, kind)})
+					continue
+				}
 			}
 		}
 		i, ok := index[kind]
@@ -49,24 +57,30 @@ func openRuntimeGroups(c *taba.Context, names []string, requested, session strin
 	return groups, refused, nil
 }
 
-func openRuntimeHolds(kind, session, name string) bool {
+func openRuntimeHolds(kind, session, name string) (bool, error) {
 	host := newTerminalHost(kind, session)
 	if host.Available() != nil || !host.Running() {
-		return false
+		return false, nil
+	}
+	if rex, ok := host.(*rexHost); ok {
+		legacy, err := rex.legacySession(name)
+		if err != nil || legacy != "" {
+			return legacy != "", err
+		}
 	}
 	workspaces, err := host.Workspaces()
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, workspace := range workspaces {
 		if workspace.Label == name {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
-func openRunGroup(c *taba.Context, names []string, opt openOptions, cmd *cobra.Command, asJSON *bool) ([]openItem, int, string, []string, error) {
+func openRunGroup(c *taba.Context, names []string, focus string, opt openOptions, cmd *cobra.Command, asJSON *bool) ([]openItem, int, string, []string, error) {
 	if host := newTerminalHost(opt.Multiplexer, ""); host.Available() != nil {
 		return nil, 0, "", nil, errors.New(host.Kind() + " is not installed")
 	}
@@ -104,8 +118,8 @@ func openRunGroup(c *taba.Context, names []string, opt openOptions, cmd *cobra.C
 	layout := openDesiredLayout(c, opt, running)
 	items := make([]openItem, 0, len(names))
 	failures := 0
-	for i, name := range names {
-		item := openCollection(c, name, opt, layout, running, i == len(names)-1)
+	for _, name := range names {
+		item := openCollection(c, name, opt, layout, running, name == focus)
 		if item.Error != "" {
 			failures++
 			if strings.Contains(item.Error, "openpty") {

@@ -25,6 +25,8 @@ state_path = os.environ["WTC_TEST_REX_STATE"]
 with open(os.environ["WTC_TEST_REX_CALLS"], "a") as f: f.write(json.dumps(args, separators=(",", ":")) + "\n")
 if os.environ.get("WTC_TEST_REX_DOWN"):
     print("no Rex server is running", file=sys.stderr); sys.exit(4)
+if os.environ.get("WTC_TEST_REX_FAIL_INSPECT") and args[:2] == ["session", "inspect"]: # taba:allow-wtc: the Rex fake's switch prefix
+    print("synthetic inspect failure", file=sys.stderr); sys.exit(5)
 try: state = json.load(open(state_path))
 except FileNotFoundError: state = {"next": 0, "sessions": [], "blocks": {}}
 def save(): json.dump(state, open(state_path, "w"))
@@ -1263,11 +1265,11 @@ func TestCollectionRuntimeBeatsMachineSetting(t *testing.T) {
 	if _, ok := panes.(*routedCatchUpPanes); !ok {
 		t.Fatalf("a mixed workspace does not route catch-up per collection: %T", panes)
 	}
-	groups, refused, err := openRuntimeGroups(c, []string{filepath.Base(c.Collection), "another"}, "", "", true)
+	groups, refused, err := openRuntimeGroups(c, []string{filepath.Base(c.Collection), "another"}, "", "")
 	if err != nil || len(refused) != 0 || len(groups) != 2 || groups[0].kind != "rex" || groups[1].kind != "herdr" {
 		t.Fatalf("open does not group by runtime: %+v %+v %v", groups, refused, err)
 	}
-	if _, _, err := openRuntimeGroups(c, []string{"another"}, "tmux", "", true); err == nil {
+	if _, _, err := openRuntimeGroups(c, []string{"another"}, "tmux", ""); err == nil {
 		t.Fatal("--runtime accepted an unknown runtime")
 	}
 }
