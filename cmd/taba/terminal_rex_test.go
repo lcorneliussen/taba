@@ -1276,3 +1276,18 @@ func TestCollectionRuntimeBeatsMachineSetting(t *testing.T) {
 		t.Fatal("--runtime accepted an unknown runtime")
 	}
 }
+
+func TestRexRefusesACollectionStillInAnOldLayoutSession(t *testing.T) {
+	c, _, bin, _, _ := openTestFixture(t)
+	rexTestSetup(t, bin)
+	host := newTerminalHost("rex", "test").(*rexHost)
+	if _, err := host.rex("new", rexLegacySessionLabel("test", "sample"), "--window", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := host.CreateWorkspace("sample", c.Collection, nil); err == nil || !strings.Contains(err.Error(), "old layout") {
+		t.Fatalf("a second agent tab was opened beside the old session: %v", err)
+	}
+	if _, _, err := host.CreateWorkspace("other", c.Collection, nil); err != nil {
+		t.Fatalf("another collection is refused: %v", err)
+	}
+}

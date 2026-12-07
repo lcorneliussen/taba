@@ -239,6 +239,12 @@ func rexTabLabel(collection, tab string) string {
 	return collection + "/" + tab
 }
 
+// rexLegacySessionLabel is the session label of a collection opened before
+// a project shared one Rex session.
+func rexLegacySessionLabel(project, collection string) string {
+	return project + "/" + collection
+}
+
 // project is the ID of the Rex session that holds this project's
 // collections, or "" when there is none yet.
 func (h *rexHost) project() (string, error) {
@@ -364,9 +370,19 @@ const rexUnassignedPane = "pane"
 // CreateWorkspace adds the collection's tab to the project session, creating
 // that session with it the first time.
 func (h *rexHost) CreateWorkspace(label, cwd string, env []string) (string, string, error) {
-	session, err := h.project()
+	sessions, err := h.sessions()
 	if err != nil {
 		return "", "", err
+	}
+	session := ""
+	for _, s := range sessions {
+		switch s.Label {
+		case h.session:
+			session = s.ID
+		case rexLegacySessionLabel(h.session, label):
+			// Its agent still runs there; a new tab would start a second one.
+			return "", "", fmt.Errorf("Rex session %q holds %s in the old layout (a session per collection); close it first (rex close %s), then open again", s.Label, label, s.ID)
+		}
 	}
 	var args []string
 	if session == "" {
