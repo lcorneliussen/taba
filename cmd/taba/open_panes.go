@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -24,35 +23,16 @@ func openPtyHint(host terminalHost) string {
 	return branding.Text("the machine is out of pseudo-terminals (kern.tty.ptmx_max); close idle tool panes with {{command}} open --trim --all or " + stop)
 }
 
-func openTrimCommand(c *taba.Context, names []string, opt openOptions, running bool, asJSON *bool) error {
-	if !running {
-		return fmt.Errorf("%s session %q is not running", openHostFor(opt).Kind(), opt.Session)
-	}
+func openTrimItems(c *taba.Context, names []string, opt openOptions, running bool) []openItem {
 	items := make([]openItem, 0, len(names))
-	failures := 0
 	for _, name := range names {
-		item := openTrimCollection(c, name, opt)
-		if item.Error != "" {
-			failures++
+		if !running {
+			items = append(items, openItem{Collection: name, Actions: []string{}, Error: fmt.Sprintf("%s session %q is not running", openHostFor(opt).Kind(), opt.Session)})
+			continue
 		}
-		items = append(items, item)
+		items = append(items, openTrimCollection(c, name, opt))
 	}
-	if *asJSON {
-		if err := emit(envelope{OK: failures == 0, Data: items, Summary: fmt.Sprintf("%d collection(s) trimmed, %d failed", len(items), failures)}, true); err != nil {
-			return err
-		}
-	} else {
-		for _, item := range items {
-			fmt.Printf("==> %s: %s — %s\n", item.Collection, item.Workspace, strings.Join(item.Actions, ", "))
-			if item.Error != "" {
-				fmt.Fprintln(os.Stderr, "error:", item.Error)
-			}
-		}
-	}
-	if failures != 0 {
-		return fmt.Errorf("%d collection(s) could not be trimmed", failures)
-	}
-	return nil
+	return items
 }
 
 // openTrimCollection closes the idle tool panes of one collection's

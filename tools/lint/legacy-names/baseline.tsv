@@ -98,7 +98,7 @@
 5	cmd/taba/status_version_test.go
 3	cmd/taba/terminal_host.go
 23	cmd/taba/terminal_panes_test.go
-53	cmd/taba/terminal_rex_test.go
+51	cmd/taba/terminal_rex_test.go
 4	cmd/taba/testdata/status-refresh424/native.py
 6	cmd/taba/upgrade.go
 13	cmd/taba/upgrade_contract_test.go

@@ -202,7 +202,7 @@ func (h *rexHost) EnsureRunning() error {
 }
 
 func (h *rexHost) AttachHint() string {
-	return "Rex sessions " + h.session + "/<collection>"
+	return "Rex session " + h.session + " (a tab per collection)"
 }
 
 type rexSessionInfo struct {
@@ -218,15 +218,78 @@ func (h *rexHost) sessions() ([]rexSessionInfo, error) {
 	return listing.Sessions, err
 }
 
-func (h *rexHost) Workspaces() ([]openWorkspaceInfo, error) {
+func rexTabOwner(label string) (collection, tab string) {
+	if name, rest, ok := strings.Cut(label, "/"); ok {
+		return name, rest
+	}
+	return label, "main"
+}
+
+func rexTabLabel(collection, tab string) string {
+	if tab == "main" {
+		return collection
+	}
+	return collection + "/" + tab
+}
+
+func rexLegacySessionLabel(project, collection string) string {
+	return project + "/" + collection
+}
+
+func (h *rexHost) project() (string, error) {
 	sessions, err := h.sessions()
+	if err != nil {
+		return "", err
+	}
+	for _, session := range sessions {
+		if session.Label == h.session {
+			return session.ID, nil
+		}
+	}
+	return "", nil
+}
+
+func (h *rexHost) workspaceView(workspace string) (session, collection string, view rexView, err error) {
+	if session, err = h.project(); err != nil {
+		return "", "", rexView{}, err
+	}
+	if session == "" {
+		return "", "", rexView{}, fmt.Errorf("no Rex session %s", h.session)
+	}
+	if view, err = h.view(session); err != nil {
+		return "", "", rexView{}, err
+	}
+	for _, window := range view.Windows {
+		if window.ID == workspace {
+			collection, _ = rexTabOwner(window.Label)
+		}
+	}
+	if collection == "" {
+		return "", "", rexView{}, fmt.Errorf("no Rex tab %s in session %s", workspace, h.session)
+	}
+	windows := view.Windows[:0:0]
+	for _, window := range view.Windows {
+		if owner, _ := rexTabOwner(window.Label); owner == collection {
+			windows = append(windows, window)
+		}
+	}
+	view.Windows = windows
+	return session, collection, view, nil
+}
+
+func (h *rexHost) Workspaces() ([]openWorkspaceInfo, error) {
+	workspaces := []openWorkspaceInfo{}
+	session, err := h.project()
+	if err != nil || session == "" {
+		return workspaces, err
+	}
+	view, err := h.view(session)
 	if err != nil {
 		return nil, err
 	}
-	workspaces := []openWorkspaceInfo{}
-	for _, session := range sessions {
-		if name, ok := strings.CutPrefix(session.Label, h.session+"/"); ok && name != "" && !strings.Contains(name, "/") {
-			workspaces = append(workspaces, openWorkspaceInfo{Label: name, ID: session.ID})
+	for _, window := range view.Windows {
+		if window.Label != "" && !strings.Contains(window.Label, "/") {
+			workspaces = append(workspaces, openWorkspaceInfo{Label: window.Label, ID: window.ID})
 		}
 	}
 	return workspaces, nil
@@ -260,10 +323,22 @@ func (h *rexHost) collectionEnvironment(cwd string) ([]string, error) {
 
 type rexCreated struct {
 	SessionID      string   `json:"session_id"`
+	WindowID       string   `json:"window_id"`
 	BlockIDs       []string `json:"block_ids"`
 	InitialWindows []struct {
+		WindowID string   `json:"window_id"`
 		BlockIDs []string `json:"block_ids"`
 	} `json:"initial_windows"`
+}
+
+func (c rexCreated) window() string {
+	if c.WindowID != "" {
+		return c.WindowID
+	}
+	if len(c.InitialWindows) > 0 {
+		return c.InitialWindows[0].WindowID
+	}
+	return ""
 }
 
 func (c rexCreated) block() string {
@@ -279,29 +354,81 @@ func (c rexCreated) block() string {
 // Rex would call a new block "shell", the shell tool pane's label.
 const rexUnassignedPane = "pane"
 
+func (h *rexHost) legacySession(collection string) (string, error) {
+	sessions, err := h.sessions()
+	if err != nil {
+		return "", err
+	}
+	for _, s := range sessions {
+		if s.Label == rexLegacySessionLabel(h.session, collection) {
+			return s.ID, nil
+		}
+	}
+	return "", nil
+}
+
 func (h *rexHost) CreateWorkspace(label, cwd string, env []string) (string, string, error) {
+	sessions, err := h.sessions()
+	if err != nil {
+		return "", "", err
+	}
+	session := ""
+	for _, s := range sessions {
+		switch s.Label {
+		case h.session:
+			session = s.ID
+		case rexLegacySessionLabel(h.session, label):
+			return "", "", fmt.Errorf("Rex session %q holds %s in the old layout (a session per collection); close it first (rex close %s), then open again", s.Label, label, s.ID)
+		}
+	}
+	var args []string
+	if session == "" {
+		args = append([]string{"new", h.session, "--window", label}, rexTerminal(cwd, env)...)
+	} else {
+		args = append([]string{"window", "new", label, "-s", session, "--focus=false"}, rexTerminal(cwd, env)...)
+	}
 	var created rexCreated
-	args := append([]string{"new", h.session + "/" + label, "--window", "main"}, rexTerminal(cwd, env)...)
 	if err := h.rexJSON(&created, args...); err != nil {
 		return "", "", err
 	}
-	pane := created.block()
-	if created.SessionID == "" || pane == "" {
-		return created.SessionID, pane, errors.New("rex created a session without a session and block ID")
+	window, pane := created.window(), created.block()
+	if window == "" || pane == "" {
+		return window, pane, errors.New("rex created a tab without a window and block ID")
 	}
-	return created.SessionID, pane, h.RenamePane(pane, rexUnassignedPane)
+	return window, pane, h.RenamePane(pane, rexUnassignedPane)
 }
 
 func (h *rexHost) CloseWorkspace(workspace string) error {
-	_, err := h.rex("kill", workspace)
+	_, _, view, err := h.workspaceView(workspace)
+	if err != nil {
+		return err
+	}
+	args := []string{"window", "close"}
+	for _, window := range view.Windows {
+		args = append(args, window.ID)
+	}
+	_, err = h.rex(args...)
 	return err
 }
 
 func (h *rexHost) FocusWorkspace(workspace string) error {
-	if _, err := h.rex("do", "session.select", "session_id="+workspace); err != nil {
+	session, _, _, err := h.workspaceView(workspace)
+	if err != nil {
+		return err
+	}
+	if _, err := h.rex("do", "session.select", "session_id="+session); err != nil {
 		return fmt.Errorf("the Rex app did not show the session (it needs Remote Control): %w", err)
 	}
-	return nil
+	return h.focusWindow(session, workspace)
+}
+
+func (h *rexHost) focusWindow(session, window string) error {
+	payload, err := json.Marshal(map[string]string{"session_id": session, "window_id": window})
+	if err != nil {
+		return err
+	}
+	_, err = h.rex("api", "call", "session.focus_window", string(payload))
+	return err
 }
 
 type rexLayoutNode struct {
@@ -346,13 +473,14 @@ func (h *rexHost) view(workspace string) (rexView, error) {
 }
 
 func (h *rexHost) Tabs(workspace string) ([]openTabInfo, error) {
-	view, err := h.view(workspace)
+	_, _, view, err := h.workspaceView(workspace)
 	if err != nil {
 		return nil, err
 	}
 	tabs := []openTabInfo{}
 	for _, window := range view.Windows {
-		tabs = append(tabs, openTabInfo{Label: window.Label, ID: window.ID})
+		_, tab := rexTabOwner(window.Label)
+		tabs = append(tabs, openTabInfo{Label: tab, ID: window.ID})
 	}
 	return tabs, nil
 }
@@ -364,8 +492,12 @@ func (h *rexHost) CreateTab(workspace, cwd, label string, env []string) (string,
 			return "", err
 		}
 	}
+	session, collection, _, err := h.workspaceView(workspace)
+	if err != nil {
+		return "", err
+	}
 	var created rexCreated
-	args := append([]string{"window", "new", label, "-s", workspace, "--focus=false"}, rexTerminal(cwd, env)...)
+	args := append([]string{"window", "new", rexTabLabel(collection, label), "-s", session, "--focus=false"}, rexTerminal(cwd, env)...)
 	if err := h.rexJSON(&created, args...); err != nil {
 		return "", err
 	}
@@ -377,7 +509,17 @@ func (h *rexHost) CreateTab(workspace, cwd, label string, env []string) (string,
 }
 
 func (h *rexHost) RenameTab(tab, label string) error {
-	_, err := h.rex("window", "rename", tab, label)
+	var inspected struct {
+		Label string `json:"label"`
+	}
+	if err := h.rexJSON(&inspected, "window", "inspect", tab, "--json"); err != nil {
+		return err
+	}
+	collection, _ := rexTabOwner(inspected.Label)
+	if collection == "" {
+		return fmt.Errorf("rex tab %s has no collection label", tab)
+	}
+	_, err := h.rex("window", "rename", tab, rexTabLabel(collection, label))
 	return err
 }
 
@@ -402,7 +544,7 @@ func (h *rexHost) Panes(workspace string) ([]openPaneInfo, error) {
 // eachLiveBlock visits the workspace's blocks until visit is done, skipping a
 // block that closed after the workspace was inspected.
 func (h *rexHost) eachLiveBlock(workspace string, visit func(rexView, rexWindow, rexBlock) (done bool, err error)) error {
-	view, err := h.view(workspace)
+	_, _, view, err := h.workspaceView(workspace)
 	if err != nil {
 		return err
 	}
@@ -420,6 +562,18 @@ func (h *rexHost) eachLiveBlock(workspace string, visit func(rexView, rexWindow,
 		}
 	}
 	return nil
+}
+
+func rexTabaOpened(window rexWindow) bool {
+	for _, layer := range window.Layers {
+		for _, block := range layer.Blocks {
+			switch block.Label {
+			case "agent", "status", "browse", "review", rexUnassignedPane:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // rexShownInApp: every Rex window has a focused block, but only a session an
@@ -575,16 +729,20 @@ func (h *rexHost) RenamePane(pane, label string) error {
 // MovePaneToNewTab moves pane beside a placeholder in a new tab, then closes
 // the placeholder: Rex places a block only next to another one.
 func (h *rexHost) MovePaneToNewTab(workspace, pane, label string) error {
-	return h.keepingActiveWindow(workspace, func() error {
+	session, collection, _, err := h.workspaceView(workspace)
+	if err != nil {
+		return err
+	}
+	return h.keepingActiveWindow(session, func() error {
 		var created rexCreated
-		if err := h.rexJSON(&created, "window", "new", label, "-s", workspace, "--focus=false", "--json"); err != nil {
+		if err := h.rexJSON(&created, "window", "new", rexTabLabel(collection, label), "-s", session, "--focus=false", "--json"); err != nil {
 			return err
 		}
 		placeholder := created.block()
 		if placeholder == "" {
 			return errors.New("rex created a window without a block ID")
 		}
-		if _, err := h.rex("move", pane, "right", placeholder, "-s", workspace); err != nil {
+		if _, err := h.rex("move", pane, "right", placeholder, "-s", session); err != nil {
 			return errors.Join(err, h.ClosePane(placeholder))
 		}
 		return h.ClosePane(placeholder)
@@ -616,12 +774,7 @@ func (h *rexHost) keepingActiveWindow(session string, move func() error) error {
 	if err != nil || after.ActiveWindow == before.ActiveWindow || !after.hasWindow(before.ActiveWindow) {
 		return err
 	}
-	payload, err := json.Marshal(map[string]string{"session_id": session, "window_id": before.ActiveWindow})
-	if err != nil {
-		return err
-	}
-	_, err = h.rex("api", "call", "session.focus_window", string(payload))
-	return err
+	return h.focusWindow(session, before.ActiveWindow)
 }
 
 func (h *rexHost) ClosePane(pane string) error {
@@ -709,7 +862,7 @@ func withDescendants(pids map[int]bool) (map[int]bool, error) {
 }
 
 func (h *rexHost) Layouts(workspace string) ([]openTabLayout, error) {
-	view, err := h.view(workspace)
+	_, _, view, err := h.workspaceView(workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -835,15 +988,28 @@ func (h *rexHost) Here() (openHostLocation, bool) {
 	if err != nil {
 		return openHostLocation{}, false
 	}
-	here := openHostLocation{Workspace: session, Pane: block}
-	sessions, err := h.sessions()
+	view, err := h.view(session)
 	if err != nil {
-		return here, true
+		return openHostLocation{}, false
 	}
-	for _, s := range sessions {
-		if i := strings.LastIndex(s.Label, "/"); s.ID == session && i > 0 {
-			here.Session = s.Label[:i]
-			return here, true
+	sessionLabel := ""
+	if sessions, err := h.sessions(); err == nil {
+		for _, s := range sessions {
+			if s.ID == session {
+				sessionLabel = s.Label
+			}
+		}
+	}
+	tab := h.PaneTab(block)
+	collection := ""
+	for _, window := range view.Windows {
+		if window.ID == tab {
+			collection, _ = rexTabOwner(window.Label)
+		}
+	}
+	for _, window := range view.Windows {
+		if collection != "" && window.Label == collection && sessionLabel != "" && rexTabaOpened(window) {
+			return openHostLocation{Session: sessionLabel, Workspace: window.ID, Pane: block}, true
 		}
 	}
 	// A Rex terminal taba did not open is a plain terminal, as one outside herdr.

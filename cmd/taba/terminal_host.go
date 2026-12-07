@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -99,8 +100,25 @@ func newTerminalHost(kind, session string) terminalHost {
 	return &herdrHost{session: session}
 }
 
-// openMultiplexer reads only the environment when c is nil, outside a collection.
 func openMultiplexer(c *taba.Context) (string, error) {
+	if c != nil {
+		if kind, err := taba.CollectionRuntime(c.Collection); err != nil || kind != "" {
+			return kind, err
+		}
+	}
+	return machineMultiplexer(c)
+}
+
+func collectionMultiplexer(c *taba.Context, name string) (string, error) {
+	if c != nil && c.Workspace != "" && name != "" {
+		if kind, err := taba.CollectionRuntime(filepath.Join(c.Workspace, name)); err != nil || kind != "" {
+			return kind, err
+		}
+	}
+	return machineMultiplexer(c)
+}
+
+func machineMultiplexer(c *taba.Context) (string, error) {
 	setting := envcompat.Getenv("WTC_MULTIPLEXER")
 	if c != nil {
 		setting = statusSetting(c, "WTC_MULTIPLEXER")

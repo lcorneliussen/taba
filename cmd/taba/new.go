@@ -381,6 +381,7 @@ func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen 
 		running = true
 	}
 	item := openCollection(source, filepath.Base(collection), opt, openDesiredLayout(target, opt, running), running, true)
+	recordOpenedItem(collection, kind, &item)
 	if item.Error != "" {
 		if strings.Contains(item.Error, "openpty") {
 			item.Error += "; " + openPtyHint(host)

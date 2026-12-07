@@ -36,7 +36,7 @@ func hostName() (string, error) {
 			c = found
 		}
 	}
-	kind, err := openMultiplexer(c)
+	kind, err := machineMultiplexer(c)
 	if kind == "rex" {
 		return kind, nil
 	}

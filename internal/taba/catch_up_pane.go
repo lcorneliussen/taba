@@ -63,6 +63,10 @@ type CatchUpPanes interface {
 	Run(ctx context.Context, pane, command string) error
 }
 
+type CatchUpHerdrRouter interface {
+	InHerdr(collection string) bool
+}
+
 type herdrCatchUpPanes struct {
 	session string
 	herdr   func(string, ...string) ([]byte, error)
@@ -500,7 +504,11 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 		add(outcome, "reload observation budget expired; "+state+"; inspect pane before retrying reload")
 		return true
 	}
-	if _, err := exec.LookPath("herdr"); err != nil && opt.Panes == nil {
+	routed := opt.Panes
+	if router, ok := routed.(CatchUpHerdrRouter); ok && router.InHerdr(t.collection) {
+		routed = nil
+	}
+	if _, err := exec.LookPath("herdr"); err != nil && routed == nil {
 		add("skipped", "herdr unavailable; no pane control attempted")
 		return
 	}
@@ -510,8 +518,8 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 		return
 	}
 	var panes CatchUpPanes = herdrCatchUpPanes{session: catchUpSession(target), herdr: herdr}
-	if opt.Panes != nil {
-		panes = opt.Panes
+	if routed != nil {
+		panes = routed
 	}
 	pane, occupied, err := panes.StatusPane(ops.ctx, t.collection)
 	if err != nil {
@@ -709,4 +717,8 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 		return
 	}
 	add("failed", "command delivered to "+pane+" but status restart not observed; inspect pane before retrying reload")
+}
+
+func HerdrCatchUpPanes(c *Context) CatchUpPanes {
+	return herdrCatchUpPanes{session: catchUpSession(c), herdr: catchUpHerdr}
 }
