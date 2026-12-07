@@ -71,8 +71,8 @@ func statusRetryAfter(err error) time.Duration {
 
 // statusForgeReserve is how many tokens of the shared burst a routine
 // background read leaves for settling reads (an explicit refresh never needs
-// one). A custom
-// allowance (TABA_FORGE_MIN_INTERVAL) has a burst of one and reserves nothing.
+// one). A custom allowance (TABA_FORGE_MIN_INTERVAL) has a burst of one and
+// reserves nothing.
 func statusForgeReserve(burst int) int {
 	if burst >= 1<<30 || burst < 4 {
 		return 0
@@ -443,8 +443,9 @@ func statusRefusalFor(err error) statusRefusal {
 	return refusal
 }
 
-// An explicit refresh never waits for the budget (statusTakeForegroundToken);
-// background reads take a token or are refused.
+// An explicit refresh never waits for the budget (statusTakeForegroundToken).
+// A background read takes a token or is refused; a settling one may first wait
+// up to one refill (statusTakeForgeToken).
 func statusWithForgeAdmissionContext(ctx context.Context, intent StatusRefreshIntent, forge string, stale []byte, fetch func() ([]byte, error)) (body []byte, live bool, refused statusRefusal, err error) {
 	ctx = statusAuthOperation(ctx)
 	selected := statusAuthForContext(ctx, forge)

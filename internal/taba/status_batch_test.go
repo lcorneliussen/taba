@@ -262,3 +262,26 @@ func TestStatusBatchBitbucketHonoursRetryAfter(t *testing.T) {
 		t.Fatalf("cooling until %s, want about 30 s from now", until)
 	}
 }
+
+// Through the collector: a PR the batch does not answer is read on the shared
+// path, and the batch query is made first.
+func TestStatusBatchFallsBackToTheSharedPathThroughTheCollector(t *testing.T) {
+	t.Setenv("TABA_STATUS_FORGE_STRATEGY", "batch")
+	calls := foreground424Fixture(t, `case "$*" in
+  *graphql*) echo graphql >> "$STATUS_424_CALLS"; printf '%s' '{"data":{"p0":{"pullRequest":null}}}' ;;
+  *"pr list"*) printf '%s' '[{"number":7,"state":"OPEN","title":"From the shared path","isDraft":false}]' ;;
+  *) printf '%s' '{"number":7,"state":"OPEN","title":"From the shared path"}' ;;
+esac`)
+	c := collector424Collection(t, "github.com")
+	got, err := c.StatusForegroundSnapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(calls)
+	if !strings.Contains(string(raw), "graphql") {
+		t.Fatalf("batch query not made: %s", raw)
+	}
+	if len(got.PRs) != 1 || got.PRs[0].State != "OPEN" || got.PRs[0].Freshness != "live" {
+		t.Fatalf("unanswered PR not read on the shared path: %+v", got.PRs)
+	}
+}

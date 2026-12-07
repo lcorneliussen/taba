@@ -565,8 +565,9 @@ func statusSameOrigin(left, right string) bool {
 }
 
 // statusBBNoteQuota records what Bitbucket said about the user's hourly
-// quota: X-RateLimit-Limit where it is sent (access tokens only), and the
-// undocumented X-Request-Count, which it sends on every response.
+// quota: X-RateLimit-Limit where it is sent (Atlassian documents it for
+// access tokens; an API-token login was observed without it), and the
+// undocumented X-Request-Count.
 func statusBBNoteQuota(header http.Header) {
 	number := func(name string) *int {
 		if n, err := strconv.Atoi(strings.TrimSpace(header.Get(name))); err == nil && n >= 0 {
