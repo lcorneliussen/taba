@@ -156,6 +156,15 @@ func catchUpPlanDirty(t catchUpTarget, target string) (catchUpDirtyPlan, error) 
 			plan.conflicts = append(plan.conflicts, catchUpPathConflict{path, "staged differently from the working tree; reapplying would keep only the working tree"})
 		}
 	}
+	removed, err := catchUpGitRaw(t.path, "diff", "-z", "--name-only", "--no-renames", "--cached", "--diff-filter=D", "HEAD")
+	if err != nil {
+		return plan, err
+	}
+	for _, path := range catchUpNulFields(removed) {
+		if _, err := os.Lstat(filepath.Join(t.path, filepath.FromSlash(path))); err == nil {
+			plan.conflicts = append(plan.conflicts, catchUpPathConflict{path, "removed from the index but kept on disk; reapplying would not keep it"})
+		}
+	}
 	plan.snapshot, err = catchUpGit(t.path, "stash", "create")
 	if err != nil || plan.snapshot == "" {
 		return plan, errors.New("local changes could not be snapshotted")

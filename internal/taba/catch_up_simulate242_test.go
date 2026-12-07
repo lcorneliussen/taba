@@ -19,11 +19,11 @@ func simulate242Options(dryRun bool) CatchUpOptions {
 func simulate242Upstream(t *testing.T, c *Context, files map[string]string, deleted ...string) string {
 	t.Helper()
 	source := filepath.Join(c.Workspace, "source-agent-harness")
-	for name, content := range files {
-		fixtureFile(t, filepath.Join(source, name), content, 0644)
-	}
 	for _, name := range deleted {
 		fixtureGit(t, "-C", source, "rm", "-q", name)
+	}
+	for name, content := range files {
+		fixtureFile(t, filepath.Join(source, name), content, 0644)
 	}
 	fixtureGit(t, "-C", source, "add", "-f", "-A")
 	fixtureGit(t, "-C", source, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "upstream")
@@ -471,5 +471,26 @@ func TestRolloutKeepsPartiallyStagedFileWithItsOwner242(t *testing.T) {
 	}
 	if got := fixtureGit(t, "-C", c.Harness, "show", ":collection-AGENTS.md"); got != "# staged version" {
 		t.Fatalf("staged content lost: %q", got)
+	}
+}
+
+func TestRolloutKeepsFileRemovedFromIndexButKeptOnDisk242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	simulate242Upstream(t, c, map[string]string{"cache": "tracked\n"})
+	fixtureGit(t, "-C", c.Harness, "checkout", "-q", "--detach", "origin/main")
+	source := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD")
+	fixtureGit(t, "-C", c.Harness, "rm", "-q", "--cached", "cache")
+	fixtureFile(t, filepath.Join(c.Harness, ".gitignore"), "harness-secret.txt\ncache\n", 0644)
+	fixtureFile(t, filepath.Join(c.Harness, "cache"), "kept on disk\n", 0600)
+	simulate242Upstream(t, c, map[string]string{"README.md": "upstream\n"}, "cache")
+	report, _ := c.CatchUp(simulate242Options(false))
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "cache (removed from the index but kept on disk") {
+		t.Fatalf("file removed from the index carried through reapply: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != source {
+		t.Fatal("harness moved")
+	}
+	if simulate242File(t, filepath.Join(c.Harness, "cache")) != "kept on disk\n" {
+		t.Fatal("file kept on disk was lost")
 	}
 }
