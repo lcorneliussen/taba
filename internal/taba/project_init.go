@@ -56,8 +56,8 @@ type InitOption struct {
 	Issue   string `json:"issue,omitempty"`
 }
 
-// InitStep is one action of a plan. Done marks a step a rerun finds already
-// complete and skips.
+// InitStep is one action of a plan. Done marks what is already in place: a
+// clone or checkout a rerun reuses, or a generated file it refreshes.
 type InitStep struct {
 	Action string `json:"action"`
 	Path   string `json:"path,omitempty"`
@@ -560,8 +560,10 @@ func planRemote(plan *InitPlan, opt InitOptions) error {
 	return nil
 }
 
-// applyRemote sets a project up from its project repository. Each step
-// skips what a previous, interrupted run already completed.
+// applyRemote sets a project up from its project repository. A rerun reuses
+// an existing clone and first collection and repeats everything else: the
+// fetch configuration and fetch, the root selection, the collection setup and
+// mise install, all of which are idempotent.
 func applyRemote(plan InitPlan) (*Context, error) {
 	root := plan.Directory
 	_, rootErr := os.Lstat(root)
