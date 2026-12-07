@@ -33,6 +33,7 @@ type StatusProfile struct {
 	active  map[*statusProfileActiveCall]struct{}
 	budget  StatusProfileBudget
 	waits   statusProfileWaits
+	reader  StatusProfileReader
 	// stopped is the phase open when the run's context ended, once it has.
 	stopped *statusPhase
 }
@@ -97,8 +98,8 @@ type statusProfileSpan struct {
 }
 
 type statusProfileWaits struct {
-	admissions, locks int
-	admission, lock   time.Duration
+	admissions, locks, readers int
+	admission, lock, reader    time.Duration
 }
 
 // StatusProfileReport is the JSON form of a profile. Outcome is "complete"
@@ -118,6 +119,20 @@ type StatusProfileReport struct {
 	ForgeCalls  []StatusProfileCalls `json:"forge_calls"`
 	Budget      StatusProfileBudget  `json:"budget"`
 	Waits       StatusProfileWaits   `json:"waits"`
+	Reader      *StatusProfileReader `json:"reader,omitempty"`
+}
+
+// StatusProfileReader is what the run asked of its forge accounts' scheduled
+// readers, present when it asked anything. Scheduled reads were answered by a
+// reader without a call of this run's own; Queued ones were left queued when
+// the run stopped waiting; Led are reads this run made, as the reader, for
+// other panes. WaitMS is time spent waiting for another pane's reader.
+type StatusProfileReader struct {
+	Scheduled int   `json:"scheduled"`
+	Queued    int   `json:"queued"`
+	Led       int   `json:"led"`
+	Waits     int   `json:"waits"`
+	WaitMS    int64 `json:"wait_ms"`
 }
 
 // StatusProfilePhases is the wall time of each phase, in milliseconds. A
@@ -364,6 +379,46 @@ func (p *StatusProfile) cached() {
 	p.mu.Unlock()
 }
 
+// scheduled counts a read a scheduled reader answered for this run.
+func (p *StatusProfile) scheduled() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.reader.Scheduled++
+	p.mu.Unlock()
+}
+
+// queued counts a read left queued for a later reader.
+func (p *StatusProfile) queued() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.reader.Queued++
+	p.mu.Unlock()
+}
+
+// led counts a read this run made as the reader for another pane.
+func (p *StatusProfile) led() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.reader.Led++
+	p.mu.Unlock()
+}
+
+func (p *StatusProfile) waitedReader(d time.Duration) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.waits.readers++
+	p.waits.reader += d
+	p.mu.Unlock()
+}
+
 func (p *StatusProfile) waitedAdmission(d time.Duration) {
 	if p == nil {
 		return
@@ -448,6 +503,10 @@ func (p *StatusProfile) Report(err error) StatusProfileReport {
 		return a.Client < b.Client
 	})
 	report.Budget = p.budget
+	if reader := p.reader; reader != (StatusProfileReader{}) || p.waits.readers > 0 {
+		reader.Waits, reader.WaitMS = p.waits.readers, statusProfileMS(p.waits.reader)
+		report.Reader = &reader
+	}
 	report.Waits = StatusProfileWaits{Admissions: p.waits.admissions, AdmissionMS: statusProfileMS(p.waits.admission),
 		Locks: p.waits.locks, LockMS: statusProfileMS(p.waits.lock)}
 	return report
@@ -508,6 +567,10 @@ func (r StatusProfileReport) Table() string {
 		r.Budget.Admitted, r.Budget.Deferred, r.Budget.Skipped, r.Budget.RateLimited, r.Budget.Cached)
 	fmt.Fprintf(&b, "waits: admission %s (%d), lock %s (%d)\n",
 		statusProfileSeconds(r.Waits.AdmissionMS), r.Waits.Admissions, statusProfileSeconds(r.Waits.LockMS), r.Waits.Locks)
+	if r.Reader != nil {
+		fmt.Fprintf(&b, "reader: %d answered by the shared reader, %d left queued, %d read for other panes, waited %s (%d)\n",
+			r.Reader.Scheduled, r.Reader.Queued, r.Reader.Led, statusProfileSeconds(r.Reader.WaitMS), r.Reader.Waits)
+	}
 	return b.String()
 }
 

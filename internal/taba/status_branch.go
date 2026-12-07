@@ -80,12 +80,18 @@ func statusDiscoverBranchContext(ctx context.Context, forge, slug, branch string
 func statusDiscoverGitHubBranchContext(ctx context.Context, slug, branch string) (string, error) {
 	ctx = statusProfileKind(statusAuthOperation(ctx), statusCallBranch)
 	raw, err := statusSingleFlightContext(ctx, "branch", "github.com", slug, branch, func() ([]byte, error) {
-		return statusJSONContext(ctx, "gh", "pr", "list", "--repo", slug, "--head", branch, "--state", "open", "--limit", "20", "--json", "number,headRefName")
+		return statusFetchGHBranchContext(ctx, slug, branch)
 	})
 	if err != nil {
 		return "", err
 	}
 	return statusParseBranchList("github.com", raw, branch)
+}
+
+// statusFetchGHBranchContext lists the open PRs of branch. The caller admits
+// it.
+func statusFetchGHBranchContext(ctx context.Context, slug, branch string) ([]byte, error) {
+	return statusJSONContext(ctx, "gh", "pr", "list", "--repo", slug, "--head", branch, "--state", "open", "--limit", "20", "--json", "number,headRefName")
 }
 
 func statusDiscoverBitbucketBranch(slug, branch string) (string, error) {

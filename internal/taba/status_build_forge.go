@@ -40,13 +40,23 @@ func statusGHBuildContext(ctx context.Context, slug, branch string) (*StatusBuil
 		}
 	}
 	raw, err := statusSingleFlightContext(ctx, "build", "github.com", slug, branch, func() ([]byte, error) {
-		return statusJSONContext(ctx, "gh", "api", "graphql", "-f", "query="+statusGHBuildQuery,
-			"-f", "owner="+parts[0], "-f", "name="+parts[1], "-f", "ref="+gitref.LocalBranch(branch).String())
+		return statusFetchGHBuildContext(ctx, slug, branch)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return statusParseGHBuild(raw, slug, branch)
+}
+
+// statusFetchGHBuildContext reads the checks of branch's tip. The caller
+// admits it.
+func statusFetchGHBuildContext(ctx context.Context, slug, branch string) ([]byte, error) {
+	parts := strings.SplitN(slug, "/", 2)
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("invalid GitHub repository slug")
+	}
+	return statusJSONContext(ctx, "gh", "api", "graphql", "-f", "query="+statusGHBuildQuery,
+		"-f", "owner="+parts[0], "-f", "name="+parts[1], "-f", "ref="+gitref.LocalBranch(branch).String())
 }
 
 func statusParseGHBuild(raw []byte, slug, branch string) (*StatusBuild, error) {
