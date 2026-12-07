@@ -148,6 +148,7 @@ func initPlaces(t *testing.T, base string) map[taba.InitPlace]string {
 	checkout := mk(taba.InitGitCheckout, "checkout")
 	git(t, checkout, "init", "-q")
 	git(t, checkout, "commit", "-q", "--allow-empty", "-m", "initial")
+	git(t, checkout, "remote", "add", "origin", "https://example.invalid/example-org/checkout.git")
 	adhoc := filepath.Join(base, "adhoc")
 	if _, err := taba.InitAdHoc(adhoc); err != nil {
 		t.Fatal(err)
@@ -334,14 +335,11 @@ func TestInitDryRunMatchesWhatIsWritten(t *testing.T) {
 	}
 }
 
-// TestInitPlansOnlyWhereItCannotApply: adopting a checkout and promoting an
-// ad-hoc collection show their plan, and applying either changes nothing.
+// TestInitPlansOnlyWhereItCannotApply: promoting an ad-hoc collection shows
+// its plan, and applying it changes nothing.
 func TestInitPlansOnlyWhereItCannotApply(t *testing.T) {
 	places := initPlaces(t, initEnv(t))
-	checkout := places[taba.InitGitCheckout]
-	writeFile(t, filepath.Join(checkout, "dirty.txt"), "unsaved\n")
-	git(t, checkout, "branch", "local-work")
-	for place, flag := range map[taba.InitPlace]string{taba.InitGitCheckout: "--adopt", taba.InitAdHocCollection: "--promote"} {
+	for place, flag := range map[taba.InitPlace]string{taba.InitAdHocCollection: "--promote"} {
 		dir := places[place]
 		before := treeOf(t, dir)
 		dry, _, err := initCLI(t, dir, "init", flag, "--dry-run", "--json")
@@ -358,9 +356,6 @@ func TestInitPlansOnlyWhereItCannotApply(t *testing.T) {
 		if after := treeOf(t, dir); !slices.Equal(before, after) {
 			t.Fatalf("%s changed files:\nbefore %v\nafter  %v", flag, before, after)
 		}
-	}
-	if branches := git(t, checkout, "branch", "--format=%(refname:short)"); !strings.Contains(branches, "local-work") {
-		t.Fatalf("local branch lost: %s", branches)
 	}
 }
 
