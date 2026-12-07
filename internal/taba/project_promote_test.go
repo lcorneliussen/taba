@@ -180,7 +180,7 @@ func checkPromoted(t *testing.T, f promoteFixture, crowded bool, before, webBefo
 	if err != nil || !strings.Contains(string(registry), "name: web") || strings.Contains(string(registry), "owner:") || !strings.Contains(string(registry), "local project") {
 		t.Fatalf("project registry: %v\n%s", err, registry)
 	}
-	for _, dir := range []string{filepath.Join(collection, ".wtc", "config"), filepath.Join(root, promoteStaging)} {
+	for _, dir := range []string{filepath.Join(collection, ".wtc", "config"), filepath.Join(root, promoteStaging)} { // taba:allow-wtc: the legacy config folder must not be left behind
 		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 			t.Fatalf("%s is left over: %v", dir, err)
 		}

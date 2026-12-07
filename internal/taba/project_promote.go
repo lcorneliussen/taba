@@ -141,7 +141,7 @@ func readPromoteJournal(root string) (*promoteJournal, error) {
 	if j.Layout == string(PromoteParent) && !sameCanonicalPath(filepath.Dir(j.Source), root) || j.Layout == string(PromoteMoveDown) && !sameCanonicalPath(j.Source, root) {
 		return nil, invalid
 	}
-	if j.Config != ".wtc/config" && j.Config != ".taba/config" {
+	if j.Config != ".wtc/config" && j.Config != ".taba/config" { // taba:allow-wtc: existing ad-hoc collections keep their legacy config folder
 		return nil, fmt.Errorf("promotion journal names an invalid configuration folder %q", j.Config)
 	}
 	for _, entry := range j.Entries {
@@ -353,7 +353,7 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 		return nil, nil, err
 	}
 	rel, err := filepath.Rel(c.Collection, config)
-	if err != nil || rel != ".wtc/config" && rel != ".taba/config" {
+	if err != nil || rel != ".wtc/config" && rel != ".taba/config" { // taba:allow-wtc: existing ad-hoc collections keep their legacy config folder
 		return nil, nil, fmt.Errorf("unexpected configuration folder %s", config)
 	}
 	p.Config = filepath.ToSlash(rel)
