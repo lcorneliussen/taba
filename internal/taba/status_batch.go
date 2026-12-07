@@ -13,8 +13,8 @@ import (
 const statusBatchChunk = 40
 
 // statusBatchEnlisted reads the pending enlisted PRs with the batch strategy:
-// one call per Bitbucket repository and one GraphQL query per chunk of
-// GitHub PRs, only for the PRs this collection shows. It fills details for
+// one call per Bitbucket repository and one GraphQL query for GitHub, each
+// for up to statusBatchChunk PRs, only for the PRs this collection shows. It fills details for
 // the records it observed and reports them; the rest keep the shared path.
 func statusBatchEnlisted(ctx context.Context, intent StatusRefreshIntent, records []PRRecord, identities [][2]string, pending []int, details []statusPRDetail) map[int]bool {
 	resolved := map[int]bool{}
@@ -54,6 +54,17 @@ func statusBatchAdmit(ctx context.Context, forge string) bool {
 	return err == nil
 }
 
+// statusBatchAccept checks one PR of a batch answer as a single read of it
+// would be checked, and publishes it to the shared cache. A state that
+// conflicts with a retained merge, or an answer another pane superseded
+// while the batch was in flight, is left to the shared path.
+func statusBatchAccept(ctx context.Context, record PRRecord, slug, forge string, raw []byte, started time.Time) bool {
+	if statusCheckUnlistedPR(ctx, record, slug, forge, raw) != nil {
+		return false
+	}
+	return statusResourceWriteSince(ctx, "pr", forge, slug, record.Number, raw, started)
+}
+
 func statusBatchRateLimited(ctx context.Context, forge string, err error) {
 	if statusRateLimited(err) {
 		statusProfileFrom(ctx).rateLimited()
@@ -84,11 +95,13 @@ func statusBatchBitbucket(ctx context.Context, intent StatusRefreshIntent, slug 
 		if !ok {
 			continue
 		}
+		if !statusBatchAccept(ctx, records[i], slug, "bitbucket.org", value, started) {
+			continue
+		}
 		detail, err := statusBBDetail(value, records[i])
 		if err != nil {
 			continue
 		}
-		statusResourceWriteSince(ctx, "pr", "bitbucket.org", slug, records[i].Number, value, started)
 		detail.Freshness = "live"
 		detail = statusObserveAt(detail, started, "batch", "bitbucket.org")
 		if detail.State == "OPEN" || detail.State == "DRAFT" {
@@ -156,11 +169,13 @@ func statusBatchGitHub(ctx context.Context, records []PRRecord, identities [][2]
 		if err != nil {
 			continue
 		}
+		if !statusBatchAccept(ctx, records[i], identities[i][0], "github.com", view, started) {
+			continue
+		}
 		detail, err := statusGHDetail(view, records[i])
 		if err != nil {
 			continue
 		}
-		statusResourceWriteSince(ctx, "pr", "github.com", identities[i][0], records[i].Number, view, started)
 		detail.Freshness = "live"
 		details[i] = statusObserveAt(detail, started, "batch", "github.com")
 		resolved[i] = true

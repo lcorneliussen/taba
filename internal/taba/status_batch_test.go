@@ -43,8 +43,11 @@ func TestStatusBatchBitbucketReadsARepositoryInOneCall(t *testing.T) {
 	})
 	// The activity read that dates an ended PR goes through the CLI client.
 	bin := t.TempDir()
+	activity := "#!/bin/sh\ncase \"$3\" in\n" +
+		"8) echo '{\"activities\":[{\"update\":{\"state\":\"MERGED\",\"date\":\"2026-11-30T09:00:00Z\"}}]}' ;;\n" +
+		"*) echo '{\"activities\":[]}' ;;\nesac\n"
 	for _, name := range []string{"bb", "twg"} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho '{\"values\":[]}'\n"), 0755); err != nil {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(activity), 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -70,9 +73,9 @@ func TestStatusBatchBitbucketReadsARepositoryInOneCall(t *testing.T) {
 	if got := details[0]; got.State != "OPEN" || got.Checks != "SUCCESS" || got.Freshness != "live" {
 		t.Fatalf("open PR: %+v", got)
 	}
-	// updated_on is not the merge or decline event: the batch never dates
-	// one from it (the activity read does, as on the shared path).
-	if got := details[1]; got.State != "MERGED" || got.MergedOn == "2026-12-01T10:00:00Z" || got.MergeCommit != checkHeadB {
+	// updated_on is not the merge or decline event: the merge is dated from
+	// the PR's activity, as on the shared path.
+	if got := details[1]; got.State != "MERGED" || got.MergedOn != "2026-11-30T09:00:00Z" || got.MergeCommit != checkHeadB {
 		t.Fatalf("merged PR: %+v", got)
 	}
 	if got := details[2]; got.State != "DECLINED" || got.ClosedAt == "2026-12-02T10:00:00Z" {

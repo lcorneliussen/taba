@@ -86,8 +86,7 @@ type statusSettlingKey struct{}
 // read that dates its merge or decline. Admitted through statusTakeForgeToken,
 // a settling read takes the reserve or waits up to one refill for a token.
 // Admitted through statusTakeForegroundToken, as an explicit refresh admits
-// its own reads, any read takes the reserve and waits within the refresh
-// deadline.
+// its own reads, any read takes a token when one is left and never waits.
 func statusSettlingContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, statusSettlingKey{}, true)
 }
@@ -225,8 +224,9 @@ const (
 	statusTokenForeground
 )
 
-// statusTakeForgeTokenAs takes one token for class. Only a rate-limit
-// cooldown refuses an explicit refresh. Every decision is counted in the
+// statusTakeForgeTokenAs takes one token for class. An explicit refresh is
+// refused only by a rate-limit cooldown, a budget lock that cannot be taken
+// safely, or its own cancellation. Every decision is counted in the
 // forge's usage record (status_forge_usage.go).
 func statusTakeForgeTokenAs(ctx context.Context, forge string, class statusTokenClass) error {
 	err := statusAdmitForgeRead(ctx, forge, class)
@@ -278,8 +278,8 @@ func statusAdmitForgeRead(ctx context.Context, forge string, class statusTokenCl
 }
 
 // statusTakeForegroundToken admits an explicit refresh at once: with a token
-// when one is left, without one otherwise. Only a rate-limit cooldown refuses
-// it.
+// when one is left, without one otherwise. A rate-limit cooldown, an unsafe
+// budget lock or cancellation still refuses it.
 func statusTakeForegroundToken(ctx context.Context, forge string) error {
 	if forge != "github.com" && forge != "bitbucket.org" {
 		return errors.New("unsupported forge")

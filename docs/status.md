@@ -437,10 +437,10 @@ forge for every pane for its `Retry-After`, or 15 minutes when it gives none.
 
 - `shared` (default): the open lists, shared cache, budget and scheduled
   reader described here.
-- `batch`: each pane asks only for the PRs it shows. All of a Bitbucket
+- `batch`: each pane asks only for the PRs it shows. A Bitbucket
   repository's enlisted PRs are one
   `GET /repositories/{workspace}/{repo}/pullrequests?q=id=… OR id=…` with every
-  state; all GitHub PRs are one GraphQL query, chunked by 40. Checks are read
+  state, and its GitHub PRs one GraphQL query, each for up to 40 PRs. Checks are read
   only for an open Bitbucket head. There is no budget and no scheduled reader:
   reads go through until a forge answers 429, which pauses that forge for every
   pane as above. A PR the answer lacks, or a failed batch, falls back to the

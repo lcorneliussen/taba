@@ -900,8 +900,8 @@ func TestStatusDemand562PhaseDeadlineKeepsUnfinishedRecords(t *testing.T) {
 }
 
 // An explicit refresh admits every page of a Bitbucket list as it admits the
-// first, waiting for a refill, so a PR on the second page is shown from the
-// list, and later passes do not see a capped list.
+// first, never waiting for a refill, so a PR on the second page is shown from
+// the list, and later passes do not see a capped list.
 func TestStatusDemand562ExplicitRefreshReadsEveryListPage(t *testing.T) {
 	d := newDemand562(t, 1, map[string]map[string]string{"example/r1": {"11": "OPEN"}})
 	d.paged = true
