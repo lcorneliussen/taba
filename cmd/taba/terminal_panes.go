@@ -14,9 +14,7 @@ func catchUpPanes(c *taba.Context) (taba.CatchUpPanes, error) {
 	if err != nil {
 		return nil, err
 	}
-	if own, err := openMultiplexer(c); err != nil {
-		return nil, err
-	} else if own != kind {
+	if own, err := openMultiplexer(c); err != nil || own != kind {
 		kind = "mixed"
 	}
 	if kind == "herdr" && !workspaceRecordsOtherRuntime(c, "herdr") {

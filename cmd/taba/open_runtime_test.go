@@ -190,3 +190,35 @@ func TestOpenAcrossRuntimesKeepsEachGroupsResult(t *testing.T) {
 		t.Fatalf("trim did not report both runtimes in one result: %+v", got)
 	}
 }
+
+func TestOpenRecordsTheRuntimeWhenALaterStepFails(t *testing.T) {
+	_, _, _, _, collection := openTestFixture(t)
+	t.Setenv("WTC_MULTIPLEXER", "rex") // taba:allow-wtc: existing setting name
+	t.Setenv("OPEN_TEST_FAIL_PANE_RUN", "1")
+	if _, _, err := initCLI(t, collection, "open", "--runtime", "herdr", "--no-browse"); err == nil {
+		t.Fatal("the synthetic pane failure was not reported")
+	}
+	if kind, err := taba.CollectionRuntime(collection); kind != "herdr" || err != nil {
+		t.Fatalf("a workspace left open by a failed step is not recorded: %q %v", kind, err)
+	}
+}
+
+func TestOpenRefusesTrimWithARuntime(t *testing.T) {
+	_, _, _, _, collection := openTestFixture(t)
+	if _, stderr, err := initCLI(t, collection, "open", "--trim", "--runtime", "rex"); err == nil {
+		t.Fatalf("--trim --runtime was accepted\n%s", stderr)
+	}
+}
+
+func TestCatchUpRoutesPastAnUnreadableOwnRecord(t *testing.T) {
+	c, _, _, _, collection := openTestFixture(t)
+	t.Setenv("WTC_MULTIPLEXER", "herdr")                                            // taba:allow-wtc: existing setting name
+	fixtureWrite(t, filepath.Join(collection, ".wtc", "agent-runtime"), "screen\n") // taba:allow-wtc: the collection state directory until 0.3
+	panes, err := catchUpPanes(c)
+	if err != nil {
+		t.Fatalf("a bad record on this collection stops catch-up for every collection: %v", err)
+	}
+	if _, ok := panes.(*routedCatchUpPanes); !ok {
+		t.Fatalf("a bad record is not routed per collection: %T", panes)
+	}
+}

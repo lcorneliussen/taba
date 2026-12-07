@@ -97,6 +97,9 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		if !cmd.Flags().Changed("full") && statusSetting(c, "WTC_PANES") == "full" {
 			opt.Tools = openWantedTools(true, opt.Add)
 		}
+		if opt.Trim && opt.Runtime != "" {
+			return errors.New("--trim works where each collection is open; drop --runtime")
+		}
 		names, err := openSelectedCollections(c, opt.All, args)
 		if err != nil {
 			return err
@@ -122,12 +125,14 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 			}
 			if !opt.List && !opt.DryRun && !opt.Trim {
 				for i := range got {
-					if got[i].Error != "" {
+					if got[i].Workspace == "" {
 						continue
 					}
 					if err := recordOpenedRuntime(filepath.Join(c.Workspace, got[i].Collection), group.kind); err != nil {
-						got[i].Error = err.Error()
-						failures++
+						if got[i].Error == "" {
+							failures++
+						}
+						got[i].Error = strings.TrimPrefix(got[i].Error+"; "+err.Error(), "; ")
 					}
 				}
 			}
