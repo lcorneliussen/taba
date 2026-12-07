@@ -28,7 +28,7 @@ func TestOpenNamesItsSlowStepsInOrder(t *testing.T) {
 		"sample: reading the workspace",
 		"sample: creating the workspace",
 		"sample: arranging the narrow layout",
-		"sample: adding tool panes",
+		"sample: adding the browse pane",
 		"sample: waiting for the panes to settle",
 		"sample: starting the agent",
 		"sample: starting the status pane",
@@ -45,7 +45,7 @@ func TestOpenNamesItsSlowStepsInOrder(t *testing.T) {
 		t.Fatalf("reopen failed: %+v", item)
 	}
 	for _, step := range steps {
-		if strings.Contains(step, "creating") || strings.Contains(step, "arranging") || strings.Contains(step, "settle") || strings.Contains(step, "starting") {
+		if strings.Contains(step, "creating") || strings.Contains(step, "adding") || strings.Contains(step, "arranging") || strings.Contains(step, "settle") || strings.Contains(step, "starting") {
 			t.Fatalf("reopen named a step it did not run: %q in %q", step, steps)
 		}
 	}
@@ -101,5 +101,53 @@ func TestOpenFailureLeavesNoProgressBehind(t *testing.T) {
 	p.Stop()
 	if got := out.String(); !strings.HasSuffix(got, progressClearLine+progressOSC94Clear) {
 		t.Fatalf("a failed open left the line or OSC 9;4 progress behind: %q", got)
+	}
+}
+
+type recordedProgress struct {
+	started []string
+	steps   []string
+	stops   int
+}
+
+func recordOpenProgress(t *testing.T) *recordedProgress {
+	t.Helper()
+	got := &recordedProgress{}
+	previous := openStartProgress
+	openStartProgress = func(step string, machine bool) (func(string), func()) {
+		got.started = append(got.started, step)
+		return func(step string) { got.steps = append(got.steps, step) }, func() { got.stops++ }
+	}
+	t.Cleanup(func() { openStartProgress = previous })
+	return got
+}
+
+func TestOpenCommandReportsStepsAndStopsTheLine(t *testing.T) {
+	_, _, _, _, collection := openTestFixture(t)
+	countSettleSleeps(t)
+	got := recordOpenProgress(t)
+	if _, stderr, err := initCLI(t, collection, "open", "--no-agent", "--no-status"); err != nil {
+		t.Fatalf("open: %v\n%s", err, stderr)
+	}
+	if len(got.started) != 1 || got.started[0] != "opening sample" {
+		t.Fatalf("open started %q", got.started)
+	}
+	if indexAfter(got.steps, 0, "sample: creating the workspace") < 0 {
+		t.Fatalf("open reported no steps to its line: %q", got.steps)
+	}
+	if got.stops == 0 {
+		t.Fatal("open never stopped its line")
+	}
+}
+
+func TestNewOpenReportsStepsAndStopsTheLine(t *testing.T) {
+	c, _, _, _, collection := openTestFixture(t)
+	countSettleSleeps(t)
+	got := recordOpenProgress(t)
+	if err := openAfterNew(c, collection, true, false, false); err != nil {
+		t.Fatalf("new --open: %v", err)
+	}
+	if len(got.started) != 1 || got.started[0] != "opening sample" || indexAfter(got.steps, 0, "sample: creating the workspace") < 0 || got.stops == 0 {
+		t.Fatalf("new --open progress: started %q, steps %q, stops %d", got.started, got.steps, got.stops)
 	}
 }

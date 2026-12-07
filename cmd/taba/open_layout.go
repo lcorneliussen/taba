@@ -410,7 +410,7 @@ func openAddTool(host terminalHost, workspace, cwd, layout, kind string, panes [
 }
 
 // openEnsureTools adds each wanted tool pane the workspace does not have yet.
-func openEnsureTools(host terminalHost, workspace, cwd, layout string, tools []string) ([]string, error) {
+func openEnsureTools(host terminalHost, workspace, cwd, layout string, tools []string, adding func(kind string)) ([]string, error) {
 	var added []string
 	for _, kind := range tools {
 		panes, err := host.Panes(workspace)
@@ -429,6 +429,7 @@ func openEnsureTools(host terminalHost, workspace, cwd, layout string, tools []s
 				continue
 			}
 		}
+		adding(kind)
 		id, err := openAddTool(host, workspace, cwd, layout, kind, panes)
 		if err != nil {
 			return added, fmt.Errorf("add %s pane: %w", kind, err)

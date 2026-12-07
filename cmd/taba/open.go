@@ -27,6 +27,11 @@ type openOptions struct {
 	Progress                                                    func(string)
 }
 
+var openStartProgress = func(step string, machine bool) (func(string), func()) {
+	p := startProgress(step, machine)
+	return p.Step, p.Stop
+}
+
 func (opt openOptions) step(step string) {
 	if opt.Progress != nil {
 		opt.Progress(step)
@@ -118,9 +123,9 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		case opt.List, opt.DryRun:
 			doing = "reading "
 		}
-		working := startProgress(doing+strings.Join(names, ", "), *asJSON)
-		defer working.Stop()
-		opt.Progress = working.Step
+		progress, stopProgress := openStartProgress(doing+strings.Join(names, ", "), *asJSON)
+		defer stopProgress()
+		opt.Progress = progress
 		groups, refused, err := openRuntimeGroups(c, names, opt.Runtime, opt.Session)
 		if err != nil {
 			return err
@@ -158,7 +163,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 			}
 			notes = append(notes, note...)
 		}
-		working.Stop()
+		stopProgress()
 		verb, failed := "", "could not be opened"
 		if opt.Trim {
 			verb, failed = " trimmed", "could not be trimmed"

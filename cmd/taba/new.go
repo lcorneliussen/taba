@@ -371,9 +371,9 @@ func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen,
 	if err != nil {
 		return notOpened(collection, fmt.Errorf("cannot read its configuration: %w", err))
 	}
-	opening := startProgress("opening "+filepath.Base(collection), asJSON)
-	defer opening.Stop()
-	opt := openOptions{Session: openSession(target, ""), Multiplexer: kind, Tools: openWantedTools(statusSetting(target, "WTC_PANES") == "full", nil), Progress: opening.Step}
+	progress, stopProgress := openStartProgress("opening "+filepath.Base(collection), asJSON)
+	defer stopProgress()
+	opt := openOptions{Session: openSession(target, ""), Multiplexer: kind, Tools: openWantedTools(statusSetting(target, "WTC_PANES") == "full", nil), Progress: progress}
 	host := openHostFor(opt)
 	running := host.Running()
 	if !running {

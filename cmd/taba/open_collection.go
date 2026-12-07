@@ -137,10 +137,9 @@ func openCollection(source *taba.Context, name string, opt openOptions, desired 
 		}
 		return item
 	}
-	if len(opt.Tools) > 0 {
-		opt.step(name + ": adding tool panes")
-	}
-	added, err := openEnsureTools(host, item.Workspace, target.Collection, item.Layout, opt.Tools)
+	added, err := openEnsureTools(host, item.Workspace, target.Collection, item.Layout, opt.Tools, func(kind string) {
+		opt.step(name + ": adding the " + kind + " pane")
+	})
 	if fresh || len(added) > 0 {
 		opt.step(name + ": waiting for the panes to settle")
 	}
