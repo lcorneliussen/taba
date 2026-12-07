@@ -3125,8 +3125,8 @@ function mountComposer(container, context) {
     summary.style.display = "flex";
     summary.style.columnGap = "8px";
     const facts = css(el("span", { className: "wtc-summary-facts" }, ...(card.open || note ? [] : tables.totals(repos, groups, entry.data.subSessions))), "flex:1;min-width:0;height:var(--wtc-control-height,20px);line-height:var(--wtc-control-height,20px);overflow:hidden;display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;column-gap:8px;row-gap:8px");
-    const headerNote = entry.error ? `Refresh failed: ${entry.error}` : note;
-    const headerFailed = !!entry.error || noteFailed;
+    const headerNote = entry.manual ? "" : entry.error ? `Refresh failed: ${entry.error}` : note;
+    const headerFailed = !entry.manual && (!!entry.error || noteFailed);
     const latestFeedback = feedbackStore.get(entry.data.collection?.sessionKey ?? key);
     const latestActivity = activityStore.get(entry.data.collection?.sessionKey ?? key)?.get(latestFeedback?.activityId);
     const publicationCount = [...(activityStore.get(entry.data.collection?.sessionKey ?? key)?.values() ?? [])].filter(item => item.action === "push" && item.inFlight).length;
