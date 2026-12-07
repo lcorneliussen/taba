@@ -117,7 +117,7 @@ func statusBatchBitbucket(ctx context.Context, intent StatusRefreshIntent, slug 
 	}
 }
 
-const statusBatchGitHubFields = `number state title isDraft reviewDecision mergeStateStatus mergeable mergedAt closedAt baseRefName headRefOid mergeCommit{oid} reviewRequests(first:1){totalCount} latestReviews(first:1){totalCount} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{conclusion status} ... on StatusContext{state}}}}}}}`
+const statusBatchGitHubFields = `number state title isDraft reviewDecision mergeStateStatus mergeable mergedAt closedAt baseRefName headRefOid mergeCommit{oid} reviewRequests(first:1){totalCount} latestReviews(first:1){totalCount} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{conclusion status} ... on StatusContext{state}}}}}}}`
 
 func statusBatchGitHub(ctx context.Context, records []PRRecord, identities [][2]string, chunk []int, details []statusPRDetail, resolved map[int]bool) {
 	var query strings.Builder
@@ -209,7 +209,11 @@ func statusGraphQLAsPRView(raw json.RawMessage) ([]byte, error) {
 			Nodes []struct {
 				Commit struct {
 					StatusCheckRollup *struct {
+						State    string `json:"state"`
 						Contexts struct {
+							PageInfo struct {
+								HasNextPage bool `json:"hasNextPage"`
+							} `json:"pageInfo"`
 							Nodes []struct {
 								Conclusion string `json:"conclusion"`
 								Status     string `json:"status"`
@@ -236,6 +240,11 @@ func statusGraphQLAsPRView(raw json.RawMessage) ([]byte, error) {
 		}
 		for _, c := range commit.Commit.StatusCheckRollup.Contexts.Nodes {
 			rollup = append(rollup, check{Conclusion: c.Conclusion, State: c.State, Status: c.Status})
+		}
+		if commit.Commit.StatusCheckRollup.Contexts.PageInfo.HasNextPage {
+			// A check past the first page is not listed; GitHub's overall
+			// state counts it, so a failure or pending check there still shows.
+			rollup = append(rollup, check{State: commit.Commit.StatusCheckRollup.State})
 		}
 	}
 	placeholders := func(n int) []json.RawMessage {

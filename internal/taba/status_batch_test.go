@@ -233,3 +233,32 @@ func TestStatusBatchRefusesAnswerConflictingWithARetainedMerge(t *testing.T) {
 		t.Fatalf("OPEN answer shown over a retained merge: %v %+v", resolved, details[0])
 	}
 }
+
+// A rollup with more checks than the first page still shows a failure past
+// it: GitHub's overall state is counted.
+func TestStatusGraphQLRollupBeyondTheFirstPageKeepsItsFailure(t *testing.T) {
+	node := []byte(`{"number":12,"state":"OPEN","title":"t","headRefOid":"` + checkHeadA + `","reviewRequests":{"totalCount":0},"latestReviews":{"totalCount":0},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE","contexts":{"pageInfo":{"hasNextPage":true},"nodes":[{"__typename":"CheckRun","conclusion":"SUCCESS","status":"COMPLETED"}]}}}}]}}`)
+	view, err := statusGraphQLAsPRView(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := statusGHDetail(view, PRRecord{})
+	if err != nil || detail.Checks != "FAILURE" {
+		t.Fatalf("checks %q (err %v), want FAILURE from the overall state", detail.Checks, err)
+	}
+}
+
+// A 429 to a batched Bitbucket read keeps the Retry-After the forge sent.
+func TestStatusBatchBitbucketHonoursRetryAfter(t *testing.T) {
+	t.Setenv("TABA_STATUS_FORGE_STRATEGY", "batch")
+	setupHeadCheckServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	before := time.Now()
+	statusBatchEnlisted(statusAuthOperation(context.Background()), StatusRefreshBackground, []PRRecord{{Repo: "widget", Number: "7"}}, [][2]string{{"example/widget", "bitbucket.org"}}, []int{0}, make([]statusPRDetail, 1))
+	until := statusForgeCoolingUntil("bitbucket.org")
+	if until.Before(before.Add(29*time.Second)) || until.After(time.Now().Add(31*time.Second)) {
+		t.Fatalf("cooling until %s, want about 30 s from now", until)
+	}
+}

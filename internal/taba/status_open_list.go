@@ -538,8 +538,10 @@ func statusBBGETRequestContext(parent context.Context, intent StatusRefreshInten
 			return []byte(`{"values":[]}`), nil
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			// The response body is not echoed: only the status line is kept.
-			if intent == StatusRefreshForeground && response.StatusCode == http.StatusTooManyRequests {
+			// The response body is not echoed: only the status line is kept. A
+			// 429 keeps the Retry-After it was sent, for whichever read it
+			// answers, so the shared cooldown lasts as long as the forge asked.
+			if response.StatusCode == http.StatusTooManyRequests {
 				if retry, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && retry > 0 {
 					return nil, fmt.Errorf("Bitbucket API returned 429; Retry-After: %d", retry)
 				}
