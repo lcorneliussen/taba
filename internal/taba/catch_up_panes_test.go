@@ -3,6 +3,8 @@ package taba
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -115,5 +117,44 @@ func TestCatchUpProgressNamesStepsWithoutChangingTheReport(t *testing.T) {
 		if !slices.ContainsFunc(steps, func(step string) bool { return strings.HasPrefix(step, "catching up "+collection+"/") }) {
 			t.Fatalf("missing the catch-up of %s in %q", collection, steps)
 		}
+	}
+}
+
+func TestCatchUpProgressHidesTheLineBeforeHooksWrite(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	owner := filepath.Join(c.Workspace, ".bare", "widget.git")
+	fixtureGit(t, "--git-dir="+owner, "worktree", "add", "--detach", filepath.Join(c.Collection, "widget"), "origin/main")
+	// The hook and the progress callback write one shared log, so its order
+	// is the order in which they ran.
+	events := filepath.Join(c.Workspace, "events")
+	fixtureFile(t, filepath.Join(c.Harness, "hooks", "wtc", "secrets.link.pre.sh"), "#!/bin/sh\necho hook >> '"+events+"'\necho 'hook output on the terminal' >&2\n", 0755) // taba:allow-wtc: harness hooks live in hooks/wtc
+	record := func(line string) {
+		f, err := os.OpenFile(events, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(line + "\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := c.CatchUp(CatchUpOptions{Repos: []string{"widget"}, NoSkills: true, NoMCP: true, NoEnv: true,
+		Progress: func(step string) { record("step:" + step) }})
+	if err != nil || report.ExitStatus != 0 {
+		t.Fatalf("catch-up failed: %+v %v", report, err)
+	}
+	data, err := os.ReadFile(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	hook := slices.Index(lines, "hook")
+	if hook < 1 || lines[hook-1] != "step:" {
+		t.Fatalf("the line was not hidden right before the hook wrote: %q", lines)
+	}
+	fetch := slices.Index(lines, "step:fetching widget")
+	target := slices.Index(lines, "step:catching up "+filepath.Base(c.Collection)+"/widget")
+	if fetch < 0 || target < fetch || hook < target {
+		t.Fatalf("want fetch, then the target, then the hook: %q", lines)
 	}
 }

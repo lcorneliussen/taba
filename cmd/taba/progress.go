@@ -51,10 +51,9 @@ type progressMode struct {
 // agent-env hook set in the shells they run. Any of them set and nonempty
 // makes the caller an agent, even on a terminal.
 var progressAgentEnv = []string{
-	"WTC_AGENT_ENV",  // the collection's agent-env hook
-	"TABA_AGENT_ENV", // its future spelling
-	"CLAUDECODE",     // Claude Code
-	"CODEX_SANDBOX",  // Codex
+	"WTC_AGENT_ENV", // the collection's agent-env hook // taba:allow-wtc: the agent-env hook exports this name
+	"CLAUDECODE",    // Claude Code
+	"CODEX_SANDBOX", // Codex
 	"CODEX_THREAD_ID",
 	"GEMINI_CLI",   // Gemini CLI
 	"CURSOR_AGENT", // Cursor's agent
@@ -210,15 +209,30 @@ type progress struct {
 	hidden  bool // an empty step: someone else is writing to the terminal
 	osc     bool // OSC 9;4 progress is set
 	stopped bool
-	quit    chan struct{}
-	signals chan os.Signal
+	// redeliver sends a caught SIGINT or SIGTERM again after clearing; off
+	// when the command handles those signals itself.
+	redeliver bool
+	quit      chan struct{}
+	signals   chan os.Signal
 }
 
 // startProgress starts reporting step on stderr in the mode the caller
 // allows. machine is true for --json or quiet output. Stop must be called on
 // every path, typically deferred; a SIGINT or SIGTERM stops it as well.
 func startProgress(step string, machine bool) *progress {
+	return startProgressSignals(step, machine, true)
+}
+
+// startProgressBeside is startProgress for a command that handles SIGINT and
+// SIGTERM itself: a signal clears the line, and the command's own handler,
+// which receives it too, decides what happens next.
+func startProgressBeside(step string, machine bool) *progress {
+	return startProgressSignals(step, machine, false)
+}
+
+func startProgressSignals(step string, machine, redeliver bool) *progress {
 	p := newProgress(os.Stderr, detectProgressMode(osProgressCaller(machine)), step, time.Now)
+	p.redeliver = redeliver
 	if width, _, err := term.GetSize(os.Stderr.Fd()); err == nil {
 		p.width = width
 	}
@@ -236,33 +250,36 @@ func (p *progress) active() bool {
 	return p != nil && p.mode.spinner
 }
 
-// run animates the spinner and stops it on SIGINT or SIGTERM. The signal is
-// then delivered again, so the command ends as it would have without a
-// spinner, or reaches whichever handler it installed itself. A signal the
-// command started with ignored is left alone.
+// run animates the spinner and stops it on SIGINT or SIGTERM. Unless the
+// command handles them itself, the signal is then delivered again, so the
+// command ends as it would have without a spinner. A signal the command
+// started with ignored is left alone.
 func (p *progress) run() {
 	if !p.active() {
 		return
 	}
-	p.quit = make(chan struct{})
-	p.signals = make(chan os.Signal, 1)
+	// The goroutine keeps its own references: Stop clears the fields.
+	quit, signals, redeliver := make(chan struct{}), make(chan os.Signal, 1), p.redeliver
 	// A signal ignored when the command started, as under nohup or in a
 	// background job, stays ignored: Notify would start delivering it.
 	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
 		if !signal.Ignored(sig) {
-			signal.Notify(p.signals, sig)
+			signal.Notify(signals, sig)
 		}
 	}
+	p.mu.Lock()
+	p.quit, p.signals = quit, signals
+	p.mu.Unlock()
 	ticker := time.NewTicker(progressFrameEvery) //nolint:forbidigo // Spinner frames; draws only, repeats no work.
 	go func() {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-p.quit:
+			case <-quit:
 				return
-			case received := <-p.signals:
+			case received := <-signals:
 				p.Stop()
-				if sig, ok := received.(syscall.Signal); ok {
+				if sig, ok := received.(syscall.Signal); ok && redeliver {
 					_ = syscall.Kill(os.Getpid(), sig)
 				}
 				return
@@ -355,7 +372,7 @@ func (p *progress) Stop() {
 		}
 	}
 	quit, signals := p.quit, p.signals
-	p.quit = nil
+	p.quit, p.signals = nil, nil
 	p.mu.Unlock()
 	if signals != nil {
 		signal.Stop(signals)

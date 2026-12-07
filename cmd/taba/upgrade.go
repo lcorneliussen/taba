@@ -69,6 +69,7 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 		}
 		upgrading := startProgress(step, *asJSON)
 		defer upgrading.Stop()
+		opt.Progress = upgrading.Step
 		result, err := c.Upgrade(opt)
 		upgrading.Stop()
 		if err != nil {

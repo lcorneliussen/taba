@@ -156,7 +156,14 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		if (!interactive || (watchSeconds == 0 && statusIntervalSetting(c, "WTC_STATUS_WATCH", 30) == 0)) &&
 			!silent && !cached && !procs && !*asJSON && !md &&
 			term.IsTerminal(os.Stdout.Fd()) && term.IsTerminal(os.Stderr.Fd()) {
-			if refreshing = startProgress("refreshing status", false); refreshing.active() {
+			// A profiled run owns SIGINT and SIGTERM: it unwinds and writes
+			// its partial profile.
+			if run != nil {
+				refreshing = startProgressBeside("refreshing status", false)
+			} else {
+				refreshing = startProgress("refreshing status", false)
+			}
+			if refreshing.active() {
 				c.StatusProgress = func(message string) { refreshing.Step("refreshing status: " + message) }
 			} else {
 				started := time.Now()

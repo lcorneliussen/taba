@@ -49,7 +49,7 @@ func TestProgressModeFollowsTheCaller(t *testing.T) {
 		{"CI=true", progressTerminal(with("CI", "true")), progressMode{}},
 		{"TABA_OUTPUT=plain", progressTerminal(with("TABA_OUTPUT", "plain")), progressMode{}},
 		{"TABA_OUTPUT=PLAIN", progressTerminal(with("TABA_OUTPUT", " PLAIN ")), progressMode{}},
-		{"legacy WTC_OUTPUT=plain", progressTerminal(with("WTC_OUTPUT", "plain")), progressMode{}},
+		{"legacy WTC_OUTPUT=plain", progressTerminal(with("WTC_OUTPUT", "plain")), progressMode{}}, // taba:allow-wtc: the legacy spelling still has to work
 		{"TABA_OUTPUT=auto", progressTerminal(with("TABA_OUTPUT", "auto")), progressMode{spinner: true, osc94: true}},
 		{"dumb terminal", progressTerminal(with("TERM", "dumb")), progressMode{}},
 	} {
@@ -301,6 +301,7 @@ func TestProgressClearsOnInterrupt(t *testing.T) {
 	out := &progressSyncWriter{}
 	clock := newProgressClock()
 	p := newProgress(out, progressMode{spinner: true, osc94: true}, "fetching repositories", clock.now)
+	p.redeliver = true
 	clock.advance(progressShowAfter)
 	p.tick()
 	p.run()
@@ -333,5 +334,71 @@ func TestProgressClearsOnInterrupt(t *testing.T) {
 	p.Step("after interrupt")
 	if out.String() != before {
 		t.Fatalf("drew after the interrupt: %q", strings.TrimPrefix(out.String(), before))
+	}
+}
+
+func TestProgressBesideACommandsOwnHandlerOnlyClears(t *testing.T) {
+	// status --profile handles the signal itself; delivering it a second
+	// time would read as a second Ctrl-C and skip its graceful unwind.
+	caught := make(chan os.Signal, 4)
+	signal.Notify(caught, syscall.SIGTERM)
+	defer signal.Stop(caught)
+
+	out := &progressSyncWriter{}
+	clock := newProgressClock()
+	p := newProgress(out, progressMode{spinner: true, osc94: true}, "refreshing status", clock.now)
+	clock.advance(progressShowAfter)
+	p.tick()
+	p.run()
+	defer p.Stop()
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-caught:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SIGTERM not delivered to the command's handler")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.HasSuffix(out.String(), progressClearLine+progressOSC94Clear) {
+		if time.Now().After(deadline) {
+			t.Fatalf("SIGTERM left the terminal drawn: %q", out.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case again := <-caught:
+		t.Fatalf("the reporter delivered %v a second time", again)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestProgressLeavesAnIgnoredSignalIgnored(t *testing.T) {
+	// A command started under nohup or as a background job ignores the
+	// signal; the reporter must not start catching it.
+	signal.Ignore(syscall.SIGTERM)
+	defer signal.Reset(syscall.SIGTERM)
+
+	out := &progressSyncWriter{}
+	clock := newProgressClock()
+	p := newProgress(out, progressMode{spinner: true}, "fetching repositories", clock.now)
+	p.redeliver = true
+	clock.advance(progressShowAfter)
+	p.tick()
+	p.run()
+	defer p.Stop()
+	if !signal.Ignored(syscall.SIGTERM) {
+		t.Fatal("starting the reporter un-ignored SIGTERM")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	p.mu.Lock()
+	stopped := p.stopped
+	p.mu.Unlock()
+	if stopped || strings.HasSuffix(out.String(), progressClearLine) {
+		t.Fatalf("an ignored SIGTERM stopped the spinner: %q", out.String())
 	}
 }
