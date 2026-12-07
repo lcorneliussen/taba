@@ -5,3 +5,5 @@ __pycache__/
 *.py[co]
 # Pinned TLA+ tools that tools/formal/*/check.sh downloads.
 /tools/formal/.cache/
+# A local go build of ./cmd/taba.
+/taba
