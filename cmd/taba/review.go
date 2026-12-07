@@ -375,8 +375,9 @@ func reviewActivityHeadLine(head string, state taba.ReviewStatus, statusErr erro
 		return prefix + required + " (local review status unavailable: " + statusErr.Error() + ")"
 	case state.State == "none":
 		return prefix + required
-	case state.PRHead != "" && head != "" && state.PRHead != head,
-		state.State == "stale",
+	case state.PRHead != "" && head != "" && state.PRHead != head:
+		return prefix + required + " (PR head moved to " + abbrevHead(state.PRHead) + "; rerun review activity)"
+	case state.State == "stale",
 		state.State == "current" && !taba.SameReviewSHA(state.ReviewHead, head):
 		return prefix + required + " (latest local review covers " + abbrevHead(state.ReviewHead) + ")"
 	case state.State == "untrusted" && reviewReadyAllowed(taba.ReviewStatus{State: "current", Verdict: state.Verdict, Blockers: state.Blockers}):
