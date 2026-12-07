@@ -21,6 +21,7 @@ func addCatchUpCommand(root *cobra.Command, asJSON *bool) {
 	cmd.Flags().StringVar(&repos, "repos", "", "Comma-separated sibling or registry names")
 	cmd.Flags().BoolVar(&harnessOnly, "harness-only", false, "Select only each collection's harness")
 	cmd.Flags().BoolVar(&opt.CleanOnly, "clean-only", false, "Leave dirty worktrees with their owner")
+	cmd.Flags().BoolVar(&opt.SimulateUpdates, "simulate", false, "Decide by simulated merge: carry dirty detached worktrees and merge local-only branches when no conflict is predicted")
 	cmd.Flags().BoolVar(&opt.DryRun, "dry-run", false, "Plan using local refs without fetching or writing")
 	cmd.Flags().BoolVar(&opt.ReloadStatus, "reload-status", false, "Restart eligible status panes after the harness updates")
 	cmd.Flags().BoolVar(&opt.IdleOnly, "idle-only", false, "Leave collections whose agent is working or blocked, or cannot be checked, with that agent")

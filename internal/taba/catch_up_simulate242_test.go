@@ -1,0 +1,310 @@
+package taba
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func simulate242Options(dryRun bool) CatchUpOptions {
+	opt := rolloutRepairOptions(dryRun, &fakeCatchUpPanes{})
+	opt.Report = ""
+	return opt
+}
+
+func simulate242Upstream(t *testing.T, c *Context, files map[string]string, deleted ...string) string {
+	t.Helper()
+	source := filepath.Join(c.Workspace, "source-agent-harness")
+	for name, content := range files {
+		fixtureFile(t, filepath.Join(source, name), content, 0644)
+	}
+	for _, name := range deleted {
+		fixtureGit(t, "-C", source, "rm", "-q", name)
+	}
+	fixtureGit(t, "-C", source, "add", "-f", "-A")
+	fixtureGit(t, "-C", source, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "upstream")
+	fixtureGit(t, "-C", c.Harness, "fetch", "-q", "origin")
+	return fixtureGit(t, "-C", source, "rev-parse", "HEAD")
+}
+
+func simulate242Commit(t *testing.T, dir string, files map[string]string) string {
+	t.Helper()
+	for name, content := range files {
+		fixtureFile(t, filepath.Join(dir, name), content, 0644)
+	}
+	fixtureGit(t, "-C", dir, "add", "-A")
+	fixtureGit(t, "-C", dir, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "local")
+	return fixtureGit(t, "-C", dir, "rev-parse", "HEAD")
+}
+
+func simulate242Row(t *testing.T, report CatchUpReport) CatchUpRow {
+	t.Helper()
+	for _, row := range report.Outcomes {
+		if row.Kind == "repo" && row.Collection == "main" {
+			return row
+		}
+	}
+	t.Fatalf("no harness row: %+v", report.Outcomes)
+	return CatchUpRow{}
+}
+
+func simulate242EnvRan(t *testing.T, report CatchUpReport, want string) {
+	t.Helper()
+	for _, row := range report.Outcomes {
+		if row.Kind == "hook" && row.Collection == "main" && row.Repo == "env" {
+			if row.Outcome != want {
+				t.Fatalf("env step %s, want %s: %+v", row.Outcome, want, row)
+			}
+			return
+		}
+	}
+	t.Fatalf("collection steps skipped: %+v", report.Outcomes)
+}
+
+func simulate242NoEnv(t *testing.T, report CatchUpReport) {
+	t.Helper()
+	for _, row := range report.Outcomes {
+		if row.Kind == "hook" && row.Collection == "main" && row.Repo == "env" {
+			t.Fatalf("collection steps ran for a harness left to its owner: %+v", row)
+		}
+	}
+}
+
+func simulate242File(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func simulate242StashUntouched(t *testing.T, worktree, want string) {
+	t.Helper()
+	got, _ := catchUpGit(worktree, "rev-parse", "-q", "--verify", "refs/stash")
+	if got != want {
+		t.Fatalf("shared stash stack changed: %q -> %q", want, got)
+	}
+	if pinned, _ := catchUpGit(worktree, "for-each-ref", "refs/wtc-catch-up/"); pinned != "" {
+		t.Fatalf("recovery pin left behind: %s", pinned)
+	}
+}
+
+func TestRolloutOptionsSimulateUpdates242(t *testing.T) {
+	if !RolloutOptions(true).SimulateUpdates || !RolloutOptions(false).SimulateUpdates {
+		t.Fatal("rollout does not simulate updates")
+	}
+}
+
+func TestRolloutFastForwardsDirtyDetachedHarnessWithoutOverlap242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	fixtureFile(t, filepath.Join(c.Harness, "collection-AGENTS.md"), "# Local edit\n", 0644)
+	fixtureFile(t, filepath.Join(c.Harness, "notes.txt"), "untracked\n", 0644)
+	want := simulate242Upstream(t, c, map[string]string{"README.md": "upstream\n"})
+
+	report, _ := c.CatchUp(simulate242Options(true))
+	if row := simulate242Row(t, report); row.Outcome != "planned" || !strings.Contains(row.Reason, "would fast-forward") {
+		t.Fatalf("dry run: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got == want {
+		t.Fatal("dry run moved the harness")
+	}
+
+	report, _ = c.CatchUp(simulate242Options(false))
+	row := simulate242Row(t, report)
+	if row.Outcome != "updated" || !strings.Contains(row.Reason, "local changes kept") {
+		t.Fatalf("dirty harness without overlap not updated: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("harness at %s, want %s", got, want)
+	}
+	if simulate242File(t, filepath.Join(c.Harness, "collection-AGENTS.md")) != "# Local edit\n" ||
+		simulate242File(t, filepath.Join(c.Harness, "notes.txt")) != "untracked\n" ||
+		simulate242File(t, filepath.Join(c.Harness, "README.md")) != "upstream\n" {
+		t.Fatal("local changes or upstream content lost")
+	}
+	simulate242StashUntouched(t, c.Harness, "")
+	simulate242EnvRan(t, report, "ok")
+}
+
+func TestRolloutReappliesOverlappingChangesWhenSimulationIsClean242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	simulate242Upstream(t, c, map[string]string{"README.md": "one\ntwo\nthree\nfour\nfive\n"})
+	fixtureGit(t, "-C", c.Harness, "checkout", "-q", "--detach", "origin/main")
+
+	other := filepath.Join(c.Workspace, "other-harness")
+	fixtureGit(t, "--git-dir="+filepath.Join(c.Workspace, ".bare", "agent-harness.git"), "worktree", "add", "-q", "--detach", other, "origin/main")
+	fixtureFile(t, filepath.Join(other, "README.md"), "someone else's work\n", 0644)
+	fixtureGit(t, "-C", other, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "stash", "push", "-q", "-m", "foreign")
+	foreign := fixtureGit(t, "-C", other, "rev-parse", "refs/stash")
+
+	fixtureFile(t, filepath.Join(c.Harness, "README.md"), "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+	want := simulate242Upstream(t, c, map[string]string{"README.md": "one\ntwo\nthree\nfour\nFIVE\n"})
+
+	report, _ := c.CatchUp(simulate242Options(false))
+	row := simulate242Row(t, report)
+	if row.Outcome != "updated" || !strings.Contains(row.Reason, "simulated merge clean for README.md") {
+		t.Fatalf("clean overlap not carried: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != want {
+		t.Fatalf("harness at %s, want %s", got, want)
+	}
+	if got := simulate242File(t, filepath.Join(c.Harness, "README.md")); got != "ONE\ntwo\nthree\nfour\nFIVE\n" {
+		t.Fatalf("merged content wrong: %q", got)
+	}
+	simulate242StashUntouched(t, c.Harness, foreign)
+	simulate242EnvRan(t, report, "ok")
+}
+
+func TestRolloutHandsPredictedConflictsToOwnerPerFile242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	simulate242Upstream(t, c, map[string]string{"doomed.txt": "old\n"})
+	fixtureGit(t, "-C", c.Harness, "checkout", "-q", "--detach", "origin/main")
+	source := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD")
+
+	fixtureFile(t, filepath.Join(c.Harness, "README.md"), "local\n", 0644)
+	fixtureFile(t, filepath.Join(c.Harness, "doomed.txt"), "still needed\n", 0644)
+	fixtureFile(t, filepath.Join(c.Harness, "fresh.txt"), "mine\n", 0644)
+	fixtureFile(t, filepath.Join(c.Harness, "harness-secret.txt"), "ignored but mine\n", 0600)
+	simulate242Upstream(t, c, map[string]string{"README.md": "upstream\n", "fresh.txt": "theirs\n", "harness-secret.txt": "theirs\n"}, "doomed.txt")
+
+	for _, dryRun := range []bool{true, false} {
+		report, err := c.CatchUp(simulate242Options(dryRun))
+		row := simulate242Row(t, report)
+		if err == nil || row.Outcome != "needs-owner" || row.NextAction == "" {
+			t.Fatalf("dry run %v: conflict not handed to owner: %+v %v", dryRun, row, err)
+		}
+		for _, want := range []string{
+			"local changes conflict with origin/main",
+			"README.md (changed locally and modified upstream)",
+			"doomed.txt (changed locally and deleted upstream)",
+			"fresh.txt (untracked locally; added upstream)",
+			"harness-secret.txt (untracked locally; added upstream)",
+		} {
+			if !strings.Contains(row.Reason, want) {
+				t.Fatalf("dry run %v: reason %q lacks %q", dryRun, row.Reason, want)
+			}
+		}
+		if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != source {
+			t.Fatalf("dry run %v: harness moved to %s", dryRun, got)
+		}
+		if simulate242File(t, filepath.Join(c.Harness, "README.md")) != "local\n" ||
+			simulate242File(t, filepath.Join(c.Harness, "doomed.txt")) != "still needed\n" ||
+			simulate242File(t, filepath.Join(c.Harness, "fresh.txt")) != "mine\n" ||
+			simulate242File(t, filepath.Join(c.Harness, "harness-secret.txt")) != "ignored but mine\n" {
+			t.Fatalf("dry run %v: local changes touched", dryRun)
+		}
+		simulate242StashUntouched(t, c.Harness, "")
+		simulate242NoEnv(t, report)
+	}
+}
+
+func TestRolloutRunsCollectionStepsForDirtyHarnessAtTip242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	fixtureFile(t, filepath.Join(c.Harness, "README.md"), "local\n", 0644)
+	report, err := c.CatchUp(simulate242Options(false))
+	if row := simulate242Row(t, report); row.Outcome != "current" || !strings.Contains(row.Reason, "already at default tip") {
+		t.Fatalf("dirty harness at tip not current: %+v %v", row, err)
+	}
+	simulate242EnvRan(t, report, "ok")
+	if simulate242File(t, filepath.Join(c.Harness, "README.md")) != "local\n" {
+		t.Fatal("local change lost")
+	}
+}
+
+func TestCleanOnlyCatchUpStillRefusesDirtyHarness242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	fixtureFile(t, filepath.Join(c.Harness, "notes.txt"), "untracked\n", 0644)
+	simulate242Upstream(t, c, map[string]string{"README.md": "upstream\n"})
+	report, _ := c.CatchUp(CatchUpOptions{Repos: []string{"harness"}, CleanOnly: true, NoSkills: true, NoMCP: true, NoEnv: true, NoSecrets: true})
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || row.Reason != "dirty worktree; clean-only leaves it untouched" {
+		t.Fatalf("clean-only catch-up changed meaning: %+v", row)
+	}
+}
+
+func TestRolloutKeepsTipContainingBranchCurrentWithoutPRState242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	fixtureGit(t, "-C", c.Harness, "switch", "-qc", "topic")
+	head := simulate242Commit(t, c.Harness, map[string]string{"topic.txt": "topic\n"})
+	fixtureFile(t, filepath.Join(c.Harness, "scratch.txt"), "dirty\n", 0644)
+
+	report, err := c.CatchUp(simulate242Options(false))
+	row := simulate242Row(t, report)
+	if row.Outcome != "current" || !strings.Contains(row.Reason, "already contains origin/main; PR state unavailable") {
+		t.Fatalf("tip-containing branch blocked: %+v %v", row, err)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("branch moved to %s", got)
+	}
+	simulate242EnvRan(t, report, "ok")
+}
+
+func TestRolloutMergesCleanLocalOnlyBranchWithoutPushing242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	t.Setenv("GIT_AUTHOR_NAME", "fixture")
+	t.Setenv("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+	t.Setenv("GIT_COMMITTER_NAME", "fixture")
+	t.Setenv("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+	fixtureGit(t, "-C", c.Harness, "switch", "-qc", "topic")
+	head := simulate242Commit(t, c.Harness, map[string]string{"topic.txt": "topic\n"})
+	want := simulate242Upstream(t, c, map[string]string{"README.md": "upstream\n"})
+
+	report, _ := c.CatchUp(simulate242Options(true))
+	if row := simulate242Row(t, report); row.Outcome != "planned" || !strings.Contains(row.Reason, "into local-only topic without pushing") {
+		t.Fatalf("dry run: %+v", row)
+	}
+	report, err := c.CatchUp(simulate242Options(false))
+	row := simulate242Row(t, report)
+	if row.Outcome != "updated" || !strings.Contains(row.Reason, "merged origin/main into topic locally; not pushed") {
+		t.Fatalf("local-only branch not merged: %+v %v", row, err)
+	}
+	if !catchUpGitOK(c.Harness, "merge-base", "--is-ancestor", want, "HEAD") || !catchUpGitOK(c.Harness, "merge-base", "--is-ancestor", head, "HEAD") {
+		t.Fatal("merge does not contain both sides")
+	}
+	if catchUpGitOK(filepath.Join(c.Workspace, "source-agent-harness"), "rev-parse", "-q", "--verify", "refs/heads/topic") {
+		t.Fatal("local-only branch was pushed")
+	}
+	simulate242EnvRan(t, report, "ok")
+}
+
+func TestRolloutPredictsBranchConflictWithoutMergeState242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	fixtureGit(t, "-C", c.Harness, "switch", "-qc", "topic")
+	head := simulate242Commit(t, c.Harness, map[string]string{"README.md": "topic\n"})
+	simulate242Upstream(t, c, map[string]string{"README.md": "upstream\n"})
+
+	report, err := c.CatchUp(simulate242Options(false))
+	row := simulate242Row(t, report)
+	if err == nil || row.Outcome != "needs-owner" || row.Reason != "merge conflict; predicted by simulation, nothing written; paths: README.md" ||
+		!strings.Contains(row.NextAction, "merge origin/main") {
+		t.Fatalf("conflict not predicted: %+v %v", row, err)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("branch moved to %s", got)
+	}
+	if catchUpGitOK(c.Harness, "rev-parse", "-q", "--verify", "MERGE_HEAD") {
+		t.Fatal("simulation left merge state")
+	}
+	simulate242NoEnv(t, report)
+}
+
+func TestRolloutLeavesPublishedBranchWithoutPRStateToOwner242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	fixtureGit(t, "-C", c.Harness, "switch", "-qc", "topic")
+	head := simulate242Commit(t, c.Harness, map[string]string{"topic.txt": "topic\n"})
+	source := filepath.Join(c.Workspace, "source-agent-harness")
+	fixtureGit(t, "-C", c.Harness, "push", "-q", "origin", "topic")
+	simulate242Upstream(t, c, map[string]string{"README.md": "upstream\n"})
+	if !catchUpGitOK(source, "rev-parse", "-q", "--verify", "refs/heads/topic") {
+		t.Fatal("fixture push failed")
+	}
+
+	report, _ := c.CatchUp(simulate242Options(false))
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.HasPrefix(row.Reason, "PR state unavailable; branch left untouched") {
+		t.Fatalf("published branch merged without PR state: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("branch moved to %s", got)
+	}
+}

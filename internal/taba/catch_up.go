@@ -43,7 +43,8 @@ type CatchUpOptions struct {
 	// UpgradeDoctor runs the pinned release's read-only doctor in each
 	// harness target this sweep updated and installed. Only the rollout asks
 	// for it; an ordinary catch-up is not a version transition.
-	UpgradeDoctor bool
+	UpgradeDoctor   bool
+	SimulateUpdates bool
 	// Panes reaches the multiplexer holding the collections; nil is herdr.
 	Panes CatchUpPanes
 	// Progress, when set, receives a short name for each slow step as it
@@ -60,13 +61,8 @@ func (opt CatchUpOptions) progress(step string) {
 	}
 }
 
-// RolloutOptions is the sweep `wtc upgrade --rollout` runs: every
-// collection's harness, clean worktrees and idle agents only, with the pinned
-// tools installed and that release's doctor run as advice, then reloads
-// verified status panes. Dirty/in-progress targets,
-// busy owners, unrelated processes and failed env/tool stages stay untouched.
 func RolloutOptions(dryRun bool) CatchUpOptions {
-	return CatchUpOptions{All: true, Repos: []string{"harness"}, CleanOnly: true, IdleOnly: true, InstallTools: true, UpgradeDoctor: true, ReloadStatus: true, RepairGeneratedRoots: true, DryRun: dryRun}
+	return CatchUpOptions{All: true, Repos: []string{"harness"}, CleanOnly: true, IdleOnly: true, InstallTools: true, UpgradeDoctor: true, SimulateUpdates: true, ReloadStatus: true, RepairGeneratedRoots: true, DryRun: dryRun}
 }
 
 type CatchUpRow struct {

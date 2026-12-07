@@ -46,7 +46,7 @@ catch-up does not authorize `--all`.
 ```bash
 taba catch-up --all --harness-only --dry-run --json
 taba catch-up --all --harness-only --reload-status
-taba catch-up --all --harness-only --clean-only --idle-only --install-tools   # = taba upgrade --rollout
+taba catch-up --all --harness-only --clean-only --simulate --idle-only --install-tools   # = taba upgrade --rollout
 taba catch-up --repos harness,widget --clean-only --json
 taba catch-up --all --repos widget --report /path/to/rollout.json
 ```
@@ -66,6 +66,17 @@ conflicts are aborted back to the original tree and handed to their owning
 collection. Keep the existing stash/update/restore behavior for a local
 invocation unless `--clean-only` is requested. Never remove untracked files
 to make a rollout proceed.
+
+`--simulate` (part of `taba upgrade --rollout`) decides by simulated merge
+instead of by "dirty": a dirty detached worktree is updated when no locally
+changed path changed upstream or when `git merge-tree` against a
+`git stash create` snapshot predicts no conflict, without touching the shared
+stash list. A worktree at the tip, or a branch containing it, is `current` and
+its collection steps run. A clean local-only branch with unreadable PR state
+merges the tip without pushing. A `needs-owner` row lists each remaining path
+with its reason; give those paths to the owning collection. To finish one
+collection after its owner cleared them:
+`taba catch-up <collection> --harness-only --clean-only --simulate --install-tools --reload-status`.
 
 `--idle-only` also leaves a collection whose agent is working or blocked,
 or cannot be checked, to that agent (`needs-owner`, "agent working"); the

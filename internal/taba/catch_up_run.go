@@ -502,21 +502,42 @@ func (c *Context) catchUpReconcile(t catchUpTarget, ref gitref.Ref, target strin
 	if err != nil {
 		return "failed", "worktree status unreadable"
 	}
-	if (opt.All || opt.CleanOnly) && status != "" {
+	branch, _ := catchUpGit(t.path, "symbolic-ref", "-q", "--short", "HEAD")
+	if opt.SimulateUpdates && branch != "" && (pr.branch == "" || branch == pr.branch) && catchUpBranchMayStay(pr.state) &&
+		catchUpGitOK(t.path, "merge-base", "--is-ancestor", target, "HEAD") {
+		reason := "already contains " + ref.Short() + "; branch left untouched"
+		if pr.state == "UNKNOWN" {
+			reason = "already contains " + ref.Short() + "; PR state unavailable, branch left untouched"
+			if pr.lookupFailure != "" {
+				reason += "; " + pr.lookupFailure
+			}
+		}
+		return "current", reason
+	}
+	if (opt.All || opt.CleanOnly) && status != "" && (!opt.SimulateUpdates || branch != "") {
 		return "needs-owner", "dirty worktree; clean-only leaves it untouched"
 	}
-	branch, _ := catchUpGit(t.path, "symbolic-ref", "-q", "--short", "HEAD")
 	if pr.branch != "" && branch != pr.branch {
 		return "needs-owner", "worktree left " + pr.branch + " while its PR was read; untouched"
 	}
 	if branch == "" && !catchUpGitOK(t.path, "merge-base", "--is-ancestor", "HEAD", target) {
 		return "needs-owner", "detached commits not contained in default tip; preserve them on an owner branch"
 	}
+	if opt.SimulateUpdates && branch == "" && status != "" {
+		return catchUpDirtyDetached(t, ref, target, opt)
+	}
+	localOnlyMerge := false
+	if opt.SimulateUpdates && pr.state == "UNKNOWN" && branch != "" {
+		localOnlyMerge = catchUpLocalOnlyBranch(t, branch)
+	}
 	if branch != "" && pr.state != "MERGED" && reviewOnlyWorktree(t.path) {
 		return "current", "review-only PR worktree; `wtc review bundle` follows the PR head"
 	}
 	switch pr.state {
 	case "UNKNOWN":
+		if localOnlyMerge {
+			break
+		}
 		reason := "PR state unavailable; branch left untouched"
 		if pr.lookupFailure != "" {
 			reason += "; " + pr.lookupFailure
@@ -538,7 +559,16 @@ func (c *Context) catchUpReconcile(t catchUpTarget, ref gitref.Ref, target strin
 			return "current", "already contains default tip"
 		}
 	}
+	simulateBranchMerge := opt.SimulateUpdates && branch != "" && branch != ref.Branch() && pr.state != "MERGED"
+	if simulateBranchMerge {
+		if reason, ok := catchUpPredictBranchMerge(t, target); !ok {
+			return "needs-owner", reason
+		}
+	}
 	if opt.DryRun {
+		if localOnlyMerge {
+			return "planned", "would merge local " + ref.Short() + " into local-only " + branch + " without pushing; simulated merge is clean (remote not fetched)"
+		}
 		return "planned", "would update against local " + ref.Short() + " (remote not fetched)"
 	}
 	stash := ""
@@ -589,6 +619,9 @@ func (c *Context) catchUpReconcile(t catchUpTarget, ref gitref.Ref, target strin
 		}
 	} else {
 		reason = "merged " + ref.Short() + " into " + branch
+		if localOnlyMerge {
+			reason += " locally; not pushed: no remote branch and PR state unavailable"
+		}
 		if (pr.state == "OPEN" || pr.state == "DRAFT") && !catchUpGitOK(t.path, "push") {
 			outcome, reason = "needs-owner", "merge succeeded but push refused"
 		}
