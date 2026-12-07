@@ -1,0 +1,440 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"taba.sh/taba/internal/taba"
+)
+
+const adoptSecret = "SECRET=never-printed"
+
+// adoptFixture is a checkout of app with everything adoption must keep: an
+// unpublished commit on a feature branch, a local-only branch, a tag, a
+// stash, staged, unstaged and untracked changes, an ignored .env readable
+// only by its owner, ignored build output and a log, tracked and untracked
+// symlinks, local Git configuration and a hook.
+func adoptFixture(t *testing.T, base string) (checkout, remote string) {
+	t.Helper()
+	remote, checkout = syntheticRemote(t, base, "app", map[string]string{"README.md": "app\n", ".gitignore": ".env\nbuild/\n*.log\n"})
+	git(t, checkout, "switch", "-q", "-c", "feature")
+	writeFile(t, filepath.Join(checkout, "feature.txt"), "unpublished\n")
+	if err := os.Symlink("README.md", filepath.Join(checkout, "tracked-link")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, checkout, "add", "-A")
+	git(t, checkout, "commit", "-q", "-m", "unpublished work")
+	git(t, checkout, "branch", "local-only")
+	git(t, checkout, "tag", "v1")
+	writeFile(t, filepath.Join(checkout, "stashed.txt"), "stashed\n")
+	git(t, checkout, "add", "stashed.txt")
+	git(t, checkout, "stash", "push", "-q", "-m", "kept")
+	writeFile(t, filepath.Join(checkout, "staged.txt"), "staged\n")
+	git(t, checkout, "add", "staged.txt")
+	writeFile(t, filepath.Join(checkout, "README.md"), "app\nedited\n")
+	writeFile(t, filepath.Join(checkout, "untracked.txt"), "untracked\n")
+	if err := os.Symlink("README.md", filepath.Join(checkout, "untracked-link")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(checkout, ".env"), adoptSecret+"\n")
+	if err := os.Chmod(filepath.Join(checkout, ".env"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(checkout, "build", "out.bin"), "built\n")
+	writeFile(t, filepath.Join(checkout, "debug.log"), "log\n")
+	git(t, checkout, "config", "adopt.marker", "kept")
+	writeFile(t, filepath.Join(checkout, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(checkout, ".git", "hooks", "pre-commit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return checkout, remote
+}
+
+// gitState is what native Git commands report about a checkout.
+func gitState(t *testing.T, dir string) string {
+	t.Helper()
+	return strings.Join([]string{
+		git(t, dir, "branch", "--show-current"),
+		git(t, dir, "status", "--porcelain=v1", "--untracked-files=all"),
+		git(t, dir, "for-each-ref", "--format=%(objectname) %(refname)"),
+		git(t, dir, "stash", "list", "--format=%H %gs"),
+		git(t, dir, "log", "--format=%H %s", "-3"),
+		git(t, dir, "config", "adopt.marker"),
+	}, "\n--\n")
+}
+
+func entriesOf(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// TestAdoptCheckoutInPlace: a checkout becomes a local project in place,
+// with nothing lost, only the selected ignored file moved, and the dry run
+// naming everything it writes. Native Git keeps working in the moved
+// checkout, and another collection reuses the same owner.
+func TestAdoptCheckoutInPlace(t *testing.T) {
+	base := initEnv(t)
+	root, _ := adoptFixture(t, base)
+	before := gitState(t, root)
+	tree := treeOf(t, root)
+
+	dry, _, err := initCLI(t, root, "init", "--adopt", "--dry-run", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if long, _, _ := initCLI(t, root, "project", "init", "--adopt", "--dry-run", "--json"); long != dry {
+		t.Fatalf("init and project init plan differently:\n%s\n%s", dry, long)
+	}
+	plan := decodeInit(t, dry).Data
+	a := plan.Adopt
+	if a == nil || a.Repo != "app" || a.Branch != "feature" || a.Changes != 4 || a.DefaultRef != "origin/main" {
+		t.Fatalf("adopt plan: %+v", a)
+	}
+	if len(a.Config) != 1 || a.Config[0].Path != ".env" || a.Config[0].Mode != "0600" || a.Config[0].Selected {
+		t.Fatalf("configuration candidates: %+v", a.Config)
+	}
+	var ignored []string
+	for _, f := range a.Ignored {
+		ignored = append(ignored, f.Path+":"+f.Kind)
+	}
+	if !slices.Equal(ignored, []string{"build:directory", "debug.log:file"}) {
+		t.Fatalf("other ignored paths: %v", ignored)
+	}
+	if after := treeOf(t, root); !slices.Equal(tree, after) {
+		t.Fatalf("dry run changed files:\nbefore %v\nafter  %v", tree, after)
+	}
+	text, _, err := initCLI(t, root, "init", "--adopt", "--config", ".env", "--dry-run")
+	if err != nil || !strings.Contains(text, ".config/app/.env") || !strings.Contains(text, "permissions 0600 kept") {
+		t.Fatalf("plan text: %v\n%s", err, text)
+	}
+	selected, _, err := initCLI(t, root, "init", "--adopt", "--config", ".env", "--dry-run", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan = decodeInit(t, selected).Data
+
+	out, errOut, err := initCLI(t, root, "init", "--adopt", "--config", ".env", "--yes", "--json")
+	if err != nil {
+		t.Fatalf("adopt: %v\n%s\n%s", err, out, errOut)
+	}
+	for _, output := range []string{dry, text, selected, out, errOut} {
+		if strings.Contains(output, "never-printed") {
+			t.Fatalf("a secret value was printed:\n%s", output)
+		}
+	}
+	if got := entriesOf(t, root); !slices.Equal(got, []string{".bare", ".config", ".taba", "main"}) {
+		t.Fatalf("project root holds %v", got)
+	}
+	for _, s := range plan.Steps {
+		if s.Action == "move" || s.Action == "write" {
+			if _, err := os.Lstat(s.Path); err != nil {
+				t.Errorf("planned %s %s missing: %v", s.Action, s.Path, err)
+			}
+		}
+	}
+	worktree := filepath.Join(root, "main", "app")
+	if after := gitState(t, worktree); after != before {
+		t.Fatalf("Git state changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	owner := filepath.Join(root, ".bare", "app.git")
+	if common := git(t, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"); !sameFile(common, owner) {
+		t.Fatalf("worktree hangs off %s", common)
+	}
+	if got := git(t, root, "--git-dir="+owner, "rev-parse", "--is-bare-repository"); got != "true" {
+		t.Fatalf("owner is not bare: %s", got)
+	}
+	if info, err := os.Stat(filepath.Join(owner, "hooks", "pre-commit")); err != nil || info.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("hook lost: %v", err)
+	}
+	// The selected file moved and is linked back, permissions and contents
+	// kept; every other ignored path stayed as it was.
+	scoped := filepath.Join(root, ".config", "app", ".env")
+	if target, err := os.Readlink(filepath.Join(worktree, ".env")); err != nil || target != scoped {
+		t.Fatalf(".env link: %q %v", target, err)
+	}
+	if info, err := os.Stat(scoped); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("scoped .env: %v %v", info, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(worktree, ".env")); string(data) != adoptSecret+"\n" {
+		t.Fatalf(".env contents changed")
+	}
+	for _, path := range []string{"build/out.bin", "debug.log"} {
+		if info, err := os.Lstat(filepath.Join(worktree, path)); err != nil || !info.Mode().IsRegular() {
+			t.Errorf("%s did not stay in the worktree: %v", path, err)
+		}
+	}
+	for _, link := range []string{"tracked-link", "untracked-link"} {
+		if target, err := os.Readlink(filepath.Join(worktree, link)); err != nil || target != "README.md" {
+			t.Errorf("%s: %q %v", link, target, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".taba-adopting")); !os.IsNotExist(err) {
+		t.Fatalf("staging folder left behind: %v", err)
+	}
+	// Native Git keeps working: commit the staged change on the same branch.
+	git(t, worktree, "commit", "-q", "-m", "after adoption")
+	if log := git(t, worktree, "log", "--format=%s", "-2"); log != "after adoption\nunpublished work" {
+		t.Fatalf("log after commit: %s", log)
+	}
+	show, _, err := initCLI(t, root, "project", "show", "--json")
+	inspection := decodeInspection(t, show)
+	if err != nil || inspection.Data.Location != "project" || len(inspection.Data.Repos) != 1 || inspection.Data.Repos[0].Name != "app" {
+		t.Fatalf("project show at the root: %v\n%s", err, show)
+	}
+	if out, _, err := initCLI(t, filepath.Join(root, "main"), "project", "show", "--json"); err != nil || decodeInspection(t, out).Data.Location != "member-collection" {
+		t.Fatalf("project show in main: %v\n%s", err, out)
+	}
+	if _, _, err := initCLI(t, root, "new", "other", "app", "--no-open", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(root, "other", "app")
+	if common := git(t, other, "rev-parse", "--path-format=absolute", "--git-common-dir"); !sameFile(common, owner) {
+		t.Fatalf("other/app hangs off %s, not the adopted owner", common)
+	}
+	if got := entriesOf(t, filepath.Join(root, ".bare")); !slices.Equal(got, []string{"app.git"}) {
+		t.Fatalf(".bare holds %v", got)
+	}
+	if out, _, err := initCLI(t, root, "init"); err != nil || !strings.Contains(out, "nothing to initialize") || !strings.Contains(out, "--remote <url>") {
+		t.Fatalf("rerun at the root: %v\n%s", err, out)
+	}
+	if _, _, err := initCLI(t, root, "init", "--adopt", "--yes"); err == nil {
+		t.Fatal("a project root was adopted again")
+	}
+}
+
+// adoptProjectRepository is a project repository whose registry lists app
+// from appRemote, or only itself when appRemote is empty.
+func adoptProjectRepository(t *testing.T, base, name, appRemote string) string {
+	t.Helper()
+	registry := "schema_version: 1\nrepos:\n  - name: " + name + "\n    remote: {remote}\n    default_ref: origin/main\n"
+	if appRemote != "" {
+		registry += "  - name: app\n    remote: " + appRemote + "\n    default_ref: origin/main\n"
+	}
+	remote, _ := syntheticRemote(t, base, name, map[string]string{".harness-repos.yml": registry, ".taba-version": "0.2.12\n", "taba.toml": ""})
+	return remote
+}
+
+// TestAdoptThenAttachProjectRepository: an adopted project attaches an
+// existing project repository later, reusing the adopted owner and checkout
+// with their local work. A project repository that does not list the
+// adopted repository is refused and leaves the project as it was.
+func TestAdoptThenAttachProjectRepository(t *testing.T) {
+	base := initEnv(t)
+	root, appRemote := adoptFixture(t, base)
+	before := gitState(t, root)
+	if _, _, err := initCLI(t, root, "init", "--adopt", "--config", ".env", "--yes", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(root, "main", "app")
+
+	unrelated := adoptProjectRepository(t, base, "unrelated-project", "")
+	tree := treeOf(t, root)
+	if _, _, err := initCLI(t, root, "init", "--remote", unrelated, "--yes", "--json"); err == nil || !strings.Contains(err.Error(), "does not list app") {
+		t.Fatalf("unrelated project repository: %v", err)
+	}
+	if after := treeOf(t, root); !slices.Equal(tree, after) {
+		t.Fatalf("a refused attach changed files:\nbefore %v\nafter  %v", tree, after)
+	}
+
+	project := adoptProjectRepository(t, base, "example-project", appRemote)
+	dry, _, err := initCLI(t, root, "init", "--remote", project, "--dry-run", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := treeOf(t, root); !slices.Equal(tree, after) {
+		t.Fatalf("attach dry run changed files")
+	}
+	if _, _, err := initCLI(t, root, "project", "init", "--remote", project, "--yes", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range decodeInit(t, dry).Data.Steps {
+		_, err := os.Lstat(s.Path)
+		if (s.Action == "remove") == (err == nil) {
+			t.Errorf("planned %s %s: %v", s.Action, s.Path, err)
+		}
+	}
+	if got := entriesOf(t, filepath.Join(root, ".bare")); !slices.Equal(got, []string{"app.git", "example-project.git"}) {
+		t.Fatalf(".bare holds %v: a duplicate owner was cloned", got)
+	}
+	show, _, err := initCLI(t, root, "project", "show", "--json")
+	inspection := decodeInspection(t, show)
+	if err != nil || inspection.Data.Location != "project" || inspection.Data.Project == nil || inspection.Data.Project.Harness != "example-project" || len(inspection.Data.Repos) != 2 {
+		t.Fatalf("project show after attaching: %v\n%s", err, show)
+	}
+	if out, _, err := initCLI(t, filepath.Join(root, "main"), "project", "show", "--json"); err != nil || decodeInspection(t, out).Data.Location != "member-collection" {
+		t.Fatalf("main after attaching: %v\n%s", err, out)
+	}
+	if after := gitState(t, worktree); after != before {
+		t.Fatalf("Git state changed by attaching:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if data, err := os.ReadFile(filepath.Join(worktree, ".env")); err != nil || string(data) != adoptSecret+"\n" {
+		t.Fatalf(".env after attaching: %v", err)
+	}
+	if _, _, err := initCLI(t, root, "new", "third", "app", "--no-open", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if common := git(t, filepath.Join(root, "third", "app"), "rev-parse", "--path-format=absolute", "--git-common-dir"); !sameFile(common, filepath.Join(root, ".bare", "app.git")) {
+		t.Fatalf("third/app hangs off %s", common)
+	}
+	// A rerun completes rather than repeats.
+	if _, _, err := initCLI(t, root, "init", "--remote", project, "--yes", "--json"); err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+}
+
+// TestAdoptAndAttachInOneRun: --adopt --remote adopts and attaches together.
+func TestAdoptAndAttachInOneRun(t *testing.T) {
+	base := initEnv(t)
+	root, appRemote := adoptFixture(t, base)
+	before := gitState(t, root)
+	project := adoptProjectRepository(t, base, "example-project", appRemote)
+	if _, _, err := initCLI(t, root, "init", "--adopt", "--remote", project, "--yes", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "main", "harness", ".harness-repos.yml")); err != nil {
+		t.Fatalf("no project repository checkout: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, taba.ProjectDescriptorFile)); !os.IsNotExist(err) {
+		t.Fatalf("the local descriptor stayed: %v", err)
+	}
+	if after := gitState(t, filepath.Join(root, "main", "app")); after != before {
+		t.Fatalf("Git state changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// TestAdoptRefusesUnsupportedCheckouts: every unsupported layout is refused
+// before anything moves, with the reason.
+func TestAdoptRefusesUnsupportedCheckouts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a fresh checkout per unsupported layout and waits on a real process scan")
+	}
+	base := initEnv(t)
+	n := 0
+	fresh := func(t *testing.T) string {
+		n++
+		_, checkout := syntheticRemote(t, filepath.Join(base, fmt.Sprint(n)), "app", map[string]string{"README.md": "app\n", ".gitignore": "*.local\n"})
+		return checkout
+	}
+	cases := []struct {
+		name, reason string
+		setup        func(t *testing.T, dir string) string
+	}{
+		{"linked worktrees", "linked worktrees", func(t *testing.T, dir string) string {
+			git(t, dir, "worktree", "add", "-q", "--detach", filepath.Join(filepath.Dir(dir), "extra"))
+			return dir
+		}},
+		{"a linked worktree itself", ".git is a file", func(t *testing.T, dir string) string {
+			extra := filepath.Join(filepath.Dir(dir), "extra")
+			git(t, dir, "worktree", "add", "-q", "--detach", extra)
+			return extra
+		}},
+		{"a merge in progress", "a merge is in progress", func(t *testing.T, dir string) string {
+			git(t, dir, "switch", "-q", "-c", "other")
+			writeFile(t, filepath.Join(dir, "README.md"), "other\n")
+			git(t, dir, "commit", "-q", "-am", "other")
+			git(t, dir, "switch", "-q", "main")
+			writeFile(t, filepath.Join(dir, "README.md"), "main\n")
+			git(t, dir, "commit", "-q", "-am", "main")
+			_ = exec.Command("git", "-C", dir, "merge", "other").Run()
+			return dir
+		}},
+		{"a bisect in progress", "a bisect is in progress", func(t *testing.T, dir string) string {
+			git(t, dir, "bisect", "start")
+			return dir
+		}},
+		{"a running Git command", "index.lock", func(t *testing.T, dir string) string {
+			writeFile(t, filepath.Join(dir, ".git", "index.lock"), "")
+			return dir
+		}},
+		{"submodules", "submodules", func(t *testing.T, dir string) string {
+			writeFile(t, filepath.Join(dir, ".gitmodules"), "")
+			return dir
+		}},
+		{"no origin", "no origin remote", func(t *testing.T, dir string) string {
+			git(t, dir, "remote", "remove", "origin")
+			return dir
+		}},
+		{"a nested checkout", "nested inside the Git checkout", func(t *testing.T, dir string) string {
+			outer := filepath.Dir(dir)
+			git(t, outer, "init", "-q")
+			return dir
+		}},
+		{"inside shared owners", "holds shared owners", func(t *testing.T, dir string) string {
+			if err := os.MkdirAll(filepath.Join(filepath.Dir(dir), ".bare"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}},
+		{"a staging folder in the way", ".taba-adopting exists", func(t *testing.T, dir string) string {
+			writeFile(t, filepath.Join(dir, ".taba-adopting", "mine.txt"), "mine\n")
+			return dir
+		}},
+		{"an absolute symlink into the checkout", "points into the checkout by absolute path", func(t *testing.T, dir string) string {
+			if err := os.Symlink(filepath.Join(dir, "README.md"), filepath.Join(dir, "absolute")); err != nil {
+				t.Fatal(err)
+			}
+			git(t, dir, "add", "absolute")
+			git(t, dir, "commit", "-q", "-m", "absolute link")
+			return dir
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tc.setup(t, fresh(t))
+			tree := treeOf(t, dir)
+			out, _, err := initCLI(t, dir, "init", "--json")
+			plan := decodeInit(t, out).Data
+			if err == nil || plan.Place != taba.InitGitCheckout || len(plan.Options) != 0 || !strings.Contains(strings.Join(plan.Blocking, "\n"), tc.reason) {
+				t.Fatalf("not refused for %q: %v\n%s", tc.reason, err, out)
+			}
+			if _, _, err := initCLI(t, dir, "init", "--adopt", "--yes"); err == nil || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("--adopt: %v", err)
+			}
+			if after := treeOf(t, dir); !slices.Equal(tree, after) {
+				t.Fatalf("a refusal changed files:\nbefore %v\nafter  %v", tree, after)
+			}
+		})
+	}
+	// Configuration selection takes only ignored, untracked regular files.
+	dir := fresh(t)
+	writeFile(t, filepath.Join(dir, "notes.txt"), "not ignored\n")
+	writeFile(t, filepath.Join(dir, "real.local"), "ignored\n")
+	if err := os.Symlink("real.local", filepath.Join(dir, "link.local")); err != nil {
+		t.Fatal(err)
+	}
+	for path, reason := range map[string]string{"README.md": "Git tracks it", "notes.txt": "not ignored", "link.local": "only regular files", "../outside": "escapes", "missing.local": "no such file"} {
+		if _, _, err := initCLI(t, dir, "init", "--adopt", "--config", path, "--dry-run"); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("--config %s: %v, want %q", path, err, reason)
+		}
+	}
+	if _, _, err := initCLI(t, dir, "init", "--local", "--config", "real.local", "--dry-run"); err == nil {
+		t.Error("--config was accepted without --adopt")
+	}
+	// A process working inside the checkout stops the adoption.
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sleeper := exec.Command("sleep", "30")
+	sleeper.Dir = sub
+	if err := sleeper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sleeper.Process.Kill(); _ = sleeper.Wait() })
+	if _, _, err := initCLI(t, dir, "init", "--adopt", "--dry-run"); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("process %d works in sub", sleeper.Process.Pid)) {
+		t.Fatalf("a process in the checkout: %v", err)
+	}
+}

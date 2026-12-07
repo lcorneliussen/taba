@@ -28,6 +28,7 @@ type initFlags struct {
 	local, adopt, promote bool
 	remote                string
 	collection, ref       string
+	config                []string
 	yes, dryRun           bool
 }
 
@@ -50,10 +51,25 @@ func initCommand(use string, asJSON *bool) *cobra.Command {
                              publishing needed (the default)
                              --remote <url>: set up from an existing project
                              repository, with a first collection
-  Git checkout               --adopt: adopt it in place, keeping local work (#569)
+  Git checkout               --adopt: adopt it in place into a local project,
+                             keeping its history, branches, stashes and
+                             uncommitted work; with --remote <url> also attach
+                             an existing project repository
   ad-hoc collection          --promote: promote it to a project (#152)
+  local project root         --remote <url>: attach an existing project
+                             repository, keeping owners and checkouts
   project root or collection nothing to initialize; shows the next commands
   anything else              explains and refuses; nothing is guessed or moved
+
+Adopting moves the checkout's .git to .bare/<repo>.git as the shared owner
+and its working files to <collection>/<repo>, a worktree of that owner still
+on the same branch; nothing is re-cloned or reset. Ignored files stay in the
+worktree; the plan lists those that look like configuration or secrets,
+without reading them, and --config <path> moves a selected one to
+.config/<repo>/ and links it back. Unsupported checkouts (linked worktrees,
+submodules, Git LFS, an operation in progress, a nested checkout) are refused
+before anything moves. An interrupted adoption is completed by running init
+again in the same folder.
 
 A folder holding only a version-manager file such as the mise.toml that
 mise use writes, or Finder's .DS_Store, counts as empty. The file is kept, and the {{command}} release
@@ -71,15 +87,17 @@ standalone collection, what {{command}} init used to make, is
 		Example: branding.Text(`  {{command}} init
   {{command}} init --local --yes
   {{command}} init --remote git@example.com:example-org/project.git --dry-run
+  {{command}} init --adopt --config .env --dry-run
   {{command}} project init ~/Code/example --remote https://example.com/example-org/project.git --yes`),
 		Args: cobra.MaximumNArgs(1),
 	}
 	cmd.Flags().BoolVar(&f.local, "local", false, "Empty folder: make an ad-hoc project here, without a project repository")
-	cmd.Flags().StringVar(&f.remote, "remote", "", "Empty folder: set up from this existing project repository")
-	cmd.Flags().BoolVar(&f.adopt, "adopt", false, "Git checkout: adopt it in place, keeping local work (plan only in this version, #569)")
+	cmd.Flags().StringVar(&f.remote, "remote", "", "Empty folder: set up from this existing project repository; with --adopt or at a local project root: attach it")
+	cmd.Flags().BoolVar(&f.adopt, "adopt", false, "Git checkout: adopt it in place into a local project, keeping local work")
+	cmd.Flags().StringArrayVar(&f.config, "config", nil, "With --adopt: move this ignored file to scoped configuration and link it back (repeatable)")
 	cmd.Flags().BoolVar(&f.promote, "promote", false, "Ad-hoc collection: promote it to a project (plan only in this version, #152)")
 	cmd.Flags().StringVar(&f.collection, "collection", "", "With --remote or --adopt: name of the first collection (default main)")
-	cmd.Flags().StringVar(&f.ref, "ref", "", "With --remote: start the first collection's project repository at this ref, such as origin/main (default: the ref its registry declares)")
+	cmd.Flags().StringVar(&f.ref, "ref", "", "With --remote: start the first collection's project repository at this ref, such as origin/main (default: the ref its registry declares); with --adopt: the repository's development base (default: origin/HEAD)")
 	cmd.Flags().BoolVarP(&f.yes, "yes", "y", false, "Apply the plan without asking")
 	cmd.Flags().BoolVar(&f.dryRun, "dry-run", false, "Show the plan and change nothing")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -103,7 +121,7 @@ func (f initFlags) choice() (taba.InitChoice, error) {
 	if f.local {
 		chosen = append(chosen, taba.InitLocal)
 	}
-	if f.remote != "" {
+	if f.remote != "" && !f.adopt {
 		chosen = append(chosen, taba.InitRemote)
 	}
 	if f.adopt {
@@ -122,8 +140,11 @@ func (f initFlags) choice() (taba.InitChoice, error) {
 	if f.collection != "" && choice != taba.InitRemote && choice != taba.InitAdopt {
 		return "", errors.New("--collection applies to --remote and --adopt")
 	}
-	if f.ref != "" && choice != taba.InitRemote {
-		return "", errors.New("--ref applies to --remote")
+	if f.ref != "" && choice != taba.InitRemote && choice != taba.InitAdopt {
+		return "", errors.New("--ref applies to --remote and --adopt")
+	}
+	if len(f.config) > 0 && choice != taba.InitAdopt {
+		return "", errors.New("--config applies to --adopt")
 	}
 	if f.yes && f.dryRun {
 		return "", errors.New("--yes and --dry-run cannot be combined")
@@ -136,7 +157,7 @@ func runInit(dir string, f initFlags, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	opt := taba.InitOptions{Dir: dir, Choice: choice, Remote: f.remote, Collection: f.collection, Ref: f.ref, DryRun: f.dryRun}
+	opt := taba.InitOptions{Dir: dir, Choice: choice, Remote: f.remote, Collection: f.collection, Ref: f.ref, Config: f.config, DryRun: f.dryRun}
 	interactive := !asJSON && initInteractive()
 	in := bufio.NewReader(initInput)
 	plan, err := taba.PlanInit(opt)
@@ -159,6 +180,17 @@ func runInit(dir string, f initFlags, asJSON bool) error {
 		}
 		if plan, err = taba.PlanInit(opt); err != nil {
 			return emitInit(plan, err, asJSON)
+		}
+	}
+	// On a terminal, adoption asks which configuration candidates move and
+	// whether to attach a project repository, unless flags already said.
+	if interactive && !f.dryRun && !f.yes && plan.Choice == taba.InitAdopt && !plan.Resumed && plan.Adopt != nil && len(f.config) == 0 && f.remote == "" {
+		fmt.Fprint(os.Stderr, initText(plan))
+		opt.Config, opt.Remote = askAdoptDetails(plan, in)
+		if len(opt.Config) > 0 || opt.Remote != "" {
+			if plan, err = taba.PlanInit(opt); err != nil {
+				return emitInit(plan, err, asJSON)
+			}
 		}
 	}
 	if f.dryRun {
@@ -243,6 +275,19 @@ func askInitChoice(plan taba.InitPlan, in *bufio.Reader) (taba.InitChoice, strin
 	return choice, remote, nil
 }
 
+// askAdoptDetails asks, per candidate, whether it moves to scoped
+// configuration, and for an optional project repository to attach.
+func askAdoptDetails(plan taba.InitPlan, in *bufio.Reader) (config []string, remote string) {
+	for _, c := range plan.Adopt.Config {
+		if askYes(in, fmt.Sprintf("Move %s (ignored, %s) to .config/%s/ and link it back?", c.Path, c.Mode, plan.Adopt.Repo)) {
+			config = append(config, c.Path)
+		}
+	}
+	fmt.Fprint(os.Stderr, "Attach an existing project repository now? Clone URL, or empty to stay local: ")
+	answer, _ := in.ReadString('\n')
+	return config, strings.TrimSpace(answer)
+}
+
 func askYes(in *bufio.Reader, question string) bool {
 	fmt.Fprint(os.Stderr, question+" [y/N]: ")
 	answer, _ := in.ReadString('\n')
@@ -320,7 +365,16 @@ func appliedText(plan taba.InitPlan) string {
 	case taba.InitLocal:
 		fmt.Fprintf(&b, "done: ad-hoc project at %s\n", plan.Directory)
 	case taba.InitRemote:
+		if plan.Place == taba.InitProjectRoot {
+			fmt.Fprintf(&b, "done: attached %s to the project at %s\n", plan.Remote, plan.Directory)
+			break
+		}
 		fmt.Fprintf(&b, "done: project at %s from %s, first collection %s\n", plan.Directory, plan.Remote, plan.Target)
+	case taba.InitAdopt:
+		fmt.Fprintf(&b, "done: adopted %s into the project at %s; the checkout is now %s\n", plan.Adopt.Repo, plan.Directory, plan.Adopt.Worktree)
+		if plan.Adopt.Attach != "" {
+			fmt.Fprintf(&b, "attached: %s\n", plan.Adopt.Attach)
+		}
 	}
 	b.WriteString("next:\n")
 	for _, n := range plan.Next {

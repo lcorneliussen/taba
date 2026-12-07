@@ -44,7 +44,8 @@ renamed or aliased by these commands.
 | `taba projects [--json]` | shipped | Compatibility listing. Under OpenClaw or with `WTC_GATEWAY_GIT` set, the gateway listing with its JSON unchanged; elsewhere it is `taba project list`. It takes no subcommands. |
 | `taba project configure tunnel` | shipped | Writes a project tunnel default; see [tunnel project defaults](tunnel-project-defaults.md). |
 | `taba init` / `taba project init` | shipped | Guided setup where it runs; see [Setting a project up](#setting-a-project-up). The two spellings are the same command. |
-| `taba init --adopt` | plan only, [#569](https://github.com/lcorneliussen/taba/issues/569) | Shows the plan for adopting a Git checkout in place; applying it is not available yet. |
+| `taba init --adopt` | shipped | Adopts a Git checkout in place into a local project, keeping its history, branches, stashes and uncommitted work; see [Adopting a checkout](#adopting-a-checkout). |
+| `taba init --remote <url>` at a local project root | shipped | Attaches an existing project repository, reusing the project's owners and checkouts. |
 | `taba init --promote` | plan only, [#152](https://github.com/lcorneliussen/taba/issues/152) | Shows the plan for promoting an ad-hoc collection; applying it is not available yet. |
 | `taba new --standalone [folder] [repo ...]` | shipped | One ad-hoc collection that belongs to no project. |
 
@@ -59,9 +60,9 @@ out where it runs, with the location kinds above, then offers what fits:
 | Where | Offered |
 | --- | --- |
 | Empty folder | `--local` (default): an **ad-hoc project**, a local project in this folder with no project repository, remote or publishing. `--remote <url>`: set up from an existing project repository. |
-| Git checkout (`uninitialized`, at its top level) | `--adopt`: adopt the checkout in place, keeping local work ([#569](https://github.com/lcorneliussen/taba/issues/569); plan only in this version). |
+| Git checkout (`uninitialized`, at its top level) | `--adopt`: adopt the checkout in place into a local project, keeping local work; with `--remote <url>` also attach an existing project repository. A checkout adoption does not support is refused with the reason. |
 | Ad-hoc collection | `--promote`: promote it to a project, keeping its checkouts ([#152](https://github.com/lcorneliussen/taba/issues/152); plan only in this version). |
-| Project root or member collection | Nothing to initialize: it names the next commands. |
+| Project root or member collection | Nothing to initialize: it names the next commands. At a local project root, `--remote <url>` attaches an existing project repository. |
 | Anything else: a folder with other files, a subfolder of a checkout, conflicting or incomplete metadata | Explains and refuses, naming what is in the way and the alternative. Nothing is guessed or moved. |
 
 A folder holding only a version-manager file (`mise.toml`, `.mise.toml` or
@@ -111,6 +112,71 @@ application repository is refused and its clone removed), writes the root's
 CLI selection, and creates the first collection with the project repository
 detached at its declared default ref, set up as `taba new` sets one up. A
 rerun after an interruption completes the missing steps.
+
+## Adopting a checkout
+
+`taba init --adopt`, run at the top level of an ordinary Git checkout, turns
+that folder into a local project without cloning anything:
+
+```text
+Before:              After:
+app/                 app/                      project root, not a Git repository
+  .git/                .bare/app.git           the checkout's .git, now the shared owner
+  src/                 .config/app/.env        only files selected with --config
+  .env                 .taba/project.toml      mode = "local"
+  build/               .taba/config/repos.yml  lists app, its origin and development base
+                       main/app/               the same working files, a worktree of .bare/app.git
+                         .git                  points at the owner
+                         src/  build/
+                         .env                  symlink to app/.config/app/.env
+```
+
+The repository is named after its origin remote, which it must have; the
+development base is `--ref`, else what `origin/HEAD` names, else `origin/main`
+or `origin/master`. `--collection` names the first collection (default
+`main`), which is a collection name, not a branch: the checkout stays on its
+branch, or detached where it was. Nothing is re-cloned, reset or fetched:
+history, refs, local branches, remotes, tags, stashes, hooks, Git
+configuration, the index and staged, unstaged and untracked changes move
+with it.
+
+Ignored files stay in the worktree: build output, dependencies, caches,
+databases, symlinks and anything unrecognized. The plan lists ignored files
+whose names suggest configuration or secrets (`.env`, `.env.*`, `*.pem`,
+`*.key` and similar) with their permissions, never their contents. Only those
+selected with `--config <path>` (repeatable), or answered yes on a terminal,
+move to `.config/<repo>/` and are linked back; the file must be ignored,
+untracked and regular, and keeps its permissions.
+
+Before moving anything, adoption refuses a checkout it does not support,
+naming the reason: a linked worktree or submodule checkout (`.git` is a
+file), existing linked worktrees, a merge, rebase, cherry-pick, revert or
+bisect in progress, a Git lock file, submodules, Git LFS, sparse checkout,
+per-worktree configuration or a split index, a checkout nested in another
+one or inside a folder with shared owners (`.bare`), no origin remote, a
+tracked symlink pointing into the checkout by absolute path, and other
+processes working in a subfolder of it.
+
+The apply records the checkout's HEAD, status, refs and stashes in a journal
+in `.taba-adopting/`, moves the `.git` and every top-level entry there, then
+places them, links the worktree to the owner and writes the project files.
+The journal stays until the moved worktree shows the same HEAD, status, refs
+and stashes, and `taba init` (or `taba init --adopt`) run again in the same
+folder after an interruption completes that adoption rather than starting
+another. Then the collection is set up as `taba new` sets one up, and
+`taba new <name> app` from the root makes further collections on the same
+owner.
+
+`taba init --remote <url>` at an adopted (or any local) project root, or
+`--adopt --remote <url>` in one run, attaches an existing project
+repository. Its registry must list every repository of the local project
+with the same remote; otherwise nothing is changed and its clone is removed.
+The project repository is checked out as `harness` in each collection, the
+root gets its CLI selection, and the local registry, pin and descriptors are
+removed: the project then reads the project repository's registry, and the
+adopted owner, worktree and local work stay as they are. Local configuration
+in `.taba/config` other than the registry and pin is refused rather than
+dropped.
 
 ## Read-only and local scope
 
