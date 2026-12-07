@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/taba"
@@ -42,6 +43,7 @@ func TestBrowseHereLoadsBundledViewInCollection(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BROWSE_TEST_LOG", log)
+	setBrowseProbeTimeout(t, time.Minute)
 	c := &taba.Context{Collection: collection, Workspace: root}
 	if err := browseHere(c); err != nil {
 		t.Fatal(err)
@@ -56,6 +58,40 @@ func TestBrowseHereLoadsBundledViewInCollection(t *testing.T) {
 			t.Fatalf("Neovim launch missing %q: %s", want, text)
 		}
 	}
+}
+
+func TestBrowseHereStopsWhenTheRunningNeovimDoesNotAnswer(t *testing.T) {
+	root := t.TempDir()
+	collection := filepath.Join(root, "topic")
+	if err := os.Mkdir(collection, 0755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(root, "nvim.log")
+	program := "#!/bin/sh\nif [ \"$1\" = --server ]; then exec sleep 60; fi\nprintf 'launched\\n' > \"$BROWSE_TEST_LOG\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "nvim"), []byte(program), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("BROWSE_TEST_LOG", log)
+	setBrowseProbeTimeout(t, 50*time.Millisecond)
+	err := browseHere(&taba.Context{Collection: collection, Workspace: root})
+	if err == nil || !strings.Contains(err.Error(), "did not answer within 50ms") {
+		t.Fatalf("a silent Neovim was not reported: %v", err)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatalf("browse launched Neovim after the probe timed out: %v", err)
+	}
+}
+
+func setBrowseProbeTimeout(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	old := browseProbeTimeout
+	t.Cleanup(func() { browseProbeTimeout = old })
+	browseProbeTimeout = timeout
 }
 
 func TestBrowseViewAllowsHarnessOverlay(t *testing.T) {

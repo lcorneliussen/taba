@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,12 +17,19 @@ import (
 func addNewCommand(root *cobra.Command, asJSON *bool) {
 	var issue, tracker, pr, branch, baseReason string
 	var repoBases map[string]string
-	var open, noOpen, tip, review, standalone bool
+	var open, noOpen, tip, review, standalone, promote bool
+	var promoteName string
 	cmd := &cobra.Command{Use: "new [slug] [repo ...]", Short: "Create a worktree collection", Args: cobra.ArbitraryArgs,
 		Long: branding.Text(`Create a collection: a folder with one worktree per repository for one task.
 
 In a project, from its root or from one of its collections, new creates a
 member collection of that project named <slug>, from the project's registry.
+
+From an ad-hoc collection, new offers to promote it to a local project first
+and create <slug> in that project (the default), or to create <slug> as a
+standalone ad-hoc sibling as before. It shows the promotion plan and asks on
+a terminal; without one it lists both and exits non-zero unless --promote or
+--standalone chooses. {{command}} init --promote describes the promotion.
 
 --standalone creates one ad-hoc collection that belongs to no project, with
 its own registry, configuration and secrets: in the current directory when no
@@ -29,11 +38,14 @@ directory. The folder must be empty or missing. Repositories after it are
 added as clone URLs, paths to checkouts or names already used by ad-hoc
 collections. Inside a project it still belongs to no project: it is not
 enlisted and inherits none of the project's settings or secrets.
+From an ad-hoc collection, --standalone <slug> [repo ...] creates the
+sibling ad-hoc collection <slug> beside it, reusing its repositories.
 {{command}} init sets up a project instead.`),
 		Example: branding.Text(`  {{command}} new fix-login api web
   {{command}} new --issue api-42 paging
   {{command}} new --standalone
-  {{command}} new --standalone scratch https://example.com/example-org/api.git`)}
+  {{command}} new --standalone scratch https://example.com/example-org/api.git
+  {{command}} new --promote paging      # from an ad-hoc collection`)}
 	cmd.Flags().StringVar(&issue, "issue", "", "Issue ID whose repository becomes the primary sibling")
 	cmd.Flags().StringVar(&tracker, "tracker", "", "Tracker key for the launch note")
 	cmd.Flags().StringVar(&pr, "pr", "", "Pull request in <repo>#<number> form")
@@ -44,10 +56,34 @@ enlisted and inherits none of the project's settings or secrets.
 	cmd.Flags().BoolVar(&tip, "tip", false, "Compatibility flag; detached tip is the default")
 	cmd.Flags().BoolVar(&open, "open", false, "Open the new collection in herdr or Rex")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "Leave the collection unopened")
-	cmd.Flags().BoolVar(&standalone, "standalone", false, "Create one ad-hoc collection outside any project: [folder] [repo ...]")
+	cmd.Flags().BoolVar(&standalone, "standalone", false, "Create one ad-hoc collection outside any project: [folder] [repo ...]; from an ad-hoc collection, the sibling <slug> [repo ...]")
+	cmd.Flags().BoolVar(&promote, "promote", false, "From an ad-hoc collection: promote it to a local project first, then create <slug> in it")
+	cmd.Flags().StringVar(&promoteName, "collection", "", "With --promote: the promoted collection's name when it moves one level down (default main)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := refuseUnderGateway("new"); err != nil {
 			return err
+		}
+		if standalone && promote {
+			return fmt.Errorf("--standalone and --promote cannot be combined")
+		}
+		if promoteName != "" && !promote {
+			return fmt.Errorf("--collection applies to --promote")
+		}
+		if standalone && len(args) > 0 && newSlugPattern.MatchString(args[0]) {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if source, err := taba.Discover(cwd); err == nil && source.AdHoc {
+				if issue != "" || pr != "" || review {
+					return fmt.Errorf("--issue, --pr and --review need a project registry")
+				}
+				if open && noOpen {
+					return fmt.Errorf("--open and --no-open cannot be combined")
+				}
+				opt := taba.NewOptions{Slug: args[0], Repos: args[1:], Tracker: tracker, Branch: branch, RepoBases: repoBases, BaseReason: baseReason}
+				return runNew(source, opt, open, noOpen, *asJSON)
+			}
 		}
 		if standalone {
 			if issue != "" || tracker != "" || pr != "" || review || len(repoBases) > 0 || baseReason != "" || open {
@@ -85,9 +121,106 @@ enlisted and inherits none of the project's settings or secrets.
 		if err != nil {
 			return err
 		}
+		if pr == "" && issue == "" {
+			if source, err := taba.Discover(cwd); err == nil && source.AdHoc {
+				return newFromAdHoc(source, opt, promote, promoteName, open, noOpen, *asJSON)
+			}
+		}
+		if promote {
+			if source, err := taba.Discover(cwd); err == nil && source.AdHoc {
+				return fmt.Errorf("--promote cannot be combined with --issue or --pr: they need a project registry; promote first with %s init --promote", branding.Name())
+			}
+			return fmt.Errorf("--promote applies in an ad-hoc collection; this is not one")
+		}
 		return newFromDirectory(cwd, opt, open, noOpen, *asJSON)
 	}
 	root.AddCommand(cmd)
+}
+
+var newSlugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+func newFromAdHoc(source *taba.Context, opt taba.NewOptions, promote bool, name string, open, noOpen, asJSON bool) error {
+	interactive := !asJSON && initInteractive()
+	in := bufio.NewReader(initInput)
+	plan, planErr := taba.PlanInit(taba.InitOptions{Dir: source.Collection, Choice: taba.InitPromote, Collection: name})
+	if !promote {
+		if !interactive {
+			err := fmt.Errorf("this is an ad-hoc collection and no terminal is here to ask on: rerun with --promote to promote it to a local project and create %s there, or --standalone %s for a standalone ad-hoc sibling as before", opt.Slug, opt.Slug)
+			if planErr != nil {
+				err = fmt.Errorf("%w (promoting it is not possible now: %v)", err, planErr)
+			}
+			if !asJSON {
+				fmt.Fprint(os.Stdout, newChoicesText(plan, opt.Slug))
+			}
+			return emitNewChoices(plan, err, asJSON)
+		}
+		fmt.Fprint(os.Stderr, newChoicesText(plan, opt.Slug))
+		if planErr != nil {
+			fmt.Fprintf(os.Stderr, "Promotion is not possible here now: %v\n", planErr)
+		}
+		fmt.Fprint(os.Stderr, "Choose 1-2 [1]: ")
+		answer, _ := in.ReadString('\n')
+		switch strings.TrimSpace(answer) {
+		case "", "1":
+		case "2":
+			return runNew(source, opt, open, noOpen, asJSON)
+		default:
+			return fmt.Errorf("%q is not one of the options; nothing was changed", strings.TrimSpace(answer))
+		}
+		if planErr != nil {
+			return planErr
+		}
+		if name == "" {
+			if answer := askPromoteName(plan, in); answer != "" {
+				if plan, planErr = taba.PlanInit(taba.InitOptions{Dir: source.Collection, Choice: taba.InitPromote, Collection: answer}); planErr != nil {
+					return planErr
+				}
+			}
+		}
+	} else if planErr != nil {
+		return emitNewChoices(plan, planErr, asJSON)
+	}
+	generated, err := source.GeneratedEnvironment()
+	if err != nil {
+		return err
+	}
+	defer withoutEnvironment(generated)()
+	var creating *taba.Context
+	var applied taba.InitPlan
+	result, err := withNewProgress(&opt, asJSON, func() (result taba.NewResult, err error) {
+		applied, result, creating, err = taba.PromoteThenNew(plan, opt)
+		return result, err
+	})
+	if err != nil {
+		return err
+	}
+	if err := openAfterNew(creating, result.Collection, open, noOpen); err != nil {
+		return err
+	}
+	data := struct {
+		taba.NewResult
+		Promotion *taba.PromotePlan `json:"promotion"`
+	}{result, applied.Promote}
+	summary := fmt.Sprintf("done: promoted the ad-hoc collection to the project at %s; it is now %s\ndone: %s", applied.Promote.Root, applied.Promote.Collection, result.Collection)
+	return emit(envelope{OK: true, Data: data, Summary: summary}, asJSON)
+}
+
+func newChoicesText(plan taba.InitPlan, slug string) string {
+	var b strings.Builder
+	b.WriteString(initText(plan))
+	fmt.Fprintf(&b, "%s new %s here can:\n", branding.Name(), slug)
+	fmt.Fprintf(&b, "  1. --promote     promote this ad-hoc collection to a local project, then create %s in it (default)\n", slug)
+	fmt.Fprintf(&b, "  2. --standalone  create %s as a standalone ad-hoc sibling, as before\n", slug)
+	return b.String()
+}
+
+func emitNewChoices(plan taba.InitPlan, err error, asJSON bool) error {
+	if asJSON {
+		if emitErr := emit(envelope{OK: false, Data: plan, Summary: err.Error()}, true); emitErr != nil {
+			return emitErr
+		}
+	}
+	return err
 }
 
 // runNew creates a collection from the one c describes, then opens it.

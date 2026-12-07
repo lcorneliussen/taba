@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 
 	"taba.sh/taba/internal/branding"
 )
@@ -42,9 +45,6 @@ func (c *Context) ConfigureProjectTunnel(opt ProjectTunnelOptions) (ProjectTunne
 	if opt.Name == "" {
 		return result, fmt.Errorf("name the project tunnel default")
 	}
-	if opt.Disable == (opt.DefinitionFile != "") {
-		return result, fmt.Errorf("give either --definition <file> with the complete entry or --disable")
-	}
 	project, _, err := c.tunnelPolicyPaths()
 	if err != nil {
 		return result, err
@@ -58,6 +58,9 @@ func (c *Context) ConfigureProjectTunnel(opt ProjectTunnelOptions) (ProjectTunne
 		return result, err
 	}
 	result.Repo, result.Service = repo.repo, service
+	if opt.Disable == (opt.DefinitionFile != "") {
+		return result, ProjectTunnelChoiceError(repo.repo, service, opt.Name)
+	}
 	// Resolution falls back to the only repository, so a mistyped service
 	// would otherwise get a default that never matches, and the intended
 	// entry would stay as it was. Discovery does not source the env files.
@@ -83,4 +86,43 @@ func (c *Context) ConfigureProjectTunnel(opt ProjectTunnelOptions) (ProjectTunne
 	result.RuntimeResult = run
 	result.Action = "project-tunnel"
 	return result, err
+}
+
+func ProjectTunnelChoiceError(repo, service, name string) error {
+	if repo == "" {
+		repo = "<repo>"
+	}
+	if service == "" {
+		service = "<service>"
+	}
+	if name == "" {
+		name = "<name>"
+	}
+	table := "tunnels." + projectTunnelKeyPart(repo) + "." + projectTunnelKeyPart(service) + "." + projectTunnelKeyPart(name)
+	return fmt.Errorf(`give exactly one of --definition <file> with the complete entry or --disable.
+The file is a tunnel policy document holding schema = 1 and exactly one
+[%[1]s] table, such as
+
+  schema = 1
+  [%[1]s]
+  provider = "tailscale"
+  mode = "serve"
+  access = "tailnet"
+  start_with_service = true
+  [%[1]s.inputs]
+  socket = "/var/run/tailscaled.socket"
+  node_id = "<host node id>"
+  dns_name = "<host>.<tailnet>.ts.net"
+
+A project default may leave out options.listener_port: each collection then
+listens on its own service port.`, table)
+}
+
+var projectTunnelBareKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func projectTunnelKeyPart(part string) string {
+	if projectTunnelBareKey.MatchString(part) || strings.HasPrefix(part, "<") {
+		return part
+	}
+	return strconv.Quote(part)
 }

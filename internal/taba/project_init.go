@@ -50,10 +50,6 @@ type InitOption struct {
 	Flag    string     `json:"flag"`
 	Label   string     `json:"label"`
 	Default bool       `json:"default,omitempty"`
-	// Planned is set when this version shows the plan but does not carry it
-	// out yet; Issue names where it lands.
-	Planned bool   `json:"planned,omitempty"`
-	Issue   string `json:"issue,omitempty"`
 }
 
 // InitStep is one action of a plan. Done marks what is already in place: a
@@ -97,8 +93,10 @@ type InitPlan struct {
 	Resumed bool `json:"resumed,omitempty"`
 	// Adopt details adopting a checkout: what moves, what stays, and the
 	// ignored files that may move to scoped configuration.
-	Adopt *AdoptPlan `json:"adopt,omitempty"`
-	name  string
+	Adopt       *AdoptPlan   `json:"adopt,omitempty"`
+	Promote     *PromotePlan `json:"promote,omitempty"`
+	name        string
+	promoteRoot string
 }
 
 // InitOptions selects what init plans and does.
@@ -158,6 +156,9 @@ func DetectInit(dir string) (InitPlan, error) {
 	if resumableAdopt(&plan) {
 		return plan, nil
 	}
+	if resumablePromote(&plan) {
+		return plan, nil
+	}
 	inspection, err := InspectProject(plan.Directory, false)
 	plan.Location, plan.Collection, plan.Project = inspection.Location, inspection.Collection, inspection.Project
 	if err != nil {
@@ -185,7 +186,7 @@ func DetectInit(dir string) (InitPlan, error) {
 		return plan, nil
 	case LocationAdHoc:
 		plan.Place = InitAdHocCollection
-		plan.Options = append(plan.Options, InitOption{Choice: InitPromote, Flag: "--promote", Label: "Promote this ad-hoc collection to a project, keeping its checkouts", Default: true, Planned: true, Issue: "#152"})
+		plan.Options = append(plan.Options, InitOption{Choice: InitPromote, Flag: "--promote", Label: "Promote this ad-hoc collection to a local project, keeping its checkouts, branches and uncommitted work", Default: true})
 		return plan, nil
 	}
 	// A folder that does not exist yet is checked where it would be made: a
@@ -384,7 +385,7 @@ func PlanInit(opt InitOptions) (InitPlan, error) {
 	case InitAdopt:
 		err = planAdopt(&plan, opt)
 	case InitPromote:
-		err = planPromote(&plan)
+		err = planPromote(&plan, opt)
 	}
 	return plan, err
 }
@@ -677,35 +678,6 @@ func applyRemote(plan InitPlan) (*Context, error) {
 	return c, nil
 }
 
-func planPromote(plan *InitPlan) error {
-	c, err := OpenCollection(plan.Collection)
-	if err != nil {
-		return err
-	}
-	root := filepath.Dir(c.Collection)
-	plan.Target = root
-	names := make([]string, 0, len(c.Registry.Repos))
-	for _, r := range c.Registry.Repos {
-		names = append(names, r.Name)
-	}
-	listed := "no repositories yet"
-	if len(names) > 0 {
-		listed = strings.Join(names, ", ")
-	}
-	plan.Steps = []InitStep{
-		{Action: "write", Path: filepath.Join(root, ProjectDescriptorFile), Detail: "marks the collection's parent folder as a local project root"},
-		{Action: "write", Path: filepath.Join(root, ".taba", "config", "repos.yml"), Detail: "the project registry, copied from this collection's: " + listed},
-		{Action: "keep", Path: c.Collection, Detail: "its checkouts, branches, dirty work and existing owners stay where they are"},
-		{Action: "write", Path: filepath.Join(c.Collection, CollectionDescriptorFile), Detail: "makes it a member collection of that project"},
-	}
-	plan.Next = []string{
-		"promoting an ad-hoc collection lands with #152; this version shows the plan and changes nothing",
-	}
-	return nil
-}
-
-// ApplyInit carries out a plan PlanInit made. Promoting only shows its plan
-// in this version and changes nothing.
 func ApplyInit(plan InitPlan) (InitPlan, error) {
 	if plan.DryRun {
 		return plan, nil
@@ -730,7 +702,9 @@ func ApplyInit(plan InitPlan) (InitPlan, error) {
 			return plan, err
 		}
 	case InitPromote:
-		return plan, errors.New("promoting an ad-hoc collection is not available in this version (#152); nothing was changed. --dry-run shows the plan")
+		if err := applyPromote(plan); err != nil {
+			return plan, err
+		}
 	default:
 		return plan, errors.New("no choice to apply")
 	}

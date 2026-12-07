@@ -869,12 +869,14 @@ func reviewAgentLimited(output []byte, err error) bool {
 // SIGTERM before the rest of the group is killed.
 const reviewStopGrace = 5 * time.Second
 
+var reviewAgentDeadline = context.WithTimeout
+
 func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent, model string, timeout time.Duration, statsPath string) ([]byte, time.Duration, error) {
 	bundle, repoDir, x := dirs.bundle, dirs.repo, dirs.exec
 	if err := context.Cause(parent); err != nil {
 		return nil, 0, fmt.Errorf("review agent not started: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := reviewAgentDeadline(parent, timeout)
 	defer cancel()
 	var cmd *exec.Cmd
 	custom := envcompat.Getenv("WTC_REVIEW_AGENT_CMD")
