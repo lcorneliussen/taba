@@ -382,7 +382,8 @@ its closure time from any observation, even when the next read is deferred; a
 GitHub close needs a current observation.
 
 Interactive startup paints a loading frame before expensive collection or service
-discovery. Saved rows appear only after receiving scope validates. Their ages
+discovery; outside a collection, opening the standalone checkout runs Git behind
+that frame too. Saved rows appear only after receiving scope validates. Their ages
 come from the saved observation timestamps, including when cache files were
 copied; missing or future timestamps remain unknown. Help, resize and quit work
 while discovery or watcher admission is pending, and cached actions stay blocked

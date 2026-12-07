@@ -979,6 +979,44 @@ coalesced native worktree listing only while checkout rows are unavailable; the
 native service can reconcile its own registry during that listing. Restoration
 does not change OpenClaw's idle cleanup or snapshot retention policy.
 
+### Missing checkouts in the CLI
+
+An evicted collection keeps its folder, and each repository link in it points
+at a managed worktree that is gone. The CLI in the collection's session
+recognises that state and never repairs it by itself:
+
+- **`taba status [<name>]`** lists each missing checkout under `missing` (with
+  `--json`: `repo`, `path`, `branch`, `recovery`, `worktreeId`, `reason`,
+  `remoteBranch`, `recover`). A collection whose worktrees were all evicted is
+  still listed. `recovery` comes from the same read-only
+  `openclaw worktrees list --json` the card uses, matched by the link's path,
+  with the recorded snapshot checked by `git rev-parse`:
+  `restorable` (evicted, snapshot saved), `snapshot-expired` (the snapshot no
+  longer resolves), `snapshot-unavailable` (evicted without one), `no-record`
+  (the gateway lists no worktree there) or `unknown` (the listing is
+  unreadable, ambiguous, or names another owner or branch). A restorable
+  checkout is restored with **Restore** on the card, or by a gateway admin
+  with `openclaw worktrees restore <worktreeId>`; restoring needs
+  `operator.admin`.
+- **`taba svc up`**, `restart`, `add`, `provision`, `tunnel` and `render` stop
+  with the same explanation while a checkout is missing, not with a missing
+  path. `down`, `logs` and listing still work.
+- **`taba add-repo`** plans nothing for a collection with a missing checkout:
+  a spawn of the same name would be refused while the name is bound to its
+  original owner, and another name would split the collection's branch. A
+  repository whose worktree of that name is live is already in the collection:
+  `add-repo` says so and plans no spawn for it. When nothing can restore a
+  missing checkout (`snapshot-expired`, `snapshot-unavailable`, `no-record`),
+  the refusal names the pushed branch a fresh worktree would continue from,
+  `origin/openclaw/<name>`, or says none was pushed. Once the person agrees,
+  `taba add-repo <repo> --worktree <name> --replace-missing` plans that fresh
+  worktree, starting from the pushed branch, or from the recorded base when
+  nothing was pushed; the publication base stays as recorded.
+  `--replace-missing` refuses while any missing checkout is restorable or its
+  recovery is unknown. If the gateway still binds the name
+  to the old record, its spawn is refused and a gateway admin has to release
+  that record first.
+
 Repository actions use a shared fixed column: the main button and its `⋯` menu
 keep the same positions for Catch up and Restore. The menu shows available
 alternatives and explains blocked ones. Commit changes uses the `±N` fact

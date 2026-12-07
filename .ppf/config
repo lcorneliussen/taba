@@ -1,0 +1,2 @@
+comments.directive = taba:allow-wtc:
+comments.directive = ^// want [a-z]

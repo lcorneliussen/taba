@@ -64,7 +64,7 @@ func evictionPlan(t *testing.T, worktree, base string, separate bool, worker str
 	}
 	os.Stdout, os.Stderr = w, discard
 	defer func() { os.Stdout, os.Stderr = savedOut, savedErr; r.Close(); w.Close(); discard.Close() }()
-	runErr := addRepoIntents([]string{"api"}, worktree, base, "", separate, false, worker, "synthetic task")
+	runErr := addRepoIntents([]string{"api"}, worktree, base, "", separate, false, worker, "synthetic task", false)
 	w.Close()
 	out, err := io.ReadAll(r)
 	if err != nil {
@@ -81,6 +81,9 @@ func evictionGateway(t *testing.T) string {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	state, _ := harnessGateway(t)
+	// No gateway host here: its worktree records are unreadable unless a
+	// test supplies them.
+	stubNativeWorktrees(t, "", errNoOpenClaw)
 	withGatewayConfig(t, `{"harnesses":[{"name":"platform","remote":"https://github.com/example-org/platform-harness.git","ref":"main"}]}`)
 	return state
 }
