@@ -23,6 +23,21 @@ the description indented below it. Help that is captured or piped uses
 `COLUMNS` when set and 80 columns otherwise, and is never styled. On a terminal
 headings are bold unless `NO_COLOR` is set or `TERM=dumb`.
 
+Slow steps say what they are doing. At a terminal, the dev-mode rebuild,
+`catch-up`, a one-shot `status` pass and `upgrade` show a spinner with one line
+naming the current step (for example `rebuilding taba (dev mode)` or `fetching
+repositories`) on stderr, and erase it when the step ends, so the command's
+own output is unchanged. Nothing is drawn for a step that ends within a quarter
+of a second. Under Ghostty 1.2 or newer, Windows Terminal and ConEmu the same
+run also reports progress with OSC 9;4, which the terminal shows as a native
+bar or tab indicator, and clears it on every exit, including errors and
+Ctrl-C; other terminals, and any terminal inside herdr, Rex, tmux, screen or
+Zellij, get no OSC 9;4. When stdout or stderr is not a terminal, with `--json`
+(or `status --silent`), with `CI` set, `TERM=dumb`, inside an agent's shell
+(the collection's agent environment or a known agent CLI's own variable) or
+with `TABA_OUTPUT=plain`, there is no spinner, no cursor movement and no
+escape sequence: the plain output and `--json` stay as they were.
+
 Status marks PR merge conflicts against the target branch with `✗ conflict` in
 the repository's PR cell and the PR list. The `↓` cell keeps its count with a
 conflict marker, such as `✗3`; compact views retain the warning when counts do

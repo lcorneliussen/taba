@@ -3,6 +3,8 @@ package taba
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +86,34 @@ func TestCatchUpReloadsTheStatusPaneThroughTheCollectionsPanes(t *testing.T) {
 	reloadAssert(t, report, "restarted", "observed status process in block:status")
 	if len(panes.interrupts) != 1 || len(panes.runs) != 1 || !strings.HasSuffix(panes.runs[0], "&& wtc status --tui") {
 		t.Fatalf("status pane was not interrupted and restarted once: %q %q", panes.interrupts, panes.runs)
+	}
+}
+
+func TestCatchUpProgressNamesStepsWithoutChangingTheReport(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	for _, slug := range []string{"busy", "quiet"} {
+		if _, err := c.NewCollection(NewOptions{Slug: slug}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	options := func() CatchUpOptions {
+		panes := &fakeCatchUpPanes{busy: map[string]string{"busy": "working"}}
+		return CatchUpOptions{Collections: []string{"busy", "quiet"}, Repos: []string{"harness"}, IdleOnly: true, DryRun: true, NoSkills: true, NoMCP: true, NoSecrets: true, NoEnv: true, Panes: panes}
+	}
+	plain, plainErr := c.CatchUp(options())
+	var steps []string
+	opt := options()
+	opt.Progress = func(step string) { steps = append(steps, step) }
+	reported, err := c.CatchUp(opt)
+	if (err == nil) != (plainErr == nil) || !reflect.DeepEqual(reported.Outcomes, plain.Outcomes) {
+		t.Fatalf("progress changed the result:\n%v %+v\n%v %+v", plainErr, plain.Outcomes, err, reported.Outcomes)
+	}
+	if !slices.Contains(steps, "checking the agent in busy") {
+		t.Fatalf("missing the agent check in %q", steps)
+	}
+	for _, collection := range []string{"busy", "quiet"} {
+		if !slices.ContainsFunc(steps, func(step string) bool { return strings.HasPrefix(step, "catching up "+collection+"/") }) {
+			t.Fatalf("missing the catch-up of %s in %q", collection, steps)
+		}
 	}
 }

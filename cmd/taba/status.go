@@ -149,12 +149,20 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 				return err
 			}
 		}
+		// A one-shot pass on a terminal reports its collector steps: as a
+		// spinner line to a person, as the plain log lines to an agent.
+		var refreshing *progress
+		defer func() { refreshing.Stop() }()
 		if (!interactive || (watchSeconds == 0 && statusIntervalSetting(c, "WTC_STATUS_WATCH", 30) == 0)) &&
 			!silent && !cached && !procs && !*asJSON && !md &&
 			term.IsTerminal(os.Stdout.Fd()) && term.IsTerminal(os.Stderr.Fd()) {
-			started := time.Now()
-			c.StatusProgress = func(message string) {
-				fmt.Fprintf(os.Stderr, branding.Text("{{command}} status [%s] %s\n"), time.Since(started).Truncate(time.Second), message)
+			if refreshing = startProgress("refreshing status", false); refreshing.active() {
+				c.StatusProgress = func(message string) { refreshing.Step("refreshing status: " + message) }
+			} else {
+				started := time.Now()
+				c.StatusProgress = func(message string) {
+					fmt.Fprintf(os.Stderr, branding.Text("{{command}} status [%s] %s\n"), time.Since(started).Truncate(time.Second), message)
+				}
 			}
 		}
 		if !procs && !cmd.Flags().Changed("repos") && statusTrue(statusSetting(c, "WTC_STATUS_REPOS")) {
@@ -240,6 +248,7 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		} else {
 			snapshot, fetched, err = c.StatusLiveSnapshotWithFetchAge(all, noFetch, time.Duration(fetchAgeSeconds)*time.Second)
 		}
+		refreshing.Stop()
 		if fetched.Failed > 0 {
 			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: warning: %d status ref refresh(es) failed; showing local refs\n"), fetched.Failed)
 		}
