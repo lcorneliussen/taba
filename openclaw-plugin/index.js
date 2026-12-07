@@ -22,7 +22,7 @@ const WORKER_SEPARATOR = "--";
 // The client each tunnel provider of wtc svc tunnel runs, and the providers
 // whose tunnel anyone with the link can open.
 const TUNNEL_PROGRAMS = { tailscale: "tailscale", devtunnel: "devtunnel", cloudflare: "cloudflared", ngrok: "ngrok" };
-// The wtc this plugin came from: wtc openclaw install stamps its version.
+// The taba this plugin came from: taba openclaw install stamps its version.
 const PLUGIN_VERSION = (() => {
   try {
     return JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version ?? null;
@@ -31,12 +31,12 @@ const PLUGIN_VERSION = (() => {
   }
 })();
 
-// The version wtc --version names, or null.
+// The version taba --version (or wtc --version) names, or null.
 export const wtcVersionOf = (output) => /^(?:taba|wtc) version (\S+)/.exec(String(output ?? "").trim())?.[1] ?? null;
 
-// What to say when the wtc on the gateway's PATH is a release other than the
-// one this plugin came from, as after upgrading wtc without reinstalling the
-// plugin. A dev build on either side says nothing: a wtc without a release
+// What to say when the taba on the gateway's PATH is a release other than the
+// one this plugin came from, as after upgrading taba without reinstalling the
+// plugin. A dev build on either side says nothing: a taba without a release
 // version stamps the plugin with a -dev version (describeBuild in cmd/taba),
 // or 0.0.0-dev.
 export function versionWarning(pluginVersion, versionOutput) {
@@ -567,8 +567,8 @@ export default {
     };
 
     // The CLI and its --version, asked at most once a minute: requests that
-    // overlap share the one that is running. taba wins; wtc answers only on
-    // a gateway without taba.
+    // overlap share the one that is running. taba wins; wtc answers only when
+    // taba is missing or does not answer --version.
     let cliProbe = { at: 0, result: null };
     const probeCli = () => {
       if (Date.now() - cliProbe.at > 60000) {

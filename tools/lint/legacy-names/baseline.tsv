@@ -506,7 +506,7 @@
 393	openclaw-plugin/dist/control-ui/v1/index.js
 4	openclaw-plugin/dist/control-ui/v1/pr-preview.js
 2	openclaw-plugin/embed.go
-65	openclaw-plugin/index.js
+60	openclaw-plugin/index.js
 7	openclaw-plugin/openclaw.plugin.json
 1	openclaw-plugin/package.json
 7	openclaw-plugin/publication.js

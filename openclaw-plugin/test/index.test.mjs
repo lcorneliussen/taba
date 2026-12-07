@@ -112,6 +112,8 @@ for (const host of ["legacy", "async-only", "both"]) test(`next actions recheck 
   assert.equal((await act({ approveCatchUp: true })).result.performed, true, "a person's explicit catch-up click is sufficient");
   row.next = { ...step, approve: "person", gateway: "github_publish" };
   assert.equal((await act({ approveCatchUp: true })).result.performed, false, "catch-up permission cannot authorize publication");
+  row.next = { ...step, by: "taba", command: ["taba", "catch-up"] };
+  assert.equal((await act()).result.performed, true, "a step that names taba runs too");
 
 });
 
@@ -289,7 +291,7 @@ test("service logs are read-only, collection-scoped, bounded and require an expl
   assert.deepEqual(commands.at(-1).argv,["taba","svc","logs","api/web"]);assert.equal(commands.at(-1).options.cwd,path.join(state,"wtc/platform/log-test"));
   await request("api/web/server");assert.deepEqual(commands.at(-1).argv,["taba","svc","logs","api/web/server"]);
   assert.equal((await request("api/web/..")).ok,false);
-  for (const error of ["wtc: runtime is not configured", "wtc: lstat /synthetic/logs/web.log: no such file or directory"]) {
+  for (const error of ["taba: runtime is not configured", "wtc: runtime is not configured", "taba: lstat /synthetic/logs/web.log: no such file or directory"]) { // taba:allow-wtc: the old command's prefix still reads as empty logs
     result={code:1,stdout:"",stderr:error};assert.deepEqual((await request("api/web")).result,{logs:"",truncated:false});
   }
   result={code:1,stdout:"",stderr:"Logs are unavailable"};assert.match((await request("api/web")).error,/Logs are unavailable/);
@@ -1079,9 +1081,9 @@ for (const failure of ["nonzero", "invalid-json", "nonarray", "timeout"]) test(`
   assert.equal(out.result.repos[0].repo,"api");assert.equal(out.result.repos[0].recovery.state,"unknown");
 });
 
-test("the plugin runs taba, and wtc only on a gateway without taba", async () => {
+test("the plugin runs taba, and wtc only when taba is missing or does not answer", async () => {
   // taba:allow-wtc: this test covers the fallback to the old command name
-  for (const [installed, want] of [[["taba", "wtc"], "taba"], [["wtc"], "wtc"]]) {
+  for (const [installed, want, broken] of [[["taba", "wtc"], "taba"], [["wtc"], "wtc"], [["taba", "wtc"], "wtc", "taba"]]) {
     const state = mkdtempSync(path.join(os.tmpdir(), "taba-cli-"));
     mkdirSync(path.join(state, "wtc/platform/cli-test"), { recursive: true }); // taba:allow-wtc: the plugin's state folder keeps its name for now
     const actions = new Map(), commands = [];
@@ -1094,7 +1096,7 @@ test("the plugin runs taba, and wtc only on a gateway without taba", async () =>
         system: { runCommandWithTimeout: async (argv) => {
           commands.push(argv);
           if (!installed.includes(argv[0])) throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
-          if (argv[1] === "--version") return { code: 0, stdout: `${argv[0]} version 0.2.12\n` };
+          if (argv[1] === "--version") return argv[0] === broken ? { code: 1, stdout: "", stderr: "broken" } : { code: 0, stdout: `${argv[0]} version 0.2.12\n` };
           return { code: 0, stdout: "log line", stderr: "" };
         } },
       },
