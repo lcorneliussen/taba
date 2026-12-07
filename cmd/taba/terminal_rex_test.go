@@ -223,8 +223,6 @@ type rexTestState struct {
 	Blocks   map[string]rexTestBlock `json:"blocks"`
 }
 
-// rexTestTabs are the collection's tabs in the project session labelled
-// session: its first tab, named after it, and any "<collection>/<tab>".
 func rexTestTabs(t *testing.T, session, collection string) []rexTestWindow {
 	t.Helper()
 	var tabs []rexTestWindow
@@ -1233,9 +1231,6 @@ func TestRexMessagesLoseTheValuesTheArgumentsHide(t *testing.T) {
 	}
 }
 
-// A collection's recorded runtime wins over the machine setting, so
-// collections can live in herdr and Rex side by side, and every command
-// finds each one where it was opened.
 func TestCollectionRuntimeBeatsMachineSetting(t *testing.T) {
 	c, _, bin, _, _ := openTestFixture(t)
 	rexTestSetup(t, bin)

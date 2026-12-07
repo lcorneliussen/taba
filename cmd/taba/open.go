@@ -18,7 +18,7 @@ type openOptions struct {
 	NoAgent, NoBrowse, NoStatus, NoFirstPrompt, NoRemoteControl bool
 	Session, Agent, AgentArgs                                   string
 	Multiplexer                                                 string // "" is herdr
-	Runtime                                                     string // --runtime: open there and record it
+	Runtime                                                     string
 	AgentArgsSet                                                bool
 	Layout                                                      string
 	LayoutSet                                                   bool
@@ -114,14 +114,12 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 			run.Multiplexer = group.kind
 			got, failed, hint, note, err := openRunGroup(c, group.names, run, cmd, asJSON)
 			if err != nil {
-				// One runtime failing leaves the other groups' results standing.
 				for _, name := range group.names {
 					items = append(items, openItem{Collection: name, Actions: []string{}, Error: err.Error()})
 				}
 				failures += len(group.names)
 				continue
 			}
-			// Wherever it opened, every later command finds it there.
 			if !opt.List && !opt.DryRun && !opt.Trim {
 				for i := range got {
 					if got[i].Error != "" {

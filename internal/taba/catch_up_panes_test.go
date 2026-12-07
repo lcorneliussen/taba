@@ -166,11 +166,9 @@ type herdrRoutingPanes struct {
 
 func (r herdrRoutingPanes) InHerdr(string) bool { return r.inHerdr }
 
-// A router hands herdr collections back to catch-up's own herdr path, so the
-// reload keeps its skip when herdr is missing; other collections use its panes.
 func TestCatchUpReloadHandsHerdrCollectionsBackFromARouter(t *testing.T) {
 	c := newWorkspaceFixture(t)
-	t.Setenv("PATH", t.TempDir()) // no herdr
+	t.Setenv("PATH", t.TempDir())
 	reload := func(inHerdr bool) (CatchUpReport, *fakeCatchUpPanes) {
 		panes := &fakeCatchUpPanes{foreground: []string{"taba", "status", "--tui"}}
 		start := time.Unix(1700000000, 0)

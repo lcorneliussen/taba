@@ -40,7 +40,6 @@ func TestOpenRecordsTheRuntimeAndRefusesAMoveWhileOpen(t *testing.T) {
 		t.Fatalf("open --runtime rex recorded %q", kind)
 	}
 
-	// Without the flag, open finds it in Rex and keeps the record.
 	if _, stderr, err := initCLI(t, collection, append([]string{"open"}, quiet...)...); err != nil {
 		t.Fatalf("reopen: %v\n%s", err, stderr)
 	}
@@ -64,8 +63,6 @@ func TestOpenRecordsTheRuntimeAndRefusesAMoveWhileOpen(t *testing.T) {
 	}
 }
 
-// taba new opens the new collection where its source runs; the record keeps
-// later commands from looking for it in the machine default.
 func TestNewRecordsTheRuntimeItOpenedIn(t *testing.T) {
 	c, _, bin, _, collection := openTestFixture(t)
 	rexTestSetup(t, bin)
@@ -118,7 +115,6 @@ func TestOpenRefusesAMoveWhileOpenInAnotherSession(t *testing.T) {
 	}
 }
 
-// openTestSecondCollection adds a collection named another beside sample.
 func openTestSecondCollection(t *testing.T, root string) string {
 	t.Helper()
 	another := filepath.Join(root, "another")
@@ -141,8 +137,6 @@ func fixtureWrite(t *testing.T, path, data string) {
 	}
 }
 
-// One runtime failing must not hide what the other one did, and trim
-// reports every runtime in one result.
 func TestOpenAcrossRuntimesKeepsEachGroupsResult(t *testing.T) {
 	_, root, bin, _, collection := openTestFixture(t)
 	rexTestSetup(t, bin)

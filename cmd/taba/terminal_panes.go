@@ -9,9 +9,6 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-// catchUpPanes is nil when every collection lives in herdr, which catch-up
-// reaches itself. Otherwise it routes each collection to the runtime that
-// holds it, so a sweep reaches collections in herdr and Rex side by side.
 func catchUpPanes(c *taba.Context) (taba.CatchUpPanes, error) {
 	kind, err := machineMultiplexer(c)
 	if err != nil {
@@ -31,10 +28,6 @@ func catchUpPanes(c *taba.Context) (taba.CatchUpPanes, error) {
 	return &routedCatchUpPanes{c: c, panes: map[string]taba.CatchUpPanes{}}, nil
 }
 
-// workspaceRecordsOtherRuntime reports whether a collection in c's workspace
-// records a runtime other than kind. A record that cannot be read or names
-// an unknown runtime counts as another one, so catch-up routes and reports
-// it; a workspace that cannot be listed counts as having none.
 func workspaceRecordsOtherRuntime(c *taba.Context, kind string) bool {
 	if c == nil || c.Workspace == "" {
 		return false
@@ -55,11 +48,9 @@ func workspaceRecordsOtherRuntime(c *taba.Context, kind string) bool {
 	return false
 }
 
-// routedCatchUpPanes sends each collection to the runtime that holds it and
-// each pane to the runtime that reported it.
 type routedCatchUpPanes struct {
 	c     *taba.Context
-	panes map[string]taba.CatchUpPanes // pane id → runtime that reported it
+	panes map[string]taba.CatchUpPanes
 }
 
 func (r *routedCatchUpPanes) forCollection(collection string) (taba.CatchUpPanes, error) {
@@ -77,8 +68,6 @@ func (r *routedCatchUpPanes) forCollection(collection string) (taba.CatchUpPanes
 	return taba.HerdrCatchUpPanes(target), nil
 }
 
-// InHerdr leaves the status reload of a herdr collection to catch-up's own
-// herdr path.
 func (r *routedCatchUpPanes) InHerdr(collection string) bool {
 	kind, err := collectionMultiplexer(r.c, collection)
 	return err == nil && kind == "herdr"

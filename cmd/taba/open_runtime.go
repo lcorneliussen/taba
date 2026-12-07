@@ -15,10 +15,6 @@ type openRuntimeGroup struct {
 	names []string
 }
 
-// openRuntimeGroups sorts the named collections by the runtime that holds
-// them, in order of first appearance. With requested set, every collection
-// opens there; one that still has a workspace in another runtime is refused,
-// because a running agent cannot move between runtimes.
 func openRuntimeGroups(c *taba.Context, names []string, requested, session string, inspectOnly bool) ([]openRuntimeGroup, []openItem, error) {
 	if requested != "" && !taba.ValidCollectionRuntime(requested) {
 		return nil, nil, fmt.Errorf("--runtime %q: expected %s", requested, taba.CollectionRuntimeNames())
@@ -53,8 +49,6 @@ func openRuntimeGroups(c *taba.Context, names []string, requested, session strin
 	return groups, refused, nil
 }
 
-// openRuntimeHolds reports whether kind has a workspace for the collection.
-// A runtime that is not installed or not running holds nothing.
 func openRuntimeHolds(kind, session, name string) bool {
 	host := newTerminalHost(kind, session)
 	if host.Available() != nil || !host.Running() {
@@ -72,8 +66,6 @@ func openRuntimeHolds(kind, session, name string) bool {
 	return false
 }
 
-// openRunGroup opens names in opt.Multiplexer. It returns the items, how many
-// failed, the attach hint and notes for the summary.
 func openRunGroup(c *taba.Context, names []string, opt openOptions, cmd *cobra.Command, asJSON *bool) ([]openItem, int, string, []string, error) {
 	if host := newTerminalHost(opt.Multiplexer, ""); host.Available() != nil {
 		return nil, 0, "", nil, errors.New(host.Kind() + " is not installed")
@@ -129,7 +121,6 @@ func openRunGroup(c *taba.Context, names []string, opt openOptions, cmd *cobra.C
 	return items, failures, host.AttachHint(), notes, nil
 }
 
-// recordOpenedRuntime records the runtime a collection was just opened in.
 func recordOpenedRuntime(collection, kind string) error {
 	if err := taba.RecordCollectionRuntime(collection, kind); err != nil {
 		return fmt.Errorf("opened in %s, but recording that failed: %w", kind, err)

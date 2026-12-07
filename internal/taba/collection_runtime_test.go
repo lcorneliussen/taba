@@ -29,8 +29,6 @@ func TestCollectionRuntimeRecord(t *testing.T) {
 	}
 }
 
-// The record must not take the path of the service runtime directory, or
-// taba svc and retire would find a file where they expect their manifest.
 func TestCollectionRuntimeRecordLeavesServiceRuntimeAlone(t *testing.T) {
 	dir := t.TempDir()
 	if err := RecordCollectionRuntime(dir, "rex"); err != nil {

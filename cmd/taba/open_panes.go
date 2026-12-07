@@ -23,8 +23,6 @@ func openPtyHint(host terminalHost) string {
 	return branding.Text("the machine is out of pseudo-terminals (kern.tty.ptmx_max); close idle tool panes with {{command}} open --trim --all or " + stop)
 }
 
-// openTrimItems trims each named collection in one runtime. The caller
-// reports the items of every runtime together.
 func openTrimItems(c *taba.Context, names []string, opt openOptions, running bool) []openItem {
 	items := make([]openItem, 0, len(names))
 	for _, name := range names {

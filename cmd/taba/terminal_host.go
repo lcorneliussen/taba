@@ -100,9 +100,6 @@ func newTerminalHost(kind, session string) terminalHost {
 	return &herdrHost{session: session}
 }
 
-// openMultiplexer is the runtime that holds c's collection: the one recorded
-// when it was opened, else the machine default. Outside a collection it is
-// the machine default.
 func openMultiplexer(c *taba.Context) (string, error) {
 	if c != nil {
 		if kind, err := taba.CollectionRuntime(c.Collection); err != nil || kind != "" {
@@ -112,8 +109,6 @@ func openMultiplexer(c *taba.Context) (string, error) {
 	return machineMultiplexer(c)
 }
 
-// collectionMultiplexer is the runtime that holds the named collection in
-// c's workspace, whichever collection the command runs from.
 func collectionMultiplexer(c *taba.Context, name string) (string, error) {
 	if c != nil && c.Workspace != "" && name != "" {
 		if kind, err := taba.CollectionRuntime(filepath.Join(c.Workspace, name)); err != nil || kind != "" {
@@ -123,10 +118,6 @@ func collectionMultiplexer(c *taba.Context, name string) (string, error) {
 	return machineMultiplexer(c)
 }
 
-// machineMultiplexer is the default for collections without a recorded
-// runtime: the multiplexer setting from the environment or taba.env, else
-// herdr unless the caller sits in a Rex terminal without herdr. It reads only the
-// environment when c is nil, outside a collection.
 func machineMultiplexer(c *taba.Context) (string, error) {
 	setting := envcompat.Getenv("WTC_MULTIPLEXER")
 	if c != nil {

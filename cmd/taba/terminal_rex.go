@@ -218,12 +218,6 @@ func (h *rexHost) sessions() ([]rexSessionInfo, error) {
 	return listing.Sessions, err
 }
 
-// One Rex session per project holds every collection, so a Rex sidebar lists
-// the collections as one flat list of tabs. A collection's first tab carries
-// its name; any other tab it has is "<collection>/<tab>", next to it. The
-// workspace ID taba uses is the first tab's window ID.
-
-// rexTabOwner splits a window label into its collection and tab.
 func rexTabOwner(label string) (collection, tab string) {
 	if name, rest, ok := strings.Cut(label, "/"); ok {
 		return name, rest
@@ -231,7 +225,6 @@ func rexTabOwner(label string) (collection, tab string) {
 	return label, "main"
 }
 
-// rexTabLabel is the window label of a collection's tab.
 func rexTabLabel(collection, tab string) string {
 	if tab == "main" {
 		return collection
@@ -239,14 +232,10 @@ func rexTabLabel(collection, tab string) string {
 	return collection + "/" + tab
 }
 
-// rexLegacySessionLabel is the session label of a collection opened before
-// a project shared one Rex session.
 func rexLegacySessionLabel(project, collection string) string {
 	return project + "/" + collection
 }
 
-// project is the ID of the Rex session that holds this project's
-// collections, or "" when there is none yet.
 func (h *rexHost) project() (string, error) {
 	sessions, err := h.sessions()
 	if err != nil {
@@ -260,8 +249,6 @@ func (h *rexHost) project() (string, error) {
 	return "", nil
 }
 
-// workspaceView is the project session's view, reduced to the windows of the
-// collection whose first tab is workspace.
 func (h *rexHost) workspaceView(workspace string) (session, collection string, view rexView, err error) {
 	if session, err = h.project(); err != nil {
 		return "", "", rexView{}, err
@@ -367,8 +354,6 @@ func (c rexCreated) block() string {
 // Rex would call a new block "shell", the shell tool pane's label.
 const rexUnassignedPane = "pane"
 
-// CreateWorkspace adds the collection's tab to the project session, creating
-// that session with it the first time.
 func (h *rexHost) CreateWorkspace(label, cwd string, env []string) (string, string, error) {
 	sessions, err := h.sessions()
 	if err != nil {
@@ -380,7 +365,6 @@ func (h *rexHost) CreateWorkspace(label, cwd string, env []string) (string, stri
 		case h.session:
 			session = s.ID
 		case rexLegacySessionLabel(h.session, label):
-			// Its agent still runs there; a new tab would start a second one.
 			return "", "", fmt.Errorf("Rex session %q holds %s in the old layout (a session per collection); close it first (rex close %s), then open again", s.Label, label, s.ID)
 		}
 	}
@@ -401,8 +385,6 @@ func (h *rexHost) CreateWorkspace(label, cwd string, env []string) (string, stri
 	return window, pane, h.RenamePane(pane, rexUnassignedPane)
 }
 
-// CloseWorkspace closes the collection's tabs; the project session stays for
-// the other collections.
 func (h *rexHost) CloseWorkspace(workspace string) error {
 	_, _, view, err := h.workspaceView(workspace)
 	if err != nil {
@@ -513,8 +495,6 @@ func (h *rexHost) CreateTab(workspace, cwd, label string, env []string) (string,
 	return pane, h.RenamePane(pane, rexUnassignedPane)
 }
 
-// RenameTab keeps the tab with its collection: "main" is the collection's
-// name, any other tab "<collection>/<label>".
 func (h *rexHost) RenameTab(tab, label string) error {
 	var inspected struct {
 		Label string `json:"label"`
@@ -571,8 +551,6 @@ func (h *rexHost) eachLiveBlock(workspace string, visit func(rexView, rexWindow,
 	return nil
 }
 
-// rexTabaOpened: a collection tab holds a pane taba labelled; a tab Rex or
-// the person opened holds only Rex's own labels.
 func rexTabaOpened(window rexWindow) bool {
 	for _, layer := range window.Layers {
 		for _, block := range layer.Blocks {
@@ -997,8 +975,6 @@ func (h *rexHost) Here() (openHostLocation, bool) {
 	if err != nil {
 		return openHostLocation{}, false
 	}
-	// The caller's collection is the owner of its tab; its workspace is that
-	// collection's first tab in the project session.
 	view, err := h.view(session)
 	if err != nil {
 		return openHostLocation{}, false

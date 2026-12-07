@@ -63,10 +63,6 @@ type CatchUpPanes interface {
 	Run(ctx context.Context, pane, command string) error
 }
 
-// CatchUpHerdrRouter is a CatchUpPanes for a workspace whose collections live
-// in several runtimes. A status reload hands the herdr ones back to
-// catch-up's own herdr path, with its deadline and its skip when herdr is
-// missing.
 type CatchUpHerdrRouter interface {
 	InHerdr(collection string) bool
 }
@@ -723,8 +719,6 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 	add("failed", "command delivered to "+pane+" but status restart not observed; inspect pane before retrying reload")
 }
 
-// HerdrCatchUpPanes reaches the collection's panes in its herdr session, as
-// catch-up does when no other runtime is configured.
 func HerdrCatchUpPanes(c *Context) CatchUpPanes {
 	return herdrCatchUpPanes{session: catchUpSession(c), herdr: catchUpHerdr}
 }
