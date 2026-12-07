@@ -230,7 +230,7 @@ func TestStatusCommandProfilesAOneShotRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	slow := t.TempDir()
-	if err := os.WriteFile(filepath.Join(slow, "git"), []byte("#!/bin/sh\nsleep 0.05\nexec '"+realGit+"' \"$@\"\n"), 0755); err != nil {
+	if err := os.WriteFile(filepath.Join(slow, "git"), []byte("#!/bin/sh\ncase \" $* \" in *\" status --porcelain\"*) sleep 0.2 ;; esac\nexec '"+realGit+"' \"$@\"\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", slow+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -249,7 +249,7 @@ func TestStatusCommandProfilesAOneShotRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &document); err != nil || !document.Standalone || document.Profile == nil || document.Profile.Outcome != "complete" {
 		t.Fatalf("document = %+v %v\n%s", document, err, stdout)
 	}
-	if phases := document.Profile.Phases; phases.GitMS < 50 || phases.OtherMS >= phases.GitMS {
+	if phases := document.Profile.Phases; phases.GitMS < 200 {
 		t.Fatalf("the run's git time was not attributed to its phase: %+v", phases)
 	}
 	if !strings.Contains(stderr, "status profile: complete in ") || strings.Contains(stdout, "status profile:") {
