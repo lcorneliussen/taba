@@ -135,14 +135,14 @@ func TestRepairKeepsGeneratedShape(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	path := filepath.Join(c.Collection, ".env.collection")
-	if err := os.WriteFile(path, []byte("TABA_COLLECTION='demo'\nTABA_CONFIG_ROOT='/stale'\n"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("TABA_COLLECTION='demo'\nTABA_CONFIG_ROOT='/stale'\nWTC_CLI_PORT=43101\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	result, err := RepairGeneratedEnvironment(c.Collection, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(result.Env, "TABA_CONFIG_ROOT=") || strings.Contains(result.Env, "WTC_") { // taba:allow-wtc: compat switch, goes in 0.3
+	if !strings.Contains(result.Env, "TABA_CONFIG_ROOT=") || strings.Contains(result.Env, "WTC_CONFIG_ROOT") || !strings.Contains(result.Env, "WTC_CLI_PORT=43101") { // taba:allow-wtc: compat switch, goes in 0.3
 		t.Fatalf("repair changed the file's names:\n%s", result.Env)
 	}
 }
