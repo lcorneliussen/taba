@@ -1,7 +1,5 @@
 name: ppf
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 permissions:
@@ -16,18 +14,9 @@ jobs:
           fetch-depth: 2
       - name: Compare with the base
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before }}
           ACCEPT: ${{ contains(github.event.pull_request.labels.*.name, 'ppf:accept') && '--accept' || '' }}
         run: |
-          if [ "$EVENT_NAME" = pull_request ]; then
-            base="$(git rev-parse HEAD^1)"
-          elif [ -n "${PUSH_BEFORE//0/}" ]; then
-            base="$PUSH_BEFORE"
-            git fetch --quiet --no-tags --depth=1 origin "$base"
-          else
-            echo "no earlier commit to compare with"; exit 0
-          fi
+          base="$(git rev-parse HEAD^1)"
           ppf="$RUNNER_TEMP/ppf.py"
           curl --fail --silent --show-error --location https://github.com/lcorneliussen/ppf/releases/download/v0.4.0/ppf.py --output "$ppf"
           printf '662b2e8230447b12b624c5ebc275cd0c72886f8b0850e3cdf66cd40176c46103  %s\n' "$ppf" | sha256sum --check -
