@@ -14,8 +14,8 @@ runtime and records it, so herdr and Rex collections live side by side.
 A collection that still has a workspace in the other runtime is refused:
 close it there first, since a running agent cannot move.
 
-A collection without a record follows the machine default. herdr stays the
-default wherever it is installed. Rex is the default:
+A collection without a record follows the machine default, which is herdr
+except:
 
 - with `WTC_MULTIPLEXER=rex`, in the environment or the machine settings
   file (`WTC_MULTIPLEXER=herdr` chooses herdr);

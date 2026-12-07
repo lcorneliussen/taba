@@ -125,14 +125,8 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 			}
 			if !opt.List && !opt.DryRun && !opt.Trim {
 				for i := range got {
-					if got[i].Workspace == "" {
-						continue
-					}
-					if err := recordOpenedRuntime(filepath.Join(c.Workspace, got[i].Collection), group.kind); err != nil {
-						if got[i].Error == "" {
-							failures++
-						}
-						got[i].Error = strings.TrimPrefix(got[i].Error+"; "+err.Error(), "; ")
+					if recordOpenedItem(filepath.Join(c.Workspace, got[i].Collection), group.kind, &got[i]) {
+						failures++
 					}
 				}
 			}

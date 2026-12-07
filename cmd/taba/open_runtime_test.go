@@ -204,9 +204,22 @@ func TestOpenRecordsTheRuntimeWhenALaterStepFails(t *testing.T) {
 }
 
 func TestOpenRefusesTrimWithARuntime(t *testing.T) {
-	_, _, _, _, collection := openTestFixture(t)
-	if _, stderr, err := initCLI(t, collection, "open", "--trim", "--runtime", "rex"); err == nil {
-		t.Fatalf("--trim --runtime was accepted\n%s", stderr)
+	_, _, bin, _, collection := openTestFixture(t)
+	rexTestSetup(t, bin)
+	if _, _, err := initCLI(t, collection, "open", "--trim", "--runtime", "rex"); err == nil || !strings.Contains(err.Error(), "drop --runtime") {
+		t.Fatalf("--trim --runtime was not refused by its own guard: %v", err)
+	}
+}
+
+func TestNewRecordsTheRuntimeWhenALaterStepFails(t *testing.T) {
+	c, _, _, _, collection := openTestFixture(t)
+	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
+	t.Setenv("OPEN_TEST_FAIL_PANE_RUN", "1")
+	if err := openAfterNew(c, collection, true, false); err == nil {
+		t.Fatal("the synthetic pane failure was not reported")
+	}
+	if kind, err := taba.CollectionRuntime(collection); kind != "herdr" || err != nil {
+		t.Fatalf("new left a live workspace unrecorded: %q %v", kind, err)
 	}
 }
 

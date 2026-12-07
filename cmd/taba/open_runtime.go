@@ -121,6 +121,19 @@ func openRunGroup(c *taba.Context, names []string, opt openOptions, cmd *cobra.C
 	return items, failures, host.AttachHint(), notes, nil
 }
 
+func recordOpenedItem(collection, kind string, item *openItem) bool {
+	if item.Workspace == "" {
+		return false
+	}
+	err := recordOpenedRuntime(collection, kind)
+	if err == nil {
+		return false
+	}
+	failed := item.Error == ""
+	item.Error = strings.TrimPrefix(item.Error+"; "+err.Error(), "; ")
+	return failed
+}
+
 func recordOpenedRuntime(collection, kind string) error {
 	if err := taba.RecordCollectionRuntime(collection, kind); err != nil {
 		return fmt.Errorf("opened in %s, but recording that failed: %w", kind, err)
