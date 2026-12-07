@@ -162,11 +162,14 @@ func catchUpDirtyDetached(t catchUpTarget, ref gitref.Ref, target string, opt Ca
 		}
 		return "updated", "fast-forwarded to default tip; local changes kept, none changed upstream"
 	}
+	pin := catchUpStashRef(t)
+	if earlier, err := catchUpGit(t.path, "rev-parse", "-q", "--verify", pin); err == nil {
+		return "needs-owner", "earlier recovery snapshot " + earlier + " still pinned at " + pin + "; restore it with git stash apply " + earlier + " or delete the ref, then retry; untouched"
+	}
 	if opt.DryRun {
 		return "planned", "would update to local " + ref.Short() + " and reapply local changes; simulated merge is clean for " + strings.Join(plan.overlapping, ", ") + " (remote not fetched)"
 	}
-	pin := catchUpStashRef(t)
-	if !catchUpGitOK(t.path, "update-ref", pin, plan.snapshot) {
+	if !catchUpGitOK(t.path, "update-ref", pin, plan.snapshot, "") {
 		return "needs-owner", "dirty worktree; local changes could not be pinned; untouched"
 	}
 	if !catchUpGitOK(t.path, "reset", "--hard", "-q", "HEAD") || !catchUpGitOK(t.path, "checkout", "-q", "--detach", target) {
@@ -180,8 +183,10 @@ func catchUpDirtyDetached(t catchUpTarget, ref gitref.Ref, target string, opt Ca
 }
 
 func catchUpLocalOnlyBranch(t catchUpTarget, branch string) bool {
-	if catchUpGitOK(t.path, "rev-parse", "-q", "--verify", "--abbrev-ref", branch+"@{upstream}") {
-		return false
+	for _, key := range []string{"remote", "merge"} {
+		if catchUpGitOK(t.path, "config", "--get", "branch."+branch+"."+key) {
+			return false
+		}
 	}
 	return !catchUpGitOK(t.path, "rev-parse", "-q", "--verify", gitref.RemoteBranch("origin", branch).String())
 }

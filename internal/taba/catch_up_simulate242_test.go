@@ -2,10 +2,13 @@ package taba
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+var simulate242Pin = catchUpStashRef(catchUpTarget{collection: "main", repo: "agent-harness"})
 
 func simulate242Options(dryRun bool) CatchUpOptions {
 	opt := rolloutRepairOptions(dryRun, &fakeCatchUpPanes{})
@@ -86,7 +89,7 @@ func simulate242StashUntouched(t *testing.T, worktree, want string) {
 	if got != want {
 		t.Fatalf("shared stash stack changed: %q -> %q", want, got)
 	}
-	if pinned, _ := catchUpGit(worktree, "for-each-ref", "refs/wtc-catch-up/"); pinned != "" {
+	if pinned, _ := catchUpGit(worktree, "for-each-ref", simulate242Pin); pinned != "" {
 		t.Fatalf("recovery pin left behind: %s", pinned)
 	}
 }
@@ -306,5 +309,103 @@ func TestRolloutLeavesPublishedBranchWithoutPRStateToOwner242(t *testing.T) {
 	}
 	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != head {
 		t.Fatalf("branch moved to %s", got)
+	}
+}
+
+func simulate242GitShim(t *testing.T, c *Context, refuse string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(c.Workspace, "shim-bin")
+	fixtureFile(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \" $* \" in *\" "+refuse+" \"*) echo refused >&2; exit 129 ;; esac\nexec "+real+" \"$@\"\n", 0755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func simulate242OverlapFixture(t *testing.T) (*Context, string) {
+	t.Helper()
+	c := newWorkspaceFixture(t)
+	simulate242Upstream(t, c, map[string]string{"README.md": "one\ntwo\nthree\nfour\nfive\n"})
+	fixtureGit(t, "-C", c.Harness, "checkout", "-q", "--detach", "origin/main")
+	source := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD")
+	fixtureFile(t, filepath.Join(c.Harness, "README.md"), "ONE\ntwo\nthree\nfour\nfive\n", 0644)
+	simulate242Upstream(t, c, map[string]string{"README.md": "one\ntwo\nthree\nfour\nFIVE\n"})
+	return c, source
+}
+
+func TestRolloutKeepsRecoveryPinWhenReapplyFails242(t *testing.T) {
+	c, _ := simulate242OverlapFixture(t)
+	simulate242GitShim(t, c, "apply")
+	report, _ := c.CatchUp(simulate242Options(false))
+	row := simulate242Row(t, report)
+	pin := simulate242Pin
+	if row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "pinned at "+pin) {
+		t.Fatalf("failed reapply not handed over with its pin: %+v", row)
+	}
+	snapshot := fixtureGit(t, "-C", c.Harness, "rev-parse", pin)
+	if !strings.Contains(row.Reason, snapshot) {
+		t.Fatalf("reason does not name the snapshot %s: %s", snapshot, row.Reason)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "show", snapshot+":README.md"); got != "ONE\ntwo\nthree\nfour\nfive" {
+		t.Fatalf("pinned snapshot lost the local change: %q", got)
+	}
+}
+
+func TestRolloutNeverReplacesAnEarlierRecoveryPin242(t *testing.T) {
+	c, source := simulate242OverlapFixture(t)
+	pin := simulate242Pin
+	fixtureGit(t, "-C", c.Harness, "update-ref", pin, source)
+	for _, dryRun := range []bool{true, false} {
+		report, _ := c.CatchUp(simulate242Options(dryRun))
+		if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "earlier recovery snapshot "+source) {
+			t.Fatalf("dry run %v: earlier pin not protected: %+v", dryRun, row)
+		}
+		if got := fixtureGit(t, "-C", c.Harness, "rev-parse", pin); got != source {
+			t.Fatalf("dry run %v: earlier pin replaced by %s", dryRun, got)
+		}
+		if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != source {
+			t.Fatalf("dry run %v: harness moved", dryRun)
+		}
+	}
+}
+
+func TestRolloutWithoutMergeTreeKeepsDirtyOverlapAndFallsBackForBranches242(t *testing.T) {
+	c, source := simulate242OverlapFixture(t)
+	simulate242GitShim(t, c, "merge-tree")
+	report, _ := c.CatchUp(simulate242Options(false))
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "merge simulation unavailable") {
+		t.Fatalf("overlap carried without simulation: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != source {
+		t.Fatal("harness moved without simulation")
+	}
+
+	fixtureGit(t, "-C", c.Harness, "checkout", "-q", "--", "README.md")
+	fixtureGit(t, "-C", c.Harness, "switch", "-qc", "topic")
+	simulate242Commit(t, c.Harness, map[string]string{"README.md": "topic\n"})
+	head := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD")
+	report, _ = c.CatchUp(simulate242Options(false))
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.HasPrefix(row.Reason, "merge conflict; aborted to original tree") {
+		t.Fatalf("branch did not fall back to merge-and-abort: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != head || catchUpGitOK(c.Harness, "rev-parse", "-q", "--verify", "MERGE_HEAD") {
+		t.Fatal("fallback left the branch moved or mid-merge")
+	}
+}
+
+func TestRolloutTreatsBranchWithPrunedUpstreamAsPublished242(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	fixtureGit(t, "-C", c.Harness, "switch", "-qc", "topic")
+	head := simulate242Commit(t, c.Harness, map[string]string{"topic.txt": "topic\n"})
+	fixtureGit(t, "-C", c.Harness, "config", "branch.topic.remote", "origin")
+	fixtureGit(t, "-C", c.Harness, "config", "branch.topic.merge", "refs/heads/topic")
+	simulate242Upstream(t, c, map[string]string{"README.md": "upstream\n"})
+	report, _ := c.CatchUp(simulate242Options(false))
+	if row := simulate242Row(t, report); row.Outcome != "needs-owner" || !strings.HasPrefix(row.Reason, "PR state unavailable") {
+		t.Fatalf("branch with pruned upstream merged as local-only: %+v", row)
+	}
+	if got := fixtureGit(t, "-C", c.Harness, "rev-parse", "HEAD"); got != head {
+		t.Fatal("branch moved")
 	}
 }
