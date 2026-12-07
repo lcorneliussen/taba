@@ -32,7 +32,7 @@ func collectionRuntimeFile(collection string) string {
 	return filepath.Join(collection, ".wtc", "agent-runtime") // taba:allow-wtc: the collection state directory until 0.3; .wtc/runtime belongs to taba svc
 }
 
-// CollectionRuntime is the runtime recorded for the collection at dir, or ""
+// CollectionRuntime is the runtime recorded for the collection, or ""
 // when none is recorded. An unreadable or unknown record is an error, so a
 // command never guesses another runtime for a collection that has one.
 func CollectionRuntime(collection string) (string, error) {

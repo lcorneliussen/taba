@@ -114,7 +114,27 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 			run.Multiplexer = group.kind
 			got, failed, hint, note, err := openRunGroup(c, group.names, run, cmd, asJSON)
 			if err != nil {
-				return err
+				if opt.Trim {
+					return err
+				}
+				// One runtime failing leaves the other groups' results standing.
+				for _, name := range group.names {
+					items = append(items, openItem{Collection: name, Actions: []string{}, Error: err.Error()})
+				}
+				failures += len(group.names)
+				continue
+			}
+			// Wherever it opened, every later command finds it there.
+			if !opt.List && !opt.DryRun && !opt.Trim {
+				for i := range got {
+					if got[i].Error != "" {
+						continue
+					}
+					if err := recordOpenedRuntime(filepath.Join(c.Workspace, got[i].Collection), group.kind); err != nil {
+						got[i].Error = err.Error()
+						failures++
+					}
+				}
 			}
 			items = append(items, got...)
 			failures += failed
@@ -122,16 +142,6 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 				attach = append(attach, hint)
 			}
 			notes = append(notes, note...)
-			if opt.Runtime != "" && !opt.List && !opt.DryRun && !opt.Trim {
-				for _, item := range got {
-					if item.Error != "" {
-						continue
-					}
-					if err := taba.RecordCollectionRuntime(filepath.Join(c.Workspace, item.Collection), group.kind); err != nil {
-						return fmt.Errorf("%s opened in %s, but recording that failed: %w", item.Collection, group.kind, err)
-					}
-				}
-			}
 		}
 		if opt.Trim {
 			return nil

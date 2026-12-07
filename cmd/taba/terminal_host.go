@@ -124,8 +124,8 @@ func collectionMultiplexer(c *taba.Context, name string) (string, error) {
 }
 
 // machineMultiplexer is the default for collections without a recorded
-// runtime: WTC_MULTIPLEXER from the environment or taba.env, else herdr unless // taba:allow-wtc: existing setting name
-// the caller sits in a Rex terminal without herdr. It reads only the
+// runtime: the multiplexer setting from the environment or taba.env, else
+// herdr unless the caller sits in a Rex terminal without herdr. It reads only the
 // environment when c is nil, outside a collection.
 func machineMultiplexer(c *taba.Context) (string, error) {
 	setting := envcompat.Getenv("WTC_MULTIPLEXER")

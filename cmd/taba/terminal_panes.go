@@ -75,6 +75,13 @@ func (r *routedCatchUpPanes) forCollection(collection string) (taba.CatchUpPanes
 	return taba.HerdrCatchUpPanes(target), nil
 }
 
+// InHerdr leaves the status reload of a herdr collection to catch-up's own
+// herdr path.
+func (r *routedCatchUpPanes) InHerdr(collection string) bool {
+	kind, err := collectionMultiplexer(r.c, collection)
+	return err == nil && kind == "herdr"
+}
+
 func (r *routedCatchUpPanes) forPane(pane string) (taba.CatchUpPanes, error) {
 	if panes, ok := r.panes[pane]; ok {
 		return panes, nil

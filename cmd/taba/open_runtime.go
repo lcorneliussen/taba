@@ -122,3 +122,11 @@ func openRunGroup(c *taba.Context, names []string, opt openOptions, cmd *cobra.C
 	}
 	return items, failures, host.AttachHint(), notes, nil
 }
+
+// recordOpenedRuntime records the runtime a collection was just opened in.
+func recordOpenedRuntime(collection, kind string) error {
+	if err := taba.RecordCollectionRuntime(collection, kind); err != nil {
+		return fmt.Errorf("opened in %s, but recording that failed: %w", kind, err)
+	}
+	return nil
+}

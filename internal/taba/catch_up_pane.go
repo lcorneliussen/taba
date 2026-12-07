@@ -63,6 +63,14 @@ type CatchUpPanes interface {
 	Run(ctx context.Context, pane, command string) error
 }
 
+// CatchUpHerdrRouter is a CatchUpPanes for a workspace whose collections live
+// in several runtimes. A status reload hands the herdr ones back to
+// catch-up's own herdr path, with its deadline and its skip when herdr is
+// missing.
+type CatchUpHerdrRouter interface {
+	InHerdr(collection string) bool
+}
+
 type herdrCatchUpPanes struct {
 	session string
 	herdr   func(string, ...string) ([]byte, error)
@@ -500,7 +508,11 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 		add(outcome, "reload observation budget expired; "+state+"; inspect pane before retrying reload")
 		return true
 	}
-	if _, err := exec.LookPath("herdr"); err != nil && opt.Panes == nil {
+	routed := opt.Panes
+	if router, ok := routed.(CatchUpHerdrRouter); ok && router.InHerdr(t.collection) {
+		routed = nil
+	}
+	if _, err := exec.LookPath("herdr"); err != nil && routed == nil {
 		add("skipped", "herdr unavailable; no pane control attempted")
 		return
 	}
@@ -510,8 +522,8 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 		return
 	}
 	var panes CatchUpPanes = herdrCatchUpPanes{session: catchUpSession(target), herdr: herdr}
-	if opt.Panes != nil {
-		panes = opt.Panes
+	if routed != nil {
+		panes = routed
 	}
 	pane, occupied, err := panes.StatusPane(ops.ctx, t.collection)
 	if err != nil {

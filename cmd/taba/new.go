@@ -228,6 +228,9 @@ func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen 
 		}
 		return notOpened(collection, errors.New(item.Error))
 	}
+	if err := recordOpenedRuntime(collection, kind); err != nil {
+		return notOpened(collection, err)
+	}
 	return nil
 }
 
