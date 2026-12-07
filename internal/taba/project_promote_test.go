@@ -268,8 +268,8 @@ func TestPromotionResumesAfterEveryStep(t *testing.T) {
 		t.Skip("replays a whole promotion once per interruption point")
 	}
 	steps := map[bool][]string{
-		false: {"owner", "owners", "relink", "linked", "config", "secrets", "metadata", "verified"},
-		true:  {"owner", "owners", "relink", "linked", "staging", "staged", "moved", "config", "secrets", "metadata", "verified"},
+		false: {"baseline", "owner", "owners", "relink", "linked", "config", "secrets", "metadata", "verified"},
+		true:  {"baseline", "owner", "owners", "relink", "linked", "staging", "staged", "moved", "config", "secrets", "metadata", "verified"},
 	}
 	for _, crowded := range []bool{false, true} {
 		for _, step := range steps[crowded] {
@@ -440,7 +440,7 @@ func TestPromotionToleratesChangesToASharedOwner(t *testing.T) {
 	}
 	stop := errors.New("interrupted")
 	promoteCheckpoint = func(at string) error {
-		if at == "owner" {
+		if at == "baseline" {
 			return stop
 		}
 		return nil
@@ -450,27 +450,73 @@ func TestPromotionToleratesChangesToASharedOwner(t *testing.T) {
 		t.Fatalf("not interrupted: %v", err)
 	}
 	promoteCheckpoint = func(string) error { return nil }
-	upstream := filepath.Join(f.base, "upstream-web")
-	adoptGit(t, f.base, "clone", "-q", filepath.Join(f.base, "remotes", "web.git"), upstream)
+	if _, err := os.Lstat(filepath.Join(f.workspace, ".bare", "app.git")); !os.IsNotExist(err) {
+		t.Fatalf("app was mirrored before the interruption: %v", err)
+	}
+	upstream := filepath.Join(f.base, "upstream-app")
+	adoptGit(t, f.base, "clone", "-q", filepath.Join(f.base, "remotes", "app.git"), upstream)
 	fixtureFile(t, filepath.Join(upstream, "later.txt"), "later\n", 0o644)
 	adoptGit(t, upstream, "add", "-A")
 	adoptGit(t, upstream, "commit", "-q", "-m", "later")
 	adoptGit(t, upstream, "push", "-q", "origin", "main")
-	adoptGit(t, f.webCheckout, "fetch", "-q", "origin")
-	adoptGit(t, f.webCheckout, "add", "wip.txt")
-	adoptGit(t, f.webCheckout, "commit", "-q", "-m", "the user's own commit")
-	fixtureFile(t, filepath.Join(f.webCheckout, "stashed.txt"), "stashed\n", 0o644)
-	adoptGit(t, f.webCheckout, "add", "stashed.txt")
-	adoptGit(t, f.webCheckout, "stash", "push", "-q")
-	adoptGit(t, f.webCheckout, "tag", "later")
+	other := filepath.Join(f.other, "app")
+	adoptGit(t, other, "fetch", "-q", "origin")
+	adoptGit(t, other, "switch", "-q", "-c", "elsewhere")
+	fixtureFile(t, filepath.Join(other, "elsewhere.txt"), "elsewhere\n", 0o644)
+	adoptGit(t, other, "add", "elsewhere.txt")
+	adoptGit(t, other, "commit", "-q", "-m", "work in the other collection")
+	fixtureFile(t, filepath.Join(other, "stashed.txt"), "stashed\n", 0o644)
+	adoptGit(t, other, "add", "stashed.txt")
+	adoptGit(t, other, "stash", "push", "-q")
+	adoptGit(t, other, "tag", "later")
+	otherBefore := adoptTestState(t, other)
 	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ApplyInit(plan); err != nil {
-		t.Fatalf("a fetch of the shared owner broke the rerun: %v", err)
+		t.Fatalf("changes to the shared owner broke the rerun: %v", err)
 	}
-	if after := adoptTestState(t, filepath.Join(f.source, "app")); after != before {
-		t.Fatalf("app state changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	app := filepath.Join(f.source, "app")
+	if got := adoptTestState(t, app); strings.Split(got, "\n--\n")[1] != strings.Split(before, "\n--\n")[1] {
+		t.Fatalf("app's own work changed:\nbefore:\n%s\nafter:\n%s", before, got)
+	}
+	adoptGit(t, app, "rev-parse", "--verify", "elsewhere")
+	adoptGit(t, app, "rev-parse", "--verify", "refs/tags/later")
+	if after := adoptTestState(t, other); after != otherBefore {
+		t.Fatalf("the other collection changed:\nbefore:\n%s\nafter:\n%s", otherBefore, after)
+	}
+}
+
+func TestPromotionFingerprintLeavesOutRemoteTrackingRefs(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	app := filepath.Join(f.source, "app")
+	_, local, _, err := adoptFingerprint(app, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, all, _, err := adoptFingerprint(app, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := filepath.Join(f.base, "upstream-app")
+	adoptGit(t, f.base, "clone", "-q", filepath.Join(f.base, "remotes", "app.git"), upstream)
+	adoptGit(t, upstream, "commit", "-q", "--allow-empty", "-m", "later")
+	adoptGit(t, upstream, "push", "-q", "origin", "main")
+	adoptGit(t, app, "fetch", "-q", "origin")
+	_, localFetched, _, err := adoptFingerprint(app, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, allFetched, _, err := adoptFingerprint(app, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if localFetched != local || allFetched == all {
+		t.Fatalf("a fetch that moves only origin/main: local %v, every ref %v", localFetched != local, allFetched != all)
+	}
+	adoptGit(t, app, "branch", "-q", "moved", "HEAD")
+	if _, localMoved, _, err := adoptFingerprint(app, true); err != nil || localMoved == local {
+		t.Fatalf("a new local branch did not change the local fingerprint: %v", err)
 	}
 }

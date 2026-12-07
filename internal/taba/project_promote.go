@@ -595,6 +595,9 @@ func applyPromote(plan InitPlan) error {
 			if err := writePromoteJournal(root, j); err != nil {
 				return err
 			}
+			if err := promoteCheckpoint("baseline"); err != nil {
+				return err
+			}
 		}
 		if err := mirrorOwner(r.From, owner, r.Remote); err != nil {
 			return fmt.Errorf("%s: %w", r.Name, err)
