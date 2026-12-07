@@ -80,6 +80,7 @@ type statusVersionInputs struct {
 	collectionPin  string
 	harnessTipRef  string
 	harnessTipPin  string
+	devFollowed    bool
 }
 
 var devBuildCommitPattern = regexp.MustCompile(`[+.]dev\.g([0-9a-f]{7,40})(?:\.|$)`)
@@ -107,7 +108,7 @@ func statusVersionObservation(in statusVersionInputs) *StatusVersion {
 	if tip, err := semver.NewVersion(in.harnessTipPin); err == nil && pinErr == nil && tip.GreaterThan(pin) {
 		notice(StatusVersionHarnessTipPin, fmt.Sprintf(branding.Text("%s pins %s, collection %s; run {{command}} catch-up --harness-only"), in.harnessTipRef, in.harnessTipPin, in.collectionPin))
 	}
-	if runningErr == nil && pinErr == nil && running.LessThan(pin) {
+	if runningErr == nil && pinErr == nil && !in.devFollowed && running.LessThan(pin) {
 		notice(StatusVersionRunningBehindPin, fmt.Sprintf("collection selects %s; restart status", in.collectionPin))
 	}
 	return v
@@ -115,7 +116,9 @@ func statusVersionObservation(in statusVersionInputs) *StatusVersion {
 
 func (c *Context) statusVersion(ctx context.Context, repos []StatusRepo) *StatusVersion {
 	in := statusVersionInputs{running: CLIVersion}
-	if build := c.statusOneShotDevBuild(); build != nil {
+	build, followed := c.statusOneShotDevBuild()
+	in.devFollowed = followed
+	if build != nil {
 		in.devBuild = build.Version
 		if DevBuildTakesOver(CLIVersion, build) {
 			in.devSourceAhead = statusDevSourceAhead(ctx, build)
@@ -141,19 +144,22 @@ func (c *Context) statusVersion(ctx context.Context, repos []StatusRepo) *Status
 	return statusVersionObservation(in)
 }
 
-func (c *Context) statusOneShotDevBuild() *DevBuild {
+func (c *Context) statusOneShotDevBuild() (*DevBuild, bool) {
 	if DevBuildDisabled() || c.Collection == "" || c.Standalone {
-		return nil
+		return nil, false
 	}
 	follow, err := DevFollowConfiguration(c.Collection)
-	if err != nil || follow.Mode == "off" || follow.Active || strings.Contains(follow.Reason, "review-only") {
-		return nil
+	if err != nil || follow.Active {
+		return nil, err == nil
+	}
+	if follow.Mode == "off" || strings.Contains(follow.Reason, "review-only") {
+		return nil, false
 	}
 	build := ReadDevBuild(c.Collection)
 	if build == nil || build.Generation != "" {
-		return nil
+		return nil, false
 	}
-	return build
+	return build, false
 }
 
 func statusDevSourceAhead(ctx context.Context, build *DevBuild) int {

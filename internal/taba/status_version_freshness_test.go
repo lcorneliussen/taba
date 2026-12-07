@@ -35,6 +35,7 @@ func TestStatusVersionObservationStates(t *testing.T) {
 		{"rc pinned at project tip", statusVersionInputs{running: "0.2.12", collectionPin: "0.2.12", harnessTipRef: "origin/main", harnessTipPin: "0.2.13-rc.1"}, []string{StatusVersionHarnessTipPin}},
 		{"local pin ahead of tip", statusVersionInputs{running: "0.2.13", collectionPin: "0.2.13", harnessTipRef: "origin/main", harnessTipPin: "0.2.12"}, []string{}},
 		{"running behind collection pin", statusVersionInputs{running: "0.2.11", collectionPin: "0.2.12", harnessTipRef: "origin/main", harnessTipPin: "0.2.12"}, []string{StatusVersionRunningBehindPin}},
+		{"followed build behind pin", statusVersionInputs{running: "0.2.13-dev.2+dev.gabc1234", collectionPin: "0.2.13", devFollowed: true}, []string{}},
 		{"unversioned build", statusVersionInputs{running: "dev", devBuild: "0.2.13-dev.1+dev.gabc1234", collectionPin: "0.2.12"}, []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -178,7 +179,11 @@ func TestStatusSnapshotObservesOneShotDevBuild(t *testing.T) {
 	}
 	fixtureFile(t, filepath.Join(cli, "go.mod"), "module taba.sh/taba\n", 0644)
 	fixtureGit(t, "-C", cli, "init", "-q", "-b", "main")
-	for _, policy := range []string{`{"mode":"on","source":"` + cli + `","revision":"1"}`, `{"mode":"off","revision":"1"}`} {
+	CLIVersion = "0.1.8"
+	for policy, want := range map[string][]string{
+		`{"mode":"on","source":"` + cli + `","revision":"1"}`: {},
+		`{"mode":"off","revision":"1"}`:                       {StatusVersionRunningBehindPin},
+	} {
 		fixtureFile(t, filepath.Join(c.Collection, devPolicyFile), policy, 0600)
 		if follow, err := DevFollowConfiguration(c.Collection); err != nil || follow.Active != strings.Contains(policy, `"on"`) {
 			t.Fatalf("fixture dev policy %s = %+v (%v)", policy, follow, err)
@@ -187,14 +192,15 @@ func TestStatusSnapshotObservesOneShotDevBuild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v := snapshot.Version; v.DevBuild != "" || len(v.Notices) != 0 {
-			t.Fatalf("dev policy %s observed a one-shot build: %+v", policy, v)
+		if v := snapshot.Version; v.DevBuild != "" || !reflect.DeepEqual(statusVersionKinds(v), want) {
+			t.Fatalf("dev policy %s: %+v, want %v", policy, v, want)
 		}
 	}
 	if err := os.Remove(filepath.Join(c.Collection, devPolicyFile)); err != nil {
 		t.Fatal(err)
 	}
 
+	CLIVersion = "0.1.10"
 	t.Setenv(DevBuildDisableEnv, "off")
 	snapshot, err = c.StatusLocalSnapshot(false)
 	if err != nil {
