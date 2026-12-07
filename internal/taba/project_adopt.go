@@ -156,7 +156,8 @@ var adoptLocks = []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs
 
 // adoptBlockers lists why a checkout cannot be adopted in place, checked
 // before anything is moved: each layout below is one adoption cannot carry
-// over safely, refused with the reason and what to do instead.
+// over safely. Each refusal gives its reason, and what to do instead where
+// there is something to do.
 func adoptBlockers(root string) []string {
 	var blocking []string
 	block := func(format string, args ...any) { blocking = append(blocking, fmt.Sprintf(format, args...)) }
@@ -515,10 +516,16 @@ func planAdopt(plan *InitPlan, opt InitOptions) error {
 		if err != nil {
 			return fmt.Errorf("git status: %w", err)
 		}
-		for _, entry := range bytes.Split(changes, []byte{0}) {
-			// A rename's source follows its entry and carries no status.
-			if len(entry) > 3 && entry[2] == ' ' {
-				a.Changes++
+		// Each -z record is "XY path"; a rename or copy is followed by its
+		// source path as a record of its own.
+		records := bytes.Split(changes, []byte{0})
+		for i := 0; i < len(records); i++ {
+			if len(records[i]) < 4 {
+				continue
+			}
+			a.Changes++
+			if x, y := records[i][0], records[i][1]; x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+				i++
 			}
 		}
 		candidates, other, more, err := adoptIgnored(root)
@@ -665,6 +672,9 @@ func applyAdopt(plan InitPlan) error {
 		for _, entry := range j.Entries {
 			if from := filepath.Join(root, entry); exists(from) && !exists(filepath.Join(stagedTree, entry)) {
 				if err := move(from, filepath.Join(stagedTree, entry)); err != nil {
+					return err
+				}
+				if err := adoptCheckpoint("staging"); err != nil {
 					return err
 				}
 			}

@@ -80,14 +80,15 @@ func adoptTestState(t *testing.T, dir string) string {
 	}, "\n--\n")
 }
 
-// TestAdoptionResumesAfterEveryStep: an adoption stopped after any step is
-// recognized where it ran, and a rerun completes the same adoption with the
+// TestAdoptionResumesAfterEveryStep: an adoption stopped part way through
+// staging, or after any later step up to its verification, is recognized
+// where it ran, and a rerun completes the same adoption with the
 // same result: no second owner, nothing moved twice, nothing lost.
 func TestAdoptionResumesAfterEveryStep(t *testing.T) {
 	if testing.Short() {
 		t.Skip("replays a whole adoption once per interruption point")
 	}
-	for _, step := range []string{"staged", "owner", "worktree", "linked", "config", "metadata", "verified"} {
+	for _, step := range []string{"staging", "staged", "owner", "worktree", "linked", "config", "metadata", "verified"} {
 		t.Run(step, func(t *testing.T) {
 			base := adoptTestEnv(t)
 			root := adoptTestCheckout(t, base)
