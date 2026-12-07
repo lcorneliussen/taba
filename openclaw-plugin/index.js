@@ -982,7 +982,7 @@ export default {
       const ats = states.map((r) => r.at).filter(Number.isFinite);
       const at = ats.length ? Math.min(...ats) : null;
       const refreshing = states.some((r) => r.state === "refreshing");
-      const going = runs.find((r) => r.read?.state === "refreshing" && r.run);
+      const going = runs.find((r) => r.read?.state === "refreshing" && r.run?.progressFile);
       result.statusRead = {
         state: states.some((r) => r.state === "failed") ? "failed" : refreshing ? "refreshing" : "complete",
         at, ageMs: at == null ? null : Math.max(0, Date.now() - at), refreshing,

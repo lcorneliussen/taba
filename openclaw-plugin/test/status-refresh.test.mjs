@@ -813,3 +813,17 @@ test("a read of a run still going carries the step its collector wrote last, and
   assert.equal(later.statusRead.progress, undefined);
   assert.equal(existsSync(file), false);
 });
+
+test("a run without a progress file reports no progress while it goes (#245)", async (t) => {
+  const run = controlled();
+  const { collection, statusCalls } = register(one, run.status, undefined, "/dev/null/state");
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const slow = collection("agent:main:c");
+  await turns();
+  t.mock.timers.tick(STATUS_WAIT_MS);
+  const early = await slow;
+  assert.equal(statusCalls[0].options.env.TABA_STATUS_PROGRESS_FILE, undefined);
+  assert.equal(early.statusRead.state, "refreshing");
+  assert.equal(early.statusRead.progress, undefined);
+  run.answer(ok());
+});
