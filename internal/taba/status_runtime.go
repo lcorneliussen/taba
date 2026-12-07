@@ -69,17 +69,7 @@ func (c *Context) statusRuntime(snapshot *StatusSnapshot, all bool) {
 		counts := map[string]int{}
 		for _, item := range snapshot.Runtime {
 			if item.Repo == row.Repo && item.Collection == row.Collection {
-				state := item.State
-				if item.Lifecycle != "" && state != "unknown" {
-					state = "tunnel missing"
-					if item.TunnelIntent == "stale" {
-						state = "choice stale"
-					}
-				}
-				if item.Kind == "resources" && state == "provision-hook-completed" {
-					state = "provisioned"
-				}
-				counts[state]++
+				counts[runtimeSummaryState(item)]++
 			}
 		}
 		states := []string{}
@@ -110,6 +100,25 @@ func (c *Context) statusRuntime(snapshot *StatusSnapshot, all bool) {
 		}
 		row.Runtime = strings.Join(parts, ", ")
 	}
+}
+
+// runtimeSummaryState is the word an item counts under in a repo's runtime
+// summary. A blocked tunnel keeps its state even when it was intended on:
+// its reason names the dependency holding it, so it is not missing.
+func runtimeSummaryState(item RuntimeItem) string {
+	state := item.State
+	if item.Lifecycle != "" && state != "unknown" {
+		switch {
+		case item.TunnelIntent == "stale":
+			state = "choice stale"
+		case state != "blocked":
+			state = "tunnel missing"
+		}
+	}
+	if item.Kind == "resources" && state == "provision-hook-completed" {
+		state = "provisioned"
+	}
+	return state
 }
 
 func RuntimeText(items []RuntimeItem) string {
