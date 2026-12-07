@@ -62,7 +62,7 @@ func TestReviewActivityCommandReportsLocalGate(t *testing.T) {
 	head := "0123456789abcdef0123456789abcdef01234567"
 	stale := "fedcba9876543210fedcba9876543210fedcba98"
 	comment := func(reviewHead, verdict string, blockers int) string {
-		return fmt.Sprintf(`{"comments":[{"body":"<!-- wtc-review v1 head=%s verdict=%s blockers=%d round=2 -->","createdAt":"2026-12-01T00:00:00Z","url":"https://github.com/example/app/pull/7#issuecomment-42"}]}`, reviewHead, verdict, blockers)
+		return fmt.Sprintf(`{"comments":[{"body":"<!-- wtc-review v1 head=%s verdict=%s blockers=%d round=2 -->","createdAt":"2026-12-01T00:00:00Z","url":"https://github.com/example/app/pull/7#issuecomment-42"}]}`, reviewHead, verdict, blockers) //taba:allow-wtc: the review status line is wire format the parser reads
 	}
 	for _, tc := range []struct {
 		name, comments, want string
