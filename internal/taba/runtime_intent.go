@@ -17,7 +17,7 @@ func runtimeTunnelLifecycle(items []RuntimeItem) {
 			item.Lifecycle = "tunnel declaration changed; choose the tunnel again"
 		} else if item.TunnelIntent == "on" {
 			switch item.State {
-			case "ready", "running", "starting", "checking", "unknown":
+			case "ready", "running", "starting", "waiting", "checking", "unknown":
 			default:
 				item.Lifecycle = "tunnel intended on but not running"
 			}

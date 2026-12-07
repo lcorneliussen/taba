@@ -338,6 +338,43 @@ func statusBBHeadChecksContext(ctx context.Context, intent StatusRefreshIntent, 
 		return fallback(err)
 	}
 	if !fresh {
+		if queue, req, ok := statusReaderFor(ctx, "checks", "bitbucket.org", slug, head); ok && validCheckHead(head) && !cached.settled() {
+			if _, current := statusReadForgeEntryContext(ctx, "checks", "bitbucket.org", slug, head); !current {
+				// The account's scheduled reader reads the head's checks and
+				// publishes them. Served in this process, this pane's own
+				// direct read is made and its outcome stands; served by
+				// another pane, this pane reads what that pane published.
+				var own headCheckEvidence
+				var ownErr error
+				read := func() ([]byte, error) {
+					own, ownErr = statusBBHeadChecksContext(statusReaderServingContext(ctx), intent, slug, head, false)
+					return nil, ownErr
+				}
+				result := statusReaderAwait(ctx, queue, req, read, statusReaderWait("bitbucket.org"))
+				if result.own {
+					return own, ownErr
+				}
+				if !result.served || result.err != nil {
+					return fallback(result.err)
+				}
+				if err := ctx.Err(); err != nil {
+					return fallback(err)
+				}
+				raw, ok := statusReadForgeEntryAnyContext(ctx, "checks", "bitbucket.org", slug, head)
+				if !ok || json.Unmarshal(raw, &evidence) != nil || evidence.Head != head {
+					evidence = headCheckEvidence{}
+					return fallback(errors.New("scheduled check evidence is unavailable"))
+				}
+				if !evidence.Complete {
+					if evidence.Result != "FAILURE" && cached.Result == "FAILURE" {
+						evidence = headCheckEvidence{}
+						return fallback(errors.New("incomplete newer head checks"))
+					}
+					return evidence, errors.New("incomplete head checks")
+				}
+				return evidence, nil
+			}
+		}
 		unlock, err := statusLockCacheContext(ctx, statusForgeEntryPathContext(ctx, "checks", "bitbucket.org", slug, head))
 		if err != nil {
 			return fallback(err)
@@ -436,6 +473,15 @@ func resolveBBCheckHeadContext(ctx context.Context, intent StatusRefreshIntent, 
 	parts := strings.Split(slug, "/")
 	endpoint := statusBBAPI + "/repositories/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/commit/" + prefix
 	fetch := func() ([]byte, error) { return statusBBGETContext(ctx, intent, endpoint, user, pass) }
+	// A prefix once resolved to a full commit hash names that commit for
+	// good: the resolution is kept at any age, for an explicit refresh too.
+	// Failed or unresolved answers are not kept this way.
+	if cached, ok := statusReadForgeEntryAnyContext(ctx, "checkhead", "bitbucket.org", slug, prefix); ok {
+		if hash, ok := statusResolvedCheckHead(cached, prefix); ok {
+			statusProfileFrom(ctx).cached()
+			return hash, nil
+		}
+	}
 	var raw []byte
 	var err error
 	if intent == StatusRefreshForeground {
@@ -467,13 +513,23 @@ func resolveBBCheckHeadContext(ctx context.Context, intent StatusRefreshIntent, 
 	if err != nil {
 		return "", err
 	}
+	hash, ok := statusResolvedCheckHead(raw, prefix)
+	if !ok {
+		return "", fmt.Errorf("cannot resolve exact check head")
+	}
+	return hash, nil
+}
+
+// statusResolvedCheckHead is the full commit hash a commit read resolved
+// prefix to.
+func statusResolvedCheckHead(raw []byte, prefix string) (string, bool) {
 	var commit struct {
 		Hash string `json:"hash"`
 	}
 	if json.Unmarshal(raw, &commit) != nil || !validCheckHead(commit.Hash) || !strings.HasPrefix(commit.Hash, prefix) {
-		return "", fmt.Errorf("cannot resolve exact check head")
+		return "", false
 	}
-	return commit.Hash, nil
+	return commit.Hash, true
 }
 
 // Each actual check page or immutable-head resolution pays once. Redirects pay

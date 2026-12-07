@@ -233,6 +233,7 @@ type status319Wire struct {
 	mu                sync.Mutex
 	merged            bool
 	mode              string
+	timeless          bool // the forge has no merge time, whatever the mode
 	head, base, merge string
 	calls             []string
 	barrier           *status319Barrier
@@ -266,11 +267,25 @@ func (s *status319Wire) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	merged, mode, barrier := s.merged, s.mode, s.barrier
+	merged, mode, barrier, timeless := s.merged, s.mode, s.barrier, s.timeless
 	path := r.URL.Path
 	s.calls = append(s.calls, path)
 	var body any
+	// A batched settling read (q=id=… OR id=…) answers as Bitbucket does:
+	// the PRs it names, each as its single view, failing as that view fails.
+	batch := strings.Contains(path, "/pullrequests") && r.URL.Query().Get("q") != ""
 	switch {
+	case batch:
+		values := []any{}
+		for _, term := range strings.Split(r.URL.Query().Get("q"), " OR ") {
+			number, _ := strconv.Atoi(strings.TrimPrefix(term, "id="))
+			item := s.item(number, merged)
+			if mode == "wrong-identity" {
+				item = s.item(700, true)
+			}
+			values = append(values, item)
+		}
+		body = map[string]any{"values": values}
 	case strings.HasPrefix(path, "/cli/view/"):
 		number, _ := strconv.Atoi(filepath.Base(path))
 		body = s.item(number, merged)
@@ -278,7 +293,7 @@ func (s *status319Wire) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body = s.item(700, true)
 		}
 	case strings.HasPrefix(path, "/cli/activity/"):
-		if mode == "no-merge-time" {
+		if mode == "no-merge-time" || timeless {
 			body = map[string]any{"activities": []any{}}
 			break
 		}
@@ -306,11 +321,16 @@ func (s *status319Wire) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = map[string]any{"values": []any{}}
 	}
 	s.mu.Unlock()
-	if barrier != nil && ((mode == "delay-view" && strings.HasPrefix(path, "/cli/view/")) || (mode == "old-list" && strings.Contains(path, "/widget/pullrequests"))) {
+	if barrier != nil && ((mode == "delay-view" && (batch || strings.HasPrefix(path, "/cli/view/"))) || (mode == "old-list" && !batch && strings.Contains(path, "/widget/pullrequests"))) {
 		barrier.once.Do(func() { close(barrier.entered) })
 		<-barrier.release
 	}
-	if strings.HasPrefix(path, "/cli/view/") {
+	if batch && mode == "auth" {
+		// The PR read is refused for want of a login, batched or not.
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if batch || strings.HasPrefix(path, "/cli/view/") {
 		if mode == "429" {
 			w.Header().Set("Retry-After", "3600")
 			w.WriteHeader(429)
@@ -600,7 +620,8 @@ func TestStatus319ProductionRefreshTransitionsAcrossProcesses(t *testing.T) {
 	wire.set("")
 	status319AssertOld(t, status319Refresh(t, primary, server.URL, bin, false))
 	// Hold the first admitted confirmation while another real producer enters.
-	// Both must share its response rather than spending a second token.
+	// Both must share its response rather than spending a second token. The
+	// confirmation is one batched read of both unlisted PRs.
 	barrier := wire.delay("delay-view")
 	defer barrier.unblock()
 	status319Opportunity(t)
@@ -620,6 +641,7 @@ func TestStatus319ProductionRefreshTransitionsAcrossProcesses(t *testing.T) {
 	if wire.count()-before != 1 {
 		t.Fatal("concurrent producers exceeded one confirmation opportunity")
 	}
+	confirmed := -1
 	for _, event := range []status319Event{aResult, bResult} {
 		merged := 0
 		for _, pr := range event.Snapshot.PRs {
@@ -627,9 +649,10 @@ func TestStatus319ProductionRefreshTransitionsAcrossProcesses(t *testing.T) {
 				merged++
 			}
 		}
-		if merged != 1 {
+		if merged == 0 || confirmed >= 0 && merged != confirmed {
 			t.Fatalf("coalesced confirmation lost its result: %+v", event.Snapshot.PRs)
 		}
+		confirmed = merged
 	}
 	wire.set("")
 	status319Opportunity(t)
@@ -654,8 +677,10 @@ func TestStatus319ProductionRefreshTransitionsAcrossProcesses(t *testing.T) {
 	if wire.count() != before || (!strings.Contains(cooling.Markdown, "deferred forge observation") && !strings.Contains(cooling.Markdown, "stale forge observation")) {
 		t.Fatal("cooling lost known merge state or dispatched a follow-up read")
 	}
+	// A merge time is only ever the one the forge's activity reports: a read
+	// of it still queued for this account may have been served meanwhile.
 	for _, pr := range cooling.Snapshot.PRs {
-		if pr.Number != "9" && (pr.MergedOn != nil || pr.Base != "beta") {
+		if pr.Number != "9" && (pr.MergedOn != nil && !strings.HasPrefix(*pr.MergedOn, "2026-11-04T10:01") || pr.Base != "beta") {
 			t.Fatalf("missing activity/non-default base misrepresented: %+v", pr)
 		}
 	}
@@ -1116,6 +1141,9 @@ func TestStatus319ProductionReleasedCacheWriter(t *testing.T) {
 				wire.mu.Lock()
 				wire.merged = true
 				wire.mode = "no-merge-time"
+				// A read of the activity still queued for another pane meets
+				// the same forge after the replica starts lagging.
+				wire.timeless = true
 				wire.mu.Unlock()
 				status319Age(t, "pr", "example/widget", "7")
 				status319Age(t, "openprs", "example/widget", "open")

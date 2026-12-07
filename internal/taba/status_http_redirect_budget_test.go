@@ -35,11 +35,14 @@ func TestStatusHTTPRedirectOneToken(t *testing.T) {
 	}
 }
 
+// redirectBudget leaves tokens for routine reads, above the reserve they
+// never take (statusForgeReserve).
 func redirectBudget(t *testing.T, tokens int) {
 	t.Helper()
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Setenv("WTC_FORGE_MIN_INTERVAL", "")
-	statusWriteForgeEntry("budget", "bitbucket.org", "", "", []byte(fmt.Sprintf("%d %d\n", tokens, time.Now().UnixNano())))
+	burst, _ := statusForgeAllowance("bitbucket.org")
+	statusWriteForgeEntry("budget", "bitbucket.org", "", "", []byte(fmt.Sprintf("%d %d\n", tokens+statusForgeReserve(burst), time.Now().UnixNano())))
 }
 
 func TestStatusHTTPRedirectAllowed(t *testing.T) {

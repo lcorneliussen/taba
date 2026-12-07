@@ -20,7 +20,9 @@ tasks:
     ready: {log: "ready to accept connections"}
 ```
 
-taba follows dekit 0.10's rules for this file and the fragments it loads:
+taba follows dekit 0.10's rules for this file and the fragments it loads; dekit
+0.11 reads them the same way, except that it refuses a task under another task
+(`web` beside `web/dev`):
 
 - By default, a `dekit.yaml` at the repository root is read. Without one,
   nothing changes. Other locations are configured (see Configuration below).

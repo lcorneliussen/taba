@@ -5,7 +5,7 @@ Test it in a disposable collection before updating a harness's release pin.
 Read `taba release-notes --since <old-pin>` using the target binary first.
 
 WTC owns collection identity, repository association, generated configuration,
-logs and retirement. [dekit 0.10](https://dekit.run/docs/start/runners) owns an
+logs and retirement. [dekit](https://dekit.run/docs/start/runners) 0.10 or 0.11 owns an
 independent runner, process trees, dependency ordering and restart behavior.
 Closing an agent or terminal does not stop the services. Mise remains the
 repository's toolchain and task runner.
@@ -19,13 +19,14 @@ Add to its committed `taba.toml` (`wtc.toml` in older harnesses):
 backend = "dekit"
 
 [mise.tools]
-"github:pvolok/dekit" = "0.10.0"
+"github:pvolok/dekit" = "0.11.0"
 ```
 
 Merge these tables with existing ones; TOML cannot repeat a table. Regenerate the
 collection environment using `taba env setup`, then install
-the pinned tool with mise. The adapter accepts dekit 0.10.x; test a newer release
-before changing that constraint. A legacy mprocs binary named `dekit` is rejected.
+the pinned tool with mise. The adapter accepts dekit 0.10.x and 0.11.x; test a
+newer release before changing that constraint. A legacy mprocs binary named
+`dekit` is rejected.
 An optional `[runtime] binary = "/absolute/path/to/dekit"` selects an isolated
 trial binary. Relative binary paths resolve from the harness directory.
 
@@ -41,6 +42,32 @@ older harnesses). Keep the pin and compatibility range
 in sync when adopting it.
 Enabling the backend alone starts nothing. Neither `taba new`, env generation,
 `taba status` nor repository initialization starts this runtime.
+
+### Moving the pin from dekit 0.10 to 0.11
+
+Moving the pin leaves runners that already run on 0.10 running. The generated
+config names the pinned binary, so a pin at a new path changes it, and the next
+`taba svc up` refuses to apply that change to a 0.10 runner. It writes nothing
+and names both ways to move the runner, which also serve a binary replaced at
+the same path:
+
+- `taba svc dekit -- runner upgrade --binary <pinned dekit>` replaces the runner
+  live with the pinned 0.11, keeping its tasks running. A bare
+  `dekit runner upgrade` is not enough: until the next render the generated
+  config still names the old binary as the runner's kernel.
+- `taba svc down`, then `taba svc up`, starts a 0.11 runner.
+
+dekit 0.11 also refuses a task path under another task's path, such as `web`
+beside `web/dev`, which 0.10 accepted; rename such a task before moving.
+
+With 0.11, a task keeps its dependencies up only while its run goes on: once a
+job is done, or a task exits without restarting, its dependencies stop unless
+something else needs them, and status shows them stopped. A task that is
+started, or that a started task needs, but whose dependencies are not ready yet
+shows `waiting`. When a dependency will not get ready by itself, because it
+exited and does not restart, the task shows `blocked` with a diagnosis that names
+that dependency, and `taba svc up` fails at once instead of waiting out its
+readiness timeout. dekit 0.10 reports neither; such tasks show stopped.
 
 ## Onboard an application repository
 
@@ -410,9 +437,10 @@ the next `taba svc up` without stopping the runner: removed tasks are removed,
 the runner reloads its config, and running tasks whose definition changed
 restart; the others keep running. An existing runner keeps its launch
 environment apart from `port_env` values; use a full `down`/`up` after
-changing other variables or credentials. If the pinned dekit has no `reload`
-command, the change is applied by restarting the runner only when the runner
-reports dekit 0.10.0 and its binary path resolves to the pinned file.
+changing other variables or credentials. Dekit 0.11, and 0.10 releases with a
+`reload` command such as 0.10.3, take the change with their own `reload`. A
+pinned dekit 0.10.0 has none; then the change is applied by restarting the runner only when
+the runner reports dekit 0.10.0 and its binary path resolves to the pinned file.
 Otherwise it is refused before the generated config is written: a dekit 0.10.3
 runner was observed to restart without importing it, and other versions are
 unverified. Use `down`/`up` to apply it. If the runner changes after that

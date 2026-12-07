@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/taba"
 )
 
@@ -99,7 +101,7 @@ func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen 
 	}
 	kind, err := openMultiplexer(source)
 	if err != nil {
-		return fmt.Errorf("collection created at %s, but %w", collection, err)
+		return notOpened(collection, err)
 	}
 	shouldOpen := explicitOpen
 	if !explicitOpen {
@@ -111,18 +113,26 @@ func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen 
 		return nil
 	}
 	if host := newTerminalHost(kind, ""); host.Available() != nil {
-		return fmt.Errorf("collection created at %s, but %s is unavailable: %w", collection, host.Kind(), host.Available())
+		return notOpened(collection, fmt.Errorf("%s is unavailable: %w", host.Kind(), host.Available()))
 	}
+	// The process still carries the source collection's own generated
+	// environment. It is not the new collection's, and not a foreign
+	// assignment either: drop it while the new collection opens (#644).
+	generated, err := source.GeneratedEnvironment()
+	if err != nil {
+		return notOpened(collection, err)
+	}
+	defer withoutEnvironment(generated)()
 	target, err := taba.OpenCollection(collection)
 	if err != nil {
-		return fmt.Errorf("collection created at %s, but cannot read its configuration: %w", collection, err)
+		return notOpened(collection, fmt.Errorf("cannot read its configuration: %w", err))
 	}
 	opt := openOptions{Session: openSession(target, ""), Multiplexer: kind, Tools: openWantedTools(statusSetting(target, "WTC_PANES") == "full", nil)}
 	host := openHostFor(opt)
 	running := host.Running()
 	if !running {
 		if err := host.EnsureRunning(); err != nil {
-			return fmt.Errorf("collection created at %s, but opening failed: %w", collection, err)
+			return notOpened(collection, err)
 		}
 		running = true
 	}
@@ -131,9 +141,47 @@ func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen 
 		if strings.Contains(item.Error, "openpty") {
 			item.Error += "; " + openPtyHint(host)
 		}
-		return fmt.Errorf("collection created at %s, but opening failed: %s", collection, item.Error)
+		return notOpened(collection, errors.New(item.Error))
 	}
 	return nil
+}
+
+// notOpenedError: new created the collection; opening it failed. It says
+// so, and how to open it, rather than that nothing changed.
+type notOpenedError struct {
+	collection string
+	cause      error
+}
+
+func notOpened(collection string, cause error) error {
+	return &notOpenedError{collection: collection, cause: cause}
+}
+
+func (e *notOpenedError) Error() string {
+	// Receiving-policy refusals (receiving_scope.go) end in "; no files
+	// changed", which is true of opening but false of new: the collection was
+	// just created. Keep the reason and its guidance, not that claim.
+	reason := strings.TrimSuffix(e.cause.Error(), "; no files changed")
+	return fmt.Sprintf("collection %s was created but not opened: %s; to open it: cd %s && %s open", e.collection, reason, shellQuote(e.collection), branding.Name())
+}
+
+func (e *notOpenedError) Unwrap() error { return e.cause }
+
+// withoutEnvironment unsets names in this process and returns what sets them
+// back.
+func withoutEnvironment(names []string) (restore func()) {
+	saved := make(map[string]string, len(names))
+	for _, name := range names {
+		if value, ok := os.LookupEnv(name); ok {
+			saved[name] = value
+			os.Unsetenv(name)
+		}
+	}
+	return func() {
+		for name, value := range saved {
+			_ = os.Setenv(name, value)
+		}
+	}
 }
 
 // openProjectRunning: herdr runs a server per project session, Rex one for

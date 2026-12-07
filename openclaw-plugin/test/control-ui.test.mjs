@@ -1162,12 +1162,49 @@ test("composer: collapsed, the same facts summed", async () => {
   view.dispose();
 });
 
+test("composer: collapsed, sub-session commits the collection lacks are not hidden", async () => {
+  const facts = async (subSessions) => {
+    const { host, view } = await mount("composer", { ...collection([repo("site"), repo("api")]), subSessions });
+    const card = [...host.all()].find((n) => String(n.className).endsWith("-collection-card"));
+    assert.equal(card.open, false);
+    const summary = card.children.find((n) => n.tagName === "SUMMARY");
+    const node = [...summary.all()].find(n => String(n.className).endsWith("-summary-facts"));
+    view.dispose();
+    return node;
+  };
+  const sub = (name, fields) => ({ name, collection: `beta--${name}`, repos: [repo("site", { branch: `openclaw/beta--${name}`, ...fields })] });
+  // The collection's own repositories are clean: only the sub-sessions hold work.
+  const ready = await facts([sub("docs", { toMerge: 2, behind: 1 }), { name: "nav", collection: "13-nav", repos: [repo("site", { branch: "openclaw/13-nav", toMerge: 1 }), repo("api", { branch: "openclaw/13-nav", toMerge: 0 })] }]);
+  assert.equal(ready.textContent, "±·↑·↓·⑂3PR·");
+  const fork = [...ready.all()].find((n) => n.title?.startsWith("3 commits of sub-sessions not merged"));
+  assert.ok(fork, "the fact names what waits");
+  assert.match(fork.title, /docs \(site openclaw\/beta--docs\): 2 commits/);
+  assert.match(fork.title, /nav \(site openclaw\/13-nav\): 1 commit\n/);
+  assert.doesNotMatch(fork.title, /api openclaw\/13-nav/, "a merged checkout is not listed");
+  assert.match(fork.title, /taba catch-up --from <branch>/);
+  // In the attention tone, as ± and ↑ are.
+  assert.ok([...ready.all()].some((n) => n.textContent === "3" && n.style.cssText === "color:var(--warn, #bf8700)"));
+  // Nothing to merge stays quiet: the header is the one without sub-sessions.
+  assert.equal((await facts([sub("docs", { toMerge: 0, behind: 2, dirty: 1 })])).textContent, "±·↑·↓·PR·");
+  assert.equal((await facts([sub("docs", { toMerge: null })])).textContent, "±·↑·↓·PR·");
+  assert.equal((await facts([])).textContent, "±·↑·↓·PR·");
+  assert.equal((await facts(undefined)).textContent, "±·↑·↓·PR·");
+  // When the collection could not compare a checkout, nobody knows what is merged.
+  const unknown = await facts([sub("docs", { toMerge: null, mergeError: "status failed" })]);
+  assert.equal(unknown.textContent, "±·↑·↓·⑂?PR·");
+  assert.ok([...unknown.all()].some((n) => n.textContent === "?" && n.style.cssText === "color:var(--danger, #cf222e)"));
+});
+
 test("composer: after a merge, ↓ leaves the finished branch even at the tip", async () => {
   const merged = (mergedIn) => ({ number: 2, state: "merged", url: "https://github.com/octo/site/pull/2", checks: "success", mergedIn });
   const { host, view } = await mount("composer", collection([repo("site", { pullRequest: merged(false) }), repo("docs", { pullRequest: merged(true) })]));
   await settle();
   const card = [...host.all()].find((n) => n.className === "wtc-collection-card");
   const downs = [...card.all()].filter((n) => n.tagName === "BUTTON" && n.textContent === "↓");
+  // A bare glyph takes the same icon/value cell as a counted one, so it lines up.
+  const bare = downs.find((n) => n.title.startsWith("#2 was merged."));
+  assert.ok(bare.className.includes("wtc-count-control")); // taba:allow-wtc: existing control-UI class names
+  assert.deepEqual(bare.children.map((n) => [n.className, n.textContent]), [["wtc-count-icon", "↓"], ["wtc-count-value", ""]]); // taba:allow-wtc: existing control-UI class names
   assert.ok(downs.some((n) => n.title === "#2 was merged. Return to main's tip, detached; keep it in the pull request list. The next change starts a new branch"));
   // Collapsed, both completed branches still need to be left.
   assert.ok(downs.some((n) => n.title.startsWith("Catch up site (#2 merged)")));
@@ -3192,7 +3229,8 @@ test("sparse facts use one line at intermediate widths and observed columns stay
   const resize=width=>observers.slice(start).forEach(o=>o.fn([{contentRect:{width}}]));
   const refresh=async()=>{await [...host.all()].find(n=>n.tagName==="BUTTON"&&(n.title==="Refresh"||/^Updated .*Refresh/.test(n.title))).onclick({preventDefault(){},stopPropagation(){}});await settle();};
   try {
-   resize(390);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Next"]);
+   resize(360);assert.deepEqual(tables(host)[0][0],["Repository","Next"],"a 13-character name folds the table rather than being cut");
+   resize(440);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Next"]);
    assert.equal([...host.all()].some(n=>n.className==="wtc-repo-facts"),false);
    const tracks=[...host.all()].find(n=>n.className==="wtc-change-slots").style.cssText;
    collections.set(context.props.sessionKey,collection([repo("agent-harness"),repo("site",{dirty:0})]));await refresh();
@@ -3200,7 +3238,7 @@ test("sparse facts use one line at intermediate widths and observed columns stay
    collections.set(context.props.sessionKey,busy);await refresh();
    assert.deepEqual(tables(host)[0][0],["Repository","Next"],"a PR and more facts need folding at the same width");
    resize(560);assert.deepEqual(tables(host)[0][0],["Repository","Branch","Changes","Pull request","Next"]);
-   calls.length=0;resize(390);resize(560);assert.equal(calls.length,0,"layout changes never dispatch actions");
+   calls.length=0;resize(440);resize(560);assert.equal(calls.length,0,"layout changes never dispatch actions");
   }finally{view.dispose();}
  }}finally{delete globalThis.ResizeObserver;}
 });
