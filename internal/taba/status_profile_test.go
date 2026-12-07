@@ -315,7 +315,8 @@ func TestStatusProfileRecordsTheSharedBudgetAndForegroundWait(t *testing.T) {
 		t.Fatalf("budget = %+v, want %+v", p.Report(nil).Budget, want)
 	}
 
-	// An explicit refresh waits for the next refill and counts that wait.
+	// An explicit refresh goes through an empty bucket at once: admitted,
+	// with no wait.
 	t.Setenv("TABA_FORGE_MIN_INTERVAL", "") // set and empty: the default allowance
 	waiting := NewStatusProfile()
 	ctx = WithStatusProfile(context.Background(), waiting)
@@ -327,7 +328,7 @@ func TestStatusProfileRecordsTheSharedBudgetAndForegroundWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := waiting.Report(nil)
-	if report.Budget.Admitted != 1 || report.Budget.Deferred != 0 || report.Waits.Admissions != 1 || report.Waits.AdmissionMS < 50 {
+	if report.Budget.Admitted != 1 || report.Budget.Deferred != 0 || report.Waits.Admissions != 0 {
 		t.Fatalf("foreground report = %+v", report)
 	}
 }

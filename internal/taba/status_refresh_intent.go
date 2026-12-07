@@ -8,8 +8,9 @@ import (
 
 // StatusRefreshIntent distinguishes a requested observation from periodic work.
 // Foreground reads the open lists and Bitbucket checks again before their age
-// is up, and waits for a refill instead of being refused. Recorded and retained
-// merges still bypass provider reads. Accounting and cooldowns apply.
+// is up, and never waits for the budget: it takes a token when one is left and
+// goes through without one. Recorded and retained merges still bypass
+// provider reads. Accounting and cooldowns apply.
 type StatusRefreshIntent uint8
 
 const (

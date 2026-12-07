@@ -523,6 +523,7 @@ func statusBBGETRequestContext(parent context.Context, intent StatusRefreshInten
 			endpoint = location.String()
 			continue
 		}
+		statusBBNoteQuota(response.Header)
 		raw, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 		response.Body.Close()
 		if err != nil {
@@ -537,8 +538,10 @@ func statusBBGETRequestContext(parent context.Context, intent StatusRefreshInten
 			return []byte(`{"values":[]}`), nil
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			// The response body is not echoed: only the status line is kept.
-			if intent == StatusRefreshForeground && response.StatusCode == http.StatusTooManyRequests {
+			// The response body is not echoed: only the status line is kept. A
+			// 429 keeps the Retry-After it was sent, for whichever read it
+			// answers, so the shared cooldown lasts as long as the forge asked.
+			if response.StatusCode == http.StatusTooManyRequests {
 				if retry, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && retry > 0 {
 					return nil, fmt.Errorf("Bitbucket API returned 429; Retry-After: %d", retry)
 				}
@@ -559,4 +562,18 @@ func statusSameOrigin(left, right string) bool {
 		return false
 	}
 	return a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
+}
+
+// statusBBNoteQuota records what Bitbucket said about the user's hourly
+// quota: X-RateLimit-Limit where it is sent (Atlassian documents it for
+// access tokens; an API-token login was observed without it), and the
+// undocumented X-Request-Count.
+func statusBBNoteQuota(header http.Header) {
+	number := func(name string) *int {
+		if n, err := strconv.Atoi(strings.TrimSpace(header.Get(name))); err == nil && n >= 0 {
+			return &n
+		}
+		return nil
+	}
+	statusForgeUsageQuota("bitbucket.org", nil, number("X-RateLimit-Limit"), number("X-Request-Count"))
 }
