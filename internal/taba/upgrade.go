@@ -34,6 +34,17 @@ const (
 type UpgradeOptions struct {
 	Version string
 	DryRun  bool
+	// Progress, when set, receives a short name for each slow step as it
+	// starts, as CatchUpOptions.Progress does; an empty name means hooks may
+	// write to the terminal now. It never changes the result.
+	Progress func(step string)
+}
+
+// progress names the step an upgrade is starting, if anyone listens.
+func (opt UpgradeOptions) progress(step string) {
+	if opt.Progress != nil {
+		opt.Progress(step)
+	}
 }
 
 // UpgradeResult records one pin transition and the release notes it spans.
@@ -143,6 +154,7 @@ func (c *Context) Upgrade(opt UpgradeOptions) (UpgradeResult, error) {
 	result.From = from.String()
 	target := opt.Version
 	if target == "" {
+		opt.progress("looking up the latest release")
 		if target, err = latestCLIRelease(); err != nil {
 			return result, err
 		}
@@ -161,6 +173,7 @@ func (c *Context) Upgrade(opt UpgradeOptions) (UpgradeResult, error) {
 	if opt.Version != "" {
 		// Checked before anything is written, so a typo leaves no pin behind
 		// that mise cannot install.
+		opt.progress("checking release " + result.To)
 		if err := forgecli.Command("gh", "api", "repos/"+cliReleaseRepo+"/releases/tags/v"+result.To, "--jq", ".tag_name").Run(nil); err != nil {
 			return result, fmt.Errorf(branding.Text("{{command}} %s is not a published release (checked with gh): %w"), result.To, err)
 		}
@@ -183,19 +196,25 @@ func (c *Context) Upgrade(opt UpgradeOptions) (UpgradeResult, error) {
 		if err := os.WriteFile(configFile, []byte(updated), 0644); err != nil {
 			return result, err
 		}
+		// Environment hooks write to the terminal themselves.
+		opt.progress("")
 		if err := c.refreshEnv(); err != nil {
 			return result, fmt.Errorf("pin updated, but the collection environment was not: %w", err)
 		}
 		if _, err := exec.LookPath("mise"); err != nil {
 			result.NotInstalled = true
-		} else if err := c.InstallMise(); err != nil {
-			return result, fmt.Errorf("pin updated, but the new release was not installed: %w", err)
+		} else {
+			opt.progress("installing " + result.To + " with mise")
+			if err := c.InstallMise(); err != nil {
+				return result, fmt.Errorf("pin updated, but the new release was not installed: %w", err)
+			}
 		}
 		c.upgradeRootSelection(&result)
 		if result.NotInstalled {
 			result.Doctor = &UpgradeDoctor{Status: "unavailable", Version: result.To, Collection: c.Collection,
 				Reason: "mise not found; the target release is not installed, so diagnostics did not run"}
 		} else {
+			opt.progress("running the " + result.To + " doctor")
 			doctor := c.upgradeDoctor(c, result.To)
 			result.Doctor = &doctor
 		}
@@ -203,6 +222,7 @@ func (c *Context) Upgrade(opt UpgradeOptions) (UpgradeResult, error) {
 		result.Doctor = &UpgradeDoctor{Status: "planned", Version: result.To, Collection: c.Collection,
 			Reason: "a real upgrade runs the installed target's read-only doctor here"}
 	}
+	opt.progress("reading the release notes")
 	result.Notes, result.NotesSource, err = upgradeNotes(c.Collection, from, to, opt.DryRun)
 	if err != nil && !opt.DryRun {
 		// The pin is written, and installed when mise is present (see

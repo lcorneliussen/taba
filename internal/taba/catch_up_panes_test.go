@@ -3,6 +3,10 @@ package taba
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +88,73 @@ func TestCatchUpReloadsTheStatusPaneThroughTheCollectionsPanes(t *testing.T) {
 	reloadAssert(t, report, "restarted", "observed status process in block:status")
 	if len(panes.interrupts) != 1 || len(panes.runs) != 1 || !strings.HasSuffix(panes.runs[0], "&& wtc status --tui") {
 		t.Fatalf("status pane was not interrupted and restarted once: %q %q", panes.interrupts, panes.runs)
+	}
+}
+
+func TestCatchUpProgressNamesStepsWithoutChangingTheReport(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	for _, slug := range []string{"busy", "quiet"} {
+		if _, err := c.NewCollection(NewOptions{Slug: slug}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	options := func() CatchUpOptions {
+		panes := &fakeCatchUpPanes{busy: map[string]string{"busy": "working"}}
+		return CatchUpOptions{Collections: []string{"busy", "quiet"}, Repos: []string{"harness"}, IdleOnly: true, DryRun: true, NoSkills: true, NoMCP: true, NoSecrets: true, NoEnv: true, Panes: panes}
+	}
+	plain, plainErr := c.CatchUp(options())
+	var steps []string
+	opt := options()
+	opt.Progress = func(step string) { steps = append(steps, step) }
+	reported, err := c.CatchUp(opt)
+	if (err == nil) != (plainErr == nil) || !reflect.DeepEqual(reported.Outcomes, plain.Outcomes) {
+		t.Fatalf("progress changed the result:\n%v %+v\n%v %+v", plainErr, plain.Outcomes, err, reported.Outcomes)
+	}
+	if !slices.Contains(steps, "checking the agent in busy") {
+		t.Fatalf("missing the agent check in %q", steps)
+	}
+	for _, collection := range []string{"busy", "quiet"} {
+		if !slices.ContainsFunc(steps, func(step string) bool { return strings.HasPrefix(step, "catching up "+collection+"/") }) {
+			t.Fatalf("missing the catch-up of %s in %q", collection, steps)
+		}
+	}
+}
+
+func TestCatchUpProgressHidesTheLineBeforeHooksWrite(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	owner := filepath.Join(c.Workspace, ".bare", "widget.git")
+	fixtureGit(t, "--git-dir="+owner, "worktree", "add", "--detach", filepath.Join(c.Collection, "widget"), "origin/main")
+	// The hook and the progress callback write one shared log, so its order
+	// is the order in which they ran.
+	events := filepath.Join(c.Workspace, "events")
+	fixtureFile(t, filepath.Join(c.Harness, "hooks", "wtc", "secrets.link.pre.sh"), "#!/bin/sh\necho hook >> '"+events+"'\necho 'hook output on the terminal' >&2\n", 0755) // taba:allow-wtc: harness hooks live in hooks/wtc
+	record := func(line string) {
+		f, err := os.OpenFile(events, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(line + "\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := c.CatchUp(CatchUpOptions{Repos: []string{"widget"}, NoSkills: true, NoMCP: true, NoEnv: true,
+		Progress: func(step string) { record("step:" + step) }})
+	if err != nil || report.ExitStatus != 0 {
+		t.Fatalf("catch-up failed: %+v %v", report, err)
+	}
+	data, err := os.ReadFile(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	hook := slices.Index(lines, "hook")
+	if hook < 1 || lines[hook-1] != "step:" {
+		t.Fatalf("the line was not hidden right before the hook wrote: %q", lines)
+	}
+	fetch := slices.Index(lines, "step:fetching widget")
+	target := slices.Index(lines, "step:catching up "+filepath.Base(c.Collection)+"/widget")
+	if fetch < 0 || target < fetch || hook < target {
+		t.Fatalf("want fetch, then the target, then the hook: %q", lines)
 	}
 }

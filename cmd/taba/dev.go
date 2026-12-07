@@ -147,7 +147,11 @@ func handOverToDevBuild() error {
 	if follow.Active {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
+		building := startProgress(branding.Text("rebuilding {{command}} (dev mode)"), progressMachineArgs(os.Args[1:]))
 		follow, err = taba.EnsureDevFollow(ctx, collection)
+		// Cleared before the handover replaces this process, and before an
+		// error is printed.
+		building.Stop()
 		if err != nil {
 			return fmt.Errorf("dev build is not current: %w", err)
 		}

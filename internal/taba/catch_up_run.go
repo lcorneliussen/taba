@@ -655,6 +655,7 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 			state, reason = "no-remote", "no remote; reconciling against local branches"
 		}
 		if !t.noRemote && !opt.DryRun {
+			opt.progress("fetching " + t.repo)
 			if err := catchUpFetch(t.owner); err != nil {
 				state, reason = "failed", err.Error()
 			} else {
@@ -675,6 +676,7 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 			if _, seen := busy[t.collection]; seen || t.collection == filepath.Base(c.Collection) {
 				continue
 			}
+			opt.progress("checking the agent in " + t.collection)
 			status, err := panes.AgentBusy(t.collection)
 			if err != nil {
 				status = "unknown: " + err.Error()
@@ -683,6 +685,7 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		}
 	}
 	for _, t := range targets {
+		opt.progress("catching up " + t.collection + "/" + t.repo)
 		source, err := catchUpGit(t.path, "rev-parse", "--verify", "HEAD")
 		if status := busy[t.collection]; status != "" {
 			report.add("repo", t.collection, t.repo, "needs-owner", "agent "+status+"; idle-only leaves it untouched", source, "", source)
@@ -776,6 +779,8 @@ func (c *Context) catchUpHooks(report *CatchUpReport, t catchUpTarget, opt Catch
 			report.add("hook", t.collection, label, "planned", "would run native collection action", "", "", "")
 			return
 		}
+		// Hooks write to the terminal themselves.
+		opt.progress("")
 		if err := action(target); err != nil {
 			report.add("hook", t.collection, label, "failed", "native collection action failed: "+err.Error(), "", "", "")
 		} else {

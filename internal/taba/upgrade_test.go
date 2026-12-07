@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -420,5 +421,43 @@ printf '%s\n' \
 				t.Fatalf("got %v, want %v", versions, tt.want)
 			}
 		})
+	}
+}
+
+func TestUpgradeProgressHidesTheLineBeforeEnvHooksWrite(t *testing.T) {
+	c, _ := upgradeFixture(t)
+	// The hook and the progress callback write one shared log, so its order
+	// is the order in which they ran.
+	events := filepath.Join(c.Workspace, "events")
+	fixtureFile(t, filepath.Join(c.Harness, "hooks", "wtc", "env.pre.sh"), "#!/bin/sh\necho hook >> '"+events+"'\necho 'hook output on the terminal' >&2\n", 0755) // taba:allow-wtc: harness hooks live in hooks/wtc
+	record := func(line string) {
+		f, err := os.OpenFile(events, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(line + "\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pin := filepath.Join(c.Harness, ".wtc-cli-version") // taba:allow-wtc: the fixture pins through the legacy file
+	result, err := c.Upgrade(UpgradeOptions{Progress: func(step string) { record("step:" + step) }})
+	if err != nil || result.To != "0.1.12" {
+		t.Fatalf("upgrade failed: %+v %v", result, err)
+	}
+	if data, _ := os.ReadFile(pin); string(data) != "0.1.12\n" {
+		t.Fatalf("pin not written: %q", data)
+	}
+	data, err := os.ReadFile(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	hook := slices.Index(lines, "hook")
+	if hook < 1 || lines[hook-1] != "step:" {
+		t.Fatalf("the line was not hidden right before the env hook wrote: %q", lines)
+	}
+	if lookup, notes := slices.Index(lines, "step:looking up the latest release"), slices.Index(lines, "step:reading the release notes"); lookup < 0 || lookup > hook || notes < hook {
+		t.Fatalf("want the release lookup, the hook, then the notes: %q", lines)
 	}
 }
