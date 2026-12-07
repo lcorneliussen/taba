@@ -100,7 +100,10 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 		if *asJSON {
 			return emit(envelope{OK: true, Data: result, Summary: "hosted review activity"}, true)
 		}
-		fmt.Printf("Head %s; independent local review still required\n", result.Head[:7])
+		// The hosted evidence never replaces the local gate, so report that
+		// gate as review ready would see it, for the head inspected above.
+		state, statusErr := c.GetReviewStatus(args[0], number, true)
+		fmt.Println(reviewActivityHeadLine(result.Head, state, statusErr))
 		for _, report := range result.Reports {
 			fmt.Printf("%s: %s %s\n", report.Provider, report.State, report.URL)
 			if report.Body != "" {
@@ -364,4 +367,49 @@ func reviewRunSignalContext(parent context.Context) (context.Context, context.Ca
 func reviewReadyAllowed(state taba.ReviewStatus) bool {
 	return state.State == "current" && state.Blockers != nil && *state.Blockers == 0 &&
 		(state.Verdict == "pass" || state.Verdict == "pass-with-notes")
+}
+
+// reviewActivityHeadLine states whether the independent local review gate is
+// satisfied for head: a current, locally receipted passing review of exactly
+// that head, as review ready requires. Anything else, including an unreadable
+// status, keeps the requirement and says why.
+func reviewActivityHeadLine(head string, state taba.ReviewStatus, statusErr error) string {
+	prefix := "Head " + abbrevHead(head) + "; "
+	const required = "independent local review still required"
+	switch {
+	case statusErr != nil:
+		return prefix + required + " (local review status unavailable: " + statusErr.Error() + ")"
+	case state.State == "none":
+		return prefix + required
+	case state.PRHead != "" && head != "" && state.PRHead != head,
+		state.State == "stale",
+		state.State == "current" && !taba.SameReviewSHA(state.ReviewHead, head):
+		return prefix + required + " (latest local review covers " + abbrevHead(state.ReviewHead) + ")"
+	case state.State == "untrusted" && reviewReadyAllowed(taba.ReviewStatus{State: "current", Verdict: state.Verdict, Blockers: state.Blockers}):
+		return prefix + required + " (latest local review for this head has no local receipt)"
+	case reviewReadyAllowed(state):
+		line := prefix + "independent local review current: " + state.Verdict
+		if state.Round != nil {
+			line += fmt.Sprintf(" (round %d)", *state.Round)
+		}
+		return line
+	default:
+		blockers := "unknown"
+		if state.Blockers != nil {
+			blockers = fmt.Sprint(*state.Blockers)
+		}
+		return prefix + required + " (latest local review: " + state.Verdict + ", blockers " + blockers + ")"
+	}
+}
+
+// abbrevHead shortens a commit SHA for display without slicing past the end
+// of a short or empty one.
+func abbrevHead(head string) string {
+	if head == "" {
+		return "(unknown)"
+	}
+	if len(head) > 7 {
+		return head[:7]
+	}
+	return head
 }
