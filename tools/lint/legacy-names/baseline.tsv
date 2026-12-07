@@ -7,7 +7,6 @@
 6	README.md
 3	cmd/taba/add_repo.go
 5	cmd/taba/adhoc_test.go
-1	cmd/taba/agent_env.go
 18	cmd/taba/branding_test.go
 7	cmd/taba/browse.go
 11	cmd/taba/browse_test.go
@@ -211,8 +210,8 @@
 4	internal/taba/add_repo_test.go
 13	internal/taba/adhoc.go
 20	internal/taba/adhoc_test.go
-12	internal/taba/agent_env.go
-5	internal/taba/agent_env_test.go
+5	internal/taba/agent_env.go
+1	internal/taba/agent_env_test.go
 7	internal/taba/bitbucket_client_selection_test.go
 4	internal/taba/bitbucket_joint_contract_test.go
 1	internal/taba/bitbucket_read.go

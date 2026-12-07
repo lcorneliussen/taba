@@ -15,7 +15,7 @@ func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
 	cmd := &cobra.Command{Use: "agent-env", Short: "Apply sibling toolchain bins to agent shells", Args: cobra.NoArgs}
 	cmd.Flags().StringVar(&collection, "collection", "", "Collection directory (default: current)")
 	cmd.Flags().BoolVar(&write, "write", false, "Refresh the machine-local cache without printing")
-	cmd.Flags().BoolVar(&printPath, "print-path", false, "Print only WTC_TOOLCHAIN_PATH")
+	cmd.Flags().BoolVar(&printPath, "print-path", false, "Print the toolchain PATH value only")
 	cmd.Flags().BoolVar(&wrap, "wrap", false, "Wrap a PreToolUse event from stdin")
 	cmd.Flags().BoolVar(&eval, "eval", false, "Print shell exports (default)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -51,7 +51,7 @@ func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
 			if err != nil {
 				return err
 			}
-			if output := taba.AgentEnvWrap(raw, path); len(output) > 0 {
+			if output := taba.AgentEnvWrap(raw, path, c.WTCCompat()); len(output) > 0 {
 				fmt.Println(string(output))
 			}
 			return nil
@@ -68,7 +68,7 @@ func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
 			}
 			return nil
 		}
-		fmt.Print(taba.AgentEnvEval(path))
+		fmt.Print(taba.AgentEnvEval(path, c.WTCCompat()))
 		return nil
 	}
 	root.AddCommand(cmd)

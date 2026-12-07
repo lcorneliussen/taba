@@ -201,21 +201,30 @@ func (c *Context) computeAgentToolchainPath() (string, error) {
 	return strings.Join(bins, string(os.PathListSeparator)), nil
 }
 
-func AgentEnvEval(path string) string {
+// AgentEnvEval prints the shell lines that put the toolchain on PATH. With
+// the old names on (legacy), it also exports WTC_TOOLCHAIN_PATH. WTC_AGENT_ENV
+// is the marker AgentEnvWrap looks for and has no TABA_ form yet.
+func AgentEnvEval(path string, legacy bool) string {
 	if path == "" {
 		return ""
 	}
 	quoted := "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
-	return "# wtc-agent-env\n" +
-		"WTC_AGENT_ENV=1\nWTC_TOOLCHAIN_PATH=" + quoted + "\nTABA_TOOLCHAIN_PATH=\"$WTC_TOOLCHAIN_PATH\"\n" +
-		"case \":${PATH:-}:\" in *\":${WTC_TOOLCHAIN_PATH}:\"*) ;; *)\n" +
-		"  PATH=\"${WTC_TOOLCHAIN_PATH}${PATH:+:$PATH}\" ;;\n" +
-		"esac\nexport WTC_AGENT_ENV WTC_TOOLCHAIN_PATH TABA_TOOLCHAIN_PATH PATH\n"
+	exports := "WTC_AGENT_ENV TABA_TOOLCHAIN_PATH PATH" // taba:allow-wtc: marker without a TABA_ form yet
+	assign := "TABA_TOOLCHAIN_PATH=" + quoted + "\n"
+	if legacy {
+		assign += "WTC_TOOLCHAIN_PATH=\"$TABA_TOOLCHAIN_PATH\"\n" // taba:allow-wtc: compat switch, goes in 0.3
+		exports = "WTC_AGENT_ENV TABA_TOOLCHAIN_PATH WTC_TOOLCHAIN_PATH PATH" // taba:allow-wtc: compat switch, goes in 0.3
+	}
+	return "# taba-agent-env\n" +
+		"WTC_AGENT_ENV=1\n" + assign + // taba:allow-wtc: marker without a TABA_ form yet
+		"case \":${PATH:-}:\" in *\":${TABA_TOOLCHAIN_PATH}:\"*) ;; *)\n" +
+		"  PATH=\"${TABA_TOOLCHAIN_PATH}${PATH:+:$PATH}\" ;;\n" +
+		"esac\nexport " + exports + "\n"
 }
 
 // AgentEnvWrap rewrites a PreToolUse command. Invalid or unsupported input is
 // deliberately ignored so tool hooks fail open.
-func AgentEnvWrap(raw []byte, path string) []byte {
+func AgentEnvWrap(raw []byte, path string, legacy bool) []byte {
 	if path == "" {
 		return nil
 	}
@@ -235,10 +244,11 @@ func AgentEnvWrap(raw []byte, path string) []byte {
 	if json.Unmarshal(input["command"], &command) != nil || strings.TrimSpace(command) == "" {
 		return nil
 	}
-	if strings.HasPrefix(strings.TrimLeft(command, " \t\n"), "# wtc-agent-env") || strings.Contains(firstN(command, 400), "WTC_AGENT_ENV=1") {
+	trimmed := strings.TrimLeft(command, " \t\n")
+	if strings.HasPrefix(trimmed, "# taba-agent-env") || strings.HasPrefix(trimmed, "# wtc-agent-env") || strings.Contains(firstN(command, 400), "WTC_AGENT_ENV=1") { // taba:allow-wtc: commands wrapped by an older CLI
 		return nil
 	}
-	wrapped := AgentEnvEval(path) + command
+	wrapped := AgentEnvEval(path, legacy) + command
 	value, _ := json.Marshal(wrapped)
 	input["command"] = value
 	output := map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PreToolUse", "updatedInput": input}}
