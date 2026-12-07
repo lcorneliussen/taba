@@ -38,13 +38,18 @@ func TestStatusCollector424CooldownAndCancelledWait(t *testing.T) {
 				}
 				return
 			}
-			foreground424Budget(t, "github.com", 0, time.Now())
+			// An explicit refresh never waits for the budget, but it does wait
+			// for the budget's lock; another process holds it.
+			unlock, err := statusLockCache(statusForgeStatePath("budget", "github.com"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
 			fixtureFile(t, filepath.Join(c.Collection, ".wtc-status.json"), "original snapshot bytes", 0600)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { _, err := c.StatusForegroundSnapshot(ctx); done <- err }()
-			// The empty bucket refills in 2 s; the request is waiting for it.
 			time.Sleep(100 * time.Millisecond)
 			cancel()
 			select {
