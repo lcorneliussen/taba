@@ -8,7 +8,9 @@ collection's own `.config/tunnels.toml` entry with the same
 ## Configure
 
 Write a project default from any collection of the project. The definition
-file holds exactly the one entry being written:
+file is a tunnel policy document: `schema = 1` and exactly the one
+`[tunnels.<repo>.<service>.<name>]` entry being written. Running the command
+without `--definition` or `--disable` prints a template for that entry.
 
 ```sh
 taba project configure tunnel widget/web tailnet --definition tailnet.toml

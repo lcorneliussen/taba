@@ -148,3 +148,56 @@ func TestProjectConfigureTunnelRefusesWithoutProjectRoot(t *testing.T) {
 		t.Fatal("refusal wrote policy", err)
 	}
 }
+
+func TestProjectTunnelChoiceErrorTemplateIsDefinition(t *testing.T) {
+	f := newDerivedFixture(t)
+	for _, opt := range []ProjectTunnelOptions{
+		{Service: "web", Name: "tailnet"},
+		{Service: "widget/web", Name: "tailnet", Disable: true, DefinitionFile: "entry.toml"},
+	} {
+		_, err := f.alpha.ConfigureProjectTunnel(opt)
+		if err == nil {
+			t.Fatalf("%+v accepted", opt)
+		}
+		msg := err.Error()
+		for _, want := range []string{"exactly one of --definition", "--disable", "schema = 1", "[tunnels.widget.web.tailnet]", "listener_port"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("%+v: message lacks %q:\n%s", opt, want, msg)
+			}
+		}
+		var template []string
+		for _, line := range strings.Split(msg, "\n") {
+			if strings.HasPrefix(line, "  ") {
+				template = append(template, strings.TrimPrefix(line, "  "))
+			}
+		}
+		path := filepath.Join(t.TempDir(), "work", "tailnet.toml")
+		filled := strings.NewReplacer("<host node id>", "synthetic-node", "<host>.<tailnet>.ts.net", "host.example.ts.net").Replace(strings.Join(template, "\n"))
+		fixtureFile(t, path, filled+"\n", 0600)
+		policy, err := readTunnelPolicyFile(path)
+		if err != nil {
+			t.Fatalf("template does not parse: %v\n%s", err, filled)
+		}
+		entry, ok := policy.Entries[tunnelKey{"widget", "web", "tailnet"}]
+		if !ok || len(policy.Entries) != 1 || entry.Provider != "tailscale" || entry.Mode != "serve" || entry.Options.ListenerPort != 0 {
+			t.Fatalf("template is not the one selected entry: %+v", policy.Entries)
+		}
+	}
+	if msg := ProjectTunnelChoiceError("", "web", "tailnet").Error(); !strings.Contains(msg, "[tunnels.<repo>.web.tailnet]") {
+		t.Errorf("unresolved repository not left as a placeholder:\n%s", msg)
+	}
+	msg := ProjectTunnelChoiceError("my.repo", "web", "tail.net").Error()
+	var template []string
+	for _, line := range strings.Split(msg, "\n") {
+		if strings.HasPrefix(line, "  ") {
+			template = append(template, strings.TrimPrefix(line, "  "))
+		}
+	}
+	path := filepath.Join(t.TempDir(), "work", "dotted.toml")
+	filled := strings.NewReplacer("<host node id>", "synthetic-node", "<host>.<tailnet>.ts.net", "host.example.ts.net").Replace(strings.Join(template, "\n"))
+	fixtureFile(t, path, filled+"\n", 0600)
+	policy, err := readTunnelPolicyFile(path)
+	if _, ok := policy.Entries[tunnelKey{"my.repo", "web", "tail.net"}]; err != nil || !ok || len(policy.Entries) != 1 {
+		t.Fatalf("dotted names do not template one entry: %v %+v\n%s", err, policy.Entries, filled)
+	}
+}

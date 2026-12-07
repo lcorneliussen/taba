@@ -55,7 +55,9 @@ func initCommand(use string, asJSON *bool) *cobra.Command {
                              keeping its history, branches, stashes and
                              uncommitted work; with --remote <url> also attach
                              an existing project repository
-  ad-hoc collection          --promote: promote it to a project (#152)
+  ad-hoc collection          --promote: promote it to a local project, keeping
+                             its checkouts, branches, stashes and uncommitted
+                             work; --collection names it if it moves down
   local project root         --remote <url>: attach an existing project
                              repository, keeping owners and checkouts
   project root or collection nothing to initialize; shows the next commands
@@ -70,6 +72,19 @@ without reading them, and --config <path> moves a selected one to
 submodules, Git LFS, an operation in progress, a nested checkout) are refused
 before anything moves. An interrupted adoption is completed by running init
 again in the same folder.
+
+Promoting an ad-hoc collection makes its parent folder the project root when
+that folder holds only this collection, other ad-hoc collections and
+version-manager files; the collection stays where it is. Otherwise the
+collection's own folder becomes the root and the collection moves one level
+down into main/ (or --collection <name>). Each owner is mirrored into the
+project's .bare/ and the collection's worktrees are re-pointed at the mirror;
+the old owner, from the per-user cache or a checkout of yours, stays where it
+is for the other worktrees that use it. The registry, settings, hooks and
+secrets root become the project's. HEAD, status, refs and stashes of each
+worktree are checked after the move, and running init again completes an
+interrupted promotion. From an ad-hoc collection, {{command}} new <slug>
+offers the same promotion before it creates <slug>.
 
 A folder holding only a version-manager file such as the mise.toml that
 mise use writes, or Finder's .DS_Store, counts as empty. The file is kept, and the {{command}} release
@@ -95,8 +110,8 @@ standalone collection, what {{command}} init used to make, is
 	cmd.Flags().StringVar(&f.remote, "remote", "", "Empty folder: set up from this existing project repository; with --adopt or at a local project root: attach it")
 	cmd.Flags().BoolVar(&f.adopt, "adopt", false, "Git checkout: adopt it in place into a local project, keeping local work")
 	cmd.Flags().StringArrayVar(&f.config, "config", nil, "With --adopt: move this ignored file to scoped configuration and link it back (repeatable)")
-	cmd.Flags().BoolVar(&f.promote, "promote", false, "Ad-hoc collection: promote it to a project (plan only in this version, #152)")
-	cmd.Flags().StringVar(&f.collection, "collection", "", "With --remote or --adopt: name of the first collection (default main)")
+	cmd.Flags().BoolVar(&f.promote, "promote", false, "Ad-hoc collection: promote it to a local project, keeping its checkouts")
+	cmd.Flags().StringVar(&f.collection, "collection", "", "With --remote or --adopt: name of the first collection (default main); with --promote: the collection's name when it moves one level down (default main)")
 	cmd.Flags().StringVar(&f.ref, "ref", "", "With --remote: start the first collection's project repository at this ref, such as origin/main (default: the ref its registry declares); with --adopt: the repository's development base (default: what origin/HEAD names, else origin/main or origin/master)")
 	cmd.Flags().BoolVarP(&f.yes, "yes", "y", false, "Apply the plan without asking")
 	cmd.Flags().BoolVar(&f.dryRun, "dry-run", false, "Show the plan and change nothing")
@@ -137,8 +152,8 @@ func (f initFlags) choice() (taba.InitChoice, error) {
 	if len(chosen) == 1 {
 		choice = chosen[0]
 	}
-	if f.collection != "" && choice != taba.InitRemote && choice != taba.InitAdopt {
-		return "", errors.New("--collection applies to --remote and --adopt")
+	if f.collection != "" && choice != taba.InitRemote && choice != taba.InitAdopt && choice != taba.InitPromote {
+		return "", errors.New("--collection applies to --remote, --adopt and --promote")
 	}
 	if f.ref != "" && choice != taba.InitRemote && choice != taba.InitAdopt {
 		return "", errors.New("--ref applies to --remote and --adopt")
@@ -189,6 +204,14 @@ func runInit(dir string, f initFlags, asJSON bool) error {
 		fmt.Fprint(os.Stderr, initText(plan))
 		opt.Config, opt.Remote = askAdoptDetails(plan, in)
 		if len(opt.Config) > 0 || opt.Remote != "" {
+			if plan, err = taba.PlanInit(opt); err != nil {
+				return emitInit(plan, err, asJSON)
+			}
+		}
+	}
+	if interactive && !f.dryRun && !f.yes && plan.Choice == taba.InitPromote && !plan.Resumed && f.collection == "" {
+		if name := askPromoteName(plan, in); name != "" {
+			opt.Collection = name
 			if plan, err = taba.PlanInit(opt); err != nil {
 				return emitInit(plan, err, asJSON)
 			}
@@ -289,6 +312,18 @@ func askAdoptDetails(plan taba.InitPlan, in *bufio.Reader) (config []string, rem
 	return config, strings.TrimSpace(answer)
 }
 
+func askPromoteName(plan taba.InitPlan, in *bufio.Reader) string {
+	if plan.Promote == nil || plan.Promote.Layout != taba.PromoteMoveDown {
+		return ""
+	}
+	fmt.Fprintf(os.Stderr, "%s becomes the project root and the collection moves into it. Name of the collection [%s]: ", plan.Promote.Root, plan.Promote.Name)
+	answer, _ := in.ReadString('\n')
+	if answer = strings.TrimSpace(answer); answer == plan.Promote.Name {
+		return ""
+	}
+	return answer
+}
+
 func askYes(in *bufio.Reader, question string) bool {
 	fmt.Fprint(os.Stderr, question+" [y/N]: ")
 	answer, _ := in.ReadString('\n')
@@ -330,9 +365,6 @@ func initText(plan taba.InitPlan) string {
 			note := ""
 			if o.Default {
 				note = " (default)"
-			}
-			if o.Planned {
-				note += fmt.Sprintf(" — plan only in this version, %s", o.Issue)
 			}
 			fmt.Fprintf(&b, "  %d. %-15s %s%s\n", i+1, o.Flag, o.Label, note)
 		}
@@ -376,6 +408,8 @@ func appliedText(plan taba.InitPlan) string {
 		if plan.Adopt.Attach != "" {
 			fmt.Fprintf(&b, "attached: %s\n", plan.Adopt.Attach)
 		}
+	case taba.InitPromote:
+		fmt.Fprintf(&b, "done: promoted the ad-hoc collection to the project at %s; the collection is now %s\n", plan.Promote.Root, plan.Promote.Collection)
 	}
 	b.WriteString("next:\n")
 	for _, n := range plan.Next {

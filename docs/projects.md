@@ -46,7 +46,8 @@ renamed or aliased by these commands.
 | `taba init` / `taba project init` | shipped | Guided setup where it runs; see [Setting a project up](#setting-a-project-up). The two spellings are the same command. |
 | `taba init --adopt` | shipped | Adopts a Git checkout in place into a local project, keeping its history, branches, stashes and uncommitted work; see [Adopting a checkout](#adopting-a-checkout). |
 | `taba init --remote <url>` at a local project root | shipped | Attaches an existing project repository, reusing the project's owners and checkouts. |
-| `taba init --promote` | plan only, [#152](https://github.com/lcorneliussen/taba/issues/152) | Shows the plan for promoting an ad-hoc collection; applying it is not available yet. |
+| `taba init --promote` | shipped | Promotes an ad-hoc collection to a local project, keeping its checkouts, branches, stashes and uncommitted work; see [Promoting an ad-hoc collection](#promoting-an-ad-hoc-collection). |
+| `taba new <slug>` in an ad-hoc collection | shipped | Offers the promotion first, then creates `<slug>` in the project; `--standalone <slug>` makes an ad-hoc sibling instead. |
 | `taba new --standalone [folder] [repo ...]` | shipped | One ad-hoc collection that belongs to no project. |
 
 `taba harness init` is unchanged: it scaffolds the files of a new project
@@ -61,7 +62,7 @@ out where it runs, with the location kinds above, then offers what fits:
 | --- | --- |
 | Empty folder | `--local` (default): an **ad-hoc project**, a local project in this folder with no project repository, remote or publishing. `--remote <url>`: set up from an existing project repository. |
 | Git checkout (`uninitialized`, at its top level) | `--adopt`: adopt the checkout in place into a local project, keeping local work; with `--remote <url>` also attach an existing project repository. A checkout adoption does not support is refused with the reason. |
-| Ad-hoc collection | `--promote`: promote it to a project, keeping its checkouts ([#152](https://github.com/lcorneliussen/taba/issues/152); plan only in this version). |
+| Ad-hoc collection | `--promote`: promote it to a local project, keeping its checkouts and local work; see [Promoting an ad-hoc collection](#promoting-an-ad-hoc-collection). |
 | Project root or member collection | Nothing to initialize: it names the next commands. At a local project root, `--remote <url>` attaches an existing project repository. |
 | Anything else: a folder with other files, a subfolder of a checkout, conflicting or incomplete metadata | Explains and refuses, naming what is in the way and the alternative. Nothing is guessed or moved. |
 
@@ -177,6 +178,76 @@ removed: the project then reads the project repository's registry, and the
 adopted owner, worktree and local work stay as they are. Local configuration
 in `.taba/config` other than the registry and pin is refused rather than
 dropped.
+
+## Promoting an ad-hoc collection
+
+An ad-hoc collection gathers repositories as a task needs them. Once a
+second task needs them too, `taba init --promote` (run anywhere in the
+collection) makes them a local project, and `taba new <slug>` there offers
+the same before it creates anything.
+
+Where the project root goes depends on the collection's parent folder:
+
+- **The parent fits** when it holds only this collection, other ad-hoc
+  collections, version-manager files such as `mise.toml`, or `.DS_Store`. It
+  becomes the project root in place; the collection stays where it is as a
+  member collection, and the other ad-hoc collections stay standalone.
+- **Otherwise the collection moves one level down.** Its own folder becomes
+  the project root and everything in it moves into `main/` by renaming, not
+  copying. `--collection <name>` (or the answer on a terminal) names it.
+  Other processes working in a subfolder of the collection are refused, since
+  they would lose their place.
+
+```text
+Parent fits:                     Moves down:
+ws/                              task/                 project root
+  .bare/api.git                    .bare/api.git
+  .config/                         .config/            the collection's secrets root, kept in place
+  .taba/project.toml               .taba/project.toml
+  .taba/config/repos.yml           .taba/config/repos.yml
+  task/   (member collection)      main/               the collection, moved down
+  other/  (still ad-hoc)             api/  .env.collection  SCOPE.md ...
+```
+
+Each owner the collection uses, from the per-user cache or a checkout of
+yours that `add-repo` was given, is mirrored into the project's
+`.bare/<repo>.git` with a local clone: every branch, tag, stash and reflog,
+the repository's own Git configuration such as branch upstreams (not its
+`core`, `extensions` or `remote` settings) and its hooks, without fetching.
+The collection's worktrees are then re-pointed at the mirror, still on their
+branch or detached HEAD, with their index and uncommitted work. The old
+owner is not moved or changed otherwise: other ad-hoc collections that share
+it keep working, and your checkout keeps its own working tree. A repository
+the registry lists but the collection has not checked out is mirrored too,
+or cloned from its remote on first use.
+
+The collection's registry, settings (`taba.toml`) and hooks become the
+project's `.taba/config/`, with recorded owners dropped from the registry;
+its secrets root becomes the project's `.config/`, and links in its worktrees
+follow. Nothing is asked again.
+
+Before anything moves, promotion refuses what it cannot carry over, naming
+it: a merge, rebase or other operation in progress, a Git lock file,
+submodules, Git LFS, a shallow or partial owner, sparse checkout or
+per-worktree configuration, a `[secrets].root` that would resolve elsewhere
+from the project, and a secrets root pinned in `.env.collection.local`.
+
+The apply records each worktree's HEAD, status, refs and stashes in a
+journal in `.taba-promoting/` at the new root. The journal stays until every
+re-pointed worktree shows the same state and the collection is set up as
+`taba new` sets one up; `taba init` run again at the root or anywhere below it
+completes an interrupted promotion rather than starting another.
+
+From an ad-hoc collection, `taba new <slug>` shows the plan and offers:
+
+1. `--promote` (default): promote, then create `<slug>` in the project.
+2. `--standalone`: create `<slug>` as a standalone ad-hoc sibling, as before.
+   `taba new --standalone <slug> [repo ...]` chooses it directly.
+
+Without a terminal it lists both and exits non-zero unless `--promote` or
+`--standalone` is given. With `--promote`, `--collection <name>` names the
+promoted collection when it moves one level down (default `main`). A name
+the parent already uses is refused before anything changes.
 
 ## Read-only and local scope
 
