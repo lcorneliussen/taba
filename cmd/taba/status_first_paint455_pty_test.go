@@ -220,6 +220,70 @@ func TestStatus455StandaloneGitDoesNotHoldFirstPaint(t *testing.T) {
 	}
 }
 
+// The standalone open behind the loading frame is the command's: quit
+// cancels it like collection discovery, and a marker that is not a work tree
+// ends in discovery's own error.
+func TestStatus455StandaloneOpenCancelsAndFallsBack(t *testing.T) {
+	status543Environment(t)
+	status455Restore(t)
+	interactive, args := statusInteractiveTerminal, os.Args
+	statusInteractiveTerminal = func() bool { return true }
+	t.Cleanup(func() { statusInteractiveTerminal, os.Args = interactive, args })
+	root := t.TempDir()
+	t.Setenv("WTC_CONFIG_ROOT", "")
+	t.Setenv("TABA_CONFIG_ROOT", "")
+	t.Setenv("WTC_DATA_HOME", filepath.Join(root, "data"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv("TABA_DEV_BUILD", "off")
+	if taba.StatusGitCheckoutLikely(root) {
+		t.Skip("the test's temporary folder lies inside a Git checkout")
+	}
+	// A stray .git file: a Git marker, not a work tree.
+	stray := filepath.Join(root, "stray")
+	pane562Write(t, filepath.Join(stray, ".git"), "gitdir: "+filepath.Join(root, "missing")+"\n", 0644)
+	t.Chdir(stray)
+
+	t.Run("quit cancels the open", func(t *testing.T) {
+		terminal := status455OpenTerminal(t)
+		status543StderrOnto(t, terminal.slave)
+		gate := newStatus455Gate(t)
+		statusOpenStandalone = func(ctx context.Context, _ string) (*taba.Context, bool, error) {
+			return nil, false, gate.hold(ctx)
+		}
+		statusDiscover = func(context.Context, string) (*taba.Context, error) {
+			t.Error("a canceled open fell through to discovery")
+			return nil, context.Canceled
+		}
+		keys, done := status455StartCommand(t, terminal, "status", "--tui", "--watch=3600")
+		program := status455Track(t, keys, done, func() {})
+		gate.waitEntered(t, terminal)
+		terminal.waitFor(t, "Validating collection scope")
+		if run := program.respond(t, terminal, "Waiting for scope validation"); run.err != nil {
+			t.Fatalf("quit while the open was held returned %v", run.err)
+		}
+		select {
+		case err := <-gate.canceled:
+			if err == nil {
+				t.Fatal("the open was not canceled")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("quit did not cancel the held open")
+		}
+	})
+
+	t.Run("not a work tree", func(t *testing.T) {
+		statusOpenStandalone, statusDiscover = taba.OpenStandaloneContext, taba.DiscoverContext
+		terminal := status455OpenTerminal(t)
+		status543StderrOnto(t, terminal.slave)
+		keys, done := status455StartCommand(t, terminal, "status", "--tui", "--watch=3600")
+		program := status455Track(t, keys, done, func() {})
+		run := program.wait(t)
+		if run.err == nil || !strings.Contains(run.err.Error(), "not inside a worktree collection") {
+			t.Fatalf("a stray .git ended with %v, not discovery's error", run.err)
+		}
+	})
+}
+
 // status455StartCommand runs the root command on terminal, as an
 // interactive invocation would.
 func status455StartCommand(t *testing.T, terminal *status543Terminal, args ...string) (io.Writer, <-chan status543Run) {
