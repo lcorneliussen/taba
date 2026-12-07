@@ -345,3 +345,18 @@ func TestTunnelEndedSessionHostGuards(t *testing.T) {
 		}
 	})
 }
+
+func TestTunnelHostTaskIdleExcludesRunnerStates(t *testing.T) {
+	// Status copies the runner's own state onto every task once the runner is
+	// gone; a runner that stops between reads must not count as an idle host.
+	for _, state := range []string{"absent", "starting", "unknown", "running", "ready", "waiting", ""} {
+		if tunnelHostTaskIdle(state) {
+			t.Fatalf("%q accepted as a positive idle host observation", state)
+		}
+	}
+	for _, state := range []string{"idle", "exited", "done", "failed", "missing", "blocked"} {
+		if !tunnelHostTaskIdle(state) {
+			t.Fatalf("listed task state %q not accepted as idle", state)
+		}
+	}
+}

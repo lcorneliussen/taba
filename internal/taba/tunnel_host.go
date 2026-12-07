@@ -160,11 +160,14 @@ func (p *tunnelProviderRuntime) confirmHostStopped(call tunnelEffectCall) error 
 	return nil
 }
 
-// tunnelHostTaskIdle names the runner task states in which the host is not
-// running and will not run without a new start.
+// tunnelHostTaskIdle names the task states, read from a running runner's own
+// task list, in which the host is not running and will not run without a new
+// start. "missing" means the list does not name the task. Runner states such
+// as "absent" are excluded: status copies them onto every task when the runner
+// is gone, and a runner that stops between reads proves nothing about a host.
 func tunnelHostTaskIdle(state string) bool {
 	switch state {
-	case "idle", "exited", "done", "failed", "absent", "missing", "blocked":
+	case "idle", "exited", "done", "failed", "missing", "blocked":
 		return true
 	}
 	return false
