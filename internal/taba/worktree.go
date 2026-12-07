@@ -230,6 +230,7 @@ func (c *Context) ensureBare(repo Repo) (string, error) {
 		if changed {
 			c.reportProgress("")
 			fmt.Fprintf(os.Stderr, "%s: origin now follows the registry remote %s\n", repo.Name, repo.Remote)
+			c.reportProgress("fetching " + repo.Name)
 		}
 	}
 	if c.ownerFetches.current(bare) {
@@ -560,7 +561,8 @@ func (c *Context) runRepoLifecycle(worktree, hook string) {
 }
 
 func (c *Context) runRepoCommand(worktree, hook, program string, args ...string) {
-	// The hook writes to the terminal itself, and so may its refusal.
+	// A hook may write to the terminal, and so may its refusal: hide the line
+	// before every hook either way.
 	c.reportProgress("")
 	cmd, err := c.ReceivingCommand(program, args...)
 	if err != nil {

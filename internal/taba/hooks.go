@@ -59,7 +59,8 @@ func (c *Context) RunHook(event string, values map[string]string) error {
 	command.Stdin = bytes.NewReader(payload)
 	command.Stdout = os.Stderr
 	command.Stderr = os.Stderr
-	// The hook writes to the terminal itself.
+	// A hook may write to the terminal: hide the line before every hook
+	// either way.
 	c.reportProgress("")
 	if err := command.Run(); err != nil {
 		return fail(err)

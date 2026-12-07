@@ -156,3 +156,34 @@ func TestAdHocNewProgressReachesTheNewCollection(t *testing.T) {
 	requireInOrder(t, steps, "step:creating next", "step:registering widget", "step:checking out widget",
 		"step:writing the collection environment", "step:rendering skills")
 }
+
+func TestProgressComesBackAfterTheOriginNotice(t *testing.T) {
+	// A forge rename: the owner's origin follows the registry, with a notice.
+	c := newWorkspaceFixture(t)
+	forge := filepath.Join(c.Workspace, "forge")
+	for _, name := range []string{"widget", "gadget"} {
+		fixtureGit(t, "clone", "-q", "--bare", filepath.Join(c.Workspace, "source-widget"), filepath.Join(forge, name))
+	}
+	owner := filepath.Join(c.Workspace, ".bare", "widget.git")
+	fixtureGit(t, "--git-dir="+owner, "remote", "set-url", "origin", "file://"+filepath.Join(forge, "widget"))
+	renameWidget(t, c.Collection, "file://"+filepath.Join(forge, "gadget"))
+	configRoot := c.ConfigRoot
+	c, err := OpenCollection(c.Collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ConfigRoot = configRoot
+	var steps []string
+	if _, err := c.NewCollection(NewOptions{Slug: "fresh", Repos: []string{"gadget"},
+		Progress: func(step string) { steps = append(steps, "step:"+step) }}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixtureGit(t, "--git-dir="+owner, "remote", "get-url", "origin"); got != "file://"+filepath.Join(forge, "gadget") {
+		t.Fatalf("checkout left origin at %s", got)
+	}
+	// The notice hides the line; the fetch that follows names itself again.
+	at := slices.Index(steps, "step:fetching gadget")
+	if at < 1 || steps[at-1] != "step:" || slices.Index(steps, "step:checking out gadget") > at {
+		t.Fatalf("the line did not come back right after the origin notice: %q", steps)
+	}
+}
