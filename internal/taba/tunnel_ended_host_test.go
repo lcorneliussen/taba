@@ -14,9 +14,10 @@ import (
 
 // endedHostFixture leaves a collection-scoped cloudflare quick entry the way
 // an interrupted start does (#670): the start step needs reconciliation under
-// a start-host intent, and the only receipt is the session host task. No host
-// or provider is launched; the runner and its task list are the fake dekit's
-// files. One disposal case starts a local sleep as a live "provider child".
+// a start-host intent, and the only receipt is the session host task. The
+// runner and its task list are the fake dekit's files. Nothing reaches the
+// network: the start case may run a local stub provider that exits at once,
+// and one disposal case starts a local sleep as a live "provider child".
 type endedHostFixture struct {
 	c       *Context
 	p       *tunnelProviderRuntime
@@ -78,7 +79,7 @@ func newEndedHostFixture(t *testing.T) endedHostFixture {
 		t.Fatal("synthetic interrupted start did not leave a pending effect", err)
 	}
 	e := f.entry(t)
-	if !lifecycleEndedHostStart(e) || e.Operation.Steps[len(e.Operation.Steps)-1].Status != "needs-reconcile" {
+	if !lifecycleHostOnlyStart(e) || e.Operation.Steps[len(e.Operation.Steps)-1].Status != "needs-reconcile" {
 		t.Fatalf("fixture differs from the reported journal: %+v", e)
 	}
 	return f
@@ -144,7 +145,7 @@ func (f endedHostFixture) requireSettled(t *testing.T) {
 func (f endedHostFixture) requireRetained(t *testing.T) {
 	t.Helper()
 	e := f.entry(t)
-	if !lifecycleEndedHostStart(e) || len(e.Resources) != 1 || e.Resources[0] != f.receipt {
+	if !lifecycleHostOnlyStart(e) || len(e.Resources) != 1 || e.Resources[0] != f.receipt {
 		t.Fatalf("possibly live host receipt was discarded: %+v", e)
 	}
 }
@@ -302,7 +303,7 @@ func TestTunnelEndedSessionHostGuards(t *testing.T) {
 			f := newEndedHostFixture(t)
 			add(t, f, extra(f, tc.ownership, tc.lifetime))
 			f.runner(t, "idle")
-			if lifecycleEndedHostStart(f.entry(t)) {
+			if lifecycleHostOnlyStart(f.entry(t)) {
 				t.Fatal("start with another uncertain effect treated as host-only")
 			}
 			if err := f.c.runManagedTunnel(context.Background(), TunnelOptions{Service: "web", Name: "quick"}, "reconcile", f.p); err == nil {
@@ -329,7 +330,7 @@ func TestTunnelEndedSessionHostGuards(t *testing.T) {
 		registration := extra(f, "owned", "registration")
 		add(t, f, registration)
 		f.runner(t, "idle")
-		if !lifecycleEndedHostStart(f.entry(t)) {
+		if !lifecycleHostOnlyStart(f.entry(t)) {
 			t.Fatal("registration receipt hid the ended host start")
 		}
 		if err := f.c.runManagedTunnel(context.Background(), TunnelOptions{Service: "web", Name: "quick"}, "stop", f.p); err != nil {

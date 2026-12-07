@@ -251,8 +251,9 @@ func (c *Context) runManagedTunnel(ctx context.Context, opt TunnelOptions, actio
 		return err
 	}
 	if action == "start" {
-		if old := lifecycleEntry(&state, entry.Key); old != nil && lifecycleEndedHostStart(*old) {
-			// A start whose host died is settled, never replayed, before a new one.
+		if old := lifecycleEntry(&state, entry.Key); old != nil && lifecycleHostOnlyStart(*old) {
+			// A host-only start is settled once its host is shown to be ended,
+			// never replayed, before a new one.
 			if err = c.executeRetainedTunnel(ctx, *old, "stop", p); err != nil {
 				return err
 			}
@@ -290,9 +291,10 @@ func (c *Context) runManagedTunnel(ctx context.Context, opt TunnelOptions, actio
 }
 
 func (c *Context) executeRetainedTunnel(ctx context.Context, old tunnelEntryState, action string, p *tunnelProviderRuntime) error {
-	// A start whose session host is gone leaves nothing to stop. Settle it
-	// first, so stop, disable and service actions need no separate reconcile.
-	if lifecycleEndedHostStart(old) {
+	// A host-only start whose host is shown to be ended leaves nothing to stop.
+	// Settle it first, so stop, disable and service actions need no separate
+	// reconcile. If the host may still run, the normal path below refuses.
+	if lifecycleHostOnlyStart(old) {
 		settled, err := c.managedTunnelLifecycle(p).settleEndedHostStart(ctx, old.Key, old.Operation.ID)
 		if err != nil {
 			return err

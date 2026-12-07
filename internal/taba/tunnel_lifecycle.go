@@ -762,11 +762,12 @@ func (l tunnelLifecycle) finish(ctx context.Context, key tunnelKey, id, stage st
 	})
 }
 
-// lifecycleEndedHostStart reports whether a pending start's only remaining
-// effect is the local session host it was launching: an uncertain start step
-// under a start-host intent, no confirmed address, and no session or
-// unverified receipt beyond the host task. Registration receipts stay.
-func lifecycleEndedHostStart(e tunnelEntryState) bool {
+// lifecycleHostOnlyStart reports, from the journal alone, whether a pending
+// start's only remaining effect is the local session host it was launching:
+// an uncertain start step under a start-host intent, no confirmed address, and
+// no session or unverified receipt beyond the host task. Registration receipts
+// stay. Whether that host has ended is observed only by settleEndedHostStart.
+func lifecycleHostOnlyStart(e tunnelEntryState) bool {
 	op := e.Operation
 	if op == nil || op.Lifecycle == nil || op.Action != "start" || e.Active != nil || len(op.Steps) == 0 {
 		return false
@@ -815,7 +816,7 @@ func (l tunnelLifecycle) settleEndedHostStart(ctx context.Context, key tunnelKey
 		return false, err
 	}
 	e := lifecycleEntry(&s, key)
-	if e == nil || e.Operation == nil || e.Operation.ID != id || !lifecycleEndedHostStart(*e) {
+	if e == nil || e.Operation == nil || e.Operation.ID != id || !lifecycleHostOnlyStart(*e) {
 		return false, nil
 	}
 	call, err := l.call(s, *e, "stop")

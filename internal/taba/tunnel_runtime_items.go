@@ -117,7 +117,7 @@ func tunnelSupervisorBuildBlocker(saved tunnelEntryState) error {
 		service = saved.Operation.Lifecycle.Definition.Directory + "/" + saved.Key.Service
 	}
 	command := branding.Text("{{command}}") + " svc tunnel " + service + " --name " + saved.Key.Name
-	if lifecycleEndedHostStart(saved) {
+	if lifecycleHostOnlyStart(saved) {
 		return fmt.Errorf("tunnel %s records an unfinished host start; settle it with `%s --action reconcile` before replacing its supervisor build", saved.Key.String(), command)
 	}
 	if saved.Operation != nil && !lifecycleComplete(saved.Operation) {
