@@ -996,7 +996,7 @@ func TestAdHocRetiresInPlaceInARexTerminalTabaDidNotOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	if err := runWTC(t, "init"); err != nil {
+	if err := runWTC(t, "new", "--standalone"); err != nil {
 		t.Fatal(err)
 	}
 	var plain rexCreated

@@ -80,13 +80,14 @@ func (c *Context) WorktreeDir(name string) string {
 }
 
 // HarnessRepoName resolves the registry identity of harness/, which need not
-// be named harness in a downstream registry. An ad-hoc collection has none.
+// be named harness in a downstream registry. An ad-hoc collection and a
+// member of a local project have none.
 func (c *Context) HarnessRepoName() (string, error) {
 	return c.harnessRepoNameContext(context.Background())
 }
 
 func (c *Context) harnessRepoNameContext(ctx context.Context) (string, error) {
-	if c.AdHoc {
+	if c.AdHoc || c.LocalProject() {
 		return "", nil
 	}
 	if name := envcompat.Getenv("WTC_HARNESS_REPO"); name != "" {

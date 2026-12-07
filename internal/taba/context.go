@@ -125,8 +125,9 @@ type Context struct {
 	ConfigRoot               string          `json:"config_root"`
 	Project                  *ProjectContext `json:"project,omitempty"`
 	creatingReceiver         bool
-	// harnessProvisioned marks a root creation whose collection folder and
-	// harness checkout already exist; see NewCollectionAtRoot.
+	// harnessProvisioned marks a root creation whose collection folder, and
+	// in a harness project its harness checkout, already exist; see
+	// NewCollectionAtRoot and NewCollectionInLocalProject.
 	harnessProvisioned bool
 	// ownerFetches is set only while NewCollection runs; see prefetchOwners.
 	ownerFetches *ownerFetches
@@ -189,7 +190,7 @@ func DiscoverContext(ctx context.Context, start string) (*Context, error) {
 	}
 	if location.Collection == "" {
 		if location.Kind == LocationUninitialized {
-			return nil, fmt.Errorf(branding.Text("%w; `{{command}} init [directory]` makes an empty folder an ad-hoc collection"), errNotInCollection)
+			return nil, fmt.Errorf(branding.Text("%w; `{{command}} init` sets a project up here, `{{command}} new --standalone [directory]` makes one ad-hoc collection"), errNotInCollection)
 		}
 		return nil, fmt.Errorf("%w; select an explicit collection for this command", errNotInCollection)
 	}

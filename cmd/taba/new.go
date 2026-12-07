@@ -15,8 +15,25 @@ import (
 func addNewCommand(root *cobra.Command, asJSON *bool) {
 	var issue, tracker, pr, branch, baseReason string
 	var repoBases map[string]string
-	var open, noOpen, tip, review bool
-	cmd := &cobra.Command{Use: "new [slug] [repo ...]", Short: "Create a worktree collection", Args: cobra.ArbitraryArgs}
+	var open, noOpen, tip, review, standalone bool
+	cmd := &cobra.Command{Use: "new [slug] [repo ...]", Short: "Create a worktree collection", Args: cobra.ArbitraryArgs,
+		Long: branding.Text(`Create a collection: a folder with one worktree per repository for one task.
+
+In a project, from its root or from one of its collections, new creates a
+member collection of that project named <slug>, from the project's registry.
+
+--standalone creates one ad-hoc collection that belongs to no project, with
+its own registry, configuration and secrets: in the current directory when no
+folder is given, otherwise in the folder given first, relative to the current
+directory. The folder must be empty or missing. Repositories after it are
+added as clone URLs, paths to checkouts or names already used by ad-hoc
+collections. Inside a project it still belongs to no project: it is not
+enlisted and inherits none of the project's settings or secrets.
+{{command}} init sets up a project instead.`),
+		Example: branding.Text(`  {{command}} new fix-login api web
+  {{command}} new --issue api-42 paging
+  {{command}} new --standalone
+  {{command}} new --standalone scratch https://example.com/example-org/api.git`)}
 	cmd.Flags().StringVar(&issue, "issue", "", "Issue ID whose repository becomes the primary sibling")
 	cmd.Flags().StringVar(&tracker, "tracker", "", "Tracker key for the launch note")
 	cmd.Flags().StringVar(&pr, "pr", "", "Pull request in <repo>#<number> form")
@@ -27,9 +44,27 @@ func addNewCommand(root *cobra.Command, asJSON *bool) {
 	cmd.Flags().BoolVar(&tip, "tip", false, "Compatibility flag; detached tip is the default")
 	cmd.Flags().BoolVar(&open, "open", false, "Open the new collection in herdr or Rex")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "Leave the collection unopened")
+	cmd.Flags().BoolVar(&standalone, "standalone", false, "Create one ad-hoc collection outside any project: [folder] [repo ...]")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := refuseUnderGateway("new"); err != nil {
 			return err
+		}
+		if standalone {
+			if issue != "" || tracker != "" || pr != "" || review || len(repoBases) > 0 || baseReason != "" || open {
+				return fmt.Errorf("--standalone takes a folder, repositories and --branch only")
+			}
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			dir, repos := cwd, []string(nil)
+			if len(args) > 0 {
+				dir, repos = args[0], args[1:]
+				if !filepath.IsAbs(dir) {
+					dir = filepath.Join(cwd, dir)
+				}
+			}
+			return runNewStandalone(dir, repos, branch, *asJSON)
 		}
 		if open && noOpen {
 			return fmt.Errorf("--open and --no-open cannot be combined")
@@ -76,6 +111,9 @@ func newFromDirectory(dir string, opt taba.NewOptions, open, noOpen, asJSON bool
 		return runNew(c, opt, open, noOpen, asJSON)
 	}
 	if location, locErr := taba.DiscoverLocation(dir); locErr == nil && location.Collection == "" {
+		if location.Kind == taba.LocationProject && location.Project != nil && location.Project.Mode == "local" {
+			return runNewInLocalProject(location.Project.Root, opt, open, noOpen, asJSON)
+		}
 		if root, ok := taba.FindProjectRoot(dir); ok {
 			return runNewAtRoot(root, opt, open, noOpen, asJSON)
 		}
@@ -93,6 +131,53 @@ func runNewAtRoot(root string, opt taba.NewOptions, open, noOpen, asJSON bool) e
 		return err
 	}
 	return emit(envelope{OK: true, Data: result, Summary: "done: " + result.Collection}, asJSON)
+}
+
+// runNewInLocalProject creates a member collection from a local project's
+// own registry, with no other collection consulted.
+func runNewInLocalProject(root string, opt taba.NewOptions, open, noOpen, asJSON bool) error {
+	result, creating, err := taba.NewCollectionInLocalProject(root, opt)
+	if err != nil {
+		return err
+	}
+	if err := openAfterNew(creating, result.Collection, open, noOpen); err != nil {
+		return err
+	}
+	return emit(envelope{OK: true, Data: result, Summary: "done: " + result.Collection}, asJSON)
+}
+
+// runNewStandalone makes dir one ad-hoc collection, then adds repos to it.
+func runNewStandalone(dir string, repos []string, branch string, asJSON bool) error {
+	result, err := taba.InitAdHoc(dir)
+	if err != nil {
+		return err
+	}
+	added := []string{}
+	if len(repos) > 0 {
+		c, err := taba.OpenCollection(result.Collection)
+		if err != nil {
+			return err
+		}
+		for _, spec := range repos {
+			repo, err := c.RegisterAdHocRepo(taba.AdHocRepoOptions{Spec: spec})
+			if err != nil {
+				return fmt.Errorf("%w (ad-hoc collection at %s)", err, result.Collection)
+			}
+			added = append(added, repo.Name)
+		}
+		if _, err := c.AddRepositories(taba.AddRepoOptions{Repos: added, Branch: branch}); err != nil {
+			return fmt.Errorf("%w (ad-hoc collection at %s)", err, result.Collection)
+		}
+	}
+	data := struct {
+		taba.InitResult
+		Repositories []string `json:"repositories"`
+	}{result, added}
+	summary := "done: ad-hoc collection at " + result.Collection
+	if len(added) == 0 {
+		summary += branding.Text("\nnext: {{command}} add-repo <clone-url|path-to-checkout>")
+	}
+	return emit(envelope{OK: true, Data: data, Summary: summary}, asJSON)
 }
 
 func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen bool) error {

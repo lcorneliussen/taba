@@ -36,8 +36,10 @@ Every release installs both `taba` and `wtc`. They are the same program; example
 **Local terminal:** start in an empty folder and replace these synthetic repositories with your own:
 
 ```sh
-mkdir fix-login && cd fix-login
-taba init
+mkdir example && cd example
+taba init                  # detects the empty folder; choose the ad-hoc project
+taba new fix-login
+cd fix-login
 taba add-repo git@github.com:example-org/api.git
 taba add-repo ~/code/web
 taba status
@@ -46,7 +48,10 @@ git switch -c fix-login
 ```
 
 Worktrees start detached at their target branch; create a branch in each repository
-you change before committing. No harness is required. Continue with the
+you change before committing. No harness is required: the ad-hoc project keeps its
+registry and shared clones in the folder, and `taba new <name> api` from there
+starts the next task. For exactly one task folder, `taba new --standalone` makes
+a single ad-hoc collection instead. Continue with the
 [handbook](https://taba.sh/docs/getting-started/) or the
 [repository setup guide](docs/getting-started.md).
 

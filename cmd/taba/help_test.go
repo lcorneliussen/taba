@@ -390,7 +390,7 @@ func TestRootHelpLayoutByWidth(t *testing.T) {
 	narrow := render(40)
 	for _, want := range []string{
 		"\n  new\n      Create a worktree collection\n",
-		"\n  init\n      Make an empty folder an ad-hoc\n      collection, without a harness\n      repository\n",
+		"\n  init\n      Set up a project here: detect the\n      folder and offer what fits\n",
 		"\n  up\n      Shortcut for " + root.Name() + " svc up\n",
 		"\n  services, runtime\n      Aliases of svc\n",
 		"\n  --json\n      Emit a JSON result\n",
@@ -412,12 +412,12 @@ func TestNestedHelpMatchesRootLayout(t *testing.T) {
 		}
 	}
 	project := renderHelp(findCommand(t, root, "project"), helpStyle{width: 80}, true)
-	for _, want := range []string{"  configure   Write a project default\n", "  list        List projects", "  show        Show where"} {
+	for _, want := range []string{"  configure   Write a project default\n", "  init        Set up a project", "  list        List projects", "  show        Show where"} {
 		if !strings.Contains(project, want) {
 			t.Errorf("project help lacks %q:\n%s", want, project)
 		}
 	}
-	for _, unwanted := range []string{"  init ", "  adopt ", "  scaffold "} {
+	for _, unwanted := range []string{"  adopt ", "  scaffold "} {
 		if strings.Contains(project, unwanted) {
 			t.Errorf("project help advertises %q:\n%s", unwanted, project)
 		}

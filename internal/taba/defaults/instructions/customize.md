@@ -80,8 +80,8 @@ available to each repository's init hook.
 `taba skills render`, `taba new`, `taba add-repo` and `taba catch-up`, each
 time in the collection that was rendered. A post-hook that adjusts the
 rendered result therefore sees the same collection whichever of these
-commands produced it. Initialising an ad-hoc collection (`taba init`, or an
-ad-hoc `taba new` before any repository is added) renders into a new,
+commands produced it. Initialising an ad-hoc collection (`taba new
+--standalone`, or an ad-hoc `taba new` before any repository is added) renders into a new,
 empty configuration that has no hooks yet, and runs none.
 
 A pre-hook can stop the action by exiting nonzero. A post-hook failure is

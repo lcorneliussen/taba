@@ -204,7 +204,12 @@ type AdHocRepoOptions struct {
 
 // RegisterAdHocRepo resolves a spec to a repository in this collection's
 // registry, recording it there and in the per-user registry when new.
+// In a member collection of a local project it records the repository in the
+// project's registry instead; see registerProjectRepo.
 func (c *Context) RegisterAdHocRepo(opt AdHocRepoOptions) (Repo, error) {
+	if c.LocalProject() {
+		return c.registerProjectRepo(opt)
+	}
 	if !c.AdHoc {
 		return Repo{}, errors.New("only an ad-hoc collection registers repositories on demand; edit the harness registry instead")
 	}

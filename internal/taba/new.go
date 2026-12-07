@@ -161,12 +161,15 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 	if !collectionNamePattern.MatchString(result.Collection) {
 		return result, fmt.Errorf("invalid collection name %q", result.Collection)
 	}
-	result.Repositories = []string{harnessRepo}
+	result.Repositories = []string{}
+	if harnessRepo != "" {
+		result.Repositories = append(result.Repositories, harnessRepo)
+	}
 	if primary != "" && primary != harnessRepo {
 		result.Repositories = append(result.Repositories, primary)
 	}
 	for _, name := range opt.Repos {
-		if name == "harness" || name == harnessRepo {
+		if name == "harness" || (harnessRepo != "" && name == harnessRepo) {
 			continue
 		}
 		repo, err := c.Repository(name)
@@ -216,6 +219,13 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 	if !c.harnessProvisioned {
 		if err := os.Mkdir(result.Collection, 0755); err != nil {
 			return result, err
+		}
+		if c.LocalProject() {
+			// A sibling of a local project's member belongs to the same
+			// project: its descriptor is what makes it a member.
+			if err := writeCollectionDescriptor(result.Collection, c.Project.Root); err != nil {
+				return result, err
+			}
 		}
 	}
 	if err := c.writeNewBases(opt, result.Collection); err != nil {

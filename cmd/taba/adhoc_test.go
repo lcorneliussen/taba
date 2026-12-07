@@ -28,7 +28,7 @@ func TestInitThenRetireInPlaceOutsideHerdr(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	if err := runWTC(t, "init"); err != nil {
+	if err := runWTC(t, "new", "--standalone"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".wtc", "config", "repos.yml")); err != nil {
