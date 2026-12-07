@@ -459,7 +459,7 @@ function refreshProgressText(entry) {
   return `${op.joined ? "Already refreshing" : "Refreshing"}${step ? `: ${step}` : "…"} · ${elapsedText(Date.now() - op.startedAt)}`;
 }
 const refreshProgress = (entry, view) => {
-  const node = el("span", { className: "wtc-refresh-progress", textContent: refreshProgressText(entry) });
+  const node = el("span", { className: "taba-refresh-progress", textContent: refreshProgressText(entry) });
   (entry.progressNodes ??= new Map()).set(view, node);
   return node;
 };

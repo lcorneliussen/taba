@@ -4491,9 +4491,9 @@ test("a clicked refresh shows its status run's step and elapsed time in card and
   const card = await mount("composer", data);
   const panelHost = container(), panel = mounts.panel(panelHost, card.context);
   await settle();
-  const control = (host) => [...host.all()].find(n => n.className === "wtc-refresh-control");
+  const control = (host) => [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? ""));
   const click = (host) => control(host).onclick({ preventDefault() {}, stopPropagation() {} });
-  const progress = (host) => [...host.all()].filter(n => n.className === "wtc-refresh-progress").map(n => n.textContent);
+  const progress = (host) => [...host.all()].filter(n => n.className === "taba-refresh-progress").map(n => n.textContent);
   const pending = [];
   controlledCollection = () => new Promise(resolve => pending.push(resolve));
   try {
@@ -4522,7 +4522,7 @@ test("a clicked refresh shows its status run's step and elapsed time in card and
     await settle();
     assert.deepEqual(progress(card.host), []);
     assert.equal(control(card.host).getAttribute("aria-busy"), "false");
-    assert.ok([...card.host.all()].some(n => n.className?.includes("wtc-header-feedback") && n.textContent === "Refreshed · no changes"));
+    assert.ok([...card.host.all()].some(n => n.className?.includes("header-feedback") && n.textContent === "Refreshed · no changes"));
     assert.match(panelHost.textContent, /Collection status refreshed in 2s; nothing changed\./);
   } finally { controlledCollection = undefined; panel.dispose(); card.view.dispose(); }
 });
@@ -4531,7 +4531,7 @@ test("a clicked refresh whose collection changed says it updated (#245)", async 
   const { host, view } = await mount("panel", collection([repo("api")]));
   controlledCollection = () => ({ ok: true, result: collection([repo("api", { ahead: 1, unpublished: 1 })]) });
   try {
-    await [...host.all()].find(n => n.className === "wtc-refresh-control").onclick({ preventDefault() {}, stopPropagation() {} });
+    await [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
     await settle();
     assert.match(host.textContent, /Collection status refreshed in 0s; updated\./);
   } finally { controlledCollection = undefined; view.dispose(); }
