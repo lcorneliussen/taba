@@ -617,7 +617,7 @@ export default {
     // What this plugin changes that wtc status reads (a checkout restored, a
     // pull request enlisted, a catch-up, a service started or stopped) moves
     // the status generation on: a status run of an older generation is not
-    // shared (startStatusRun).
+    // shared (wtcStatus).
     let statusGeneration = 0;
     const statusChanged = () => { statusGeneration++; };
     const checkoutRestore = registerCheckoutRestore(api, { collectionOf, collectionIdentity, getSessionEntry, worktreeOf, worktreeRecovery, run, onSettled: () => { recoveryCache = null; statusChanged(); } });
@@ -796,9 +796,6 @@ export default {
     const statusSettled = new Map();
     const statusKnown = new Map();
     let statusRunSeq = 0;
-    // The plugin's own account of its status runs (#623): how many it
-    // started, how many reads joined one in flight or reused one that had
-    // just finished. Counts only, since the gateway started.
     const statusCounts = { started: 0, joined: 0, reused: 0 };
     const remember = (map, key, value) => {
       if ((map.get(key)?.seq ?? -1) > value.seq) return;
@@ -807,9 +804,7 @@ export default {
       // One entry per collection and its sub-sessions; a bound for the rest.
       if (map.size > 200) map.delete(map.keys().next().value);
     };
-    // A run also records when it started and the most status runs the
-    // gateway had going at once while it ran, for the card's profile.
-    const startStatusRun = (argv, { fresh = false } = {}) => {
+    const wtcStatus = (argv, { fresh = false } = {}) => {
       const key = JSON.stringify(argv);
       let shared = statusRuns.get(key);
       let how = "joined";
@@ -849,11 +844,8 @@ export default {
         statusCounts.reused++;
         return { how: "reused", pending: Promise.resolve(last) };
       }
-      return startStatusRun(argv, { fresh });
+      return wtcStatus(argv, { fresh });
     };
-    // What the gateway knows of its own load, for the card when OpenClaw's
-    // system.info cannot be read: the host's load averages and logical CPUs.
-    // All-zero averages (Windows) are unknown, not idle.
     const gatewayHost = () => {
       const load = os.loadavg();
       return { cpuCount: os.cpus().length || null, loadAverage: load.some((n) => n > 0) ? load.map((n) => Math.round(n * 100) / 100) : null };
@@ -976,11 +968,6 @@ export default {
         state: states.some((r) => r.state === "failed") ? "failed" : refreshing ? "refreshing" : "complete",
         at, ageMs: at == null ? null : Math.max(0, Date.now() - at), refreshing,
       };
-      // Why the read took as long as it did (#623): per run, how it was
-      // obtained, how long it queued and ran, how many runs the gateway had
-      // going, and the CLI's own profile of a run that completed; then the
-      // gateway's counters and its host's load. Counts and durations only:
-      // no collection, repository or branch names.
       result.statusProfile = {
         schema: 1,
         runs: runs.map((r) => ({

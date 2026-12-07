@@ -350,7 +350,6 @@ function watchCollection(host, sessionKey, agentId, onChange) {
       const generation = entry.generation ?? 0, id = uuid();
       const operation = { host, agentId };
       entry.manual = operation;
-      // From the click to the first data shown and to the end (#623).
       const clickAt = Date.now();
       let firstDataMs = null;
       const finish = (state, status, extra = {}) => {
@@ -358,13 +357,8 @@ function watchCollection(host, sessionKey, agentId, onChange) {
         entry.manual = null;
         recordActivity(logKey, id, { state, status, ...extra });
       };
-      // The Action log's account of a refresh that ended: its timing, each
-      // status run's profile, and, when it was slow or timed out, how busy
-      // the host was then (added when known; it never holds up the result).
       const explain = (error) => {
         const totalMs = Date.now() - clickAt;
-        // A failed load left the previous read in place: its runs are not this
-        // refresh's, though its host facts are still the best fallback.
         const statusProfile = entry.data?.statusProfile;
         const slow = slowOrTimedOut(totalMs, [error, ...(error ? [] : entry.data?.warnings ?? [])].filter(Boolean).join(" "));
         const diagnostics = refreshDiagnostics({ firstDataMs, totalMs, statusProfile: error ? null : statusProfile });
@@ -466,8 +460,6 @@ function syncTimeLabels(root, entry, { composer = false } = {}) {
 }
 // What a view shows of a read, without when it was read: the age is a label
 // that ticks on its own, and a newer read of the same facts changes nothing.
-// The status profile changes with every read; what a view shows of it is the
-// busy badge, so that is all the stamp keeps.
 const stampData = (data) => {
   if (!data) return data;
   const { statusProfile, ...rest } = data;
@@ -1036,7 +1028,6 @@ function recordActivity(collection, id, item) {
   const previous = records.get(id);
   // A late handoff response cannot undo a verified native recovery receipt.
   const updated = previous?.completedRecovery ? { ...previous, ...item, state:previous.state, status:previous.status, detail:previous.detail, followUp:undefined, at:previous.at } : { ...previous, ...item, at: Date.now() };
-  // When it started running, to tell a slow action when it ends (#623).
   if (updated.startedAt == null && updated.state === "running") updated.startedAt = updated.at;
   records.set(id, updated);
   while (records.size > 100) {
@@ -1046,8 +1037,6 @@ function recordActivity(collection, id, item) {
   }
   activityStore.set(collection, records);
   for (const [key, entry] of store) if (key === collection || entry.data?.collection?.sessionKey === collection) for (const notify of entry.listeners) notify(entry);
-  // An action other than a refresh (which explains itself) that ran slow or
-  // timed out is shown with how busy the host was when it ended.
   if (previous?.state === "running" && updated.state !== "running" && updated.action !== "refresh" && updated.startedAt != null && !updated.busyness
     && slowOrTimedOut(updated.at - updated.startedAt, `${updated.status ?? ""} ${updated.detail ?? ""}`)) {
     const viewed = [...store].find(([key, entry]) => (key === collection || entry.data?.collection?.sessionKey === collection) && entry.readHost)?.[1];
@@ -1055,16 +1044,12 @@ function recordActivity(collection, id, item) {
   }
   return updated;
 }
-// Adds what became known later to an entry, without making it newer.
 function annotateActivity(collection, id, fields) {
   const records = activityStore.get(collection), item = records?.get(id);
   if (!item) return;
   records.set(id, { ...item, ...fields });
   notifyFactFeedback(collection);
 }
-// How busy the host is now: OpenClaw's system.info when this connection may
-// read it, else the load the gateway plugin reported with the collection.
-// Never throws and never waits long; null when nothing is known.
 const SYSTEM_INFO_WAIT_MS = 3000;
 async function hostBusyness(host, gatewayHost) {
   let timer;

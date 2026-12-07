@@ -136,7 +136,6 @@ let bitbucketRefusedAction;
 let bitbucketConfirmResult;
 let bitbucketPublishError;
 let bitbucketDropDescription = false;
-// What OpenClaw's system.info answers (#623), and how often it was asked.
 let systemInfo = {};
 let systemInfoCalls = 0;
 const hostRequest = async (method, params) => {
@@ -4306,8 +4305,6 @@ test("a read that fails leaves a follow-up that was due in place", async () => {
   } finally { controlledCollection = undefined; }
 });
 
-// #623: why a refresh or an action was slow, in the Action log, and a badge
-// on the card when the gateway is busy.
 const PROFILE_623 = { schema: 1, outcome: "complete", wall_ms: 58000, phases: { git_ms: 6000, forge_ms: 49000, services_ms: 3000 }, forge_calls: [{ kind: "pr", client: "gh", count: 23, failed: 0, total_ms: 48000, max_ms: 7000 }], budget: {}, waits: {} };
 const profiledCollection = ({ warnings = [], inFlight = 1, concurrent = 1, host = { cpuCount: 4, loadAverage: [0.5, 0.5, 0.5] }, outcome = "complete" } = {}) => ({
   ...collection([repo("api")]), warnings,

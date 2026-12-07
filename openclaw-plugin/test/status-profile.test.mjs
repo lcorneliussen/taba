@@ -1,5 +1,3 @@
-// The words the Collection card uses for why a read was slow (#623): a status
-// profile, the plugin's run account, and the host's busyness.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { busynessFrom, busynessText, contentionBadge, profileSummary, refreshDiagnostics, runSummary, seconds, slowOrTimedOut, SLOW_ACTION_MS } from "../dist/control-ui/v1/status-profile.js";
@@ -54,14 +52,11 @@ test("busyness comes from system.info, else from the gateway's own host reading"
   assert.deepEqual(b, { source: "system.info", cpuCount: 2, load1: 8, load5: 6, gatewayCores: 1.9, hostUtilization: 0.97, delayP99Ms: 120, degraded: true });
   assert.equal(busynessText(b), "host at 4× load (8 on 2 cores), host CPU 97 %, gateway CPU 1.9 cores, event-loop p99 120 ms (degraded)");
 
-  // system.info refused, or answered without the host's cores.
   const fallback = busynessFrom(null, { cpuCount: 8, loadAverage: [2, 1.5, 1] });
   assert.equal(fallback.source, "gateway");
   assert.equal(busynessText(fallback), "host load 2 on 8 cores (not saturated)");
   assert.equal(busynessFrom({}, { cpuCount: 8, loadAverage: [2, 1.5, 1] }).source, "gateway");
 
-  // An unknown reading is not zero: all-zero averages (Windows) and missing
-  // fields leave nothing to say.
   assert.equal(busynessFrom(null, { cpuCount: 4, loadAverage: [0, 0, 0] }), null);
   assert.equal(busynessFrom(null, null), null);
   assert.equal(busynessText(null), "host busyness unavailable");
@@ -71,7 +66,7 @@ test("busyness comes from system.info, else from the gateway's own host reading"
 test("an action is explained when it was slow or timed out", () => {
   assert.equal(slowOrTimedOut(SLOW_ACTION_MS - 1, "done"), false);
   assert.equal(slowOrTimedOut(SLOW_ACTION_MS, "done"), true);
-  assert.equal(slowOrTimedOut(200, "wtc status timed out after 60 s"), true);
+  assert.equal(slowOrTimedOut(200, "taba status timed out after 60 s"), true);
   assert.equal(slowOrTimedOut(undefined, undefined), false);
 });
 
@@ -83,7 +78,6 @@ test("the busy badge warns of several runs at once or a host load above its core
   assert.equal(runs.text, "Busy");
   assert.match(runs.title, /3 status runs at once on this gateway/);
   assert.match(runs.title, /closing idle conversations' collection panels/);
-  // Sustained load (5 minutes), not a spike in the last minute.
   assert.equal(contentionBadge({ ...quiet, gateway: { inFlight: 0, host: { cpuCount: 2, loadAverage: [9, 1.5, 1] } } }), null);
   assert.match(contentionBadge({ ...quiet, gateway: { inFlight: 0, host: { cpuCount: 2, loadAverage: [3, 2.5, 2] } } }).title, /host load 2\.5 on 2 cores over 5 minutes/);
   assert.match(contentionBadge({ runs: [], gateway: { inFlight: 4 } }).title, /4 status runs/);

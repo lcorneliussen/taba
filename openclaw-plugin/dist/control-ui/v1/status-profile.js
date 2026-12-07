@@ -1,22 +1,9 @@
-// Why a collection read was slow, in words for the card's Action log (#623):
-// the status profile the gateway's `taba status <name> --json` reports, the
-// plugin's own timing of that run, and how busy the host was. Plain functions
-// of plain data: no DOM, no clock, no request, so tests can feed them fixtures.
-//
-// Everything here is counts and durations. Profiles carry no names, paths or
-// credentials, and nothing here adds any.
-
-// An action that takes this long, or times out, is shown with the host's
-// busyness at the moment it ended.
 export const SLOW_ACTION_MS = 10000;
-// Several status runs at once on one gateway: each takes as long as all of
-// them together on a small host (#602).
 export const CONCURRENT_RUNS_WARN = 3;
 
 const finite = (n) => typeof n === "number" && Number.isFinite(n);
 const nonNegative = (n) => (finite(n) && n >= 0 ? n : null);
 
-// "58 s", "1.2 s", "340 ms": precise enough to compare, short enough to scan.
 export function seconds(ms) {
   if (!finite(ms) || ms < 0) return "?";
   if (ms < 1000) return `${Math.round(ms)} ms`;
@@ -27,16 +14,9 @@ const number = (n, digits = 1) => String(Number(n.toFixed(digits)));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const PHASES = [["fetch", "fetch_ms"], ["git", "git_ms"], ["forge", "forge_ms"], ["builds", "builds_ms"], ["services", "services_ms"], ["publish", "publish_ms"], ["other", "other_ms"]];
-// Labels come from fixed lists in the CLI; anything else is shown as "other"
-// rather than repeated, in case a future profile carries something unexpected.
 const KNOWN_CLIENTS = new Set(["twg", "gh", "bb", "rest", "other"]);
 const client = (c) => (KNOWN_CLIENTS.has(c) ? c : "other");
 
-// One line for a status profile (schema 1), the way the issue sketches it:
-// `58 s: forge 49 s (23 twg calls, max 7 s), git 6 s`. Phases under 1 % of
-// the wall time, and empty ones, are left out; at most three are named.
-// Budget refusals and waits follow when there were any. Null when the
-// profile is missing or of a shape this card does not know.
 export function profileSummary(profile) {
   if (!profile || profile.schema !== 1 || !finite(profile.wall_ms)) return null;
   const wall = Math.max(0, profile.wall_ms);
@@ -68,9 +48,6 @@ export function profileSummary(profile) {
   return parts.length ? `${head}: ${parts.join("; ")}` : head;
 }
 
-// The plugin's own account of one status run (statusProfile.runs[]), in
-// words: how it was obtained, how long it queued behind the collection's
-// earlier runs, how long it ran and how many runs the gateway had going.
 export function runSummary(run) {
   if (!run || typeof run !== "object") return null;
   const role = run.role === "worker" ? "Worker status" : "Status";
@@ -85,10 +62,6 @@ export function runSummary(run) {
   return bits.length || profile ? `${role}: ${[...bits, profile ? `profile ${profile}` : null].filter(Boolean).join("; ")}` : null;
 }
 
-// Host busyness from OpenClaw's `system.info` (preferred: it also knows the
-// gateway's CPU and event-loop delay), else from the host facts the gateway
-// plugin returned with the collection. Null when neither says anything.
-// Missing fields stay missing: an unknown reading is not zero.
 export function busynessFrom(systemInfo, gatewayHost) {
   const info = systemInfo && typeof systemInfo === "object" ? systemInfo : null;
   const fromInfo = info && finite(info.cpuCount) && info.cpuCount > 0;
@@ -110,11 +83,8 @@ export function busynessFrom(systemInfo, gatewayHost) {
   return out;
 }
 
-// How loaded the host was relative to its cores, from the 1-minute average.
 export const loadRatio = (b) => (b && finite(b.load1) && finite(b.cpuCount) && b.cpuCount > 0 ? b.load1 / b.cpuCount : null);
 
-// "host at 4× load (8 on 2 cores), gateway CPU 1.9 cores, event-loop p99
-// 120 ms": what was happening on the host when an action ended.
 export function busynessText(b) {
   if (!b) return "host busyness unavailable";
   const parts = [];
@@ -126,14 +96,10 @@ export function busynessText(b) {
   return parts.length ? parts.join(", ") : "host busyness unavailable";
 }
 
-// Whether an action that ended now is worth explaining with the host's state.
 export function slowOrTimedOut(durationMs, message) {
   return (finite(durationMs) && durationMs >= SLOW_ACTION_MS) || /timed out/i.test(String(message ?? ""));
 }
 
-// The card's warning before it hurts: several status runs at once on the
-// gateway, or a host whose load has stayed above its core count (5-minute
-// average). Null when neither. `title` says what to do about it.
 export function contentionBadge(statusProfile) {
   if (!statusProfile || typeof statusProfile !== "object") return null;
   const runs = Array.isArray(statusProfile.runs) ? statusProfile.runs : [];
@@ -151,9 +117,6 @@ export function contentionBadge(statusProfile) {
   };
 }
 
-// The lines a collection refresh adds to its Action log entry: when the
-// first data came, how long the whole refresh took, each run's account,
-// and the host's busyness when it was slow or timed out.
 export function refreshDiagnostics({ firstDataMs, totalMs, statusProfile, busyness, slow }) {
   const lines = [];
   const timing = [nonNegative(firstDataMs) != null ? `first data after ${seconds(firstDataMs)}` : null, nonNegative(totalMs) != null ? `done after ${seconds(totalMs)}` : null].filter(Boolean);

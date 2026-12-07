@@ -683,7 +683,6 @@ test("a run that started before a change is not what a later read knows", async 
   assert.equal(later.repos[0].ahead, undefined);
 });
 
-// #623: why a read took as long as it did, without names.
 const PROFILE = { schema: 1, outcome: "complete", wall_ms: 58000, phases: { fetch_ms: 0, git_ms: 6000, forge_ms: 49000, builds_ms: 0, services_ms: 3000, publish_ms: 0, other_ms: 0 }, forge_calls: [{ kind: "pr", client: "gh", count: 23, failed: 0, total_ms: 48000, max_ms: 7000 }], budget: { admitted: 0, deferred: 0, skipped: 0, rate_limited: 0, cached: 0 }, waits: { admissions: 0, admission_ms: 0, locks: 0, lock_ms: 0 } };
 const profiled = (name, path) => JSON.stringify({ [name]: { repos: [{ repo: "site", path, branch: `openclaw/${name}` }], profile: PROFILE } });
 
@@ -708,7 +707,6 @@ test("a read carries each run's profile and the plugin's account of it, with cou
     const host = r.statusProfile.gateway.host;
     assert.ok(host.cpuCount > 0);
     assert.ok(host.loadAverage === null || (host.loadAverage.length === 3 && host.loadAverage.every(Number.isFinite)));
-    // No collection, repository, branch or path appears in the profile.
     const text = JSON.stringify(r.statusProfile);
     for (const secret of ["9-x", "site", "/worktrees", "openclaw/", "agent:main"]) assert.ok(!text.includes(secret), secret);
   }
