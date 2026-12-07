@@ -295,55 +295,6 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		}
 	}
 
-	// Resolve the target permission independently of the creating collection.
-	if _, err := target.ValidateControlRoot(); err != nil {
-		return result, err
-	}
-	if err := target.ValidateEnvSupport(); err != nil {
-		return result, err
-	}
-	if err := target.RunHook("env.pre", nil); err != nil {
-		return result, err
-	}
-	env, err := target.RenderEnv()
-	if err != nil {
-		return result, err
-	}
-	if err := target.WriteEnv(env); err != nil {
-		return result, err
-	}
-	if err := target.EnsureEnvSupport(); err != nil {
-		return result, err
-	}
-	if err := target.TrustMise(); err != nil {
-		return result, err
-	}
-	if err := target.RunHook("env.post", nil); err != nil {
-		return result, err
-	}
-	if err := target.RunHook("secrets.link.pre", nil); err != nil {
-		return result, err
-	}
-	if _, err := target.LinkSecrets(SecretLinkOptions{}); err != nil {
-		return result, err
-	}
-	if err := target.RunHook("secrets.link.post", nil); err != nil {
-		return result, err
-	}
-	if _, err := target.RenderSkillsWithHooks(SkillRenderOptions{SeedScope: true}); err != nil {
-		return result, err
-	}
-	if _, err := os.Stat(filepath.Join(target.Harness, ".mcp-servers.yml")); err == nil {
-		outputs, err := target.RenderMCP()
-		if err != nil {
-			return result, err
-		}
-		if _, err := target.WriteMCP(outputs, false); err != nil {
-			return result, err
-		}
-	} else if !os.IsNotExist(err) {
-		return result, err
-	}
 	paths := make([]string, 0, len(result.Repositories))
 	for _, name := range result.Repositories {
 		if name == harnessRepo {
@@ -352,11 +303,9 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 			paths = append(paths, filepath.Join(result.Collection, name))
 		}
 	}
-	sort.Strings(paths)
-	for _, path := range paths {
-		target.runRepoLifecycle(path, "init")
+	if err := target.prepareCollection(paths); err != nil {
+		return result, err
 	}
-	_, _ = target.AgentToolchainPath(true) // A bare agent shell can fill this later.
 	ctx := target.Prompts()
 	var branchNote prompts.Text
 	switch {
@@ -407,4 +356,66 @@ func defaultSource(source string) string {
 
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+// prepareCollection runs the setup every new collection gets once its
+// worktrees exist: environment, secrets links, skills with the scope seed,
+// MCP configuration and the init hook of each worktree in paths. Each step is
+// idempotent, so a setup that stopped part way can run it again.
+func (c *Context) prepareCollection(paths []string) error {
+	// Resolve the target permission independently of the creating collection.
+	if _, err := c.ValidateControlRoot(); err != nil {
+		return err
+	}
+	if err := c.ValidateEnvSupport(); err != nil {
+		return err
+	}
+	if err := c.RunHook("env.pre", nil); err != nil {
+		return err
+	}
+	env, err := c.RenderEnv()
+	if err != nil {
+		return err
+	}
+	if err := c.WriteEnv(env); err != nil {
+		return err
+	}
+	if err := c.EnsureEnvSupport(); err != nil {
+		return err
+	}
+	if err := c.TrustMise(); err != nil {
+		return err
+	}
+	if err := c.RunHook("env.post", nil); err != nil {
+		return err
+	}
+	if err := c.RunHook("secrets.link.pre", nil); err != nil {
+		return err
+	}
+	if _, err := c.LinkSecrets(SecretLinkOptions{}); err != nil {
+		return err
+	}
+	if err := c.RunHook("secrets.link.post", nil); err != nil {
+		return err
+	}
+	if _, err := c.RenderSkillsWithHooks(SkillRenderOptions{SeedScope: true}); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(c.Harness, ".mcp-servers.yml")); err == nil {
+		outputs, err := c.RenderMCP()
+		if err != nil {
+			return err
+		}
+		if _, err := c.WriteMCP(outputs, false); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
+		c.runRepoLifecycle(path, "init")
+	}
+	_, _ = c.AgentToolchainPath(true) // A bare agent shell can fill this later.
+	return nil
 }

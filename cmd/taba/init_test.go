@@ -25,13 +25,14 @@ func initEnv(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", "/usr/bin:/bin")
-	t.Setenv("WTC_DATA_HOME", filepath.Join(work, "data"))
+	t.Setenv("TABA_DATA_HOME", filepath.Join(work, "data"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(work, "config"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(work, "share"))
 	t.Setenv("HOME", filepath.Join(work, "home"))
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(work, "gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	for _, name := range []string{"WTC_COLLECTION", "TABA_COLLECTION", "HERDR_ENV", "WTC_MULTIPLEXER", "TABA_MULTIPLEXER", "WTC_HARNESS_REPO", "TABA_HARNESS_REPO"} {
+	for _, name := range []string{"HERDR_ENV", "TABA_COLLECTION", "TABA_MULTIPLEXER", "TABA_HARNESS_REPO",
+		"WTC_COLLECTION", "WTC_MULTIPLEXER", "WTC_HARNESS_REPO", "WTC_DATA_HOME"} { // taba:allow-wtc: both spellings are read, so both are cleared
 		t.Setenv(name, "")
 	}
 	writeFile(t, filepath.Join(work, "gitconfig"), "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n")
@@ -439,7 +440,7 @@ func TestAdHocProjectEndToEnd(t *testing.T) {
 	if err != nil || !strings.Contains(string(registry), "name: api") {
 		t.Fatalf("project registry: %v\n%s", err, registry)
 	}
-	if data, _ := os.ReadFile(filepath.Join(base, "data", "repos.yml")); strings.Contains(string(data), "api") {
+	if data, _ := os.ReadFile(filepath.Join(filepath.Dir(base), "data", "repos.yml")); strings.Contains(string(data), "api") {
 		t.Fatalf("an ad-hoc project wrote the per-user registry:\n%s", data)
 	}
 	if _, _, err := initCLI(t, root, "new", "yz", "api", "--no-open", "--json"); err != nil {
@@ -536,11 +537,13 @@ func TestInitFromProjectRepository(t *testing.T) {
 	if _, _, err := initCLI(t, root, "init", "--remote", remote, "--yes", "--json"); err != nil {
 		t.Fatalf("rerun: %v", err)
 	}
-	// Without the collection, a rerun completes it.
-	if err := os.RemoveAll(filepath.Join(root, "second")); err != nil {
+	// A project that has its owner and root selection but not this
+	// collection gets it from a rerun naming it, with a relative remote.
+	rel, err := filepath.Rel(root, remote)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := initCLI(t, root, "init", "--remote", remote, "--collection", "second", "--ref", "origin/main", "--yes", "--json"); err != nil {
+	if _, _, err := initCLI(t, root, "init", "--remote", rel, "--collection", "second", "--ref", "origin/main", "--yes", "--json"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "second", "harness", ".harness-repos.yml")); err != nil {
@@ -581,6 +584,11 @@ func TestNewStandalone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(base, "named", "api", "README.md")); err != nil {
 		t.Fatalf("named folder lacks api: %v", err)
 	}
+	// Standalone collections use the isolated per-user registry, which also
+	// shows the ad-hoc project test checks the right place.
+	if data, err := os.ReadFile(filepath.Join(filepath.Dir(base), "data", "repos.yml")); err != nil || !strings.Contains(string(data), "api") {
+		t.Fatalf("per-user registry: %v\n%s", err, data)
+	}
 	busy := filepath.Join(base, "busy")
 	writeFile(t, filepath.Join(busy, "notes.txt"), "mine\n")
 	if _, _, err := initCLI(t, busy, "new", "--standalone"); err == nil {
@@ -606,10 +614,92 @@ func TestNewStandalone(t *testing.T) {
 		t.Fatalf("the standalone collection was enlisted: %v", err)
 	}
 	env, err := os.ReadFile(filepath.Join(inside, ".env.collection"))
-	if err != nil || !strings.Contains(string(env), "WTC_CONFIG_ROOT='"+filepath.Join(inside, ".config")+"'") {
+	if err != nil || !strings.Contains(string(env), "TABA_CONFIG_ROOT='"+filepath.Join(inside, ".config")+"'") {
 		t.Fatalf("secrets root is not the collection's own: %v\n%s", err, env)
 	}
 	if _, _, err := initCLI(t, here, "new", "--standalone", "--issue", "x-1"); err == nil {
 		t.Fatal("--standalone took --issue")
+	}
+}
+
+// TestInitRemoteResumesAnInterruptedSetup: a run that stopped after cloning,
+// or after creating the collection but before mise install finished, is
+// completed by a rerun rather than reported as done.
+func TestInitRemoteResumesAnInterruptedSetup(t *testing.T) {
+	base := initEnv(t)
+	remote, _ := syntheticRemote(t, base, "example-harness", map[string]string{
+		".harness-repos.yml": "schema_version: 1\nrepos:\n  - name: example-harness\n    remote: {remote}\n    default_ref: origin/main\n",
+		".taba-version":      "0.2.12\n",
+		"taba.toml":          "",
+	})
+
+	// Only the clone: init alone refuses the leftover, --remote completes it.
+	cloned := filepath.Join(base, "cloned")
+	if err := os.MkdirAll(filepath.Join(cloned, ".bare"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, cloned, "clone", "-q", "--bare", remote, filepath.Join(cloned, ".bare", "example-harness.git"))
+	if out, _, err := initCLI(t, cloned, "init", "--json"); err == nil || !slices.Contains(decodeInit(t, out).Data.Blocking, ".bare") {
+		t.Fatalf("leftover clone not named: %v\n%s", err, out)
+	}
+	dry, _, err := initCLI(t, cloned, "init", "--remote", remote, "--dry-run", "--json")
+	if plan := decodeInit(t, dry).Data; err != nil || !plan.Resumed || !plan.Steps[0].Done {
+		t.Fatalf("resume plan: %v\n%s", err, dry)
+	}
+	if _, _, err := initCLI(t, cloned, "init", "--remote", remote, "--yes", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cloned, "main", "harness", ".harness-repos.yml")); err != nil {
+		t.Fatalf("resumed setup has no collection: %v", err)
+	}
+
+	// mise install fails once, after the collection exists.
+	stub := filepath.Join(base, "stub")
+	calls := filepath.Join(base, "mise-calls")
+	writeFile(t, filepath.Join(stub, "mise"), "#!/bin/sh\necho \"$1\" >> "+calls+"\nif [ \"$1\" = install ] && [ ! -e "+filepath.Join(base, "mise-ok")+" ]; then echo 'download failed' >&2; exit 1; fi\nexit 0\n")
+	if err := os.Chmod(filepath.Join(stub, "mise"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", stub+":/usr/bin:/bin")
+	failed := filepath.Join(base, "failed")
+	if err := os.MkdirAll(failed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := initCLI(t, failed, "init", "--remote", remote, "--yes", "--json"); err == nil || !strings.Contains(err.Error(), "mise install failed") {
+		t.Fatalf("first run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(failed, "main", "harness")); err != nil {
+		t.Fatalf("the failure was not after the collection: %v", err)
+	}
+	again, _, err := initCLI(t, failed, "init", "--remote", remote, "--dry-run", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range decodeInit(t, again).Data.Steps {
+		if s.Action == "run" && s.Done {
+			t.Fatalf("rerun would skip the setup that failed:\n%s", again)
+		}
+	}
+	writeFile(t, filepath.Join(base, "mise-ok"), "")
+	if _, _, err := initCLI(t, failed, "init", "--remote", remote, "--yes", "--json"); err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	log, _ := os.ReadFile(calls)
+	if strings.Count(string(log), "install\n") != 2 {
+		t.Fatalf("mise install ran %d times, want 2:\n%s", strings.Count(string(log), "install\n"), log)
+	}
+
+	// A folder that does not exist yet inside a checkout is refused too.
+	checkout := filepath.Join(base, "checkout")
+	if err := os.MkdirAll(checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, checkout, "init", "-q")
+	out, _, err := initCLI(t, checkout, "init", "new-folder", "--local", "--yes", "--json")
+	if err == nil || decodeInit(t, out).Data.Place != taba.InitUnrelatedFolder {
+		t.Fatalf("new folder inside a checkout: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(checkout, "new-folder")); !os.IsNotExist(err) {
+		t.Fatalf("init wrote inside the checkout: %v", err)
 	}
 }

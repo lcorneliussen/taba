@@ -173,19 +173,26 @@ func DetectInit(dir string) (InitPlan, error) {
 		plan.Options = append(plan.Options, InitOption{Choice: InitPromote, Flag: "--promote", Label: "Promote this ad-hoc collection to a project, keeping its checkouts", Default: true, Planned: true, Issue: "#152"})
 		return plan, nil
 	}
-	if statErr == nil {
-		if top, err := gitOutput("-C", plan.Directory, "rev-parse", "--path-format=absolute", "--show-toplevel"); err == nil && top != "" {
-			if !sameCanonicalPath(top, plan.Directory) {
-				plan.Place = InitUnrelatedFolder
-				plan.Blocking = []string{top}
-				plan.Reason = fmt.Sprintf("this folder is inside the Git checkout %s; run init at its top level to adopt it, or choose a folder outside it", top)
-				plan.Next = unrelatedNext()
-				return plan, nil
-			}
-			plan.Place = InitGitCheckout
-			plan.Options = append(plan.Options, InitOption{Choice: InitAdopt, Flag: "--adopt", Label: "Adopt this checkout in place into a project, keeping local work", Default: true, Planned: true, Issue: "#569"})
+	// A folder that does not exist yet is checked where it would be made: a
+	// new folder inside a checkout is still inside that checkout.
+	probe := plan.Directory
+	for {
+		if _, err := os.Stat(probe); err == nil || filepath.Dir(probe) == probe {
+			break
+		}
+		probe = filepath.Dir(probe)
+	}
+	if top, err := gitOutput("-C", probe, "rev-parse", "--path-format=absolute", "--show-toplevel"); err == nil && top != "" {
+		if !sameCanonicalPath(top, plan.Directory) {
+			plan.Place = InitUnrelatedFolder
+			plan.Blocking = []string{top}
+			plan.Reason = fmt.Sprintf("this folder is inside the Git checkout %s; run init at its top level to adopt it, or choose a folder outside it", top)
+			plan.Next = unrelatedNext()
 			return plan, nil
 		}
+		plan.Place = InitGitCheckout
+		plan.Options = append(plan.Options, InitOption{Choice: InitAdopt, Flag: "--adopt", Label: "Adopt this checkout in place into a project, keeping local work", Default: true, Planned: true, Issue: "#569"})
+		return plan, nil
 	}
 	plan.Kept, plan.Blocking, err = folderContents(plan.Directory)
 	if err != nil {
@@ -319,6 +326,13 @@ func PlanInit(opt InitOptions) (InitPlan, error) {
 	if opt.Choice == InitRemote && opt.Remote == "" {
 		return plan, errors.New("--remote needs the project repository's clone URL")
 	}
+	// A local path is recorded as origin absolutely, so a rerun from another
+	// directory still recognizes its own clone.
+	if info, err := os.Stat(opt.Remote); opt.Remote != "" && err == nil && info.IsDir() {
+		if abs, err := filepath.Abs(opt.Remote); err == nil {
+			opt.Remote = abs
+		}
+	}
 	// A rerun of an interrupted remote setup finds its own leftovers: the
 	// project repository's owner and, once written, the root selection.
 	if opt.Choice == InitRemote && !plan.Offers(InitRemote) {
@@ -415,7 +429,8 @@ func planLocal(plan *InitPlan) error {
 }
 
 // applyLocal writes a local project. The descriptor comes last: until it
-// exists the folder is not a project, and a rerun completes the rest.
+// exists the folder is not a project. A rerun after a failure part way finds
+// the leftover .bare and .taba and refuses, naming them; it does not resume.
 func applyLocal(plan InitPlan) error {
 	root := plan.Directory
 	if err := os.MkdirAll(filepath.Join(root, ".bare"), 0755); err != nil {
@@ -512,7 +527,7 @@ func planRemote(plan *InitPlan, opt InitOptions) error {
 	owner := filepath.Join(root, ".bare", name+".git")
 	_, ownerErr := os.Lstat(owner)
 	_, selectionErr := os.Lstat(filepath.Join(root, RootSelectionFile))
-	_, targetErr := os.Lstat(plan.Target)
+	_, harnessErr := os.Lstat(filepath.Join(plan.Target, "harness"))
 	if _, err := os.Lstat(root); os.IsNotExist(err) {
 		plan.Steps = append(plan.Steps, InitStep{Action: "create", Path: root, Detail: "the project folder"})
 	}
@@ -525,8 +540,8 @@ func planRemote(plan *InitPlan, opt InitOptions) error {
 		InitStep{Action: "fetch", Path: owner, Detail: "fetch origin"},
 		InitStep{Action: "check", Path: owner, Detail: "it is a project repository: its .harness-repos.yml declares it and it pins a CLI release"},
 		InitStep{Action: "write", Path: filepath.Join(root, RootSelectionFile), Detail: branding.Text("selects the {{command}} release the project repository pins at the project root"), Done: selectionErr == nil},
-		InitStep{Action: "checkout", Path: filepath.Join(plan.Target, "harness"), Detail: "the project repository, detached at " + ref, Done: targetErr == nil},
-		InitStep{Action: "run", Path: plan.Target, Detail: "collection setup: environment, secrets links, skills with the scope seed, MCP configuration, repository init hooks, mise trust and install", Done: targetErr == nil},
+		InitStep{Action: "checkout", Path: filepath.Join(plan.Target, "harness"), Detail: "the project repository, detached at " + ref, Done: harnessErr == nil},
+		InitStep{Action: "run", Path: plan.Target, Detail: "collection setup: environment, secrets links, skills with the scope seed, MCP configuration, repository init hooks, mise trust and install; a rerun repeats it, since every step of it is idempotent"},
 	)
 	for _, name := range plan.Kept {
 		detail := "left as it is"
@@ -548,6 +563,8 @@ func planRemote(plan *InitPlan, opt InitOptions) error {
 // skips what a previous, interrupted run already completed.
 func applyRemote(plan InitPlan) (*Context, error) {
 	root := plan.Directory
+	_, rootErr := os.Lstat(root)
+	_, bareErr := os.Lstat(filepath.Join(root, ".bare"))
 	if err := os.MkdirAll(filepath.Join(root, ".bare"), 0755); err != nil {
 		return nil, err
 	}
@@ -569,9 +586,15 @@ func applyRemote(plan InitPlan) (*Context, error) {
 	}
 	if _, err := resolveRootSource(root, plan.name); err != nil {
 		if created {
-			// Not a project repository: leave the folder as it was.
+			// Not a project repository: remove what this run made, the
+			// clone, .bare and the project folder, but nothing older.
 			_ = os.RemoveAll(owner)
-			_ = os.Remove(filepath.Join(root, ".bare"))
+			if os.IsNotExist(bareErr) {
+				_ = os.Remove(filepath.Join(root, ".bare"))
+			}
+			if os.IsNotExist(rootErr) {
+				_ = os.Remove(root)
+			}
 		}
 		return nil, fmt.Errorf("%s is not a project repository: %w. A project repository carries .harness-repos.yml listing itself and pins a CLI release; %s harness init scaffolds one, and %s init --local starts without one", plan.Remote, err, branding.Name(), branding.Name())
 	}
@@ -579,11 +602,28 @@ func applyRemote(plan InitPlan) (*Context, error) {
 		return nil, err
 	}
 	if _, err := os.Lstat(plan.Target); err == nil {
+		// An earlier run created the collection and may have stopped before
+		// its setup or mise install finished: repeat both.
+		harness := filepath.Join(plan.Target, "harness")
+		if _, err := os.Lstat(harness); err != nil {
+			return nil, fmt.Errorf("%s exists without the project repository checkout; move it aside and rerun", plan.Target)
+		}
 		c, err := OpenCollection(plan.Target)
 		if err != nil {
 			return nil, fmt.Errorf("%s exists but is not a collection of this project: %w", plan.Target, err)
 		}
-		return c, nil
+		paths := []string{harness}
+		for _, repo := range c.Registry.Repos {
+			if dir := c.WorktreeDir(repo.Name); dir != harness {
+				if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+					paths = append(paths, dir)
+				}
+			}
+		}
+		if err := c.prepareCollection(paths); err != nil {
+			return c, err
+		}
+		return c, c.InstallMise()
 	}
 	opt := NewOptions{Slug: filepath.Base(plan.Target)}
 	if plan.Ref != "" {
