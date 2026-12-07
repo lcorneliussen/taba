@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"taba.sh/taba/internal/branding"
 )
@@ -43,7 +44,7 @@ func (c *Context) ConfigureProjectTunnel(opt ProjectTunnelOptions) (ProjectTunne
 		return result, fmt.Errorf("name the project tunnel default")
 	}
 	if opt.Disable == (opt.DefinitionFile != "") {
-		return result, fmt.Errorf("give either --definition <file> with the complete entry or --disable")
+		return result, ProjectTunnelChoiceError(opt.Service, opt.Name)
 	}
 	project, _, err := c.tunnelPolicyPaths()
 	if err != nil {
@@ -83,4 +84,35 @@ func (c *Context) ConfigureProjectTunnel(opt ProjectTunnelOptions) (ProjectTunne
 	result.RuntimeResult = run
 	result.Action = "project-tunnel"
 	return result, err
+}
+
+func ProjectTunnelChoiceError(service, name string) error {
+	repo, svc := "<repo>", service
+	if r, s, ok := strings.Cut(service, "/"); ok && r != "" && s != "" {
+		repo, svc = r, s
+	}
+	if svc == "" {
+		svc = "<service>"
+	}
+	if name == "" {
+		name = "<name>"
+	}
+	table := fmt.Sprintf("tunnels.%s.%s.%s", repo, svc, name)
+	return fmt.Errorf(`give either --definition <file> with the complete entry or --disable.
+The file is a tunnel policy document holding schema = 1 and exactly one
+[%[1]s] table, such as
+
+  schema = 1
+  [%[1]s]
+  provider = "tailscale"
+  mode = "serve"
+  access = "tailnet"
+  start_with_service = true
+  [%[1]s.inputs]
+  socket = "/var/run/tailscaled.socket"
+  node_id = "<host node id>"
+  dns_name = "<host>.<tailnet>.ts.net"
+
+A project default may leave out options.listener_port: each collection then
+listens on its own service port.`, table)
 }

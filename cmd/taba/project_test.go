@@ -52,7 +52,7 @@ func TestProjectConfigureTunnelCommandShape(t *testing.T) {
 		}
 	}
 	help, _, _ := projectCLI(t, dir, "project", "configure", "tunnel", "--help")
-	for _, want := range []string{"<service> <name>", ".config/tunnels.toml", "--definition", "--disable", "svc tunnel"} {
+	for _, want := range []string{"<service> <name>", ".config/tunnels.toml", "--definition", "--disable", "svc tunnel", "schema = 1", "[tunnels.<repo>.<service>.<name>]", "template"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("project configure tunnel help lacks %q:\n%s", want, help)
 		}
@@ -68,7 +68,7 @@ func TestProjectConfigureTunnelCommandShape(t *testing.T) {
 			t.Errorf("%s accepted: %v", label, args)
 		}
 	}
-	if _, _, err := projectCLI(t, dir, "project", "configure", "tunnel", "web", "tailnet"); err == nil || !strings.Contains(err.Error(), "--definition") || !strings.Contains(err.Error(), "--disable") {
+	if _, _, err := projectCLI(t, dir, "project", "configure", "tunnel", "web", "tailnet"); err == nil || !strings.Contains(err.Error(), "--definition") || !strings.Contains(err.Error(), "--disable") || !strings.Contains(err.Error(), "schema = 1") || !strings.Contains(err.Error(), "[tunnels.<repo>.web.tailnet]") {
 		t.Errorf("missing choice not explained: %v", err)
 	}
 }

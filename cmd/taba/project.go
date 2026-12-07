@@ -50,8 +50,10 @@ init sets a project up where it runs; it is the same command as
 Every collection of the project inherits it; a collection's own entry with the
 same name replaces it there.
 
---definition reads a TOML file holding exactly that one complete entry, such as
-[tunnels.<repo>.<service>.<name>]. --disable writes enabled = false instead, so
+--definition reads a tunnel policy document holding exactly that one complete
+entry: schema = 1 and one [tunnels.<repo>.<service>.<name>] table with
+provider, mode, access and, as the provider needs them, inputs and options.
+Run it without --definition for a template. --disable writes enabled = false instead, so
 no collection runs the inherited tunnel until a collection override turns it on.
 
 A project default may omit a Tailscale Serve listener_port, which then follows
@@ -68,7 +70,7 @@ stopping, unregistering or reconciling a tunnel, stay with
   {{command}} svc tunnel widget/web --name tailnet`),
 
 		Args: cobra.ExactArgs(2)}
-	tunnel.Flags().StringVar(&opt.DefinitionFile, "definition", "", "TOML file containing the one complete named entry")
+	tunnel.Flags().StringVar(&opt.DefinitionFile, "definition", "", "Tunnel policy document: schema = 1 and the one [tunnels.<repo>.<service>.<name>] entry")
 	tunnel.Flags().BoolVar(&opt.Disable, "disable", false, "Write enabled = false: no collection runs the inherited tunnel")
 	tunnel.RunE = func(cmd *cobra.Command, args []string) error {
 		opt.Service, opt.Name = args[0], args[1]
@@ -286,7 +288,7 @@ project root, {{command}} env root --harness <owner> records it from there.
 func configureProjectTunnel(opt taba.ProjectTunnelOptions) (taba.ProjectTunnelResult, error) {
 	result := taba.ProjectTunnelResult{Scope: "project", Name: opt.Name, Disabled: opt.Disable}
 	if opt.Disable == (opt.DefinitionFile != "") {
-		return result, fmt.Errorf("give either --definition <file> with the complete entry or --disable")
+		return result, taba.ProjectTunnelChoiceError(opt.Service, opt.Name)
 	}
 	c, err := startContext()
 	if err != nil {

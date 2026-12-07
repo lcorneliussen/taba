@@ -148,3 +148,38 @@ func TestProjectConfigureTunnelRefusesWithoutProjectRoot(t *testing.T) {
 		t.Fatal("refusal wrote policy", err)
 	}
 }
+
+func TestProjectTunnelChoiceErrorTemplateIsDefinition(t *testing.T) {
+	for service, key := range map[string]tunnelKey{
+		"widget/web": {"widget", "web", "tailnet"},
+		"web":        {"<repo>", "web", "tailnet"},
+	} {
+		msg := ProjectTunnelChoiceError(service, "tailnet").Error()
+		for _, want := range []string{"--definition", "--disable", "schema = 1", "[tunnels." + key.Repo + "." + key.Service + ".tailnet]", "listener_port"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("%s: message lacks %q:\n%s", service, want, msg)
+			}
+		}
+		if key.Repo == "<repo>" {
+			continue
+		}
+		var template []string
+		for _, line := range strings.Split(msg, "\n") {
+			if strings.HasPrefix(line, "  ") {
+				template = append(template, strings.TrimPrefix(line, "  "))
+			}
+		}
+		dir := t.TempDir()
+		path := filepath.Join(dir, "work", "tailnet.toml")
+		filled := strings.NewReplacer("<host node id>", "synthetic-node", "<host>.<tailnet>.ts.net", "host.example.ts.net").Replace(strings.Join(template, "\n"))
+		fixtureFile(t, path, filled+"\n", 0600)
+		policy, err := readTunnelPolicyFile(path)
+		if err != nil {
+			t.Fatalf("template does not parse: %v\n%s", err, strings.Join(template, "\n"))
+		}
+		entry, ok := policy.Entries[key]
+		if !ok || len(policy.Entries) != 1 || entry.Provider != "tailscale" || entry.Mode != "serve" || entry.Options.ListenerPort != 0 {
+			t.Fatalf("template is not the one selected entry: %+v", policy.Entries)
+		}
+	}
+}
