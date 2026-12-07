@@ -108,18 +108,18 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		// Outside every collection, a Git checkout's own status is the same
 		// status of a standalone one-repository context; see
 		// wtc.OpenStandaloneContext. A collection argument, --all, --cached and
-		// --procs still need a collection. Outside a collection and outside
-		// Git, the error from discovery is returned without starting the live
-		// view: no alternate screen and no terminal queries whose replies
-		// could outlive the process.
+		// --procs still need a collection. Outside a collection and with no
+		// sign of Git, the error from discovery is returned without starting
+		// the live view: no alternate screen and no terminal queries whose
+		// replies could outlive the process.
 		//
 		// The live view opens a likely checkout (a Git marker at or above
-		// cwd) itself, behind its loading frame: opening runs Git, which must
-		// not hold back the first paint (#455). When the marker turns out not
-		// to be a work tree (a stray .git, a bare repository, a refused
-		// safe.directory), the same discovery error ends the live view after
-		// its loading frame; the program's exit still reads the terminal's
-		// pending answers.
+		// cwd, or GIT_DIR or GIT_WORK_TREE set) itself, behind its loading
+		// frame: opening runs Git, which must not hold back the first paint
+		// (#455). When it turns out not to be a work tree (a stray .git, a
+		// bare repository, a refused safe.directory), the same discovery
+		// error ends the live view after its loading frame; the program's
+		// exit still reads the terminal's pending answers.
 		var c *taba.Context
 		standalone := false
 		if taba.StatusOutsideCollection(cwd) {
