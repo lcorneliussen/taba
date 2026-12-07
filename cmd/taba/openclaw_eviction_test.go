@@ -250,7 +250,7 @@ func TestServicesRefuseMissingCheckouts(t *testing.T) {
 	for _, c := range evictionCases() {
 		t.Run(c.name, func(t *testing.T) {
 			state := c.setup(t)
-			t.Chdir(filepath.Join(state, "wtc", "platform", "327-probe"))
+			t.Chdir(openclaw.CollectionFolder(state, "327-probe"))
 			_, err := serviceContext()
 			if err == nil || !strings.Contains(err.Error(), "services need every checkout") || !strings.Contains(err.Error(), "recovery "+c.recovery["api"]) {
 				t.Fatalf("want an explanation of the missing checkout, got %v", err)
@@ -263,8 +263,8 @@ func TestServicesRefuseMissingCheckouts(t *testing.T) {
 	t.Run("all-present", func(t *testing.T) {
 		state := evictionGateway(t)
 		retainedFixture(t, state, "327-probe", nil)
-		t.Chdir(filepath.Join(state, "wtc", "platform", "327-probe"))
-		if err := refuseMissingGatewayCheckouts(filepath.Join(state, "wtc", "platform", "327-probe"), "x"); err != nil {
+		t.Chdir(openclaw.CollectionFolder(state, "327-probe"))
+		if err := refuseMissingGatewayCheckouts(openclaw.CollectionFolder(state, "327-probe"), "x"); err != nil {
 			t.Fatalf("present checkouts refused: %v", err)
 		}
 	})
@@ -391,7 +391,7 @@ func TestAddRepoLiveOwnerIsNoOp(t *testing.T) {
 func TestServicesRenderRefusesAndProjectTunnelIsNotGated(t *testing.T) {
 	c := evictionCases()[1]
 	state := c.setup(t)
-	t.Chdir(filepath.Join(state, "wtc", "platform", "327-probe"))
+	t.Chdir(openclaw.CollectionFolder(state, "327-probe"))
 	var asJSON bool
 	root := &cobra.Command{Use: "taba", SilenceUsage: true, SilenceErrors: true}
 	addRuntimeCommands(root, &asJSON)

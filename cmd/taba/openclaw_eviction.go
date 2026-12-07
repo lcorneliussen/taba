@@ -278,8 +278,8 @@ func refuseMissingGatewayCheckouts(collection, what string) error {
 // so that a collection all of whose worktrees were evicted still shows.
 func gatewayCollectionFolders(stateDir string) []string {
 	seen := map[string]bool{}
-	dirs, _ := filepath.Glob(filepath.Join(stateDir, "wtc", "*", "*"))
-	legacy, _ := filepath.Glob(filepath.Join(stateDir, "wtc-collections", "*"))
+	dirs, _ := filepath.Glob(filepath.Join(stateDir, "wtc", "*", "*"))          // taba:allow-wtc: the gateway's folder name on disk
+	legacy, _ := filepath.Glob(filepath.Join(stateDir, "wtc-collections", "*")) // taba:allow-wtc: older folders are still found
 	for _, dir := range append(dirs, legacy...) {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() && openclaw.ValidWorktreeName(filepath.Base(dir)) {
 			seen[filepath.Base(dir)] = true
