@@ -28,7 +28,7 @@ type endedHostFixture struct {
 func newEndedHostFixture(t *testing.T) endedHostFixture {
 	t.Helper()
 	c := runtimeFixture(t)
-	fixtureFile(t, filepath.Join(c.Collection, "widget/.harness/dekit.tasks.yaml"), "tasks:\n web/server:\n  cmd: [echo, synthetic]\n  x-wtc: {url: 'http://127.0.0.1:3000'}\n", 0644)
+	fixtureFile(t, filepath.Join(c.Collection, "widget/.harness/dekit.tasks.yaml"), "tasks:\n web/server:\n  cmd: [echo, synthetic]\n  x-wtc: {url: 'http://127.0.0.1:3000'}\n", 0644) // taba:allow-wtc: the only task metadata key; x-taba is planned
 	executable := filepath.Join(t.TempDir(), "inert-provider")
 	fixtureFile(t, executable, "#!/bin/sh\nexit 93\n", 0755)
 	entry := tunnelPolicyEntry{Provider: "cloudflare", Mode: "quick", Access: "public", Inputs: tunnelInputRefs{Executable: executable}}
