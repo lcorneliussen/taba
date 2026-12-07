@@ -29,7 +29,7 @@ func CollectionRuntimeNames() string {
 }
 
 func collectionRuntimeFile(collection string) string {
-	return filepath.Join(collection, ".wtc", "runtime") // taba:allow-wtc: the collection state directory until 0.3
+	return filepath.Join(collection, ".wtc", "agent-runtime") // taba:allow-wtc: the collection state directory until 0.3; .wtc/runtime belongs to taba svc
 }
 
 // CollectionRuntime is the runtime recorded for the collection at dir, or ""
