@@ -26,7 +26,7 @@ const (
 )
 
 func StatusForgeStrategy() string {
-	if strings.EqualFold(strings.TrimSpace(envcompat.Getenv("WTC_STATUS_FORGE_STRATEGY")), StatusForgeStrategyBatch) {
+	if strings.EqualFold(strings.TrimSpace(envcompat.Getenv("TABA_STATUS_FORGE_STRATEGY")), StatusForgeStrategyBatch) {
 		return StatusForgeStrategyBatch
 	}
 	return StatusForgeStrategyShared
