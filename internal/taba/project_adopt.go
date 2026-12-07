@@ -263,7 +263,8 @@ func absoluteLinkInto(root, rel string) string {
 // the shell that started this command, when it works in a subfolder: it is
 // asked to move to the top level, which itself stays where it is. It sees
 // only processes whose working directory this user can read (/proc on
-// Linux, lsof on macOS); elsewhere, or when lsof fails, it reports nothing.
+// Linux, lsof on macOS); elsewhere, or when lsof lists nothing, it reports
+// nothing.
 func adoptProcesses(root string) []string {
 	self := os.Getpid()
 	var found []string
