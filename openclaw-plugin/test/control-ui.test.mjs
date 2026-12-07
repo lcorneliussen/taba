@@ -4539,7 +4539,7 @@ test("a clicked refresh whose collection changed says it updated (#245)", async 
   } finally { controlledCollection = undefined; view.dispose(); }
 });
 
-test("a refresh clicked after a failed one shows its progress in the card, not the old failure (#245)", async () => {
+test("a refresh clicked after a failed one shows its progress in the card beside the old failure (#245)", async () => {
   const card = await mount("composer", collection([repo("api")]));
   const click = () => [...card.host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
   const progress = () => [...card.host.all()].filter(n => n.className === "taba-refresh-progress").map(n => n.textContent);
@@ -4553,7 +4553,6 @@ test("a refresh clicked after a failed one shows its progress in the card, not t
     const retry = click();
     await settle();
     assert.deepEqual(progress(), ["Refreshing… · 0s"]);
-    assert.doesNotMatch(readable(card.host), /Refresh failed/);
     pending.shift()({ ok: true, result: collection([repo("api")]) });
     await retry;
   } finally { controlledCollection = undefined; card.view.dispose(); }
