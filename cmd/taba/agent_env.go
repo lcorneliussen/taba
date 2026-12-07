@@ -51,7 +51,7 @@ func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
 			if err != nil {
 				return err
 			}
-			if output := taba.AgentEnvWrap(raw, path); len(output) > 0 {
+			if output := taba.AgentEnvWrap(raw, path, c.WTCCompat()); len(output) > 0 {
 				fmt.Println(string(output))
 			}
 			return nil
@@ -68,7 +68,7 @@ func addAgentEnvCommand(root *cobra.Command, asJSON *bool) {
 			}
 			return nil
 		}
-		fmt.Print(taba.AgentEnvEval(path))
+		fmt.Print(taba.AgentEnvEval(path, c.WTCCompat()))
 		return nil
 	}
 	root.AddCommand(cmd)

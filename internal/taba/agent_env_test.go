@@ -166,12 +166,15 @@ func TestAgentToolchainPathFollowsCollectionLocalMiseSelection(t *testing.T) {
 }
 
 func TestAgentEnvEvalAndWrap(t *testing.T) {
-	eval := AgentEnvEval("/tmp/a'b:/tmp/c")
-	if !strings.Contains(eval, "WTC_TOOLCHAIN_PATH='/tmp/a'\\''b:/tmp/c'") || !strings.Contains(eval, "export WTC_AGENT_ENV") || !strings.Contains(eval, "TABA_TOOLCHAIN_PATH=\"$WTC_TOOLCHAIN_PATH\"") {
+	eval := AgentEnvEval("/tmp/a'b:/tmp/c", true)
+	if !strings.Contains(eval, "TABA_TOOLCHAIN_PATH='/tmp/a'\\''b:/tmp/c'") || !strings.Contains(eval, "export WTC_AGENT_ENV") || !strings.Contains(eval, "WTC_TOOLCHAIN_PATH=\"$TABA_TOOLCHAIN_PATH\"") { // taba:allow-wtc: compat switch, goes in 0.3
 		t.Fatalf("unsafe or incomplete eval: %s", eval)
 	}
+	if off := AgentEnvEval("/tmp/a", false); strings.Contains(off, "WTC_TOOLCHAIN_PATH") || !strings.Contains(off, "export WTC_AGENT_ENV TABA_TOOLCHAIN_PATH PATH") { // taba:allow-wtc: the old name must be gone with the switch off
+		t.Fatalf("old names off still exports the old toolchain name: %s", off)
+	}
 	raw := []byte(`{"toolInput":{"command":"ruby -v","other":1}}`)
-	wrapped := AgentEnvWrap(raw, "/tmp/path with spaces/a'b")
+	wrapped := AgentEnvWrap(raw, "/tmp/path with spaces/a'b", true)
 	var result struct {
 		HookSpecificOutput struct {
 			HookEventName string `json:"hookEventName"`
@@ -184,13 +187,17 @@ func TestAgentEnvEvalAndWrap(t *testing.T) {
 	if err := json.Unmarshal(wrapped, &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.HookSpecificOutput.HookEventName != "PreToolUse" || result.HookSpecificOutput.UpdatedInput.Other != 1 || !strings.Contains(result.HookSpecificOutput.UpdatedInput.Command, "ruby -v") || !strings.Contains(result.HookSpecificOutput.UpdatedInput.Command, "WTC_TOOLCHAIN_PATH='/tmp/path with spaces/a'") || strings.Contains(result.HookSpecificOutput.UpdatedInput.Command, "agent-env.sh") {
+	if result.HookSpecificOutput.HookEventName != "PreToolUse" || result.HookSpecificOutput.UpdatedInput.Other != 1 || !strings.Contains(result.HookSpecificOutput.UpdatedInput.Command, "ruby -v") || !strings.Contains(result.HookSpecificOutput.UpdatedInput.Command, "TABA_TOOLCHAIN_PATH='/tmp/path with spaces/a'") || strings.Contains(result.HookSpecificOutput.UpdatedInput.Command, "agent-env.sh") {
 		t.Fatalf("unexpected hook output: %s", wrapped)
 	}
-	if len(AgentEnvWrap(wrapped, "/tmp/path")) != 0 {
+	if len(AgentEnvWrap(wrapped, "/tmp/path", true)) != 0 {
 		t.Fatal("wrapped command twice")
 	}
-	if len(AgentEnvWrap(raw, "")) != 0 || len(AgentEnvWrap([]byte("bad"), "/tmp/a")) != 0 {
+	older := []byte(`{"toolInput":{"command":"# wtc-agent-env\nruby -v"}}`) // taba:allow-wtc: a command an older CLI wrapped
+	if len(AgentEnvWrap(older, "/tmp/path", false)) != 0 {
+		t.Fatal("wrapped a command an older CLI already wrapped")
+	}
+	if len(AgentEnvWrap(raw, "", true)) != 0 || len(AgentEnvWrap([]byte("bad"), "/tmp/a", true)) != 0 {
 		t.Fatal("empty path or invalid hook input was rewritten")
 	}
 }
