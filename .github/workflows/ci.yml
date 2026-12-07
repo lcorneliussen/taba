@@ -24,7 +24,9 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tools/lint/legacy-names -p '*_test.py'
           python3 -B tools/lint/legacy-names/check.py
-  test:
+  # Gates beside the Go suite: generated files, helper provenance, the Python
+  # tool tests, the native build and the Control UI tests.
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,7 +53,49 @@ jobs:
           node-version: '22.14.0'
       - name: Verify locked embedded devtunnel helper
         run: bash tools/release-provenance/verify-helper.sh
-      # The runtime tests run against each supported dekit minor (#648).
+      - name: Test timing helper
+        run: python3 -B -m unittest discover -s tools/ci -p '*_test.py'
+      - name: Test upgrade rehearsal
+        run: python3 -B -m unittest discover -s tools/upgrade-rehearsal -p '*_test.py'
+      - name: Test release provenance
+        run: python3 -B -m unittest discover -s tools/release-provenance -p '*_test.py'
+      - run: go build ./cmd/taba
+      - name: Control UI render tests
+        run: node --test openclaw-plugin/test/*.test.mjs
+      # Only this step gets the OpenAI secret; without it the test skips.
+      - name: Live decision test
+        run: node --test openclaw-plugin/test/decisions-live.test.mjs
+        env:
+          WTC_DECISIONS_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }} # taba:allow-wtc: the test's variable
+  # The full Go suite, split so that its parts run at once (#658). The two
+  # large packages run in shards of their top-level tests, each shard in its
+  # own process (tools/ci/test-timings.py --shard); together the shards run
+  # every test. The runtime tests run against each supported dekit minor
+  # (#648): the full suite on 0.10.0, and every test that drives a real
+  # runner again on 0.11.0, with 0.10.0 as the runner left behind by a moved
+  # pin.
+  test:
+    name: test (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - cmd/taba 1/2
+          - cmd/taba 2/2
+          - internal/taba 1/3
+          - internal/taba 2/3
+          - internal/taba 3/3
+          - other packages
+          - dekit 0.11.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
       - name: Install pinned runtime test tools
         run: |
           while read -r version checksum; do
@@ -73,37 +117,24 @@ jobs:
             sudo apt-get install -y --no-install-recommends lua5.4
           fi
           command -v luajit || command -v lua || command -v lua5.4
-      - name: Test timing helper
-        run: python3 -B -m unittest discover -s tools/ci -p '*_test.py'
-      - name: Test upgrade rehearsal
-        run: python3 -B -m unittest discover -s tools/upgrade-rehearsal -p '*_test.py'
-      - name: Test release provenance
-        run: python3 -B -m unittest discover -s tools/release-provenance -p '*_test.py'
-      - run: |
-          export WTC_TEST_NODE="$(node -p 'process.execPath')"
-          python3 tools/ci/test-timings.py -timeout 20m ./...
+      - name: Go tests (${{ matrix.part }})
         env:
-          WTC_TEST_REQUIRE_RUNTIME: "1"
-          WTC_TEST_DEKIT: ${{ runner.temp }}/dekit-0.10.0/dekit
-          WTC_TEST_DOCKER_IMAGE: postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
-      # The full suite above runs the runtime tests on dekit 0.10.0; these are
-      # every test that drives a real runner, again on 0.11.0, with 0.10.0 as
-      # the runner left behind by a moved pin.
-      - name: Runtime tests on dekit 0.11.0
-        run: go test -count=1 -timeout 20m -run '^TestDekit' ./internal/taba
-        env:
+          PART: ${{ matrix.part }}
           WTC_TEST_REQUIRE_RUNTIME: "1" # taba:allow-wtc: the runtime tests' variable
-          WTC_TEST_DEKIT: ${{ runner.temp }}/dekit-0.11.0/dekit # taba:allow-wtc: the runtime tests' variable
-          TABA_TEST_DEKIT_PREVIOUS: ${{ runner.temp }}/dekit-0.10.0/dekit
           WTC_TEST_DOCKER_IMAGE: postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24 # taba:allow-wtc: the runtime tests' variable
-      - run: go build ./cmd/taba
-      - name: Control UI render tests
-        run: node --test openclaw-plugin/test/*.test.mjs
-      # Only this step gets the OpenAI secret; without it the test skips.
-      - name: Live decision test
-        run: node --test openclaw-plugin/test/decisions-live.test.mjs
-        env:
-          WTC_DECISIONS_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          export WTC_TEST_NODE="$(node -p 'process.execPath')" # taba:allow-wtc: the tests' variable
+          export WTC_TEST_DEKIT="$RUNNER_TEMP/dekit-0.10.0/dekit" # taba:allow-wtc: the runtime tests' variable
+          case "$PART" in
+            "dekit 0.11.0")
+              export WTC_TEST_DEKIT="$RUNNER_TEMP/dekit-0.11.0/dekit" # taba:allow-wtc: the runtime tests' variable
+              export TABA_TEST_DEKIT_PREVIOUS="$RUNNER_TEMP/dekit-0.10.0/dekit"
+              go test -count=1 -timeout 20m -run '^TestDekit' ./internal/taba ;;
+            "other packages")
+              python3 tools/ci/test-timings.py -timeout 20m $(go list ./... | grep -v -x -e taba.sh/taba/cmd/taba -e taba.sh/taba/internal/taba) ;;
+            *)
+              python3 tools/ci/test-timings.py --shard "${PART#* }" -timeout 20m "./${PART% *}" ;;
+          esac
   # main.cfg must hold; each replay and finding config must fail as its first line states.
   formal:
     runs-on: ubuntu-latest

@@ -186,6 +186,8 @@ func TestOpenCreatesWideWorkspaceWithoutStartingDisabledProcesses(t *testing.T) 
 	if second.Error != "" || strings.Count(string(after), "agent start ") != strings.Count(string(before), "agent start ") || strings.Count(string(after), "pane run ") != strings.Count(string(before), "pane run ") {
 		t.Fatalf("live panes were restarted: %+v\n%s", second, after)
 	}
+	// The live status pane never settles; the switch waits out the window.
+	settleOnLogicalClock(t)
 	liveSwitch := openCollection(c, "sample", openOptions{Session: "test", LayoutSet: true, Tools: []string{"browse", "shell"}}, "wide", true, true)
 	liveState, _ := os.ReadFile(os.Getenv("OPEN_TEST_STATE"))
 	liveCalls, _ := os.ReadFile(log)

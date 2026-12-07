@@ -1670,10 +1670,13 @@ func TestStatusDevSlowPollGivesActionWindow(t *testing.T) {
 func TestStatusDevCancelledRestartKeepsRuntimeTimer(t *testing.T) {
 	old := devRunningGeneration
 	devRunningGeneration = "running"
-	defer func() { devRunningGeneration = old }()
+	t.Cleanup(func() { devRunningGeneration = old })
 	for _, event := range []string{"tick", "result"} {
 		for _, failed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/failure=%v", event, failed), func(t *testing.T) {
+				// Each case waits out a real runtime tick; the cases share
+				// only the generation, which they read.
+				t.Parallel()
 				m := statusTUIModel{context: &taba.Context{Collection: t.TempDir()}, nextRunning: true, devCollection: "synthetic"}
 				updated, _ := m.Update(statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "replacement"}}})
 				m = updated.(statusTUIModel)
@@ -1725,9 +1728,12 @@ func TestStatusDevCancelledRestartKeepsRuntimeTimer(t *testing.T) {
 func TestStatusDevCancelledRestartKeepsStatusAndFollowTicks(t *testing.T) {
 	old := devRunningGeneration
 	devRunningGeneration = "running"
-	defer func() { devRunningGeneration = old }()
+	t.Cleanup(func() { devRunningGeneration = old })
 	for _, failed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("failure=%v", failed), func(t *testing.T) {
+			// Each case waits out real status ticks; the cases share only
+			// the generation, which they read.
+			t.Parallel()
 			m := statusTUIModel{context: &taba.Context{Collection: t.TempDir()}, nextRunning: true, devAllowed: true, devCollection: "synthetic", interval: time.Hour}
 			updated, _ := m.Update(statusDevMsg{state: taba.DevFollowState{Active: true, Build: &taba.DevBuild{Generation: "replacement"}}})
 			m = updated.(statusTUIModel)

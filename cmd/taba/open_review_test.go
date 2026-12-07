@@ -284,6 +284,9 @@ func TestOpenReviewViewersShowOnlyPinnedChanges(t *testing.T) {
 }
 
 func TestOpenReviewPaneLifecycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("drives the whole open lifecycle, layout switches and trims through the fake terminal")
+	}
 	for _, layout := range []string{"wide", "narrow"} {
 		t.Run(layout, func(t *testing.T) {
 			c, _, bin, log, _ := openTestFixture(t)
@@ -324,7 +327,10 @@ func TestOpenReviewPaneLifecycle(t *testing.T) {
 			}
 			opt.LayoutSet = true
 			opt.Tools = nil
+			// The running viewer never settles; each switch waits out the window.
+			newSettleWindow := settleOnLogicalClock(t)
 			for _, desired := range []string{"narrow", "wide", "narrow"} {
+				newSettleWindow()
 				if item := openCollection(c, "sample", opt, desired, true, true); item.Error != "" {
 					t.Fatalf("switch failed: %+v", item)
 				}

@@ -59,6 +59,9 @@ func chooseTunnel(t *testing.T, c *Context, stop bool) {
 }
 
 func TestTunnelIntentSurvivesServiceLifecycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("drives service lifecycles through the synthetic runner process")
+	}
 	for _, target := range []string{"web", "widget/web", "widget", "", "widget/web/server"} {
 		t.Run(strings.ReplaceAll(target, "/", "-"), func(t *testing.T) {
 			c := runtimeIntentFixture(t)
@@ -113,6 +116,9 @@ func TestTunnelIntentIsCollectionLocalAndPreservesDefaults(t *testing.T) {
 }
 
 func TestTunnelIntentRejectsChangedOrReusedDeclaration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("drives service lifecycles through the synthetic runner process")
+	}
 	for _, change := range []string{"provider", "exposure", "command", "removed"} {
 		t.Run(change, func(t *testing.T) {
 			c := runtimeIntentFixture(t)

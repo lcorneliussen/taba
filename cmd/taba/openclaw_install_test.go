@@ -67,9 +67,7 @@ func TestWriteOpenClawPluginStampsTheVersion(t *testing.T) {
 func TestOpenClawInstallRunsOpenClaw(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "wtc")
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %s: %v", out, err)
-	}
+	buildTestBinary(t, binary, "")
 	bin := filepath.Join(root, "bin")
 	log := filepath.Join(root, "calls")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -99,9 +97,7 @@ func TestOpenClawInstallRunsOpenClaw(t *testing.T) {
 func TestOpenClawInstallFlagsAndErrors(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "wtc")
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %s: %v", out, err)
-	}
+	buildTestBinary(t, binary, "")
 	bin := filepath.Join(root, "bin")
 	log := filepath.Join(root, "calls")
 	if err := os.MkdirAll(bin, 0o755); err != nil {

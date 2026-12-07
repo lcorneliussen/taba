@@ -302,6 +302,9 @@ func TestReviewRunCancelStopsOwnedReviewers(t *testing.T) {
 // A reviewer whose descendant ignores SIGTERM and keeps the output pipe open
 // is killed after the bounded grace, with the rest of its group.
 func TestReviewRunCancelEscalatesToKill(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the real terminate-to-kill escalation of reviewer processes")
+	}
 	f := newReview487Fixture(t, false)
 	review487Cleanup(t, f.ev)
 	t.Setenv("REVIEW487_BLOCK", "concern")

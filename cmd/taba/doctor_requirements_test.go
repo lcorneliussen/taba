@@ -18,9 +18,7 @@ import (
 func TestConfigRequirementsNativeCLI(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "taba")
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %s %v", out, err)
-	}
+	buildTestBinary(t, binary, "")
 	collection := filepath.Join(root, "workspace", "demo")
 	harness := filepath.Join(collection, "harness")
 	repo := filepath.Join(collection, "web")
@@ -280,9 +278,7 @@ func snapshotRequirementsTree(t *testing.T, root string) map[string][32]byte {
 func TestConfigRequirementsPropertiesCLI(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "taba")
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %s %v", out, err)
-	}
+	buildTestBinary(t, binary, "")
 	collection := filepath.Join(root, "workspace", "demo")
 	harness := filepath.Join(collection, "harness")
 	repo := filepath.Join(collection, "app")

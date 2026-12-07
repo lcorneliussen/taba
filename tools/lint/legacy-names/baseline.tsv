@@ -1,5 +1,4 @@
 # wtc naming debt: <count><TAB><path>. Only ever shrinks; see check.py.
-5	.github/workflows/ci.yml
 1	.github/workflows/macos-full.yml
 2	.github/workflows/release.yml
 3	.goreleaser.edge.yaml

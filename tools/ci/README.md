@@ -32,6 +32,14 @@ the PR or push range; run the same check before pushing:
 python3 tools/ci/check-generated-artifacts.py --base origin/main
 ```
 
+`test-timings.py` runs the Go suite with timing summaries. In `ci.yml` the
+`test` matrix runs the two large packages in shards (`--shard I/N`): each job
+lists its package's top-level tests, keeps those whose name hashes to its
+shard, and runs them in one process. The shards of a package together run each
+of its tests exactly once, and a listing or build failure fails the job.
+Locally, `--shards N` runs every package that way at once; see
+`docs/development.md`.
+
 `macos-full.yml` retains the previous full Mac job: locked helper validation,
 Python timing and upgrade-rehearsal tests, the full Go suite with timing output
 and Node available, then a native build. It runs daily at 03:23 UTC and through

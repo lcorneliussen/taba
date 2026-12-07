@@ -40,9 +40,7 @@ func TestMCPSweepUsesEachRegistryAndContinuesAfterFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "wtc")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	buildTestBinary(t, bin, "")
 	run := func(dry, withHooks bool) (map[string]any, error) {
 		args := []string{"--json", "mcp", "render", "--all", "--collection", filepath.Join(workspace, "alpha")}
 		if dry {

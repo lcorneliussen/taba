@@ -60,9 +60,7 @@ func TestEnvSweepUsesTargetRegistriesAndKeepsGoing(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "wtc")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	buildTestBinary(t, bin, "")
 	run := func(dry, withHooks bool) map[string]any {
 		args := []string{"--json", "env", "--all", "--collection", filepath.Join(workspace, "alpha")}
 		if dry {
@@ -151,9 +149,7 @@ func TestEnvSweepDryRunReservesFreshPortBlocks(t *testing.T) {
 		}
 	}
 	bin := filepath.Join(t.TempDir(), "wtc")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	buildTestBinary(t, bin, "")
 	args := []string{"--json", "env", "--all", "--collection", filepath.Join(workspace, "alpha")}
 	cmd := exec.Command(bin, append(args, "--dry-run")...)
 	cmd.Env = append(os.Environ(), "PATH=/usr/bin:/bin", "WTC_CONFIG_ROOT="+filepath.Join(workspace, ".config"))
