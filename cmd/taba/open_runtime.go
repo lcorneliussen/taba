@@ -93,6 +93,7 @@ func openRunGroup(c *taba.Context, names []string, focus string, opt openOptions
 		if *asJSON {
 			notes = append(notes, budget)
 		} else {
+			opt.step("")
 			fmt.Fprintln(os.Stderr, "warning: "+budget)
 		}
 	}
@@ -107,6 +108,7 @@ func openRunGroup(c *taba.Context, names []string, focus string, opt openOptions
 		return items, failures, "", notes, nil
 	}
 	if !running && !opt.List && !opt.DryRun {
+		opt.step(fmt.Sprintf("starting the %s session %s", host.Kind(), opt.Session))
 		if err := host.EnsureRunning(); err != nil {
 			return nil, 0, "", nil, err
 		}

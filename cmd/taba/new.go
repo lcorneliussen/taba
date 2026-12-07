@@ -194,7 +194,7 @@ func newFromAdHoc(source *taba.Context, opt taba.NewOptions, promote bool, name 
 	if err != nil {
 		return err
 	}
-	if err := openAfterNew(creating, result.Collection, open, noOpen); err != nil {
+	if err := openAfterNew(creating, result.Collection, open, noOpen, asJSON); err != nil {
 		return err
 	}
 	data := struct {
@@ -229,7 +229,7 @@ func runNew(c *taba.Context, opt taba.NewOptions, open, noOpen, asJSON bool) err
 	if err != nil {
 		return err
 	}
-	if err := openAfterNew(c, result.Collection, open, noOpen); err != nil {
+	if err := openAfterNew(c, result.Collection, open, noOpen, asJSON); err != nil {
 		return err
 	}
 	return emit(envelope{OK: true, Data: result, Summary: "done: " + result.Collection}, asJSON)
@@ -264,7 +264,7 @@ func runNewAtRoot(root string, opt taba.NewOptions, open, noOpen, asJSON bool) e
 	if err != nil {
 		return err
 	}
-	if err := openAfterNew(creating, result.Collection, open, noOpen); err != nil {
+	if err := openAfterNew(creating, result.Collection, open, noOpen, asJSON); err != nil {
 		return err
 	}
 	return emit(envelope{OK: true, Data: result, Summary: "done: " + result.Collection}, asJSON)
@@ -281,7 +281,7 @@ func runNewInLocalProject(root string, opt taba.NewOptions, open, noOpen, asJSON
 	if err != nil {
 		return err
 	}
-	if err := openAfterNew(creating, result.Collection, open, noOpen); err != nil {
+	if err := openAfterNew(creating, result.Collection, open, noOpen, asJSON); err != nil {
 		return err
 	}
 	return emit(envelope{OK: true, Data: result, Summary: "done: " + result.Collection}, asJSON)
@@ -339,7 +339,7 @@ func withNewProgress(opt *taba.NewOptions, asJSON bool, create func() (taba.NewR
 	return create()
 }
 
-func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen bool) error {
+func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen, asJSON bool) error {
 	if noOpen {
 		return nil
 	}
@@ -371,10 +371,13 @@ func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen 
 	if err != nil {
 		return notOpened(collection, fmt.Errorf("cannot read its configuration: %w", err))
 	}
-	opt := openOptions{Session: openSession(target, ""), Multiplexer: kind, Tools: openWantedTools(statusSetting(target, "WTC_PANES") == "full", nil)}
+	opening := startProgress("opening "+filepath.Base(collection), asJSON)
+	defer opening.Stop()
+	opt := openOptions{Session: openSession(target, ""), Multiplexer: kind, Tools: openWantedTools(statusSetting(target, "WTC_PANES") == "full", nil), Progress: opening.Step}
 	host := openHostFor(opt)
 	running := host.Running()
 	if !running {
+		opt.step(fmt.Sprintf("starting the %s session %s", host.Kind(), opt.Session))
 		if err := host.EnsureRunning(); err != nil {
 			return notOpened(collection, err)
 		}

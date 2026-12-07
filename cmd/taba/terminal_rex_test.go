@@ -1092,7 +1092,7 @@ func TestRexNewOpensOnlyBesideTheProjectsCollections(t *testing.T) {
 	if _, _, err := newTerminalHost("rex", "elsewhere").CreateWorkspace("other", t.TempDir(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := openAfterNew(c, collection, false, false); err != nil {
+	if err := openAfterNew(c, collection, false, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if slices.ContainsFunc(rexTestRead(t).Sessions, func(s rexTestSession) bool {
@@ -1103,7 +1103,7 @@ func TestRexNewOpensOnlyBesideTheProjectsCollections(t *testing.T) {
 	if _, _, err := newTerminalHost("rex", "test").CreateWorkspace("first", t.TempDir(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := openAfterNew(c, collection, false, false); err != nil {
+	if err := openAfterNew(c, collection, false, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(rexTestRead(t).Sessions, func(s rexTestSession) bool {

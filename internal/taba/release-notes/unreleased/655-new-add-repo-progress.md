@@ -7,5 +7,5 @@
   and running each repository's init. The line steps aside while a hook, an
   init or the development-branch question writes to the terminal. Piped
   output, `--json`, `CI`, an agent's shell and `TABA_OUTPUT=plain` stay as
-  they were. `taba open` is unchanged
+  they were
   ([#655](https://github.com/lcorneliussen/taba/issues/655)).

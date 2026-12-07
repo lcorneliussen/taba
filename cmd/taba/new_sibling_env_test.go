@@ -84,7 +84,7 @@ func TestNewStillRefusesForeignControlRootForSibling(t *testing.T) {
 	foreign := t.TempDir()
 	t.Setenv("TABA_CONFIG_ROOT", foreign)
 	t.Setenv("WTC_CONFIG_ROOT", foreign) // taba:allow-wtc: the legacy root alias is policed too
-	err := openAfterNew(source, sibling, true, false)
+	err := openAfterNew(source, sibling, true, false, true)
 	if err == nil {
 		t.Fatal("a foreign control root was accepted for the sibling")
 	}
