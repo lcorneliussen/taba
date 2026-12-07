@@ -67,8 +67,21 @@ class TimingsTest(unittest.TestCase):
             shards = [[n for n in names if timings.shard_of(n, count) == i] for i in range(count)]
             self.assertEqual(sorted(sum(shards, [])), sorted(names))
             self.assertTrue(all(shards), f"empty shard among {count}")
-        # Adding a test does not move the others.
-        self.assertEqual(timings.shard_of("TestCase7", 3), timings.shard_of("TestCase7", 3))
+
+    def test_adding_a_test_moves_no_other(self):
+        before = [f"TestCase{i}" for i in range(20)]
+        after = ["TestAdded", *before, "TestZAdded"]
+        selected = {}
+        for label, names in (("before", before), ("after", after)):
+            listing = "\n".join(names) + "\nok  \texample/pkg\t0.1s\n"
+            for index in (1, 2, 3):
+                result, calls = self.run_shard_fixture(listing, 0, f"{index}/3", "./pkg")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                run = calls[-1]
+                mine = run[run.index("-run") + 1].removeprefix("^(").removesuffix(")$").split("|") if "-run" in run else []
+                for name in mine:
+                    selected.setdefault(label, {})[name] = index
+        self.assertEqual({name: selected["after"][name] for name in before}, selected["before"])
 
     def test_parse_shard_rejects_out_of_range(self):
         self.assertEqual(timings.parse_shard("2/3"), (2, 3))
@@ -168,6 +181,17 @@ else:
         self.assertEqual(sorted(selected["example/a"]), sorted(f"TestA{i}" for i in range(12)))
         self.assertEqual(selected["example/b"], ["TestB"])
         self.assertNotIn("example/empty", selected)
+
+    def test_a_run_that_cannot_report_fails_the_run(self):
+        result = self.run_fixture(0, json.dumps(["not", "an", "event"]))
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_a_run_that_cannot_start_fails_the_run(self):
+        with tempfile.TemporaryDirectory() as empty:
+            result = subprocess.run([sys.executable, str(SCRIPT), "./..."],
+                                    env=dict(os.environ, PATH=empty), capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FileNotFoundError", result.stdout)
 
     def test_a_failed_shard_fails_the_run(self):
         result, _ = self.run_shards_fixture(3, failing="TestA5")

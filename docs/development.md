@@ -31,8 +31,10 @@ tools), waits out a real production timeout or budget, or replays a whole
 multi-repository Git flow case by case. Each skip names its reason. CI runs
 the full suite, so a skipped test still gates the merge.
 
-Go runs the tests of one package one after another, and most tests change the
-process environment, so they cannot use `t.Parallel()`. `--shards N` splits
+Go runs the tests of one package one after another. Most tests change the
+process environment or working directory (`t.Setenv`, `t.Chdir`), which
+`t.Parallel()` does not allow; a test whose cases share nothing they change can
+run them in parallel. `--shards N` splits
 each package's top-level tests into N groups by a hash of their names and runs
 each group as its own `go test` process, so the groups run at once and stay
 isolated from each other. Every test is in exactly one group. CI runs the large

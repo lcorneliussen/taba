@@ -153,6 +153,15 @@ def run_all(runs, env, buffered):
     slots = threading.BoundedSemaphore(max(1, os.cpu_count() or 1))
 
     def one(args):
+        # A run that raises counts as failed: the gate never fails open.
+        try:
+            run(args)
+        except Exception as error:
+            with lock:
+                print(f"go test {' '.join(args)}: {error!r}", flush=True)
+                results.append((1, True))
+
+    def run(args):
         with slots:
             malformed, lines = False, []
             emit = lines.append if buffered else (lambda text: print(text, end="", flush=True))
@@ -161,7 +170,9 @@ def run_all(runs, env, buffered):
                 for line in process.stdout:
                     try:
                         event = json.loads(line)
-                    except json.JSONDecodeError:
+                        if not isinstance(event, dict):
+                            raise ValueError("not a test event")
+                    except ValueError:
                         # Never turn malformed/truncated test output into success.
                         malformed = True
                         emit(line)
@@ -187,7 +198,8 @@ def run_all(runs, env, buffered):
     for thread in threads:
         thread.join()
     status = next((status for status, _ in results if status != 0), 0)
-    malformed = any(bad for _, bad in results)
+    # Every run must report; a missing result is a failure, not a pass.
+    malformed = len(results) != len(runs) or any(bad for _, bad in results)
     return timings, status, malformed
 
 

@@ -33,6 +33,21 @@ type testBinaryBuild struct {
 // version builds as plain `go build` does; otherwise main.version is set.
 func buildTestBinary(t *testing.T, out, version string) {
 	t.Helper()
+	if err := copyTestBinary(sharedTestBinary(t, version), out); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// testCLI is the shared plain build, named taba as `go run .` names it. Run
+// it in place of `go run .`; do not change or remove the file.
+func testCLI(t *testing.T) string {
+	t.Helper()
+	return sharedTestBinary(t, "")
+}
+
+// sharedTestBinary builds the CLI once per version and returns its path.
+func sharedTestBinary(t *testing.T, version string) string {
+	t.Helper()
 	testBinaries.Lock()
 	if testBinaries.dir == "" {
 		dir, err := os.MkdirTemp("", "taba-test-binaries-")
@@ -62,9 +77,7 @@ func buildTestBinary(t *testing.T, out, version string) {
 	if build.err != nil {
 		t.Fatal(build.err)
 	}
-	if err := copyTestBinary(build.path, out); err != nil {
-		t.Fatal(err)
-	}
+	return build.path
 }
 
 func copyTestBinary(from, to string) error {
