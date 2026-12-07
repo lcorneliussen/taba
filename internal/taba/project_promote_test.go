@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// promoteFixture is a workspace with two ad-hoc collections, source and
-// other, that share the per-user owner of app; source also uses web through
-// a checkout of the user's, has a linked secret and, in app, an unpublished
-// commit on a branch, a stash and staged, unstaged and untracked changes.
 type promoteFixture struct {
 	base, workspace, source, other string
 	appOwner, webCheckout          string
@@ -36,7 +32,6 @@ func newPromoteFixture(t *testing.T, crowded bool) promoteFixture {
 	adoptGit(t, seed, "add", "-A")
 	adoptGit(t, seed, "commit", "-q", "-m", "initial")
 	adoptGit(t, seed, "push", "-q", "origin", "main")
-	// web is a checkout of the user's that owns its worktrees.
 	web := filepath.Join(f.base, "remotes", "web.git")
 	if err := os.MkdirAll(web, 0o755); err != nil {
 		t.Fatal(err)
@@ -83,9 +78,7 @@ func newPromoteFixture(t *testing.T, crowded bool) promoteFixture {
 	adoptGit(t, wt, "commit", "-q", "-m", "unpublished")
 	adoptGit(t, wt, "branch", "-q", "--set-upstream-to=origin/main", "feature")
 	fixtureFile(t, filepath.Join(f.appOwner, "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n", 0o755)
-	// A valueless key is a boolean true; it must not become an empty false.
 	fixtureFile(t, filepath.Join(f.appOwner, "config"), string(mustRead(t, filepath.Join(f.appOwner, "config")))+"[promote]\n\tflag\n", 0o644)
-	// Settings and hooks of the collection's own configuration folder.
 	fixtureFile(t, filepath.Join(f.source, ".wtc", "config", "wtc.toml"), "[status]\nreturn_merged = false\n", 0o644) // taba:allow-wtc: the legacy config folder of an existing ad-hoc collection
 	fixtureFile(t, filepath.Join(f.source, ".wtc", "config", "hooks", "env.post"), "#!/bin/sh\nexit 0\n", 0o755)      // taba:allow-wtc: the legacy config folder of an existing ad-hoc collection
 	for i, name := range []string{"stash-a.txt", "stash-b.txt"} {
@@ -113,7 +106,6 @@ func newPromoteFixture(t *testing.T, crowded bool) promoteFixture {
 	return f
 }
 
-// collection is where source is once promoted.
 func (f promoteFixture) collection(crowded bool) (root, collection string) {
 	if crowded {
 		return f.source, filepath.Join(f.source, "main")
@@ -176,7 +168,6 @@ func checkPromoted(t *testing.T, f promoteFixture, crowded bool, before, webBefo
 	if got := adoptTestState(t, filepath.Join(collection, "web")); got != webBefore {
 		t.Fatalf("web state changed:\nbefore:\n%s\nafter:\n%s", webBefore, got)
 	}
-	// The old owners keep everything but this collection's records.
 	if entries, _ := os.ReadDir(filepath.Join(f.appOwner, "worktrees")); len(entries) != 1 {
 		t.Fatalf("the per-user owner should keep only other's worktree: %v", entries)
 	}
@@ -192,7 +183,6 @@ func checkPromoted(t *testing.T, f promoteFixture, crowded bool, before, webBefo
 	if got := adoptGit(t, f.webCheckout, "worktree", "list", "--porcelain"); strings.Count(got, "worktree ") != 1 {
 		t.Fatalf("the user's checkout still lists the moved worktree:\n%s", got)
 	}
-	// Registry, configuration and secrets are the project's now.
 	registry, err := os.ReadFile(filepath.Join(root, ".taba", "config", "repos.yml"))
 	if err != nil || !strings.Contains(string(registry), "name: web") || strings.Contains(string(registry), "owner:") || !strings.Contains(string(registry), "local project") {
 		t.Fatalf("project registry: %v\n%s", err, registry)
@@ -219,11 +209,6 @@ func checkPromoted(t *testing.T, f promoteFixture, crowded bool, before, webBefo
 	}
 }
 
-// TestPromoteAdHocCollection: in both layouts the collection becomes a
-// member of a local project with its owners mirrored into .bare, its
-// worktrees, branches, stashes and uncommitted work kept, its registry,
-// configuration and secrets carried over, and the other ad-hoc collection
-// that shares the per-user owner untouched.
 func TestPromoteAdHocCollection(t *testing.T) {
 	for _, crowded := range []bool{false, true} {
 		name := "parent-becomes-root"
@@ -254,7 +239,6 @@ func TestPromoteAdHocCollection(t *testing.T) {
 			if p.Repos[0].Changes != 3 || p.Repos[0].Branch != "feature" || p.Repos[0].Others != 1 || p.Repos[1].Others != 1 {
 				t.Fatalf("repositories: %+v", p.Repos)
 			}
-			// The plan changes nothing.
 			if _, err := os.Lstat(filepath.Join(root, ".bare")); !os.IsNotExist(err) {
 				t.Fatal("planning wrote .bare")
 			}
@@ -279,9 +263,6 @@ func TestPromoteAdHocCollection(t *testing.T) {
 	}
 }
 
-// TestPromotionResumesAfterEveryStep: a promotion stopped after any step is
-// recognized from the root and from inside the collection, and a rerun
-// completes the same promotion with the same result.
 func TestPromotionResumesAfterEveryStep(t *testing.T) {
 	if testing.Short() {
 		t.Skip("replays a whole promotion once per interruption point")
@@ -336,8 +317,6 @@ func TestPromotionResumesAfterEveryStep(t *testing.T) {
 	}
 }
 
-// TestPromotionRefusesBeforeMovingAnything: what promotion cannot carry
-// over is named in the plan, and nothing changes.
 func TestPromotionRefusesBeforeMovingAnything(t *testing.T) {
 	cases := map[string]func(t *testing.T, f promoteFixture){
 		"merge in progress": func(t *testing.T, f promoteFixture) {
@@ -355,8 +334,6 @@ func TestPromotionRefusesBeforeMovingAnything(t *testing.T) {
 			fixtureFile(t, filepath.Join(f.source, "app", ".gitmodules"), "", 0o644)
 		},
 		"stray staging folder": func(t *testing.T, f promoteFixture) {
-			// The parent holds another file, so the collection moves down
-			// and its own folder becomes the root.
 			fixtureFile(t, filepath.Join(f.workspace, "notes.txt"), "", 0o644)
 			fixtureFile(t, filepath.Join(f.source, promoteStaging, "notes"), "", 0o644)
 		},
@@ -396,9 +373,6 @@ func TestPromotionRefusesBeforeMovingAnything(t *testing.T) {
 	}
 }
 
-// TestPromoteThenNew: promotion followed by a new collection gives a
-// project with two member collections; a name the project already uses is
-// refused before anything changes.
 func TestPromoteThenNew(t *testing.T) {
 	f := newPromoteFixture(t, false)
 	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
@@ -426,13 +400,9 @@ func TestPromoteThenNew(t *testing.T) {
 	if common := adoptGit(t, filepath.Join(result.Collection, "app"), "rev-parse", "--path-format=absolute", "--git-common-dir"); common != filepath.Join(f.workspace, ".bare", "app.git") {
 		t.Fatalf("the new collection's app hangs off %s", common)
 	}
-	// The unpublished branch is in the project's owner, for every collection.
 	adoptGit(t, filepath.Join(result.Collection, "app"), "rev-parse", "--verify", "feature")
 }
 
-// TestPromotionKeepsAnExternalSecretsRoot: an absolute [secrets].root
-// outside the collection, allowed as external, resolves the same from the
-// project and is left where it is.
 func TestPromotionKeepsAnExternalSecretsRoot(t *testing.T) {
 	f := newPromoteFixture(t, false)
 	external := filepath.Join(f.base, "vault")

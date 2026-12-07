@@ -93,12 +93,9 @@ type InitPlan struct {
 	Resumed bool `json:"resumed,omitempty"`
 	// Adopt details adopting a checkout: what moves, what stays, and the
 	// ignored files that may move to scoped configuration.
-	Adopt *AdoptPlan `json:"adopt,omitempty"`
-	// Promote details promoting an ad-hoc collection: the layout, the owners
-	// cloned into .bare and the worktrees re-pointed at them.
-	Promote *PromotePlan `json:"promote,omitempty"`
-	name    string
-	// promoteRoot is the root of an interrupted promotion.
+	Adopt       *AdoptPlan   `json:"adopt,omitempty"`
+	Promote     *PromotePlan `json:"promote,omitempty"`
+	name        string
 	promoteRoot string
 }
 
@@ -159,7 +156,6 @@ func DetectInit(dir string) (InitPlan, error) {
 	if resumableAdopt(&plan) {
 		return plan, nil
 	}
-	// So is an interrupted promotion, at its root or anywhere below it.
 	if resumablePromote(&plan) {
 		return plan, nil
 	}
@@ -682,7 +678,6 @@ func applyRemote(plan InitPlan) (*Context, error) {
 	return c, nil
 }
 
-// ApplyInit carries out a plan PlanInit made.
 func ApplyInit(plan InitPlan) (InitPlan, error) {
 	if plan.DryRun {
 		return plan, nil

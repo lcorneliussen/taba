@@ -10,9 +10,6 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-// newPromoteFixture is an ad-hoc collection, source, with api from a
-// synthetic remote, in a workspace folder that holds nothing else unless
-// crowded. Its generated environment is loaded, as in a shell there.
 func newPromoteFixture(t *testing.T, crowded bool) (workspace, source string) {
 	t.Helper()
 	base := initEnv(t)
@@ -44,8 +41,6 @@ func memberOf(t *testing.T, dir string) string {
 	return inspection.Data.Project.Root
 }
 
-// TestNewInAdHocCollectionWithoutATerminalListsTheChoices: no prompt, both
-// choices named, a non-zero exit and nothing changed.
 func TestNewInAdHocCollectionWithoutATerminalListsTheChoices(t *testing.T) {
 	workspace, source := newPromoteFixture(t, false)
 	before := treeOf(t, workspace)
@@ -66,9 +61,6 @@ func TestNewInAdHocCollectionWithoutATerminalListsTheChoices(t *testing.T) {
 	}
 }
 
-// TestNewPromoteMakesAProjectWithTwoCollections: from an ad-hoc collection
-// with its environment loaded, new --promote turns its parent into a project
-// root and creates the new collection there; project show agrees for both.
 func TestNewPromoteMakesAProjectWithTwoCollections(t *testing.T) {
 	workspace, source := newPromoteFixture(t, false)
 	out, _, err := initCLI(t, source, "new", "--promote", "xy", "api", "--no-open", "--json")
@@ -97,8 +89,6 @@ func TestNewPromoteMakesAProjectWithTwoCollections(t *testing.T) {
 	}
 }
 
-// TestNewStandaloneFromAdHocCollectionMakesASibling: the other choice keeps
-// today's behaviour, a standalone ad-hoc sibling, and promotes nothing.
 func TestNewStandaloneFromAdHocCollectionMakesASibling(t *testing.T) {
 	workspace, source := newPromoteFixture(t, false)
 	if out, _, err := initCLI(t, source, "new", "--standalone", "xy", "api", "--no-open", "--json"); err != nil {
@@ -121,8 +111,6 @@ func TestNewStandaloneFromAdHocCollectionMakesASibling(t *testing.T) {
 	}
 }
 
-// TestNewInAdHocCollectionAsksOnATerminal: the default promotes, asking the
-// name of a collection that moves down; 2 makes a standalone sibling.
 func TestNewInAdHocCollectionAsksOnATerminal(t *testing.T) {
 	t.Run("promote moving down", func(t *testing.T) {
 		workspace, source := newPromoteFixture(t, true)

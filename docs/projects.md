@@ -215,10 +215,11 @@ yours that `add-repo` was given, is mirrored into the project's
 the repository's own Git configuration such as branch upstreams (not its
 `core`, `extensions` or `remote` settings) and its hooks, without fetching.
 The collection's worktrees are then re-pointed at the mirror, still on their
-branch or detached HEAD, with their index and uncommitted work. The old owner is not moved or changed otherwise: other ad-hoc
-collections that share it keep working, and your checkout keeps its own
-working tree. A repository the registry lists but the collection has not
-checked out is mirrored too, or cloned from its remote on first use.
+branch or detached HEAD, with their index and uncommitted work. The old
+owner is not moved or changed otherwise: other ad-hoc collections that share
+it keep working, and your checkout keeps its own working tree. A repository
+the registry lists but the collection has not checked out is mirrored too,
+or cloned from its remote on first use.
 
 The collection's registry, settings (`taba.toml`) and hooks become the
 project's `.taba/config/`, with recorded owners dropped from the registry;
@@ -245,8 +246,8 @@ From an ad-hoc collection, `taba new <slug>` shows the plan and offers:
 
 Without a terminal it lists both and exits non-zero unless `--promote` or
 `--standalone` is given. With `--promote`, `--collection <name>` names the
-promoted collection when it moves one level down (default `main`). A name the parent already uses is refused before
-anything changes.
+promoted collection when it moves one level down (default `main`). A name
+the parent already uses is refused before anything changes.
 
 ## Read-only and local scope
 

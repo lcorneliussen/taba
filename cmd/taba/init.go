@@ -209,7 +209,6 @@ func runInit(dir string, f initFlags, asJSON bool) error {
 			}
 		}
 	}
-	// On a terminal, a collection that moves down is asked its name.
 	if interactive && !f.dryRun && !f.yes && plan.Choice == taba.InitPromote && !plan.Resumed && f.collection == "" {
 		if name := askPromoteName(plan, in); name != "" {
 			opt.Collection = name
@@ -313,8 +312,6 @@ func askAdoptDetails(plan taba.InitPlan, in *bufio.Reader) (config []string, rem
 	return config, strings.TrimSpace(answer)
 }
 
-// askPromoteName asks the name of a collection that moves one level down;
-// empty keeps the proposed one.
 func askPromoteName(plan taba.InitPlan, in *bufio.Reader) string {
 	if plan.Promote == nil || plan.Promote.Layout != taba.PromoteMoveDown {
 		return ""

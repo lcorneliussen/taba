@@ -74,8 +74,6 @@ sibling ad-hoc collection <slug> beside it, reusing its repositories.
 			if err != nil {
 				return err
 			}
-			// From an ad-hoc collection, --standalone <slug> is today's
-			// sibling: the choice new offers there besides promotion.
 			if source, err := taba.Discover(cwd); err == nil && source.AdHoc {
 				if issue != "" || pr != "" || review {
 					return fmt.Errorf("--issue, --pr and --review need a project registry")
@@ -139,12 +137,8 @@ sibling ad-hoc collection <slug> beside it, reusing its repositories.
 	root.AddCommand(cmd)
 }
 
-// newSlugPattern is a collection slug rather than a folder path.
 var newSlugPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
-// newFromAdHoc offers, in an ad-hoc collection, to promote it to a local
-// project and create the new collection there, or to create a standalone
-// sibling as before. promote chooses the first without asking.
 func newFromAdHoc(source *taba.Context, opt taba.NewOptions, promote bool, name string, open, noOpen, asJSON bool) error {
 	interactive := !asJSON && initInteractive()
 	in := bufio.NewReader(initInput)
@@ -186,9 +180,6 @@ func newFromAdHoc(source *taba.Context, opt taba.NewOptions, promote bool, name 
 	} else if planErr != nil {
 		return emitNewChoices(plan, planErr, asJSON)
 	}
-	// The process carries the ad-hoc collection's generated environment,
-	// which names its old secrets root: it is the collection's own, not a
-	// foreign assignment, so drop it while the project takes over (#644).
 	generated, err := source.GeneratedEnvironment()
 	if err != nil {
 		return err
@@ -214,8 +205,6 @@ func newFromAdHoc(source *taba.Context, opt taba.NewOptions, promote bool, name 
 	return emit(envelope{OK: true, Data: data, Summary: summary}, asJSON)
 }
 
-// newChoicesText explains the two choices new offers in an ad-hoc
-// collection, with the promotion plan.
 func newChoicesText(plan taba.InitPlan, slug string) string {
 	var b strings.Builder
 	b.WriteString(initText(plan))

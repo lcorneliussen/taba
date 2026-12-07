@@ -335,10 +335,6 @@ func TestInitDryRunMatchesWhatIsWritten(t *testing.T) {
 	}
 }
 
-// TestInitPromotesAnAdHocCollection: init and project init plan the same
-// promotion, a dry run writes nothing, and --yes applies it: the ad-hoc
-// collection, whose parent holds other folders, moves down into main/ of a
-// project rooted at its own folder.
 func TestInitPromotesAnAdHocCollection(t *testing.T) {
 	places := initPlaces(t, initEnv(t))
 	dir := places[taba.InitAdHocCollection]

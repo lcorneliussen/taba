@@ -17,93 +17,59 @@ import (
 	"taba.sh/taba/internal/gitref"
 )
 
-// promoteStaging is the folder a promotion works in at the new project root.
-// Its journal records the layout, the owners and worktrees it re-points and
-// the Git state each worktree must keep; it stays until that state is
-// verified and the collection is set up, so a rerun after an interruption
-// completes the same promotion instead of starting another.
 const promoteStaging = ".taba-promoting"
 
 const promoteJournalFile = "journal.json"
 
-// promoteCheckpoint runs after each step of a promotion. Tests stop a
-// promotion there to check that a rerun completes it.
 var promoteCheckpoint = func(step string) error { return nil }
 
-// PromoteLayout is where the project root goes.
 type PromoteLayout string
 
 const (
-	// PromoteParent makes the collection's parent folder the project root;
-	// the collection stays where it is as a member collection.
-	PromoteParent PromoteLayout = "parent"
-	// PromoteMoveDown makes the collection's own folder the project root and
-	// moves the collection one level down into it.
+	PromoteParent   PromoteLayout = "parent"
 	PromoteMoveDown PromoteLayout = "move-down"
 )
 
-// PromotePlan is what promoting an ad-hoc collection moves, clones and keeps.
 type PromotePlan struct {
-	Layout PromoteLayout `json:"layout"`
-	// Root is the project root; Source the collection as it is now and
-	// Collection where it is once promoted.
-	Root       string `json:"root"`
-	Source     string `json:"source"`
-	Collection string `json:"collection"`
-	Name       string `json:"name"`
-	// Config is the collection's own configuration folder (registry,
-	// settings, hooks), which becomes the project's.
-	Config string        `json:"config"`
-	Repos  []PromoteRepo `json:"repos"`
-	// Siblings are other ad-hoc collections in the parent folder; they stay
-	// standalone and keep their owners.
-	Siblings []string `json:"siblings,omitempty"`
-	// Kept are version-manager files at the root, left as they are.
-	Kept        []string `json:"kept,omitempty"`
-	KeptVersion string   `json:"kept_version,omitempty"`
-	// Secrets is set when the collection has its own secrets root.
-	Secrets bool `json:"secrets,omitempty"`
+	Layout      PromoteLayout `json:"layout"`
+	Root        string        `json:"root"`
+	Source      string        `json:"source"`
+	Collection  string        `json:"collection"`
+	Name        string        `json:"name"`
+	Config      string        `json:"config"`
+	Repos       []PromoteRepo `json:"repos"`
+	Siblings    []string      `json:"siblings,omitempty"`
+	Kept        []string      `json:"kept,omitempty"`
+	KeptVersion string        `json:"kept_version,omitempty"`
+	Secrets     bool          `json:"secrets,omitempty"`
 }
 
-// PromoteRepo is one repository of the promoted collection.
 type PromoteRepo struct {
 	Name       string `json:"name"`
 	Remote     string `json:"remote"`
 	DefaultRef string `json:"default_ref"`
-	// From is the owner the collection uses now: the per-user cache or a
-	// checkout of the user's. Empty when there is none yet.
-	From string `json:"from,omitempty"`
-	// Owner is the project's owner, a mirror of From.
-	Owner string `json:"owner"`
-	// Worktree is the collection's checkout of the repository once promoted;
-	// empty when the collection has none.
-	Worktree string `json:"worktree,omitempty"`
-	Record   string `json:"record,omitempty"`
-	Branch   string `json:"branch,omitempty"`
-	Head     string `json:"head,omitempty"`
-	Changes  int    `json:"changes,omitempty"`
-	// Others counts the other worktrees From keeps: other ad-hoc
-	// collections, or the checkout's own working tree.
-	Others int `json:"others,omitempty"`
+	From       string `json:"from,omitempty"`
+	Owner      string `json:"owner"`
+	Worktree   string `json:"worktree,omitempty"`
+	Record     string `json:"record,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	Head       string `json:"head,omitempty"`
+	Changes    int    `json:"changes,omitempty"`
+	Others     int    `json:"others,omitempty"`
 }
 
-// promoteJournal is the staging record of one promotion.
 type promoteJournal struct {
-	Version int    `json:"version"`
-	Layout  string `json:"layout"`
-	Source  string `json:"source"`
-	Name    string `json:"name"`
-	Config  string `json:"config"`
-	// OldSecrets is the collection's secrets root before the promotion.
+	Version    int                  `json:"version"`
+	Layout     string               `json:"layout"`
+	Source     string               `json:"source"`
+	Name       string               `json:"name"`
+	Config     string               `json:"config"`
 	OldSecrets string               `json:"old_secrets"`
 	Entries    []string             `json:"entries,omitempty"`
 	Repos      []promoteJournalRepo `json:"repos"`
-	// Linked is set once every worktree hangs off its project owner;
-	// Staged once every entry of a collection that moves down is in the
-	// staging folder; Verified once every worktree showed its recorded state.
-	Linked   bool `json:"linked,omitempty"`
-	Staged   bool `json:"staged,omitempty"`
-	Verified bool `json:"verified,omitempty"`
+	Linked     bool                 `json:"linked,omitempty"`
+	Staged     bool                 `json:"staged,omitempty"`
+	Verified   bool                 `json:"verified,omitempty"`
 }
 
 type promoteJournalRepo struct {
@@ -116,9 +82,7 @@ type promoteJournalRepo struct {
 	Status   string `json:"status,omitempty"`
 	Refs     string `json:"refs,omitempty"`
 	Stash    string `json:"stash,omitempty"`
-	// Cloned is set once the project owner is complete: cloned, configured
-	// and given the reflogs.
-	Cloned bool `json:"cloned,omitempty"`
+	Cloned   bool   `json:"cloned,omitempty"`
 }
 
 func (j *promoteJournal) collection(root string) string {
@@ -170,8 +134,6 @@ func writePromoteJournal(root string, j *promoteJournal) error {
 	return os.Rename(tmp, path)
 }
 
-// promoteJournalRoot finds an interrupted promotion's root: dir or the
-// nearest folder above it holding a promotion journal.
 func promoteJournalRoot(dir string) string {
 	for candidate := dir; ; candidate = filepath.Dir(candidate) {
 		if _, err := os.Lstat(filepath.Join(candidate, promoteStaging, promoteJournalFile)); err == nil {
@@ -183,8 +145,6 @@ func promoteJournalRoot(dir string) string {
 	}
 }
 
-// resumablePromote recognizes the staging folder an interrupted promotion
-// left at dir or above it.
 func resumablePromote(plan *InitPlan) bool {
 	root := promoteJournalRoot(plan.Directory)
 	if root == "" {
@@ -203,9 +163,6 @@ func resumablePromote(plan *InitPlan) bool {
 	return true
 }
 
-// promoteParentFits reports whether parent can become the project root in
-// place: it holds only the collection, other ad-hoc collections, and
-// version-manager files or Finder's .DS_Store.
 func promoteParentFits(parent, collection string) (fits bool, siblings, kept, other []string, err error) {
 	if location, err := DiscoverLocation(parent); err != nil || location.Kind != LocationUninitialized {
 		return false, nil, nil, []string{parent + " (inside a project or collection)"}, nil
@@ -236,7 +193,6 @@ func isStandaloneAdHoc(dir string) bool {
 	return err == nil && location.Kind == LocationAdHoc && sameCanonicalPath(location.Collection, dir)
 }
 
-// worktreeRecord reads the record a linked worktree's .git file names.
 func worktreeRecord(worktree string) (string, error) {
 	gitFile := filepath.Join(worktree, ".git")
 	info, err := os.Lstat(gitFile)
@@ -260,9 +216,6 @@ func worktreeRecord(worktree string) (string, error) {
 	return filepath.Clean(record), nil
 }
 
-// promoteRepoBlockers lists why a repository's worktree, or its owner,
-// cannot be carried over: each is a layout the mirror and re-pointing do not
-// preserve.
 func promoteRepoBlockers(name, from, record string) []string {
 	var blocking []string
 	block := func(format string, args ...any) {
@@ -307,9 +260,6 @@ func promoteRepoBlockers(name, from, record string) []string {
 	return blocking
 }
 
-// inspectPromotion works out how the ad-hoc collection at source becomes a
-// project: the layout, each repository's owner and worktree, and what stands
-// in the way. name names the collection when it moves down.
 func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 	c, err := OpenCollection(source)
 	if err != nil {
@@ -358,18 +308,12 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 	}
 	p.Config = filepath.ToSlash(rel)
 	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
-	// A parent that fits holds nothing else; a collection that moves down
-	// takes every entry with it but the staging folder.
 	if exists(filepath.Join(p.Root, promoteStaging)) {
 		blocking = append(blocking, fmt.Sprintf("%s exists without a promotion journal this version can read; move it aside first", filepath.Join(p.Root, promoteStaging)))
 	}
 	if exists(filepath.Join(c.Collection, adoptStaging)) {
 		blocking = append(blocking, fmt.Sprintf("%s exists in the collection; move it aside first", adoptStaging))
 	}
-	// The secrets root: the collection's own .config becomes the project's.
-	// A [secrets].root elsewhere must resolve to the same folder from the
-	// project's configuration, and .env.collection.local must not pin the
-	// old one.
 	scope, err := ReceivingContext{Collection: c.Collection}.resolveEnvironment(false, false)
 	if err != nil {
 		return nil, nil, err
@@ -384,8 +328,6 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 	if !sameCanonicalPath(scope.Root, newSecrets) && !(c.Config.Secrets.Root == "" && sameCanonicalPath(scope.Root, filepath.Join(c.Collection, ".config"))) {
 		blocking = append(blocking, fmt.Sprintf("its [secrets].root resolves to %s, which would change from the project's configuration; set it as an absolute path first", scope.Root))
 	} else if c.Config.Secrets.Root != "" && withinPath(c.Collection, scope.Root) && !(p.Layout == PromoteMoveDown && sameCanonicalPath(scope.Root, filepath.Join(c.Collection, ".config"))) {
-		// The folder it names would move with the collection, while the
-		// setting kept naming the old place.
 		blocking = append(blocking, fmt.Sprintf("its [secrets].root names %s inside the collection, which moves with the promotion; remove the setting to use the default .config, or point it outside the collection first", scope.Root))
 	}
 	if c.Config.Secrets.Root == "" && p.Layout == PromoteParent {
@@ -442,8 +384,6 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 			}
 		}
 		if repo.From != "" && repo.Record == "" && len(promoteRepoBlockers(r.Name, repo.From, "")) > 0 {
-			// Not checked out here: the project clones it from its remote
-			// on first use rather than mirroring an owner it cannot carry.
 			repo.From = ""
 		}
 		if repo.From != "" {
@@ -456,7 +396,7 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 				}
 			}
 			if bare, _ := gitOutput("--git-dir="+repo.From, "rev-parse", "--is-bare-repository"); bare != "true" {
-				repo.Others++ // a checkout's own working tree
+				repo.Others++
 			}
 		}
 		p.Repos = append(p.Repos, repo)
@@ -471,7 +411,6 @@ func recordPath(r PromoteRepo) string {
 	return filepath.Join(r.From, "worktrees", r.Record)
 }
 
-// countChanges counts uncommitted paths: staged, unstaged and untracked.
 func countChanges(dir string) (int, error) {
 	out, err := exec.Command("git", "-C", dir, "status", "--porcelain=v1", "-z", "--untracked-files=all").Output()
 	if err != nil {
@@ -509,7 +448,6 @@ func planPromote(plan *InitPlan, opt InitOptions) error {
 	return nil
 }
 
-// planResumedPromote describes what is left of an interrupted promotion.
 func planResumedPromote(plan *InitPlan, opt InitOptions) error {
 	root := plan.promoteRoot
 	j, err := readPromoteJournal(root)
@@ -608,9 +546,6 @@ func promoteSteps(plan *InitPlan, p *PromotePlan) {
 	plan.Next = next
 }
 
-// applyPromote carries out a promotion, or completes an interrupted one from
-// its journal. Every step checks what is already in place, so a rerun clones
-// nothing twice, moves nothing twice and never overwrites a destination.
 func applyPromote(plan InitPlan) error {
 	p := plan.Promote
 	if p == nil {
@@ -634,7 +569,6 @@ func applyPromote(plan InitPlan) error {
 		}
 		return os.Rename(from, to)
 	}
-	// Where a worktree is until the collection has moved down.
 	current := func(r promoteJournalRepo) string {
 		if j.Layout == string(PromoteMoveDown) && !j.Staged {
 			return filepath.Join(j.Source, r.Worktree)
@@ -642,7 +576,6 @@ func applyPromote(plan InitPlan) error {
 		return filepath.Join(collection, r.Worktree)
 	}
 
-	// 1. Owners: a local mirror of each owner in the project's .bare.
 	for i := range j.Repos {
 		r := &j.Repos[i]
 		if r.From == "" || r.Cloned {
@@ -663,9 +596,6 @@ func applyPromote(plan InitPlan) error {
 	if err := promoteCheckpoint("owners"); err != nil {
 		return err
 	}
-	// 2. Re-point: each worktree's record moves to the project owner, naming
-	// the worktree where it will be once promoted, and the worktree's .git
-	// names the new record. The old owner keeps everything else.
 	if !j.Linked {
 		for _, r := range j.Repos {
 			if r.Record == "" {
@@ -687,8 +617,6 @@ func applyPromote(plan InitPlan) error {
 	if err := promoteCheckpoint("linked"); err != nil {
 		return err
 	}
-	// 3. Move down: every entry but the secrets root and the staging folder
-	// goes into the staging folder, which then becomes the collection.
 	if j.Layout == string(PromoteMoveDown) {
 		tree := filepath.Join(staging, "tree")
 		if !j.Staged {
@@ -722,8 +650,6 @@ func applyPromote(plan InitPlan) error {
 			return err
 		}
 	}
-	// 4. Configuration: the collection's own becomes the project's, with the
-	// registry rewritten for owners in .bare.
 	config := filepath.Join(root, ".taba", "config")
 	if from := filepath.Join(collection, filepath.FromSlash(j.Config)); exists(from) {
 		if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
@@ -739,8 +665,6 @@ func applyPromote(plan InitPlan) error {
 	if err := promoteCheckpoint("config"); err != nil {
 		return err
 	}
-	// 5. Secrets: the collection's secrets root becomes the project's, and
-	// links in the worktrees that pointed into it follow.
 	newSecrets := filepath.Join(root, ".config")
 	if j.Layout == string(PromoteParent) && j.OldSecrets != "" && !sameCanonicalPath(j.OldSecrets, newSecrets) {
 		if exists(j.OldSecrets) {
@@ -755,7 +679,6 @@ func applyPromote(plan InitPlan) error {
 	if err := promoteCheckpoint("secrets"); err != nil {
 		return err
 	}
-	// 6. Project metadata; the project's descriptor, then the collection's.
 	if pin := filepath.Join(config, ".taba-version"); cliVersionPattern.MatchString(CLIVersion) && !exists(pin) && keptCLIVersion(root, presentVersionFiles(root)) == "" {
 		if err := writeNewFile(pin, CLIVersion+"\n"); err != nil {
 			return err
@@ -774,7 +697,6 @@ func applyPromote(plan InitPlan) error {
 	if err := promoteCheckpoint("metadata"); err != nil {
 		return err
 	}
-	// 7. Verify before anything runs in the worktrees.
 	if !j.Verified {
 		for _, r := range j.Repos {
 			if r.Record == "" {
@@ -793,11 +715,6 @@ func applyPromote(plan InitPlan) error {
 	if err := promoteCheckpoint("verified"); err != nil {
 		return err
 	}
-	// 8. Collection setup, then the journal goes. The generated environment
-	// still names the old secrets root, and so may this process's own
-	// environment, loaded from it: both are the collection's own, not a
-	// foreign assignment.
-	// .env.collection is generated: the setup below writes it again.
 	if err := os.Remove(filepath.Join(collection, ".env.collection")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -825,9 +742,6 @@ func applyPromote(plan InitPlan) error {
 	return nil
 }
 
-// startPromotion checks the collection again and records its state in a new
-// journal. The status, refs and stashes it records are the baseline each
-// re-pointed worktree is verified against.
 func startPromotion(plan InitPlan) (*promoteJournal, error) {
 	p := plan.Promote
 	fresh, blocking, err := inspectPromotion(p.Source, p.Name)
@@ -866,7 +780,6 @@ func startPromotion(plan InitPlan) (*promoteJournal, error) {
 		if err != nil {
 			return nil, err
 		}
-		// .config stays: the collection's secrets root is the project's.
 		for _, e := range entries {
 			if e.Name() != ".config" {
 				j.Entries = append(j.Entries, e.Name())
@@ -883,14 +796,6 @@ func startPromotion(plan InitPlan) (*promoteJournal, error) {
 	return j, nil
 }
 
-// mirrorOwner makes owner a bare mirror of from: every ref, with the objects
-// hard-linked or copied as Git's local clone does, then what a clone does
-// not carry: the reflogs (a stash list beyond its newest entry lives there),
-// the repository's own Git configuration such as branch upstreams, and its
-// hooks. Origin and the fetch refspec are set as for any project owner, so
-// later fetches behave like theirs; nothing is fetched here. A rerun
-// completes a mirror that stopped part way and redoes one that never got its
-// name.
 func mirrorOwner(from, owner, remote string) error {
 	if _, err := os.Lstat(owner); os.IsNotExist(err) {
 		tmp := owner + ".promoting"
@@ -939,9 +844,6 @@ func mirrorOwner(from, owner, remote string) error {
 	})
 }
 
-// copyOwnerConfig copies from's own Git configuration to owner, except
-// what describes the repository's layout or its remote, which owner sets for
-// itself: core.*, extensions.* and remote.*.
 func copyOwnerConfig(from, owner string) error {
 	out, err := exec.Command("git", "--git-dir="+from, "config", "--local", "--list", "-z").Output()
 	if err != nil {
@@ -950,8 +852,6 @@ func copyOwnerConfig(from, owner string) error {
 	values := map[string][]string{}
 	var keys []string
 	for _, entry := range strings.Split(string(out), "\x00") {
-		// A key listed without a value is a valueless boolean, which Git
-		// reads as true; an empty value would read as false.
 		key, value, hasValue := strings.Cut(entry, "\n")
 		if !hasValue {
 			value = "true"
@@ -976,7 +876,6 @@ func copyOwnerConfig(from, owner string) error {
 	return nil
 }
 
-// copyOwnerHooks copies from's own hooks, not Git's samples, to owner.
 func copyOwnerHooks(from, owner string) error {
 	entries, err := os.ReadDir(filepath.Join(from, "hooks"))
 	if os.IsNotExist(err) {
@@ -996,10 +895,6 @@ func copyOwnerHooks(from, owner string) error {
 	return nil
 }
 
-// relinkWorktree moves a worktree's record from the old owner to the new
-// one, names the worktree's future place in it and points the worktree's
-// .git at it. Each part checks what is in place, so a rerun after an
-// interruption finishes it.
 func relinkWorktree(from, owner, id, worktree, future string) error {
 	oldRecord := filepath.Join(from, "worktrees", id)
 	record := filepath.Join(owner, "worktrees", id)
@@ -1030,8 +925,6 @@ func relinkWorktree(from, owner, id, worktree, future string) error {
 	return os.RemoveAll(oldRecord)
 }
 
-// rewritePromotedRegistry turns an ad-hoc registry into the project's: the
-// same entries and fields, with owners in .bare rather than recorded ones.
 func rewritePromotedRegistry(config string) error {
 	path := filepath.Join(config, "repos.yml")
 	data, err := os.ReadFile(path)
@@ -1059,8 +952,6 @@ func rewritePromotedRegistry(config string) error {
 	return os.Rename(tmp, path)
 }
 
-// followSecretLinks points links in the collection's worktrees that pointed
-// into the old secrets root at the same file under the new one.
 func followSecretLinks(j *promoteJournal, collection, oldRoot, newRoot string) error {
 	for _, r := range j.Repos {
 		if r.Worktree == "" {
@@ -1105,7 +996,6 @@ func followSecretLinks(j *promoteJournal, collection, oldRoot, newRoot string) e
 	return nil
 }
 
-// presentVersionFiles lists the version-manager files at dir.
 func presentVersionFiles(dir string) []string {
 	var present []string
 	for _, name := range versionManagerFiles {
@@ -1116,8 +1006,6 @@ func presentVersionFiles(dir string) []string {
 	return present
 }
 
-// withoutStaleRoot unsets this process's control-root variables while they
-// name the collection's old secrets root, and returns what sets them back.
 func withoutStaleRoot(old string) (restore func()) {
 	saved := map[string]string{}
 	if old != "" {
@@ -1143,7 +1031,6 @@ func writeFileAtomic(path, content string) error {
 	return os.Rename(tmp, path)
 }
 
-// copyTree copies a folder of regular files and folders, keeping modes.
 func copyTree(src, dest string) error {
 	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -1174,7 +1061,6 @@ func copyTree(src, dest string) error {
 	})
 }
 
-// copyFile copies one regular file, keeping its mode, replacing dest.
 func copyFile(src, dest string) error {
 	info, err := os.Stat(src)
 	if err != nil {
@@ -1203,9 +1089,6 @@ func copyFile(src, dest string) error {
 	return os.Rename(tmp, dest)
 }
 
-// PromoteThenNew promotes the ad-hoc collection plan describes, then creates
-// opt's collection in the new project. A name that the project already uses
-// is refused before anything changes.
 func PromoteThenNew(plan InitPlan, opt NewOptions) (InitPlan, NewResult, *Context, error) {
 	if plan.Choice != InitPromote || plan.Promote == nil {
 		return plan, NewResult{}, nil, errors.New("no promotion planned")
@@ -1217,8 +1100,6 @@ func PromoteThenNew(plan InitPlan, opt NewOptions) (InitPlan, NewResult, *Contex
 	if name == plan.Promote.Name {
 		return plan, NewResult{}, nil, fmt.Errorf("the promoted collection is named %s already; choose another name for the new one", name)
 	}
-	// A collection that moves down takes all its folders with it, so only
-	// a parent that becomes the root can hold the name already.
 	if target := filepath.Join(plan.Promote.Root, name); plan.Promote.Layout == PromoteParent {
 		if _, err := os.Lstat(target); err == nil {
 			return plan, NewResult{}, nil, fmt.Errorf("%s already exists; choose another name for the new collection. Nothing was changed", target)
