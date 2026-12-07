@@ -35,6 +35,11 @@ type CatchUpOptions struct {
 	// refresh failed, and with NoEnv it installs what mise.toml already pins.
 	IdleOnly     bool
 	InstallTools bool
+	// RepairGeneratedRoots re-points a collection whose generated
+	// .env.collection names a control root the receiving policy rejects, when
+	// that repair is unambiguous, and then sweeps it as usual. Only the
+	// rollout asks for it; see rolloutRepairGeneratedRoot.
+	RepairGeneratedRoots bool
 	// UpgradeDoctor runs the pinned release's read-only doctor in each
 	// harness target this sweep updated and installed. Only the rollout asks
 	// for it; an ordinary catch-up is not a version transition.
@@ -61,7 +66,7 @@ func (opt CatchUpOptions) progress(step string) {
 // verified status panes. Dirty/in-progress targets,
 // busy owners, unrelated processes and failed env/tool stages stay untouched.
 func RolloutOptions(dryRun bool) CatchUpOptions {
-	return CatchUpOptions{All: true, Repos: []string{"harness"}, CleanOnly: true, IdleOnly: true, InstallTools: true, UpgradeDoctor: true, ReloadStatus: true, DryRun: dryRun}
+	return CatchUpOptions{All: true, Repos: []string{"harness"}, CleanOnly: true, IdleOnly: true, InstallTools: true, UpgradeDoctor: true, ReloadStatus: true, RepairGeneratedRoots: true, DryRun: dryRun}
 }
 
 type CatchUpRow struct {
@@ -297,6 +302,12 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 			continue
 		}
 		target, err := OpenCollectionContext(c.resourceContext(), filepath.Join(c.Workspace, name))
+		if err != nil && opt.RepairGeneratedRoots && collectionOpenFailure(err) == unreadableGeneratedRoot {
+			if !c.rolloutRepairGeneratedRoot(&report, name, opt) {
+				continue
+			}
+			target, err = OpenCollectionContext(c.resourceContext(), filepath.Join(c.Workspace, name))
+		}
 		if err != nil {
 			// Keep the established prefix and add only a fixed class: the raw
 			// error may carry paths or environment values.
