@@ -47,7 +47,10 @@ script use `taba init --local --yes`. The project keeps its registry in
 all under the folder, and any number of collections beside them. See
 [projects](projects.md#setting-a-project-up) for every place `taba init`
 recognizes, including setting up from an existing project repository with
-`taba init --remote <url>`.
+`taba init --remote <url>`. In an existing Git checkout, `taba init --adopt`
+turns that checkout into a local project in place, keeping its history,
+branches and uncommitted work; see
+[adopting a checkout](projects.md#adopting-a-checkout).
 
 ## Standalone collection
 
@@ -75,9 +78,16 @@ Clones are shared per user under `$XDG_DATA_HOME/wtc/bare` (default
 remembered there by name: the next ad-hoc collection can run `taba add-repo
 api`. Secrets come from `$WTC_CONFIG_ROOT`, defaulting to `~/.config/wtc`.
 `.wtc/config/` takes the same `wtc.toml`, `hooks/` and overrides as a harness.
-`taba new <slug> [repo ...]` from an ad-hoc collection starts the next task in
-a sibling folder with the same registrations. `taba retire .` removes the
-worktrees and the folder; owners and the per-user registry stay.
+`taba retire .` removes the worktrees and the folder; owners and the per-user
+registry stay.
+
+When a second task needs the same repositories, run `taba new <slug> [repo ...]`
+in the ad-hoc collection: it offers to promote the collection to a local
+project first and then creates `<slug>` there. `taba init --promote` does only
+the promotion. `taba new --standalone <slug> [repo ...]` creates a sibling
+ad-hoc folder with the same registrations instead. Without a terminal, pass
+`--promote` or `--standalone`. See
+[promoting an ad-hoc collection](projects.md#promoting-an-ad-hoc-collection).
 
 ## Minimal harness
 
