@@ -114,6 +114,8 @@ func statusBBCompleteMergeTimeContext(ctx context.Context, detail statusPRDetail
 	if !merged && !declined {
 		return detail
 	}
+	// The event time is what lets the merge or decline be recorded.
+	ctx = statusSettlingContext(ctx)
 	key := detail.Number
 	if declined {
 		key += "@" + detail.ClosedOn
@@ -440,7 +442,7 @@ func statusUnlistedContext(ctx context.Context, intent StatusRefreshIntent, reco
 	case intent == StatusRefreshForeground && listErr == nil && list.refused.reason == "" && list.truncated:
 		// A PR beyond a capped list is read on its own only under `r`:
 		// nothing else would ever observe how it ended.
-		return statusReadUnlistedContext(ctx, intent, record, slug, forge, list.started)
+		return statusReadUnlistedContext(statusSettlingContext(ctx), intent, record, slug, forge, list.started)
 	case !current && seen:
 		return notCurrent(known)
 	case !current && refused.reason != "":
@@ -448,7 +450,10 @@ func statusUnlistedContext(ctx context.Context, intent StatusRefreshIntent, reco
 	case !current:
 		return notCurrent(statusUnknownDetail(record))
 	}
-	return statusReadUnlistedContext(ctx, intent, record, slug, forge, list.started)
+	// A current, complete list lacks the PR: a read of it ends its cost when
+	// it shows the PR ended, so it is a settling read (statusSettlingContext): it may take the
+	// reserve, or wait up to one refill.
+	return statusReadUnlistedContext(statusSettlingContext(ctx), intent, record, slug, forge, list.started)
 }
 
 // statusLocalMergeEvidence reads local hints for enlisted PRs whose branch is
@@ -534,40 +539,99 @@ func statusFetchPRContext(ctx context.Context, record PRRecord, slug, forge stri
 	return nil, fmt.Errorf("unsupported forge")
 }
 
+// statusFetchUnlistedPRContext reads a PR that left its open list. The caller
+// admits it.
+func statusFetchUnlistedPRContext(ctx context.Context, record PRRecord, slug, forge string) ([]byte, error) {
+	raw, err := statusFetchPRContext(ctx, record, slug, forge)
+	if err != nil {
+		return raw, err
+	}
+	return raw, statusCheckUnlistedPR(ctx, record, slug, forge, raw)
+}
+
+// statusCheckUnlistedPR refuses a reply that names no PR state, or one that
+// would undo a retained merge; such a reply is not published.
+func statusCheckUnlistedPR(ctx context.Context, record PRRecord, slug, forge string, raw []byte) error {
+	candidate, err := statusParseForgeDetail(forge, raw, record)
+	if err == nil && candidate.State == "UNKNOWN" {
+		err = errors.New("provider returned no PR state")
+	}
+	if err == nil && candidate.State != "MERGED" {
+		if _, known := statusResourceRetainedMerge(ctx, record, slug, forge); known {
+			err = fmt.Errorf("forge response conflicts with a retained merge observation")
+		}
+	}
+	return err
+}
+
 // statusReadUnlistedContext reads a PR that left its open list, on its own.
 // Under the entry lock, an observation made since the list started (by
 // another pane) stands instead of a second read.
+//
+// A background read is a request to the account's scheduled reader
+// (statusReaderAwait), made before the entry lock, which the reader takes to
+// publish the read. An answer read with this caller's fetch is its own read;
+// one the reader made for another pane stands as that pane's read would.
 func statusReadUnlistedContext(ctx context.Context, intent StatusRefreshIntent, record PRRecord, slug, forge string, since time.Time) statusPRDetail {
 	ctx = statusAuthOperation(ctx)
+	fetch := func() ([]byte, error) { return statusFetchUnlistedPRContext(ctx, record, slug, forge) }
+	var scheduled *statusReaderResult
+	if intent != StatusRefreshForeground {
+		if _, answered := statusObservedSince(ctx, record, slug, forge, since); !answered {
+			if queue, req, ok := statusReaderFor(ctx, "pr", forge, slug, record.Number); ok {
+				result := statusReaderAwait(ctx, queue, req, fetch, statusReaderWait(forge))
+				scheduled = &result
+			}
+		}
+	}
 	unlock, lockErr := statusLockCacheContext(ctx, statusForgeEntryPathContext(ctx, "pr", forge, slug, record.Number))
 	if lockErr != nil {
 		return statusLockUnavailableDetail(ctx, record, slug, forge, lockErr)
 	}
 	defer unlock()
-	if known, ok := statusResourceObservedDetail(ctx, record, slug, forge, 365*24*time.Hour); ok {
-		if observed, err := time.Parse(time.RFC3339Nano, known.ObservedAt); err == nil && !observed.Before(since) {
+	if scheduled == nil || !scheduled.own {
+		if known, ok := statusObservedSince(ctx, record, slug, forge, since); ok {
+			if scheduled != nil && scheduled.served && forge == "bitbucket.org" {
+				known = statusBBCompleteMergeTimeContext(ctx, known, slug)
+			}
 			return known
 		}
 	}
 	stale, _ := statusReadForgeEntryAnyContext(ctx, "pr", forge, slug, record.Number)
 	started := time.Now()
-	raw, live, refused, err := statusWithForgeAdmissionContext(ctx, intent, forge, stale, func() ([]byte, error) {
-		raw, err := statusFetchPRContext(ctx, record, slug, forge)
-		if err == nil {
-			var candidate statusPRDetail
-			candidate, err = statusParseForgeDetail(forge, raw, record)
-			if err == nil && candidate.State == "UNKNOWN" {
-				err = errors.New("provider returned no PR state")
-			}
-			if err == nil && candidate.State != "MERGED" {
-				if _, known := statusResourceRetainedMerge(ctx, record, slug, forge); known {
-					err = fmt.Errorf("forge response conflicts with a retained merge observation")
-				}
-			}
+	var raw []byte
+	var live, published bool
+	var refused statusRefusal
+	var err error
+	switch {
+	case scheduled == nil:
+		raw, live, refused, err = statusWithForgeAdmissionContext(ctx, intent, forge, stale, fetch)
+	case scheduled.own && scheduled.err == nil && !scheduled.live:
+		// A later read superseded this caller's own.
+		if winner, ok := statusResourceObservedDetail(ctx, record, slug, forge, 365*24*time.Hour); ok {
+			return winner
 		}
-		return raw, err
-	})
-	if live && !statusResourceWriteSince(ctx, "pr", forge, slug, record.Number, raw, started) {
+		return statusDeferredDetail(record)
+	case scheduled.own:
+		// The reader published this caller's own read.
+		raw, live, err, published = scheduled.raw, scheduled.live, scheduled.err, true
+	case scheduled.served && scheduled.err != nil:
+		err = scheduled.err
+	case scheduled.served:
+		var ok bool
+		if raw, ok = statusReadForgeEntryAnyContext(ctx, "pr", forge, slug, record.Number); !ok {
+			err = errors.New("scheduled observation is unavailable")
+		}
+	case ctx.Err() != nil:
+		refused, err = statusRefusalFor(ctx.Err()), ctx.Err()
+	default:
+		// Still queued: older bytes are deferred with the reason.
+		refused, err = scheduled.refused, scheduled.err
+		if len(stale) > 0 {
+			raw, err = stale, nil
+		}
+	}
+	if live && !published && !statusResourceWriteSince(ctx, "pr", forge, slug, record.Number, raw, started) {
 		if winner, ok := statusResourceObservedDetail(ctx, record, slug, forge, 365*24*time.Hour); ok {
 			return winner
 		}
@@ -613,6 +677,79 @@ func statusReadUnlistedContext(ctx context.Context, intent StatusRefreshIntent, 
 		unknown.Reason = failure.Reason
 	}
 	return unknown
+}
+
+// statusObservedSince is the PR's last observation when it was made at or
+// after since, by any pane.
+func statusObservedSince(ctx context.Context, record PRRecord, slug, forge string, since time.Time) (statusPRDetail, bool) {
+	known, ok := statusResourceObservedDetail(ctx, record, slug, forge, 365*24*time.Hour)
+	if !ok {
+		return statusPRDetail{}, false
+	}
+	observed, err := time.Parse(time.RFC3339Nano, known.ObservedAt)
+	return known, err == nil && !observed.Before(since)
+}
+
+// statusSettleFirstCandidate reports, without a read, whether an explicit
+// refresh should read a PR on its own before any open list: the last complete
+// open list of its repository lacks it, and no final observation is known.
+func statusSettleFirstCandidate(ctx context.Context, record PRRecord, slug, forge string) bool {
+	if forge != "github.com" && forge != "bitbucket.org" || record.DeclinedOn != "" {
+		return false
+	}
+	if _, valid := statusPRInventoryKey(forge, slug, record.Number); !valid {
+		return false
+	}
+	if _, ok := statusResourceSettledMerge(ctx, record, slug, forge); ok {
+		return false
+	}
+	known, seen := statusResourceObservedDetail(ctx, record, slug, forge, 365*24*time.Hour)
+	if seen && statusFinal(known) {
+		return false
+	}
+	raw, ok := statusReadForgeEntryAnyContext(ctx, "openprs", forge, slug, "open")
+	if !ok {
+		return false
+	}
+	list, err := statusDecodeOpenList(raw)
+	if err != nil || list.truncated {
+		return false
+	}
+	if _, listed := list.prs[record.Number]; listed {
+		return false
+	}
+	// The list is evidence only if it is newer than the PR: observed before
+	// the list began, or recorded as lacking from it (statusPRListContext). A
+	// PR enlisted after the list may simply be newer and is found on the list.
+	if seen {
+		observed, err := time.Parse(time.RFC3339Nano, known.ObservedAt)
+		return err == nil && observed.Before(list.started)
+	}
+	lacked, _ := statusReadForgeEntryAnyContext(ctx, "unlisted", forge, slug, record.Number)
+	return string(lacked) == strconv.FormatInt(list.started.UnixNano(), 10)
+}
+
+// statusSettleFirstContext is an explicit refresh's settling read of a PR
+// its last complete open list lacked. A current observation stands, whatever
+// the state: an ended PR needs no other read, and one found open again is
+// shown from this read, with its Bitbucket head checks, rather than read
+// again or deferred behind its list. It reports false, and the PR goes on to
+// its list, when the read is refused, fails or names no state.
+func statusSettleFirstContext(ctx context.Context, record PRRecord, slug, forge string) (statusPRDetail, bool) {
+	ctx = statusAuthOperation(ctx)
+	if ctx.Err() != nil {
+		return statusPRDetail{}, false
+	}
+	detail := statusReadUnlistedContext(statusSettlingContext(ctx), StatusRefreshForeground, record, slug, forge, statusOperationBegan(ctx))
+	if detail.State == "" || detail.State == "UNKNOWN" || statusObservationUnavailable(detail.Freshness) {
+		return detail, false
+	}
+	detail = statusObserveDetailContext(ctx, detail, slug, forge)
+	if forge == "bitbucket.org" && (detail.State == "OPEN" || detail.State == "DRAFT") {
+		evidence, _ := statusBBHeadChecksContext(ctx, StatusRefreshForeground, slug, detail.HeadCommit, false)
+		detail = statusWithBBChecks(detail, evidence)
+	}
+	return detail, true
 }
 
 // statusLockUnavailableDetail keeps a retained merge or defers, naming the
@@ -672,29 +809,61 @@ func (c *Context) statusEnrichRecordsWithIntent(ctx context.Context, intent Stat
 		c.statusProgress(fmt.Sprintf("Collecting %d pull request facts", len(pending)))
 	}
 	const parallel = 4
-	limit := make(chan struct{}, parallel)
-	done := make(chan struct{}, len(pending))
-	var workers sync.WaitGroup
-	for _, i := range pending {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			select {
-			case limit <- struct{}{}:
-				defer func() { <-limit }()
-			case <-ctx.Done():
-				// An ended phase keeps the last observation, deferred, and
-				// reads nothing.
+	collected := 0
+	run := func(indices []int, observe func(int)) {
+		limit := make(chan struct{}, parallel)
+		done := make(chan struct{}, len(indices))
+		var workers sync.WaitGroup
+		for _, i := range indices {
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				select {
+				case limit <- struct{}{}:
+					defer func() { <-limit }()
+				case <-ctx.Done():
+					// An ended phase keeps the last observation, deferred, and
+					// reads nothing.
+				}
+				observe(i)
+				done <- struct{}{}
+			}()
+		}
+		for range indices {
+			<-done
+			collected++
+			c.statusProgress(fmt.Sprintf("Collected pull request facts %d/%d", collected, len(pending)))
+		}
+		workers.Wait()
+	}
+	routine := pending
+	if intent == StatusRefreshForeground {
+		// An explicit refresh spends its deadline on settling reads first: a
+		// PR its last complete open list lacked is read on its own before any
+		// list, and one that has ended needs no other read.
+		var settling []int
+		routine = nil
+		for _, i := range pending {
+			if statusSettleFirstCandidate(ctx, records[i], identities[i][0], identities[i][1]) {
+				settling = append(settling, i)
+			} else {
+				routine = append(routine, i)
 			}
-			details[i] = statusEnrichRecordContext(ctx, intent, records[i], identities[i][0], identities[i][1])
-			done <- struct{}{}
-		}()
+		}
+		settled := make([]bool, len(records))
+		run(settling, func(i int) {
+			details[i], settled[i] = statusSettleFirstContext(ctx, records[i], identities[i][0], identities[i][1])
+		})
+		for _, i := range settling {
+			if !settled[i] {
+				routine = append(routine, i)
+				collected--
+			}
+		}
 	}
-	for n := range pending {
-		<-done
-		c.statusProgress(fmt.Sprintf("Collected pull request facts %d/%d", n+1, len(pending)))
-	}
-	workers.Wait()
+	run(routine, func(i int) {
+		details[i] = statusEnrichRecordContext(ctx, intent, records[i], identities[i][0], identities[i][1])
+	})
 	// Every path that observes a Bitbucket merge or decline (list, retained,
 	// background or explicit detail) completes its event time from the
 	// activity log, so it can be recorded. An unavailable activity read leaves
@@ -975,7 +1144,7 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 	}
 	if includeBuild {
 		c.statusProgress("Checking build providers")
-		if err := c.statusBuildFacts(&snapshot); err != nil {
+		if err := c.statusBuildFactsWithIntent(&snapshot, intent); err != nil {
 			return snapshot, err
 		}
 	}

@@ -42,6 +42,27 @@ Taba's own observation, never a dekit record, and grants no task ownership. A
 workspace sweep, including its view of the requesting collection, reads
 observations but never writes them.
 
+## Task states from dekit 0.11
+
+A task's state is the one `dekit ls` reports, with one refinement. dekit 0.11
+marks a task that was started, or that a started task needs, as `wanted`, and as
+`live` while dekit will run it or keep it running by itself. An idle task that
+is wanted shows `waiting` while it is live: its dependencies are on their way.
+It shows `blocked` when it is not: a dependency will not get ready by itself.
+A blocked task carries the `blocked` diagnosis, whose detail names the
+dependencies that are not ready, ready to inspect; `up` and `restart` stop
+waiting at once when a task they wait for is blocked. dekit 0.10 reports neither
+field, so its idle tasks stay idle. A task that exited by a signal keeps its
+`exited` state with the signal, and is diagnosed as failed like a non-zero
+exit.
+
+Status never compares the running runner with the pin. Applying a changed
+config does: while the runner still runs dekit 0.10 under a 0.11 pin, the
+change is refused before anything is written, with the two ways to move the
+runner (see the runtime guide).
+
+## Budgets
+
 Workspace status uses the requesting collection's trusted runtime executable
 and gives each target collection its own native observation budget. Saved
 resource and tunnel facts and newly declared tasks remain visible. Ready

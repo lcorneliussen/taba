@@ -354,7 +354,7 @@ func (c *Checkout) catchUpClean(result CatchUp) (CatchUp, error) {
 		return c.forward(result, dest)
 	}
 	if c.Origin.Forge == ForgeGitHub {
-		if pr := gitHubPullRequest(c.Dir, c.Origin, c.Branch()); pr != nil && pr.State == "merged" {
+		if pr := gitHubPullRequest(c.Dir, c.Origin, c.Branch(), nil); pr != nil && pr.State == "merged" {
 			return c.returnToTip(result, pr)
 		}
 	}

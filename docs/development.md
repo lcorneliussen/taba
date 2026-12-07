@@ -196,7 +196,15 @@ WTC_TEST_DEKIT=/absolute/path/to/dekit go test ./internal/taba -run TestDekitRun
 WTC_TEST_DEKIT=/absolute/path/to/dekit WTC_TEST_DOCKER_IMAGE=postgres:17-alpine go test ./internal/taba -run TestDekitSharedDockerPostgres -v
 ```
 
-Use dekit 0.10.0 and pull the supplied Docker image first. The Docker test
+Use dekit 0.10.0 or 0.11.0 and pull the supplied Docker image first; CI runs
+the runtime tests once with each. Under a 0.11.0 pin, the check that a 0.10
+runner gets a clear next action also needs a dekit 0.10 binary:
+
+```sh
+WTC_TEST_DEKIT=/abs/dekit-0.11.0 TABA_TEST_DEKIT_PREVIOUS=/abs/dekit-0.10.0 go test ./internal/taba -run '^TestDekit' -v  # taba:allow-wtc: the runtime tests' variable
+```
+
+The Docker test
 creates one disposable container, without host ports, and two synthetic
 collection-owned databases. It removes the container and its volumes afterward.
 It does not use an existing shared database.

@@ -31,14 +31,32 @@ func statusGHBuildContext(ctx context.Context, slug, branch string) (*StatusBuil
 	if len(parts) != 2 {
 		return nil, fmt.Errorf("invalid GitHub repository slug")
 	}
+	if head := statusBuildReadFrom(ctx).head; head != "" {
+		if saved, ok := statusReadForgeEntryAnyContext(ctx, "build", "github.com", slug, branch); ok {
+			if build, err := statusParseGHBuild(saved, slug, branch); err == nil && statusSettledBuild(build, head) {
+				statusProfileFrom(ctx).cached()
+				return build, nil
+			}
+		}
+	}
 	raw, err := statusSingleFlightContext(ctx, "build", "github.com", slug, branch, func() ([]byte, error) {
-		return statusJSONContext(ctx, "gh", "api", "graphql", "-f", "query="+statusGHBuildQuery,
-			"-f", "owner="+parts[0], "-f", "name="+parts[1], "-f", "ref="+gitref.LocalBranch(branch).String())
+		return statusFetchGHBuildContext(ctx, slug, branch)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return statusParseGHBuild(raw, slug, branch)
+}
+
+// statusFetchGHBuildContext reads the checks of branch's tip. The caller
+// admits it.
+func statusFetchGHBuildContext(ctx context.Context, slug, branch string) ([]byte, error) {
+	parts := strings.SplitN(slug, "/", 2)
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("invalid GitHub repository slug")
+	}
+	return statusJSONContext(ctx, "gh", "api", "graphql", "-f", "query="+statusGHBuildQuery,
+		"-f", "owner="+parts[0], "-f", "name="+parts[1], "-f", "ref="+gitref.LocalBranch(branch).String())
 }
 
 func statusParseGHBuild(raw []byte, slug, branch string) (*StatusBuild, error) {
@@ -170,6 +188,12 @@ func statusBBBuildContext(ctx context.Context, slug, branch string) (*StatusBuil
 	if err != nil {
 		return nil, err
 	}
+	if head := statusBuildReadFrom(ctx).head; head != "" {
+		if build, ok := statusBBCachedBuild(ctx, slug, branch); ok && statusSettledBuild(build, head) {
+			statusProfileFrom(ctx).cached()
+			return build, nil
+		}
+	}
 	var started time.Time
 	raw, live, err := statusFetchSharedContext(ctx, "pipelines", "bitbucket.org", slug, "recent", func() ([]byte, error) {
 		started = time.Now()
@@ -205,6 +229,35 @@ func statusBBBuildContext(ctx context.Context, slug, branch string) (*StatusBuil
 		return nil, err
 	}
 	return statusParseBBBuild(raw, slug, branch)
+}
+
+// statusBBCachedBuild is the newest build of branch the cache holds at any
+// age, from the shared recent-pipelines page or the branch's own page,
+// whichever was read later. When the later recent page does not list the
+// branch, the branch's own page serves, however old.
+func statusBBCachedBuild(ctx context.Context, slug, branch string) (*StatusBuild, bool) {
+	var newest []byte
+	if raw, ok := statusReadForgeEntryAnyContext(ctx, "pipelines", "bitbucket.org", slug, "recent"); ok {
+		newest = raw
+		if pageSince, ok := statusForgeEntrySinceContext(ctx, "pipelines", "bitbucket.org", slug, "recent"); ok {
+			if buildSince, ok := statusForgeEntrySinceContext(ctx, "build", "bitbucket.org", slug, branch); ok && buildSince.After(pageSince) {
+				if saved, ok := statusReadForgeEntryAnyContext(ctx, "build", "bitbucket.org", slug, branch); ok {
+					newest = saved
+				}
+			}
+		}
+	}
+	if newest != nil {
+		if build, err := statusParseBBBuild(newest, slug, branch); err == nil && build != nil {
+			return build, true
+		}
+	}
+	if saved, ok := statusReadForgeEntryAnyContext(ctx, "build", "bitbucket.org", slug, branch); ok {
+		if build, err := statusParseBBBuild(saved, slug, branch); err == nil && build != nil {
+			return build, true
+		}
+	}
+	return nil, false
 }
 
 func statusBBPipelinesContext(ctx context.Context, workspace, repo, branch, user, pass string) ([]byte, error) {
@@ -321,6 +374,39 @@ func statusParseBBBuild(raw []byte, slug, branch string) (*StatusBuild, error) {
 		return build, nil
 	}
 	return nil, nil
+}
+
+// statusBuildRead is how a background status pass reads one build tier.
+// head is the commit the fetched origin/<branch> ref points at, when known: a
+// finished build of that commit is reused at any age, since it changes only
+// by a rerun, which an explicit refresh reads. age, when longer than the cache
+// age, is the slow cadence of an idle repository (statusIdleBuildAge).
+type statusBuildRead struct {
+	head string
+	age  time.Duration
+}
+
+type statusBuildReadKey struct{}
+
+func statusWithBuildRead(ctx context.Context, read statusBuildRead) context.Context {
+	return context.WithValue(ctx, statusBuildReadKey{}, read)
+}
+
+func statusBuildReadFrom(ctx context.Context) statusBuildRead {
+	read, _ := ctx.Value(statusBuildReadKey{}).(statusBuildRead)
+	return read
+}
+
+// statusSettledBuild reports whether build is a finished build of head.
+func statusSettledBuild(build *StatusBuild, head string) bool {
+	if build == nil || head == "" || build.SHA == nil || build.Checks == nil || !strings.EqualFold(*build.SHA, head) {
+		return false
+	}
+	switch *build.Checks {
+	case "SUCCESS", "FAILURE", "ERROR":
+		return true
+	}
+	return false
 }
 
 func statusForgeBuild(forge, slug, branch string) (*StatusBuild, error) {

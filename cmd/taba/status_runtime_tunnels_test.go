@@ -212,6 +212,8 @@ func TestStatusRuntimeTunnelStateWords(t *testing.T) {
 	tailnet.Provider, tailnet.URL = "tailscale", "https://workstation.example.ts.net:42002"
 	missing := base("tunnel", "endpoint", "idle")
 	missing.Provider, missing.TunnelIntent, missing.Lifecycle = "devtunnel", "on", "tunnel intended on but not running"
+	blocked := missing
+	blocked.State, blocked.Reason = "blocked", "blocked by deps: widget/web/auth"
 	login := tailnet
 	login.Login = "synthetic login expired"
 	failedService := service
@@ -229,6 +231,8 @@ func TestStatusRuntimeTunnelStateWords(t *testing.T) {
 		{"missing beside another", []taba.RuntimeItem{service, tailnet, missing}, "tunnel missing", "tailscale, devtunnel missing"},
 		{"live trouble beside another", []taba.RuntimeItem{service, login, missing}, "login", "tailscale login, devtunnel missing"},
 		{"service failed, tunnel missing", []taba.RuntimeItem{failedService, missing}, "failed", "devtunnel missing"},
+		{"only tunnel blocked", []taba.RuntimeItem{service, blocked}, "blocked", "devtunnel"},
+		{"blocked beside another", []taba.RuntimeItem{service, tailnet, blocked}, "blocked", "tailscale, devtunnel blocked"},
 		{"service and tunnel failed", []taba.RuntimeItem{failedService, failedTunnel}, "failed", "devtunnel failed"},
 		{"only tunnel failed", []taba.RuntimeItem{service, failedTunnel}, "failed", "devtunnel"},
 		{"tunnel state not observed", []taba.RuntimeItem{service, unobserved, tailnet}, "", "cloudflare, tailscale"},

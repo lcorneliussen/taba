@@ -14,8 +14,9 @@ import (
 
 // Concurrent panes share one bucket per forge on a fake clock. Provider reads
 // never exceed burst + elapsed/every, a 429 refuses every caller until its
-// Retry-After, and outside that cooldown no token stays unspent while a caller
-// is refused. Queue files that released clients still write hold nothing back.
+// Retry-After, and outside that cooldown no token above the reserve
+// (statusForgeReserve) stays unspent while a routine caller is refused. Queue
+// files that released clients still write hold nothing back.
 func TestStatusForgeBucketCeilingCooldownAndNoIdleTokens(t *testing.T) {
 	const forge, callers, step, steps, limitFrom = "bitbucket.org", 6, 2 * time.Second, 60, 20
 	const retryAfter = 30 * time.Second
@@ -94,8 +95,8 @@ func TestStatusForgeBucketCeilingCooldownAndNoIdleTokens(t *testing.T) {
 			}
 			continue
 		}
-		if refused > 0 && total != ceiling {
-			t.Fatalf("at %s: %d callers refused with %d of %d tokens spent", elapsed, refused, total, ceiling)
+		if reserve := statusForgeReserve(burst); refused > 0 && total != ceiling-reserve {
+			t.Fatalf("at %s: %d callers refused with %d of %d tokens spent, %d reserved", elapsed, refused, total, ceiling, reserve)
 		}
 	}
 	if coolUntil.IsZero() || !now.After(coolUntil) {

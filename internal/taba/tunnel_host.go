@@ -100,7 +100,7 @@ func (p *tunnelProviderRuntime) startHostTask(ctx context.Context, call tunnelEf
 		return result, err
 	}
 	for _, item := range p.c.runtimeStatus(m) {
-		if item.Path == task.Path && (item.State == "ready" || item.State == "running" || item.State == "starting" || item.State == "unknown") {
+		if item.Path == task.Path && (item.State == "ready" || item.State == "running" || item.State == "starting" || item.State == "waiting" || item.State == "unknown") {
 			return result, fmt.Errorf("pre-existing host task must be reconciled, never adopted")
 		}
 	}
@@ -140,7 +140,7 @@ func (p *tunnelProviderRuntime) confirmHostStopped(call tunnelEffectCall) error 
 		return err
 	}
 	for _, item := range p.c.runtimeStatus(m) {
-		if item.Path == task.Path && item.State != "idle" && item.State != "exited" && item.State != "done" && item.State != "absent" {
+		if item.Path == task.Path && item.State != "idle" && item.State != "exited" && item.State != "done" && item.State != "absent" && item.State != "blocked" {
 			return fmt.Errorf("owned host task shutdown not confirmed")
 		}
 	}

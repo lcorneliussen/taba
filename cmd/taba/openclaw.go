@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
@@ -995,15 +996,7 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 	}
 	result := map[string]gatewayCollection{}
 	for _, name := range names {
-		openclaw.FetchBases(all[name], openclaw.FetchBaseInterval)
-		col := gatewayCollection{Collection: openclaw.CheckoutsStatus(all[name], true), Services: []taba.RuntimeItem{}}
-		col.Folder, col.Services, col.Error = linkGatewayFolder(name, col.Repos)
-		col.Harness = gatewayHarness(col.Folder, all[name])
-		col.Workers = gatewayWorkers(name, all)
-		if len(subs) > 0 {
-			col.SubSessions = openclaw.WorkerRepos(name, all[name], subs)
-		}
-		result[name] = col
+		result[name] = gatewayCollectionStatus(name, all, subs, openclaw.NewStatusProfile())
 	}
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -1064,6 +1057,44 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 	return w.Flush()
 }
 
+// gatewayCollectionStatus is the status of the collection called name,
+// with where reading it spent its time recorded into profile.
+func gatewayCollectionStatus(name string, all map[string][]string, subs []string, profile *openclaw.StatusProfile) gatewayCollection {
+	endFetch := profile.Phase(openclaw.ProfileFetch)
+	openclaw.FetchBases(all[name], openclaw.FetchBaseInterval)
+	endFetch()
+	col := gatewayCollection{Collection: openclaw.ProfiledCheckoutsStatus(all[name], true, profile), Services: []taba.RuntimeItem{}}
+	endServices := profile.Phase(openclaw.ProfileServices)
+	col.Folder, col.Services, col.Error = linkGatewayFolder(name, col.Repos)
+	endServices()
+	endGit := profile.Phase(openclaw.ProfileGit)
+	col.Harness = gatewayHarness(col.Folder, all[name])
+	col.Workers = gatewayWorkers(name, all)
+	if len(subs) > 0 {
+		col.SubSessions = openclaw.WorkerRepos(name, all[name], subs)
+	}
+	endGit()
+	report := gatewayProfileReport(profile.Report())
+	col.Profile = &report
+	return col
+}
+
+// gatewayProfileReport is a gateway profile in the shape taba status --json
+// reports, so one reader renders both. The gateway reads its own way: no
+// builds, no snapshot to publish, no shared forge budget and no cache lock, so
+// those stay zero.
+func gatewayProfileReport(r openclaw.ProfileReport) taba.StatusProfileReport {
+	ms := func(d time.Duration) int64 { return max(d, 0).Milliseconds() }
+	report := taba.StatusProfileReport{Schema: 1, Outcome: "complete", WallMS: ms(r.Wall), ForgeCalls: []taba.StatusProfileCalls{},
+		Phases: taba.StatusProfilePhases{FetchMS: ms(r.Phase(openclaw.ProfileFetch)), GitMS: ms(r.Phase(openclaw.ProfileGit)),
+			ForgeMS: ms(r.Phase(openclaw.ProfileForge)), ServicesMS: ms(r.Phase(openclaw.ProfileServices)), OtherMS: ms(r.Other())}}
+	for _, c := range r.Calls {
+		report.ForgeCalls = append(report.ForgeCalls, taba.StatusProfileCalls{Kind: c.Kind, Client: c.Client, Count: c.Count,
+			Failed: c.Failed, TotalMS: ms(c.Total), MaxMS: ms(c.Max)})
+	}
+	return report
+}
+
 // gatewayCollection is one collection as wtc status shows it under OpenClaw.
 type gatewayCollection struct {
 	openclaw.Collection
@@ -1080,6 +1111,9 @@ type gatewayCollection struct {
 	SubSessions []openclaw.WorkerRepo `json:"subSessions,omitempty"`
 	Services    []taba.RuntimeItem    `json:"services"`
 	Error       string                `json:"error,omitempty"`
+	// Profile is where reading this collection spent its time, as counts
+	// and durations only.
+	Profile *taba.StatusProfileReport `json:"profile,omitempty"`
 }
 
 type gatewayHarnessStatus struct {

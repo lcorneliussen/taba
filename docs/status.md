@@ -286,7 +286,11 @@ title from it; on GitHub also its checks, reviews and mergeability.
 
 A PR missing from a current, complete list is no longer open. Status reads it
 by number once per list to learn how it ended, and shows a read made by another
-pane since that list instead of repeating it. A PR whose last observation is
+pane since that list instead of repeating it. That read, and the Bitbucket
+activity read that dates a merge or decline, end the PR's future cost: they may
+take the tokens routine reads leave in the shared budget, and wait up to one
+refill for a token, so a merged PR settles on the next pass even while other
+panes poll. A PR whose last observation is
 closed, declined, or merged with settled checks is not read again by background
 refresh. A reopened PR shows open again when it is back on the list. A merge
 whose checks are still running is read once per list until they settle.
@@ -317,10 +321,15 @@ In the collection view, `r` explicitly reads every open-PR list of the pane
 again, even when the lists are still current. It reads a PR on its own only
 when the PR is missing from its list and its last observation is not a merge:
 a closed or declined PR can have been reopened and merged between two lists.
-`r` also reads the checks of every open Bitbucket head again. It uses the same
-shared request budget and provider cooldown as background readers. When the
-budget is empty it waits for the next refill, at most one refill interval at a
-time, without priority over background reads. Repeated keys coalesce, and a
+A PR that the last complete list already lacked, and that has no final
+observation, is read first, before any list: one that has ended needs no other
+read, and one found open again is shown from that read, so `r` spends its
+deadline on what settles something. `r` also reads the
+checks of every open Bitbucket head again. It uses the same shared request
+budget and provider cooldown as background readers, including the tokens
+routine reads leave. When the budget is empty it waits for the next refill, at
+most one refill interval at a time; routine background reads cannot take a
+refill while the budget is at its reserve. Repeated keys coalesce, and a
 request made during collection runs immediately after that collection. Manual
 Refresh is not delayed by the background interval. A 30-second phase budget
 returns completed live observations alongside deferred outcomes for unfinished
@@ -332,12 +341,20 @@ page, head-resolution request and redirect separately. Passed or failed checks
 of an unchanged head are kept and not read again by background refresh. Pending,
 incomplete or empty checks are read again after the 90-second cache age, since
 a run may not have started yet. A rerun on the same head shows after `r` or the
-next push. Incomplete checks cannot claim success or absence; a known failure
+next push. A short head that a read resolved to a full commit hash is kept for
+good. Incomplete checks cannot claim success or absence; a known failure
 for that exact head keeps its original observation time when fresh checks are
 unavailable. Periodic collection still includes branch discovery, local refs,
 runtime and build facts. A Bitbucket branch build comes from the shared recent
 pipelines page, or from one read for that branch when the page does not cover
-it.
+it. A finished (passed, failed or errored) build of the commit the fetched
+`origin/<branch>` ref points at is kept, and background refresh reads that
+branch again only once a fetch moves the ref; `r` reads it again after the
+90-second cache age, so a rerun shows. Build reads stay routine reads under
+`r` and leave the reserve. A repository on its base branch, or detached, with
+no working branch and no PR row that is not archived, has its builds read at
+most every 15 minutes in the background (`TABA_FORGE_CACHE_AGE`, when set,
+applies instead).
 
 Active PR state observations expire on screen using their original observation
 time and the open-list age of their forge, even between background refreshes.
@@ -407,9 +424,33 @@ Each forge has one request budget, shared by every status pane of the user: a
 burst of 8 Bitbucket reads refilled at one every 8 seconds (450 an hour), and a
 burst of 16 GitHub reads refilled at one every 2 seconds. Every provider read
 (list pages, checks, builds, PR details, redirects) takes one token or is
-deferred. Nothing is queued or held back for a later read, so no token stays
-unspent while a read is deferred. A rate-limit response pauses that forge for
+deferred. Routine background reads leave a quarter of the burst (2 Bitbucket
+tokens, 4 GitHub tokens) for `r` and for reads that settle a PR, and no token
+above that reserve stays unspent while a routine read is deferred. While `r`
+waits for a refill, reads that settle a PR leave the reserve too, so the refill
+goes to `r`. A rate-limit response pauses that forge for
 every pane for its `Retry-After`, or 15 minutes when it gives none.
+
+Background reads go through one scheduled reader per forge account instead of
+racing each other for the budget. A pane registers each read that the shared
+cache cannot answer (an open list, the final state of a PR, a Bitbucket head's
+checks, a build, a branch lookup) in the account's queue; the same read asked by any
+number of panes is one request. Whichever pane holds the queue's lock serves
+it, for every pane, in this order: reads that settle a PR, then open lists,
+then builds and checks that have not settled, then builds of repositories
+idle on their base branch. Within one of these, a read the serving pane is
+waiting for goes first. It publishes each answer to the shared cache. On
+Bitbucket, the settling reads of several PRs of one repository are one
+`q=id=… OR id=…` query; a query the forge finds too long is split, and a PR
+the reply lacks, or a failed query, is read on its own. The reader serves until
+the queue is empty, the next read finds no token it may take, or ten seconds
+have passed, and the lock then passes to whichever pane asks next. No daemon
+runs. A pane waits for its answer for up to one refill and a half, then shows
+its older observation, deferred with the reason, and reads the answer from the
+cache on its next pass. A request lives for one open-list age, and a queue holds
+at most 512. A request carries its credential context, and a reader in another
+context never reads it. Reads in an unknown credential context, `r`'s own
+reads, and older releases still take tokens directly.
 `WTC_FORGE_MIN_INTERVAL` replaces the budget with one read per that many seconds;
 `0` turns it off. Older releases share the same budget file and lock; the
 confirmation and waiter files they still write are ignored. A deferred PR that
@@ -462,6 +503,8 @@ output. Stdout keeps its format, so `--profile` combines with `--json`, `--md`,
 live view. `--profile` refuses `--tui`, `--watch`, `--cached` and `--procs`,
 which have no one-shot run to profile. The saved snapshot, and so `--cached`
 output, carries no profile.
+Under OpenClaw, `taba status <name> --json` carries the same shape per
+collection; see [OpenClaw](openclaw.md#the-collection-in-the-control-ui).
 
 The profile holds counts and durations only. It never contains command
 arguments, repository or branch names, PR numbers, URLs, paths or credentials.
@@ -482,6 +525,11 @@ arguments, repository or branch names, PR numbers, URLs, paths or credentials.
 - `waits`: time an explicit refresh waited for the budget to refill
   (`admissions`, `admission_ms`), and time spent waiting for a cache lock held
   by another pane or process (`locks`, `lock_ms`).
+- `reader`, present when the run asked a scheduled reader for anything:
+  `scheduled` reads another pane's reader answered, `queued` reads left in the
+  queue when the run stopped waiting, `led` reads this run made as the reader
+  for other panes, and time spent waiting for another pane's reader (`waits`,
+  `wait_ms`). The table adds a `reader:` line.
 
 `outcome` is `complete` for a run that finished. A run whose collection fails,
 is cancelled or times out still explains itself: with `--json` it writes its

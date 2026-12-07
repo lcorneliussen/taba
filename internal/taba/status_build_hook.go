@@ -140,6 +140,52 @@ func (c *Context) statusBuildFromHook(path string, request statusBuildRequest) (
 	return &build.StatusBuild, nil
 }
 
+// statusBuildPRRepo is the registry name of the repository a PR row
+// belongs to.
+func (c *Context) statusBuildPRRepo(pr StatusPRRow, harnessName string) string {
+	name := pr.Repo
+	if name == "harness" && harnessName != "" {
+		name = harnessName
+	}
+	if repo, err := c.Repository(name); err == nil {
+		name = repo.Name
+	}
+	return name
+}
+
+// statusActiveBuildRepos names the repositories whose builds a background
+// pass reads at the ordinary cache age: one with a PR row that is not
+// archived, a worktree carrying open PR facts, or a worktree on a working
+// branch. The rest sit on a base branch (or detached) with no PR, and are read
+// at the slow cadence.
+func (c *Context) statusActiveBuildRepos(snapshot *StatusSnapshot, harnessName string) map[string]bool {
+	active := map[string]bool{}
+	for _, pr := range snapshot.PRs {
+		if !pr.Archived {
+			active[c.statusBuildPRRepo(pr, harnessName)] = true
+		}
+	}
+	for _, row := range snapshot.Repos {
+		repo, err := c.Repository(row.Repo)
+		if err != nil || row.PR == nil && row.BranchKind != "branch" {
+			continue
+		}
+		onBase := false
+		if row.PR == nil {
+			for _, tier := range statusBuildTiers(repo) {
+				onBase = onBase || row.Branch == tier.Branch
+			}
+			if base := row.DevelopmentBase; base != nil {
+				onBase = onBase || row.Branch == gitref.OriginBranch(base.EffectiveRef)
+			}
+		}
+		if !onBase {
+			active[repo.Name] = true
+		}
+	}
+	return active
+}
+
 var statusCommitHash = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 type statusBuildTier struct {
@@ -174,12 +220,18 @@ func statusBuildTiers(repo Repo) []statusBuildTier {
 }
 
 func (c *Context) statusBuild(hook string, request statusBuildRequest) *StatusBuild {
+	return c.statusBuildWith(c.resourceContext(), hook, request)
+}
+
+// statusBuildWith reads one build tier; ctx carries how the built-in
+// providers may reuse what they read before (statusBuildRead).
+func (c *Context) statusBuildWith(ctx context.Context, hook string, request statusBuildRequest) *StatusBuild {
 	build, err := (*StatusBuild)(nil), errStatusBuildDefault
 	if hook != "" {
 		build, err = c.statusBuildFromHook(hook, request)
 	}
 	if err == errStatusBuildDefault {
-		build, err = statusForgeBuildContext(c.resourceContext(), request.Forge, request.Slug, request.Branch)
+		build, err = statusForgeBuildContext(ctx, request.Forge, request.Slug, request.Branch)
 	}
 	if errors.Is(err, errForgeBudget) || errors.Is(err, errForgeCooling) {
 		return nil
@@ -218,6 +270,16 @@ func statusHeadInBuild(worktree, head, sha string) *bool {
 }
 
 func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
+	return c.statusBuildFactsWithIntent(snapshot, StatusRefreshBackground)
+}
+
+// statusBuildFactsWithIntent reads the build tiers of every repository. A
+// background pass reuses a finished build of the commit the fetched
+// origin/<branch> ref of a tier points at (statusBuildRead), and reads the
+// builds of an idle repository, one on its base branch with no working branch
+// and no PR, at the slow cadence (statusIdleBuildAge). An explicit refresh
+// reads them at the ordinary cache age.
+func (c *Context) statusBuildFactsWithIntent(snapshot *StatusSnapshot, intent StatusRefreshIntent) error {
 	defer statusProfilePhase(c.resourceContext(), statusPhaseBuilds)()
 	hook, err := c.statusBuildHookPath()
 	if err != nil {
@@ -227,11 +289,14 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 		repo string
 		tier statusBuildTier
 		req  statusBuildRequest
+		read statusBuildRead
 	}
 	jobs := []job{}
 	worktrees := map[string]string{}
 	tiers := map[string][]statusBuildTier{}
 	harnessName, _ := c.harnessRepoNameContext(c.resourceContext())
+	prName := func(pr StatusPRRow) string { return c.statusBuildPRRepo(pr, harnessName) }
+	active := c.statusActiveBuildRepos(snapshot, harnessName)
 	for _, row := range snapshot.Repos {
 		repo, err := c.Repository(row.Repo)
 		if err != nil {
@@ -257,8 +322,17 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 			}
 		}
 		for _, tier := range tiers[repo.Name] {
+			read := statusBuildRead{}
+			if intent != StatusRefreshForeground {
+				if !active[repo.Name] {
+					read.age = statusIdleBuildAge()
+				}
+				if head, err := statusGit(row.Worktree, "rev-parse", "--verify", "-q", gitref.RemoteBranch("origin", tier.Branch).String()+"^{commit}"); err == nil && statusCommitHash.MatchString(head) {
+					read.head = head
+				}
+			}
 			jobs = append(jobs, job{repo.Name, tier, statusBuildRequest{Collection: filepath.Base(c.Collection),
-				Repo: row.Repo, Worktree: row.Worktree, Slug: slug, Forge: forge, Branch: tier.Branch, Tier: tier.Tier}})
+				Repo: row.Repo, Worktree: row.Worktree, Slug: slug, Forge: forge, Branch: tier.Branch, Tier: tier.Tier}, read})
 		}
 	}
 	if len(jobs) == 0 {
@@ -282,7 +356,7 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 				return
 			}
 			defer func() { <-limit }()
-			results[i] = c.statusBuild(hook, j.req)
+			results[i] = c.statusBuildWith(statusWithBuildRead(c.resourceContext(), j.read), hook, j.req)
 			c.statusProgress(fmt.Sprintf("Checking builds %d/%d", done.Add(1), len(jobs)))
 		}()
 	}
@@ -325,13 +399,7 @@ func (c *Context) statusBuildFacts(snapshot *StatusSnapshot) error {
 	}
 	for i := range snapshot.PRs {
 		pr := &snapshot.PRs[i]
-		name := pr.Repo
-		if name == "harness" && harnessName != "" {
-			name = harnessName
-		}
-		if repo, err := c.Repository(name); err == nil {
-			name = repo.Name
-		}
+		name := prName(*pr)
 		statusFollowPR(pr, worktrees[name], tiers[name], builds[name])
 	}
 	return nil
