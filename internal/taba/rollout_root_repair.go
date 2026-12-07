@@ -40,7 +40,8 @@ func (c *Context) rolloutRepairGeneratedRoot(report *CatchUpReport, name string,
 	if err != nil || location.Collection == "" || !sameCanonicalPath(location.Collection, collection) {
 		return refuse(unreadableGeneratedRoot)
 	}
-	// Policy and the local env are checked, the stale generated file is not.
+	// Resolve policy and the local env first, skipping the stale generated file;
+	// its old root is read below.
 	// The policy grammar names one root, so a successful resolution is the
 	// single allowed root; a local env naming another root fails here.
 	scope, err := (ReceivingContext{Project: location.Project, Collection: location.Collection}).resolveEnvironment(false, false)
