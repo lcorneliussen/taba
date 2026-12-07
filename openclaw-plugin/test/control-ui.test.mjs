@@ -4405,3 +4405,65 @@ test("a refresh that fails does not report the previous read's runs as its own",
   assert.equal(systemInfoCalls, 1, "a timed-out refresh still asks for the host's state");
   assert.equal(lines.at(-1), "Host: host load 0.5 on 4 cores (not saturated)");
 });
+
+test("a service action slow by its duration alone is shown with the host's busyness", async (t) => {
+  systemInfoCalls = 0;
+  systemInfo = { cpuCount: 8, loadAverage: [2, 2, 2] };
+  t.mock.timers.enable({ apis: ["Date"], now: 5_000_000 });
+  svcResult = () => { t.mock.timers.tick(11000); return { ok: true, result: { message: "started" } }; };
+  const data = { ...profiledCollection(), services: [{ group: "api/web", path: "api/web/main", repo: "api", kind: "service", label: "preview", state: "absent" }] };
+  const { host, view } = await mount("panel", data);
+  try {
+    titled(host, "preview: absent. Start it").onclick({ preventDefault() {}, stopPropagation() {} });
+    for (let i = 0; i < 4; i++) await settle();
+    assert.equal(systemInfoCalls, 1);
+    assert.deepEqual([...host.all()].filter(n => n.className === "taba-activity-diagnostics").map(n => n.textContent), ["Host: host load 2 on 8 cores (not saturated)"]);
+  } finally { t.mock.timers.reset(); svcResult = { ok: true, result: { message: "done" } }; systemInfo = {}; view.dispose(); }
+});
+
+test("system.info that never answers holds up neither the action nor its result, and the gateway's load stands in after 3 s", async (t) => {
+  systemInfoCalls = 0;
+  systemInfo = () => new Promise(() => {});
+  svcResult = { ok: true, result: { message: "taba svc timed out after 30 s" } };
+  const data = { ...profiledCollection(), services: [{ group: "api/web", path: "api/web/main", repo: "api", kind: "service", label: "preview", state: "absent" }] };
+  const { host, view } = await mount("panel", data);
+  const turns = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+  try {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    titled(host, "preview: absent. Start it").onclick({ preventDefault() {}, stopPropagation() {} });
+    await turns();
+    assert.equal(systemInfoCalls, 1);
+    assert.match(readable(host), /taba svc timed out after 30 s/, "the result is shown while system.info is pending");
+    assert.equal([...host.all()].some(n => n.className === "taba-activity-diagnostics"), false);
+    t.mock.timers.tick(2999);
+    await turns();
+    assert.equal([...host.all()].some(n => n.className === "taba-activity-diagnostics"), false);
+    t.mock.timers.tick(1);
+    await turns();
+    assert.deepEqual([...host.all()].filter(n => n.className === "taba-activity-diagnostics").map(n => n.textContent), ["Host: host load 0.5 on 4 cores (not saturated)"]);
+  } finally { t.mock.timers.reset(); svcResult = { ok: true, result: { message: "done" } }; systemInfo = {}; view.dispose(); }
+});
+
+test("a poll whose only change is the status profile does not change what the card shows; a change of badge does", async () => {
+  const { collectionStamp } = await import("../dist/control-ui/v1/index.js");
+  const entry = (statusProfile) => ({ data: { ...collection([repo("api")]), statusProfile }, error: null });
+  const quiet = profiledCollection().statusProfile;
+  const later = { ...quiet, runs: quiet.runs.map(r => ({ ...r, runMs: 12345, queuedMs: 17 })), gateway: { ...quiet.gateway, started: 9, host: { cpuCount: 4, loadAverage: [0.7, 0.6, 0.5] } } };
+  assert.equal(collectionStamp(entry(quiet), "k-623"), collectionStamp(entry(later), "k-623"));
+  assert.notEqual(collectionStamp(entry(quiet), "k-623"), collectionStamp(entry({ ...quiet, gateway: { ...quiet.gateway, inFlight: 3 } }), "k-623"));
+});
+
+test("time spent outside running, such as awaiting a person's confirmation, does not count towards a slow action", async (t) => {
+  const { recordActivity } = await import("../dist/control-ui/v1/index.js");
+  t.mock.timers.enable({ apis: ["Date"], now: 9_000_000 });
+  try {
+    const first = recordActivity("k-623-push", "p1", { repo: "api", action: "push", state: "running", status: "Preparing…" });
+    assert.equal(first.startedAt, 9_000_000);
+    t.mock.timers.tick(1000);
+    assert.equal(recordActivity("k-623-push", "p1", { state: "running", status: "Still preparing…" }).startedAt, 9_000_000, "a running update keeps its start");
+    recordActivity("k-623-push", "p1", { state: "confirmation", status: "Awaiting confirm" });
+    t.mock.timers.tick(120000);
+    const publishing = recordActivity("k-623-push", "p1", { state: "running", status: "Publishing…" });
+    assert.equal(publishing.startedAt, 9_121_000, "running again starts the clock again");
+  } finally { t.mock.timers.reset(); }
+});

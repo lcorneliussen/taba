@@ -747,3 +747,25 @@ test("status runs of different collections in flight at once are counted on each
   const results = await Promise.all(reads);
   for (const r of results) assert.equal(r.statusProfile.runs[0].concurrent, 3);
 });
+
+test("a worker's run queued behind the collection's says how long it queued, and one still going has no run time yet", async (t) => {
+  const entries = [{ sessionKey: "agent:main:s", entry: {} }, child("agent:main:s", "9-x", "w3"), child("agent:main:s", "9-x--worker", "w4")];
+  const run = controlled();
+  const { collection, statusCalls } = register(entries, run.status);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const read = collection("agent:main:s");
+  await turns();
+  assert.equal(statusCalls.length, 1);
+  t.mock.timers.tick(2000);
+  run.answer({ code: 0, stdout: statusOf("9-x", "/worktrees/w3"), stderr: "" });
+  await turns();
+  assert.equal(statusCalls.length, 2, "the worker's run starts once the collection's settles");
+  t.mock.timers.tick(STATUS_WAIT_MS - 2000);
+  const r = await read;
+  const [own, worker] = r.statusProfile.runs;
+  assert.deepEqual({ ...own, profile: undefined }, { role: "collection", how: "started", queuedMs: 0, outcome: "complete", runMs: 2000, concurrent: 1, profile: undefined });
+  assert.deepEqual(worker, { role: "worker", how: "started", queuedMs: 2000, outcome: "refreshing", runMs: null, concurrent: 1, profile: null });
+  assert.equal(r.statusProfile.gateway.inFlight, 1);
+  run.answer({ code: 0, stdout: statusOf("9-x--worker", "/worktrees/w4"), stderr: "" });
+  await turns();
+});

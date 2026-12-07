@@ -465,7 +465,7 @@ const stampData = (data) => {
   const { statusProfile, ...rest } = data;
   return { ...rest, ...(data.statusRead ? { statusRead: { state: data.statusRead.state, refreshing: data.statusRead.refreshing } } : {}), busy: contentionBadge(statusProfile)?.title ?? null };
 };
-function collectionStamp(entry, sessionKey) {
+export function collectionStamp(entry, sessionKey) {
   const key = entry?.data?.collection?.sessionKey ?? sessionKey;
   return JSON.stringify([stampData(entry?.data), entry?.error, feedbackStore.get(key), [...(activityStore.get(key)?.values() ?? [])], [...requestFeedback].filter(([id]) => id.startsWith(`${key}|`))]);
 }
@@ -1023,12 +1023,12 @@ const feedbackStore = new Map();
 // Hand off the requested service locally, independently of optional host panel
 // props; log output stays in the panel that fetched it.
 const serviceLogIntents = new Map(), serviceLogListeners = new Set();
-function recordActivity(collection, id, item) {
+export function recordActivity(collection, id, item) {
   const records = activityStore.get(collection) ?? new Map();
   const previous = records.get(id);
   // A late handoff response cannot undo a verified native recovery receipt.
   const updated = previous?.completedRecovery ? { ...previous, ...item, state:previous.state, status:previous.status, detail:previous.detail, followUp:undefined, at:previous.at } : { ...previous, ...item, at: Date.now() };
-  if (updated.startedAt == null && updated.state === "running") updated.startedAt = updated.at;
+  if (updated.state === "running" && (previous?.state !== "running" || updated.startedAt == null)) updated.startedAt = updated.at;
   records.set(id, updated);
   while (records.size > 100) {
     const removable = [...records.keys()].find(id => ![...requestFeedback.values()].some(state => state.id === id && ["running","pending","unconfirmed"].includes(state.phase)));
