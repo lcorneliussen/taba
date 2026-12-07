@@ -441,7 +441,7 @@ func TestDekit011SyntheticCollection(t *testing.T) {
   x-wtc: {url_env: RELAY_URL} # taba:allow-wtc: the only task metadata key; x-taba is planned
  web/crash:
   cmd: [sh, -c, 'echo CRASHED; exit 3']
-  ready: {log: CRASH_READY}
+  ready: {log: CRASH_READY} # never printed, so the worker is never spawned (#660)
  web/worker:
   cmd: [sh, -c, 'exec sleep 600']
   deps: [web/crash]
@@ -475,11 +475,11 @@ func TestDekit011SyntheticCollection(t *testing.T) {
 	})
 
 	// blocked and failed: the worker needs a task that exits; up says so at
-	// once instead of waiting out its timeout. The crash has a ready check it
-	// never passes, so the worker is never spawned. Without one, the crash
-	// counts as ready the moment it starts: dekit spawns the worker and stops
-	// it again when the crash exits, and a stop that races the spawn waits
-	// out dekit's 10s stop timeout (#660).
+	// once instead of waiting out its timeout. The crash's ready check never
+	// passes, so the worker is never spawned. Without one, the crash counts
+	// as ready the moment it starts: dekit spawns the worker and stops it
+	// again when the crash exits, and a stop that races the spawn waits out
+	// dekit's 10s stop timeout (#660).
 	start := time.Now()
 	_, err = c.RuntimeAction("up", "widget/web/worker", 20*time.Second)
 	// up names the root cause: the exited dependency, or the blocked
