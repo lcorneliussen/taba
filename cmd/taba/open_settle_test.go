@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -15,6 +16,50 @@ func countSettleSleeps(t *testing.T) *int {
 	openSettlePause = func(context.Context) error { count++; return nil }
 	t.Cleanup(func() { openSettlePause = previous })
 	return &count
+}
+
+// settleWindowSamples is how many samples production's settle window holds:
+// one at once, then one a second for ten seconds.
+const settleWindowSamples = 11
+
+var errSettleWindowClosed = errors.New("settle window closed")
+
+// settleOnLogicalClock runs settles on a logical clock for one test: each
+// pause is one logical second, and a settle that never sees three idle
+// samples in a row ends where production's ten-second window would, without
+// ten real seconds. A layout switch beside a running viewer is such a settle.
+// Call the returned function before each open; it starts a new window.
+func settleOnLogicalClock(t *testing.T) (newWindow func()) {
+	t.Helper()
+	pauses := 0
+	previous := openSettlePause
+	openSettlePause = func(context.Context) error {
+		pauses++
+		if pauses >= settleWindowSamples {
+			pauses = 0
+			return errSettleWindowClosed
+		}
+		return nil
+	}
+	t.Cleanup(func() { openSettlePause = previous })
+	return func() { pauses = 0 }
+}
+
+// The logical window closes after the samples the production window takes.
+func TestSettleOnLogicalClockClosesLikeTheProductionWindow(t *testing.T) {
+	newWindow := settleOnLogicalClock(t)
+	samples := 0
+	if openSettled(func() bool { samples++; return false }) {
+		t.Fatal("a settle that never saw an idle sample reported settled")
+	}
+	if samples != settleWindowSamples {
+		t.Fatalf("window took %d samples, want %d", samples, settleWindowSamples)
+	}
+	newWindow()
+	samples = 0
+	if !openSettled(func() bool { samples++; return true }) || samples != 3 {
+		t.Fatalf("idle settle took %d samples, want 3", samples)
+	}
 }
 
 // A new workspace settles its shells once, tool panes included. Each settle

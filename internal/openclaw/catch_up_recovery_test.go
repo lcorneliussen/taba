@@ -62,6 +62,9 @@ func TestFinishRecoveryRetainsWorkAndBackupAndPublishesExactReceipt(t *testing.T
 }
 
 func TestFinishRecoveryRefusesStaleOrUnresolvedOperation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays gateway recovery on Git fixtures case by case")
+	}
 	for _, mode := range []string{"wrong-ref", "wrong-head", "unmerged", "markers", "lock", "bad-marker", "missing-backup", "changed-pin", "merge"} {
 		t.Run(mode, func(t *testing.T) {
 			c, g, r := recoveryFixture(t)
@@ -289,6 +292,9 @@ func TestFinishRecoveryRetainsMarkerFixturesInPartialStaging(t *testing.T) {
 }
 
 func TestRecoveryMarkersKeepGitPathIdentityAcrossBaselines(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays gateway recovery on Git fixtures case by case")
+	}
 	for _, name := range []string{"z-normal.txt", "z space.txt", "z\ttab.txt", "z\nline.txt", "zé.txt", "z\"quote.txt", "z\\slash.txt"} {
 		for _, quote := range []string{"true", "false"} {
 			for _, cached := range []bool{false, true} {
@@ -351,6 +357,9 @@ func TestRecoveryMarkersDoNotReadAddedTextAsFileHeaders(t *testing.T) {
 }
 
 func TestSandboxContinueRefusesQuotedMarkersBeforeCommitting(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays sandbox continuation on Git fixtures case by case")
+	}
 	for _, name := range []string{"z\ttab.txt", "zé.txt"} {
 		t.Run(fmt.Sprintf("%q", name), func(t *testing.T) {
 			c, gw := managedWorktree(t, "https://github.com/example-org/docs.git")

@@ -41,6 +41,18 @@ type CatchUpOptions struct {
 	UpgradeDoctor bool
 	// Panes reaches the multiplexer holding the collections; nil is herdr.
 	Panes CatchUpPanes
+	// Progress, when set, receives a short name for each slow step as it
+	// starts, for a terminal's progress line. An empty name means a hook may
+	// write to the terminal now: hide the line until the next named step.
+	// It never changes the report.
+	Progress func(step string)
+}
+
+// progress names the step a sweep is starting, if anyone listens.
+func (opt CatchUpOptions) progress(step string) {
+	if opt.Progress != nil {
+		opt.Progress(step)
+	}
 }
 
 // RolloutOptions is the sweep `wtc upgrade --rollout` runs: every

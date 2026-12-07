@@ -49,7 +49,11 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 			if sweep.Panes, err = catchUpPanes(c); err != nil {
 				return err
 			}
+			rolling := startProgress("fetching harnesses", *asJSON)
+			defer rolling.Stop()
+			sweep.Progress = rolling.Step
 			report, runErr := c.CatchUp(sweep)
+			rolling.Stop()
 			if *asJSON {
 				if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
 					return err
@@ -59,7 +63,15 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 			}
 			return runErr
 		}
+		step := branding.Text("upgrading {{command}}")
+		if opt.DryRun {
+			step = branding.Text("planning the {{command}} upgrade")
+		}
+		upgrading := startProgress(step, *asJSON)
+		defer upgrading.Stop()
+		opt.Progress = upgrading.Step
 		result, err := c.Upgrade(opt)
+		upgrading.Stop()
 		if err != nil {
 			return err
 		}

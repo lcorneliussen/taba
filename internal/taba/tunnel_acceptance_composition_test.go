@@ -131,6 +131,9 @@ func acceptanceAction(t *testing.T, c *Context, action string) {
 }
 
 func TestTunnelAcceptanceNewReceiverNamedPolicyServiceLifecycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("drives service lifecycles through the synthetic runner process")
+	}
 	for _, recovery := range []bool{false, true} {
 		name := "fresh"
 		if recovery {

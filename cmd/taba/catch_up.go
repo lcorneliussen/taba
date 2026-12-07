@@ -94,7 +94,11 @@ func addCatchUpCommand(root *cobra.Command, asJSON *bool) {
 		if opt.Panes, err = catchUpPanes(c); err != nil {
 			return err
 		}
+		sweep := startProgress("fetching repositories", *asJSON)
+		defer sweep.Stop()
+		opt.Progress = sweep.Step
 		report, runErr := c.CatchUp(opt)
+		sweep.Stop()
 		if *asJSON {
 			if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
 				return err

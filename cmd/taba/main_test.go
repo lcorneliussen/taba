@@ -25,7 +25,7 @@ func TestTabaEnvironmentConflictKeepsJSONOutputClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy, current := filepath.Join(t.TempDir(), "legacy-private-value"), filepath.Join(t.TempDir(), "current-private-value")
-	cmd := exec.Command("go", "run", ".", "env", "setup", "--collection", collection, "--dry-run", "--json")
+	cmd := exec.Command(testCLI(t), "env", "setup", "--collection", collection, "--dry-run", "--json")
 	for _, value := range os.Environ() {
 		if !strings.HasPrefix(value, "WTC_CONFIG_ROOT=") && !strings.HasPrefix(value, "TABA_CONFIG_ROOT=") {
 			cmd.Env = append(cmd.Env, value)
@@ -53,7 +53,7 @@ func TestTabaEnvironmentConflictKeepsJSONOutputClean(t *testing.T) {
 	approved := filepath.Join(owner, ".config")
 	stdout.Reset()
 	stderr.Reset()
-	cmd = exec.Command("go", "run", ".", "env", "setup", "--collection", collection, "--dry-run", "--json")
+	cmd = exec.Command(testCLI(t), "env", "setup", "--collection", collection, "--dry-run", "--json")
 	for _, value := range os.Environ() {
 		if !strings.HasPrefix(value, "WTC_CONFIG_ROOT=") && !strings.HasPrefix(value, "TABA_CONFIG_ROOT=") {
 			cmd.Env = append(cmd.Env, value)
@@ -118,7 +118,7 @@ func TestEnvPreflightsPinAndShowsMiseDryRun(t *testing.T) {
 	if err := os.WriteFile(pinPath, []byte("latest\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("go", "run", ".", "env", "--collection", collection)
+	cmd := exec.Command(testCLI(t), "env", "--collection", collection)
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("accepted invalid pin: %s", out)
 	}
@@ -131,17 +131,17 @@ func TestEnvPreflightsPinAndShowsMiseDryRun(t *testing.T) {
 	if err := os.WriteFile(pinPath, []byte("0.1.1\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	cmd = exec.Command("go", "run", ".", "env", "--collection", collection, "--dry-run")
+	cmd = exec.Command(testCLI(t), "env", "--collection", collection, "--dry-run")
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), `"github:lcorneliussen/taba" = "0.1.1"`) {
 		t.Fatalf("dry run did not show pin: %s, %v", out, err)
 	}
-	cmd = exec.Command("go", "run", ".", "env")
+	cmd = exec.Command(testCLI(t), "env")
 	out, err = cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "list") || !strings.Contains(string(out), "setup") {
 		t.Fatalf("bare env did not show its commands: %s, %v", out, err)
 	}
-	cmd = exec.Command("go", "run", ".", "env", "setup", "--collection", collection, "--dry-run")
+	cmd = exec.Command(testCLI(t), "env", "setup", "--collection", collection, "--dry-run")
 	out, err = cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), `"github:lcorneliussen/taba" = "0.1.1"`) {
 		t.Fatalf("named setup dry run did not show pin: %s, %v", out, err)
@@ -172,7 +172,7 @@ func TestTabaConfigInputsAtCLIEntryPoint(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("go", "run", ".", "env", "setup", "--collection", collection, "--dry-run", "--json")
+	cmd := exec.Command(testCLI(t), "env", "setup", "--collection", collection, "--dry-run", "--json")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -195,7 +195,7 @@ func TestTabaConfigInputsAtCLIEntryPoint(t *testing.T) {
 }
 
 func TestUpgradeRolloutRefusesVersion(t *testing.T) {
-	cmd := exec.Command("go", "run", ".", "upgrade", "--rollout", "--version", "0.1.1")
+	cmd := exec.Command(testCLI(t), "upgrade", "--rollout", "--version", "0.1.1")
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "cannot be combined with --version") {
 		t.Fatalf("--rollout --version accepted: %v %s", err, out)

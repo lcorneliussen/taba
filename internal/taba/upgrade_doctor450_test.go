@@ -397,7 +397,9 @@ func TestUpgradeDoctorTimesOutAndReleasesPipes450(t *testing.T) {
 case "$1" in --version) echo "wtc version 0.1.12" ;; doctor) sleep 30; echo '{"ok":true,"data":[]}' ;; esac
 `, 0755)
 	saved := upgradeDoctorTimeout
-	upgradeDoctorTimeout = 500 * time.Millisecond
+	// The bound covers each call, the install and version probes too: it
+	// leaves them room on a loaded machine and still cuts the 30s doctor.
+	upgradeDoctorTimeout = 2 * time.Second
 	t.Cleanup(func() { upgradeDoctorTimeout = saved })
 	start := time.Now()
 	d := c.upgradeDoctor(c, "0.1.12")

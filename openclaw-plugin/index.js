@@ -22,7 +22,7 @@ const WORKER_SEPARATOR = "--";
 // The client each tunnel provider of wtc svc tunnel runs, and the providers
 // whose tunnel anyone with the link can open.
 const TUNNEL_PROGRAMS = { tailscale: "tailscale", devtunnel: "devtunnel", cloudflare: "cloudflared", ngrok: "ngrok" };
-// The wtc this plugin came from: wtc openclaw install stamps its version.
+// The taba this plugin came from: taba openclaw install stamps its version.
 const PLUGIN_VERSION = (() => {
   try {
     return JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version ?? null;
@@ -31,19 +31,23 @@ const PLUGIN_VERSION = (() => {
   }
 })();
 
-// The version wtc --version names, or null.
-export const wtcVersionOf = (output) => /^wtc version (\S+)/.exec(String(output ?? "").trim())?.[1] ?? null;
+// The version taba --version (or wtc --version) names, or null.
+export const wtcVersionOf = (output) => /^(?:taba|wtc) version (\S+)/.exec(String(output ?? "").trim())?.[1] ?? null;
 
-// What to say when the wtc on the gateway's PATH is a release other than the
-// one this plugin came from, as after upgrading wtc without reinstalling the
-// plugin. A dev build on either side says nothing: a wtc without a release
+// What to say when the taba on the gateway's PATH is a release other than the
+// one this plugin came from, as after upgrading taba without reinstalling the
+// plugin. A dev build on either side says nothing: a taba without a release
 // version stamps the plugin with a -dev version (describeBuild in cmd/taba),
 // or 0.0.0-dev.
-export function versionWarning(pluginVersion, wtcVersionOutput) {
-  const m = /^wtc version v?(\d+\.\d+\.\d+)$/.exec(String(wtcVersionOutput ?? "").trim());
-  if (!m || !/^\d+\.\d+\.\d+$/.test(String(pluginVersion ?? "")) || m[1] === pluginVersion) return null;
-  return `This card is the taba ${pluginVersion} plugin, but the gateway runs wtc ${m[1]}: run "wtc openclaw install" on the gateway host.`;
+export function versionWarning(pluginVersion, versionOutput) {
+  const m = /^(taba|wtc) version v?(\d+\.\d+\.\d+)$/.exec(String(versionOutput ?? "").trim());
+  if (!m || !/^\d+\.\d+\.\d+$/.test(String(pluginVersion ?? "")) || m[2] === pluginVersion) return null;
+  return `This card is the taba ${pluginVersion} plugin, but the gateway runs ${m[1]} ${m[2]}: run "${m[1]} openclaw install" on the gateway host.`;
 }
+
+// The command the plugin runs: taba, or wtc on a gateway that has only the
+// old name (wtc 0.1.x, or an image from before the rename). taba:allow-wtc
+export const CLI_NAMES = ["taba", "wtc"];
 
 // What a JSON command printed, or an error that says why there is nothing to
 // read. A command the host stopped at its time limit (exit 124) or killed
@@ -562,18 +566,27 @@ export default {
       return { collectionName, names, task };
     };
 
-    // wtc --version, asked at most once a minute: requests that overlap
-    // share the one that is running.
-    let wtcVersion = { at: 0, output: null };
-    const wtcVersionOutput = () => {
-      if (Date.now() - wtcVersion.at > 60000) {
-        wtcVersion = {
+    // The CLI and its --version, asked at most once a minute: requests that
+    // overlap share the one that is running. taba wins; wtc answers only when
+    // taba is missing or does not answer --version.
+    let cliProbe = { at: 0, result: null };
+    const probeCli = () => {
+      if (Date.now() - cliProbe.at > 60000) {
+        cliProbe = {
           at: Date.now(),
-          output: run(["wtc", "--version"], { timeoutMs: 10000 }).then((r) => r.stdout, () => ""),
+          result: (async () => {
+            for (const name of CLI_NAMES) {
+              const r = await run([name, "--version"], { timeoutMs: 10000 }).catch(() => null);
+              if (r && r.code === 0) return { name, output: r.stdout };
+            }
+            return { name: CLI_NAMES[0], output: "" };
+          })(),
         };
       }
-      return wtcVersion.output;
+      return cliProbe.result;
     };
+    const cli = async () => (await probeCli()).name;
+    const wtcVersionOutput = async () => (await probeCli()).output;
 
     // Coalesce missing-checkout reads. Native listing may reconcile its own registry,
     // but this plugin never restores, clones or touches activity while reading status.
@@ -886,10 +899,11 @@ export default {
       // The runs go one after another, also past the wait: a run the read
       // stopped waiting for still settles for the next one.
       let previous = Promise.resolve();
+      const bin = await cli();
       const runs = names.map((name) => {
         // The collection's status also compares the sub-sessions' worktrees
         // with its own checkouts.
-        const argv = ["wtc", "status", name, "--json", ...(name === task ? subDirs.flatMap((d) => ["--sub", d]) : [])];
+        const argv = [bin, "status", name, "--json", ...(name === task ? subDirs.flatMap((d) => ["--sub", d]) : [])];
         const pending = previous.then(() => statusRunFor(argv, { fresh, follow }));
         previous = pending;
         return { name, argv, pending };
@@ -988,7 +1002,7 @@ export default {
     let projectsCache = { at: 0, projects: null };
     const gatewayProjects = async () => {
       if (Date.now() - projectsCache.at > 60000 || !projectsCache.projects) {
-        const r = await run(["wtc", "projects", "--json"], { timeoutMs: 30000, env: { OPENCLAW_SHELL: "exec" } });
+        const r = await run([await cli(), "projects", "--json"], { timeoutMs: 30000, env: { OPENCLAW_SHELL: "exec" } });
         let projects = [];
         try {
           projects = JSON.parse(r.stdout)?.data?.projects ?? [];
@@ -1092,7 +1106,7 @@ export default {
       const { children } = await collectionOf(action.agentId, action.sessionKey);
       const name = op === "logs" ? collectionIdentity(children).task : children.map((c) => String(c.entry.worktree?.branch ?? "").replace(/^openclaw\//, "")).find(Boolean);
       if (!name) return { ok: false, error: "this session has no collection" };
-      const argv = ["wtc", "svc", op, ...(group ? [group] : [])];
+      const argv = [CLI_NAMES[0], "svc", op, ...(group ? [group] : [])];
       if (op === "tunnel") {
         argv.push(provider);
         if (tunnelName) argv.push("--name", tunnelName);
@@ -1108,10 +1122,11 @@ export default {
         }
       }
       const cwd = collectionFolder(stateDir, name);
-      if (!cwd) return { ok: false, error: `collection ${name} has no folder yet: wtc status ${name} makes it` };
+      if (!cwd) return { ok: false, error: `collection ${name} has no folder yet: taba status ${name} makes it` };
+      argv[0] = await cli();
       const r = await run(argv, { cwd, timeoutMs: op === "logs" ? 30000 : 180000, env: { OPENCLAW_SHELL: "exec" } })
         .finally(() => { if (op !== "logs") statusChanged(); });
-      if (op === "logs" && r.code !== 0 && /(?:^|\n)(?:wtc: )?(?:runtime is not configured|(?:lstat|stat) [^\n]+: no such file or directory)\s*$/.test((r.stderr || r.stdout).trim())) return { ok: true, result: { logs: "", truncated: false } };
+      if (op === "logs" && r.code !== 0 && /(?:^|\n)(?:(?:taba|wtc): )?(?:runtime is not configured|(?:lstat|stat) [^\n]+: no such file or directory)\s*$/.test((r.stderr || r.stdout).trim())) return { ok: true, result: { logs: "", truncated: false } };
       if (op === "logs" && r.code === 0) {
         const text = String(r.stdout ?? "");
         return { ok: true, result: { logs: text.slice(-65536), truncated: text.length > 65536 } };
@@ -1175,7 +1190,7 @@ export default {
         const from = action.payload?.from;
         if (from !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(String(from)) || /\.\.|\/\/|\/$|\.lock$/.test(String(from)))) return { ok: false, error: "from names a branch" };
         const config = api.runtime?.config?.current?.() ?? api.config;
-        const r = await run(["wtc", "catch-up", ...(from ? ["--from", String(from)] : []), "--json"], { cwd, timeoutMs: 120000, env: { OPENCLAW_SHELL: "exec", ...agentGitIdentity(config, action.agentId) } })
+        const r = await run([await cli(), "catch-up", ...(from ? ["--from", String(from)] : []), "--json"], { cwd, timeoutMs: 120000, env: { OPENCLAW_SHELL: "exec", ...agentGitIdentity(config, action.agentId) } })
           .finally(statusChanged);
         let json = null;
         try { json = JSON.parse(r.stdout); } catch { /* reported as text below */ }
@@ -1206,7 +1221,7 @@ export default {
           if (collection.statusRead.state !== "complete" || !repo || repo.error || !step) return { ok: false, error: "the next step changed; refresh the collection" };
           const selectedRepo = { ...repo, next: step };
           const approvedCatchUp = action.payload?.approveCatchUp === true && step.step === "catch-up" && step.approve === "agent";
-          if (step.by === "wtc" && (!step.approve || approvedCatchUp) && JSON.stringify(step.command) === JSON.stringify(["wtc", "catch-up"])) {
+          if (CLI_NAMES.includes(step.by) && (!step.approve || approvedCatchUp) && step.command?.length === 2 && CLI_NAMES.includes(step.command[0]) && step.command[1] === "catch-up") {
             const out = await catchUp({ ...action, sessionKey: ownerSessionKey, payload: {} });
             return out.ok ? { ok: true, result: { ...out.result, performed: true, repo: selectedRepo } } : out;
           }

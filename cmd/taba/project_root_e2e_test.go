@@ -103,9 +103,7 @@ func TestProjectRootSelectionWithRealMise(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(release, "bin", "taba")
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	buildTestBinary(t, binary, "")
 	must(work, mise, "link", "-f", tool+"@"+version, release)
 	// Offline reshim skips linked installs; this is the symlink shim mise makes.
 	if err := os.Symlink(mise, filepath.Join(shims, "taba")); err != nil {

@@ -30,22 +30,29 @@ in an older harness).
 
 ## 2. First bare owner and collection
 
-Clone the published harness from its forge remote, rather than another local
-worktree. The workspace root itself must not be initialized as a Git repo.
+Set the workspace up from the published harness's forge remote, rather than
+another local worktree. Run it in an empty folder; a `mise.toml` that only
+selects taba may stay. The workspace root itself must not be a Git repo.
 
 ```sh
-mkdir -p ~/Code/example-workspace/.bare
-cd ~/Code/example-workspace
-git clone --bare git@github.com:example-org/agent-harness.git .bare/agent-harness.git
-git --git-dir=.bare/agent-harness.git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-git --git-dir=.bare/agent-harness.git fetch origin --prune
-git --git-dir=.bare/agent-harness.git worktree add --detach main/harness origin/main
-cd main
-taba env setup
-taba skills render --seed-scope
+mkdir -p ~/Code/example-workspace && cd ~/Code/example-workspace
+taba init --remote git@github.com:example-org/agent-harness.git
 ```
 
-With mise, run `mise install` in `main`. The generated tool entry comes from the
+`taba init` shows the plan and asks before writing; `--dry-run` only shows it
+and `--yes` applies it without asking. It bare-clones the harness into
+`.bare/agent-harness.git` with every branch fetched to `origin/*`, checks that
+the repository is a harness (its `.harness-repos.yml` lists itself and it pins
+a CLI release), writes the project root's CLI selection, and creates the first
+collection `main` with `harness/` detached at the harness's declared default
+ref: environment, secrets links, skills with the scope seed, MCP
+configuration, repository init hooks, `mise trust` and `mise install`.
+`--collection` names the first collection and `--ref` starts it elsewhere. A
+rerun after an interruption completes the missing steps. Releases before
+0.2.13 take the manual steps in
+https://github.com/lcorneliussen/taba/blob/main/docs/released-bootstrap.md .
+
+The generated tool entry in `main/mise.toml` comes from the
 harness version pin (`.taba-version`, or `.wtc-cli-version`); edits to the generated `mise.toml` are replaced at
 the next refresh. `AGENTS.md` and `.wtc/instructions/` now provide the pinned
 CLI's collection guidance, with project overrides where present.

@@ -100,9 +100,7 @@ func TestReleaseArchiveServesLegacyUpgrades(t *testing.T) {
 func TestArchivedWtcAnswersLegacyReleaseNotesCall(t *testing.T) {
 	root := t.TempDir() // stands in for the extracted archive
 	for _, name := range []string{"taba", "wtc"} {
-		if out, err := exec.Command("go", "build", "-o", filepath.Join(root, name), ".").CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", name, err, out)
-		}
+		buildTestBinary(t, filepath.Join(root, name), "")
 	}
 	for _, name := range []string{"wtc", "taba"} {
 		cmd := exec.Command(filepath.Join(root, name), "release-notes", "--since", "0.1.0", "--json")

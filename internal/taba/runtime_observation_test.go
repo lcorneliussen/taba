@@ -171,6 +171,9 @@ func observationUnknown(t *testing.T, items []RuntimeItem) {
 }
 
 func TestRuntimeObservationPublicBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the real observation budget")
+	}
 	c, m, plan := observationFixture(t)
 	plan.RunnerDelay = 7 * time.Second
 	writeObservationPlan(t, plan)
@@ -281,6 +284,9 @@ func TestRuntimeObservationReplies(t *testing.T) {
 	}
 }
 func TestRuntimeObservationControlBudgetUnchanged(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the real control budget")
+	}
 	c, _, plan := observationFixture(t)
 	plan.RunnerDelay = 5200 * time.Millisecond
 	writeObservationPlan(t, plan)
@@ -291,6 +297,9 @@ func TestRuntimeObservationControlBudgetUnchanged(t *testing.T) {
 }
 
 func TestRuntimeObservationWorkspaceBudgetAndTrustedBinary(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out the real observation budget")
+	}
 	c, m, plan := observationFixture(t)
 	poison := filepath.Join(m.Root, "foreign-backend")
 	marker := filepath.Join(m.Root, "poison-executed")

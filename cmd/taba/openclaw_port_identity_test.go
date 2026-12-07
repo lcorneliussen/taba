@@ -56,6 +56,9 @@ func TestGatewayPortSCPRejectsIncompleteOrDifferentIdentity(t *testing.T) {
 }
 
 func TestGatewayProjectPortsSupportedSCPOnStatus(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays the gateway port flow on fresh Git fixtures for 24 cases")
+	}
 	for _, host := range []string{"github.com", "bitbucket.org"} {
 		for _, user := range []string{"", "git@", "deploy-user@"} {
 			for _, location := range []string{"configured-project", "recorded-project", "project-registry", "linked-repository"} {

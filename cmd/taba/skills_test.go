@@ -24,7 +24,7 @@ func TestSkillsRenderAllContinuesPastInvalidCollection(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bad, "harness", ".harness-repos.yml"), []byte("repos: [invalid\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("go", "run", ".", "skills", "render", "--collection", good, "--all", "--dry-run", "--json")
+	cmd := exec.Command(testCLI(t), "skills", "render", "--collection", good, "--all", "--dry-run", "--json")
 	out, err := cmd.Output()
 	if err == nil {
 		t.Fatal("--all hid a collection failure")
@@ -59,7 +59,7 @@ func TestSkillsRenderPreHookCanVetoWrites(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(harness, "hooks", "wtc", "skills.render.pre.sh"), []byte("#!/bin/sh\nexit 7\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("go", "run", ".", "skills", "render", "--collection", collection)
+	cmd := exec.Command(testCLI(t), "skills", "render", "--collection", collection)
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("pre-hook did not veto render: %s", out)
 	}
@@ -81,7 +81,7 @@ func TestSkillsDiffJSONIsReadOnly(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("local skill\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("go", "run", ".", "skills", "diff", "--collection", collection, "--json")
+	cmd := exec.Command(testCLI(t), "skills", "diff", "--collection", collection, "--json")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("skills diff: %v", err)
@@ -106,7 +106,7 @@ func TestSkillsDiffJSONIsReadOnly(t *testing.T) {
 	if err := os.WriteFile(override, []byte("---\nname: wtc-customize\ndescription: local\n---\n\n# Local guidance\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	cmd = exec.Command("go", "run", ".", "skills", "diff", "--collection", collection, "--changes")
+	cmd = exec.Command(testCLI(t), "skills", "diff", "--collection", collection, "--changes")
 	out, err = cmd.Output()
 	if err != nil || !strings.Contains(string(out), "+# Local guidance") || !strings.Contains(string(out), "-# Customize wtc behavior") {
 		t.Fatalf("skills diff changes = %s, %v", out, err)
@@ -132,8 +132,9 @@ func TestSkillsRenderRunsHooksInCollectionAndLinksCursorHookFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The command runs from the package directory, not the collection.
-	if out, err := exec.Command("go", "run", ".", "skills", "render", "--collection", collection, "--dry-run").CombinedOutput(); err != nil {
+	// The command runs in the test's working directory (the package
+	// directory, as cmd.Dir is unset), not in the collection.
+	if out, err := exec.Command(testCLI(t), "skills", "render", "--collection", collection, "--dry-run").CombinedOutput(); err != nil {
 		t.Fatalf("dry run: %v\n%s", err, out)
 	}
 	for _, path := range []string{".skills-render-pre", ".skills-render-post", ".cursor"} {
@@ -141,7 +142,7 @@ func TestSkillsRenderRunsHooksInCollectionAndLinksCursorHookFile(t *testing.T) {
 			t.Fatalf("dry run wrote %s: %v", path, err)
 		}
 	}
-	if out, err := exec.Command("go", "run", ".", "skills", "render", "--collection", collection).CombinedOutput(); err != nil {
+	if out, err := exec.Command(testCLI(t), "skills", "render", "--collection", collection).CombinedOutput(); err != nil {
 		t.Fatalf("render: %v\n%s", err, out)
 	}
 	dir, err := filepath.EvalSymlinks(collection)
