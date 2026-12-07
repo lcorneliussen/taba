@@ -12,5 +12,7 @@
   with every conflicting path and why: changed locally and modified or
   deleted upstream, or untracked locally and added upstream. The same
   behaviour is available as `catch-up --simulate`; `--clean-only` alone is
-  unchanged
+  unchanged. Any catch-up now refuses to stash beside an existing
+  `catch-up` recovery pin and reports it as `needs-owner` instead of
+  replacing it
   ([#242](https://github.com/lcorneliussen/taba/issues/242)).
