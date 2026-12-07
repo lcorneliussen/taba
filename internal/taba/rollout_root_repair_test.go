@@ -122,7 +122,7 @@ func TestRolloutLeavesStaleLocalRootToOwner664(t *testing.T) {
 	c, stale, _ := rolloutRepairFixture(t)
 	collection := filepath.Join(c.Workspace, "conflict")
 	local := filepath.Join(collection, ".env.collection.local")
-	fixtureFile(t, local, "WTC_CONFIG_ROOT='"+stale+"'\n", 0600)
+	fixtureFile(t, local, "TABA_CONFIG_ROOT='"+stale+"'\n", 0600)
 	generated := readFixture(t, filepath.Join(collection, ".env.collection"))
 	for _, dryRun := range []bool{true, false} {
 		report, _ := c.CatchUp(rolloutRepairOptions(dryRun, &fakeCatchUpPanes{}))
@@ -133,7 +133,7 @@ func TestRolloutLeavesStaleLocalRootToOwner664(t *testing.T) {
 		if report.ExitStatus != 1 {
 			t.Fatalf("dry run %v: needs-owner did not fail the rollout", dryRun)
 		}
-		if got := readFixture(t, local); got != "WTC_CONFIG_ROOT='"+stale+"'\n" {
+		if got := readFixture(t, local); got != "TABA_CONFIG_ROOT='"+stale+"'\n" {
 			t.Fatalf("local env rewritten: %q", got)
 		}
 		if got := readFixture(t, filepath.Join(collection, ".env.collection")); got != generated {
@@ -194,9 +194,9 @@ func TestGeneratedControlRootNeedsOneOldRoot664(t *testing.T) {
 		env, want string
 		ok        bool
 	}{
-		{"WTC_CONFIG_ROOT='/a'\nTABA_CONFIG_ROOT='/a'\n", "/a", true},
+		{"WTC_CONFIG_ROOT='/a'\nTABA_CONFIG_ROOT='/a'\n", "/a", true}, // taba:allow-wtc: the legacy root alias is still read
 		{"TABA_CONFIG_ROOT=/b\n", "/b", true},
-		{"WTC_CONFIG_ROOT='/a'\nTABA_CONFIG_ROOT='/b'\n", "", false},
+		{"WTC_CONFIG_ROOT='/a'\nTABA_CONFIG_ROOT='/b'\n", "", false}, // taba:allow-wtc: the legacy root alias is still read
 		{"COLLECTION_PORT_BASE=4100\n", "", false},
 	} {
 		fixtureFile(t, filepath.Join(dir, ".env.collection"), tt.env, 0644)

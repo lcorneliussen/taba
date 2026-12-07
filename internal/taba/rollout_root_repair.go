@@ -20,7 +20,8 @@ const rolloutRootRepairRefused = "generated-root repair refused; preview `env se
 //   - every generated root alias names the same old root;
 //   - the user-local .env.collection.local agrees with the policy, since it is
 //     never rewritten here;
-//   - the collection's agent is idle when the sweep is idle-only.
+//   - the collection's agent is idle when the sweep is idle-only (except
+//     the invoking collection, whose agent is the one running the sweep).
 //
 // A stale local env and a busy, blocked or unknown agent are needs-owner rows;
 // every other case keeps the failed refusal row ordinary catch-up writes. A
@@ -62,6 +63,9 @@ func (c *Context) rolloutRepairGeneratedRoot(report *CatchUpReport, name string,
 		// The old root is still the allowed one; something else is wrong.
 		return refuse(unreadableGeneratedRoot)
 	}
+	// As in the sweep's own busy check, the invoking collection's agent is the
+	// one running this sweep. (CatchUp has already validated its root, so it
+	// never needs this repair.)
 	if opt.IdleOnly && name != filepath.Base(c.Collection) {
 		var panes CatchUpPanes = herdrCatchUpPanes{session: catchUpSession(c)}
 		if opt.Panes != nil {
