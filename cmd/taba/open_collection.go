@@ -87,7 +87,7 @@ func openCollection(source *taba.Context, name string, opt openOptions, desired 
 			item.Layout = current
 			item.Actions = append(item.Actions, openLayoutDescription(current, panes))
 			for _, label := range []string{"agent", "browse", "shell", "review", "status"} {
-				state, inspectErr := openPaneState(host, openPaneByLabel(panes, label))
+				state, inspectErr := openLabelledPaneState(host, opt, name, openPaneByLabel(panes, label))
 				item.Actions = append(item.Actions, label+": "+state)
 				if inspectErr != nil {
 					if item.Error != "" {
@@ -255,6 +255,9 @@ func openPaneState(host terminalHost, pane openPaneInfo) (string, error) {
 		if pane.Label == "shell" {
 			return "ready", nil
 		}
+		if pane.Agent != "" && openAgentHolds(pane.AgentStatus) {
+			return openHeldAgentState(pane.Agent, pane.AgentStatus, ""), nil
+		}
 		if pane.Agent != "" {
 			return "empty (" + pane.Agent + " exited)", nil
 		}
@@ -280,6 +283,55 @@ func openPaneState(host terminalHost, pane openPaneInfo) (string, error) {
 	return filepath.Base(argv[0]), nil
 }
 
+func openPaneEmpty(state string) bool {
+	return state == "empty" || strings.HasPrefix(state, "empty (")
+}
+
+func openAgentHolds(status string) bool {
+	return status == "blocked" || status == "working"
+}
+
+func openHeldAgentState(kind, status, elsewhere string) string {
+	if kind == "" {
+		kind = "agent"
+	}
+	state := kind + " " + status
+	if status == "blocked" {
+		state = "blocked (" + kind + ")"
+	}
+	if elsewhere != "" {
+		state += " in pane " + elsewhere
+	}
+	return state
+}
+
+// openLabelledPaneState reads a pane like openPaneState and, for the agent
+// pane only, asks the agent registry before calling a shell-fronted pane
+// empty: an agent stuck at a startup dialog is registered and blocked, and
+// starting another under its name fails with agent_name_taken.
+func openLabelledPaneState(host terminalHost, opt openOptions, collection string, pane openPaneInfo) (string, error) {
+	state, err := openPaneState(host, pane)
+	if err != nil || pane.Label != "agent" || pane.ID == "" || !openPaneEmpty(state) {
+		return state, err
+	}
+	lookup, ok := host.(agentLookup)
+	if !ok {
+		return state, nil
+	}
+	for _, ref := range []string{pane.ID, openAgentName(opt.Session, collection)} {
+		agent, err := lookup.RegisteredAgent(ref)
+		if err != nil || agent.Name == "" || !openAgentHolds(agent.Status) {
+			continue
+		}
+		elsewhere := ""
+		if agent.Pane != "" && agent.Pane != pane.ID {
+			elsewhere = agent.Pane
+		}
+		return openHeldAgentState(agent.Kind, agent.Status, elsewhere), nil
+	}
+	return state, nil
+}
+
 func openPlanPanes(item *openItem, panes []openPaneInfo, opt openOptions) error {
 	host := openHostFor(opt)
 	var failures []error
@@ -291,12 +343,12 @@ func openPlanPanes(item *openItem, panes []openPaneInfo, opt openOptions) error 
 			continue
 		}
 		pane := openPaneByLabel(panes, label)
-		state, err := openPaneState(host, pane)
+		state, err := openLabelledPaneState(host, opt, item.Collection, pane)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", label, err))
 			continue
 		}
-		if state == "empty" || strings.HasPrefix(state, "empty (") {
+		if openPaneEmpty(state) {
 			item.Actions = append(item.Actions, label+" empty → would start")
 		}
 	}
@@ -316,7 +368,7 @@ func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, 
 			continue // Tool panes come on demand.
 		}
 		opt.step(filepath.Base(target.Collection) + ": checking the " + label + " pane")
-		state, inspectErr := openPaneState(host, pane)
+		state, inspectErr := openLabelledPaneState(host, opt, filepath.Base(target.Collection), pane)
 		if inspectErr != nil {
 			item.Actions = append(item.Actions, label+" inspection failed")
 			failures = append(failures, fmt.Errorf("%s: %w", label, inspectErr))
@@ -329,7 +381,11 @@ func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, 
 				failures = append(failures, errors.New("agent pane is missing"))
 				continue
 			}
-			if state != "empty" && !strings.HasPrefix(state, "empty (") {
+			if strings.HasPrefix(state, "blocked (") {
+				item.Actions = append(item.Actions, "agent "+state+"; not started: finish its startup in the pane")
+				continue
+			}
+			if !openPaneEmpty(state) {
 				item.Actions = append(item.Actions, "agent live ("+state+")")
 				continue
 			}
@@ -353,7 +409,7 @@ func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, 
 				failures = append(failures, fmt.Errorf("%s pane is missing", label))
 				continue
 			}
-			if state != "empty" && !strings.HasPrefix(state, "empty (") {
+			if !openPaneEmpty(state) {
 				item.Actions = append(item.Actions, label+" live ("+state+")")
 				continue
 			}
