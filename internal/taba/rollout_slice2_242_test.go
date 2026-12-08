@@ -49,14 +49,19 @@ func TestResolvedCLIRowJudgesTheSelectionNotThisProcess(t *testing.T) {
 
 func TestCatchUpReportNamesTheNextStepForLeftBehindRows(t *testing.T) {
 	report := CatchUpReport{Initiator: "/w/self"}
-	report.add("repo", "other", "harness", "needs-owner", "PR state unavailable; branch left untouched; github.com/o/r branch \"b\": gh pr list failed: transport failure; check network connectivity and retry", "", "", "")
+	harness := catchUpTarget{collection: "other", repo: "agent-harness", harness: true}
+	report.add("repo", "other", "agent-harness", "needs-owner", "PR state unavailable; branch left untouched; github.com/o/r branch \"b\": gh pr list failed: transport failure; check network connectivity and retry", "", "", "")
+	catchUpHarnessRetry(&report.Outcomes[0], harness)
 	report.add("repo", "other", "api", "needs-owner", "PR state unavailable; branch left untouched; bitbucket.org/o/r branch \"b\": branch PR lookup unsupported", "", "", "")
-	report.add("repo", "dirty", "harness", "needs-owner", "local edits conflict with the tip; paths: a.md", "", "", "")
+	catchUpHarnessRetry(&report.Outcomes[1], catchUpTarget{collection: "other", repo: "api"})
+	report.add("repo", "dirty", "agent-harness", "needs-owner", "local edits conflict with the tip; paths: a.md", "", "", "")
+	catchUpHarnessRetry(&report.Outcomes[2], catchUpTarget{collection: "dirty", repo: "agent-harness", harness: true})
 	report.add("repo", "plain", "api", "needs-owner", "closed PR branch; owner must decide continuation", "", "", "")
+	catchUpHarnessRetry(&report.Outcomes[3], catchUpTarget{collection: "plain", repo: "api"})
 	want := []string{
-		"pr enlist harness <number>` in that collection, then run `" + catchUpRetryCommand("other", "harness") + "`.",
-		"pr enlist api <number>` in that collection, then run `" + catchUpRetryCommand("other", "api") + "`.",
-		"Once the harness is settled, `" + catchUpRetryCommand("dirty", "harness") + "` refreshes the environment and restarts the status pane.",
+		"pr enlist agent-harness <number>` in that collection, then run `" + catchUpRetryCommand("other", "agent-harness", true) + "`.",
+		"pr enlist api <number>` in that collection, then run `" + catchUpRetryCommand("other", "api", false) + "`.",
+		"Once the harness is settled, `" + catchUpRetryCommand("dirty", "agent-harness", true) + "` refreshes the environment and restarts the status pane.",
 	}
 	for i, w := range want {
 		if !strings.HasSuffix(report.Outcomes[i].NextAction, w) {
@@ -66,8 +71,11 @@ func TestCatchUpReportNamesTheNextStepForLeftBehindRows(t *testing.T) {
 	if strings.Contains(report.Outcomes[3].NextAction, "catch-up") {
 		t.Fatalf("non-harness row got a retry command: %q", report.Outcomes[3].NextAction)
 	}
-	if !strings.Contains(catchUpRetryCommand("x", "harness"), "catch-up x --harness-only --simulate --install-tools --reload-status") {
-		t.Fatalf("retry command: %q", catchUpRetryCommand("x", "harness"))
+	if strings.Count(report.Outcomes[0].NextAction, "catch-up") != 1 {
+		t.Fatalf("harness row repeats the retry: %q", report.Outcomes[0].NextAction)
+	}
+	if !strings.Contains(catchUpRetryCommand("x", "h", true), "catch-up x --harness-only --simulate --install-tools --reload-status") {
+		t.Fatalf("retry command: %q", catchUpRetryCommand("x", "h", true))
 	}
 }
 
@@ -94,6 +102,11 @@ func TestCatchUpMarksTheStatusPaneOfABusyCollection(t *testing.T) {
 	}
 	if cli == nil || cli.Outcome != "planned" || !strings.HasPrefix(cli.Reason, "before rollout: ") {
 		t.Fatalf("busy collection's CLI row: %+v", cli)
+	}
+	for _, row := range report.Outcomes {
+		if row.Collection == "busy" && row.Kind == "repo" && !strings.Contains(row.NextAction, "--harness-only --simulate --install-tools --reload-status") {
+			t.Fatalf("busy harness row has no retry: %+v", row)
+		}
 	}
 	if len(panes.interrupts) != 0 || len(panes.runs) != 0 {
 		t.Fatalf("busy collection's panes were touched: %q %q", panes.interrupts, panes.runs)

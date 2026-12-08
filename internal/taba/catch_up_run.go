@@ -727,6 +727,7 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		source, err := catchUpGit(t.path, "rev-parse", "--verify", "HEAD")
 		if status := busy[t.collection]; status != "" {
 			report.add("repo", t.collection, t.repo, "needs-owner", "agent "+status+"; idle-only leaves it untouched", source, "", source)
+			catchUpHarnessRetry(&report.Outcomes[len(report.Outcomes)-1], t)
 			if t.harness && opt.ReloadStatus {
 				report.add("pane", t.collection, "status", "skipped", "agent "+status+"; status pane left running on its current binary", "", "", "")
 			}
@@ -784,6 +785,7 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		if strings.HasPrefix(reason, "merge conflict;") {
 			row.NextAction = strings.Replace(row.NextAction, "merge the target ref", "merge "+ref.Short(), 1)
 		}
+		catchUpHarnessRetry(row, t)
 		if outcome == "updated" || outcome == "current" || outcome == "planned" {
 			c.catchUpHooks(&report, t, opt, false)
 		} else if t.harness && opt.ReloadStatus {
@@ -804,6 +806,17 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		return report, fmt.Errorf("catch-up needs attention; see report")
 	}
 	return report, nil
+}
+
+func catchUpHarnessRetry(row *CatchUpRow, t catchUpTarget) {
+	if row.Outcome != "needs-owner" || !t.harness {
+		return
+	}
+	retry := catchUpRetryCommand(t.collection, t.repo, true)
+	row.NextAction = strings.Replace(row.NextAction, catchUpRetryCommand(t.collection, t.repo, false), retry, 1)
+	if !strings.Contains(row.NextAction, retry) {
+		row.NextAction += " Once the harness is settled, `" + retry + "` refreshes the environment and restarts the status pane."
+	}
 }
 
 // catchUpHooks runs the repo-scoped hooks, then, unless repoOnly, the

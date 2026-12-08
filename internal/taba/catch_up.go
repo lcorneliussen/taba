@@ -160,10 +160,7 @@ func (r *CatchUpReport) add(kind, collection, repo, outcome, reason, source, tar
 			row.NextAction = "Resume in target collection " + row.CollectionPath + "; preserve the in-progress merge, inspect git status and unmerged paths, then resolve and commit or safely abort it before any retry."
 		} else if strings.Contains(reason, "PR state unavailable") {
 			row.NextAction = "Resume in target collection " + row.CollectionPath + "; the reason names the PR or branch, the forge operation that failed and its cause. Fix that cause, or enlist the branch's PR with `" +
-				branding.Text("{{command}} pr enlist "+repo+" <number>") + "` in that collection, then run `" + catchUpRetryCommand(collection, repo) + "`."
-		}
-		if kind == "repo" && repo == "harness" && !strings.Contains(row.NextAction, "catch-up") {
-			row.NextAction += " Once the harness is settled, `" + catchUpRetryCommand(collection, repo) + "` refreshes the environment and restarts the status pane."
+				branding.Text("{{command}} pr enlist "+repo+" <number>") + "` in that collection, then run `" + catchUpRetryCommand(collection, repo, false) + "`."
 		}
 	}
 	if outcome == "failed" || outcome == "needs-owner" {
@@ -172,8 +169,8 @@ func (r *CatchUpReport) add(kind, collection, repo, outcome, reason, source, tar
 	r.Outcomes = append(r.Outcomes, row)
 }
 
-func catchUpRetryCommand(collection, repo string) string {
-	if repo == "harness" {
+func catchUpRetryCommand(collection, repo string, harness bool) string {
+	if harness {
 		return branding.Text("{{command}} catch-up " + collection + " --harness-only --simulate --install-tools --reload-status")
 	}
 	return branding.Text("{{command}} catch-up " + collection + " --repos " + repo + " --simulate")
