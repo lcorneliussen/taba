@@ -9,7 +9,7 @@
 // Bitbucket repositories use the logins of the Bitbucket plugin
 // (openclaw-bitbucket) when it is installed.
 import { createHash } from "node:crypto";
-import { accessSync, constants, lstatSync, statSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { registerPublicationBridge } from "./publication.js";
@@ -805,6 +805,19 @@ export default {
       // One entry per collection and its sub-sessions; a bound for the rest.
       if (map.size > 200) map.delete(map.keys().next().value);
     };
+    const progressDir = path.join(stateDir, "plugins", PLUGIN_ID, "status-progress");
+    const progressFileFor = (seq) => {
+      try { mkdirSync(progressDir, { recursive: true }); return path.join(progressDir, `${process.pid}-${seq}.jsonl`); } catch { return null; }
+    };
+    const progressOf = (own) => {
+      let message = null;
+      let lines = [];
+      try { lines = readFileSync(own.progressFile, "utf8").split("\n"); } catch {}
+      for (let i = lines.length - 1; i >= 0 && message == null; i--) {
+        try { message = JSON.parse(lines[i]).message ?? null; } catch {}
+      }
+      return { message, elapsedMs: Math.max(0, Date.now() - own.startedAt) };
+    };
     const wtcStatus = (argv, { fresh = false } = {}) => {
       const key = JSON.stringify(argv);
       let shared = statusRuns.get(key);
@@ -812,7 +825,8 @@ export default {
       if (fresh || !shared || shared.generation !== statusGeneration) {
         how = "started";
         const own = { generation: statusGeneration, seq: ++statusRunSeq, startedAt: Date.now(), concurrent: 1 };
-        own.pending = run(argv, { timeoutMs: STATUS_TIMEOUT_MS, env: { OPENCLAW_SHELL: "exec" } })
+        own.progressFile = progressFileFor(own.seq);
+        own.pending = run(argv, { timeoutMs: STATUS_TIMEOUT_MS, env: { OPENCLAW_SHELL: "exec", ...(own.progressFile ? { TABA_STATUS_PROGRESS_FILE: own.progressFile } : {}) } })
           .then(
             (r) => { try { return { text: JSON.stringify(commandJson("wtc status", r, STATUS_TIMEOUT_MS)) }; } catch (err) { return { error: err.message }; } },
             (err) => ({ error: `wtc status failed: ${err?.message || "is wtc on the gateway's PATH?"}` }),
@@ -824,7 +838,10 @@ export default {
             if (outcome.text && own.generation === statusGeneration) remember(statusKnown, key, outcome);
             return outcome;
           })
-          .finally(() => { liveStatusRuns.delete(own); if (statusRuns.get(key) === own) statusRuns.delete(key); });
+          .finally(() => {
+            liveStatusRuns.delete(own); if (statusRuns.get(key) === own) statusRuns.delete(key);
+            if (own.progressFile) try { rmSync(own.progressFile, { force: true }); } catch {}
+          });
         statusRuns.set(key, own);
         liveStatusRuns.add(own);
         for (const r of liveStatusRuns) r.concurrent = Math.max(r.concurrent ?? 1, liveStatusRuns.size);
@@ -966,9 +983,11 @@ export default {
       const ats = states.map((r) => r.at).filter(Number.isFinite);
       const at = ats.length ? Math.min(...ats) : null;
       const refreshing = states.some((r) => r.state === "refreshing");
+      const going = runs.find((r) => r.read?.state === "refreshing" && r.run?.progressFile);
       result.statusRead = {
         state: states.some((r) => r.state === "failed") ? "failed" : refreshing ? "refreshing" : "complete",
         at, ageMs: at == null ? null : Math.max(0, Date.now() - at), refreshing,
+        ...(going ? { progress: progressOf(going.run) } : {}),
       };
       result.statusProfile = {
         schema: 1,

@@ -2262,7 +2262,7 @@ test("settled header feedback yields to the next action while its result remains
   try {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     await [...host.all()].find(n => n.tagName === "BUTTON" && /Updated .*Refresh/.test(n.title)).onclick({ preventDefault() {}, stopPropagation() {} });
-    assert.ok([...host.all()].some(n => n.className?.includes("wtc-header-feedback") && n.textContent === "Refreshed"));
+    assert.ok([...host.all()].some(n => n.className?.includes("wtc-header-feedback") && n.textContent === "Refreshed · no changes"));
     t.mock.timers.tick(8001);
     assert.equal([...host.all()].some(n => n.className?.includes("wtc-header-feedback")), false);
     assert.ok([...host.all()].some(n => n.tagName === "BUTTON" && n.textContent === "Catch up" && n.title.includes("api:")), "the primary next action returns");
@@ -4483,4 +4483,89 @@ test("a refresh that got data and then failed on its follow-up still shows the r
   const [lines] = [...panel.host.all()].filter(n => n.className === "taba-activity-diagnostics").map(n => n.children.map(c => c.textContent));
   assert.match(lines[0], /^Refresh: first data after /);
   assert.ok(lines.some(l => l.startsWith("Status: started; took 58 s")), lines.join("\n"));
+});
+
+test("a clicked refresh shows its status run's step and elapsed time in card and panel alike, and says when nothing changed (#245)", async () => {
+  const data = collection([repo("api")]);
+  const going = (message) => ({ ...collection([repo("api")]), statusRead: { state: "refreshing", at: 0, ageMs: 5000, refreshing: true, progress: { message, elapsedMs: 5000 } } });
+  const card = await mount("composer", data);
+  const panelHost = container(), panel = mounts.panel(panelHost, card.context);
+  await settle();
+  const control = (host) => [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? ""));
+  const click = (host) => control(host).onclick({ preventDefault() {}, stopPropagation() {} });
+  const progress = (host) => [...host.all()].filter(n => n.className === "taba-refresh-progress").map(n => n.textContent);
+  const pending = [];
+  controlledCollection = () => new Promise(resolve => pending.push(resolve));
+  try {
+    const refresh = click(card.host);
+    await settle();
+    assert.deepEqual([progress(card.host), progress(panelHost)], [["Refreshing… · 0s"], ["Refreshing… · 0s"]], "acknowledged before any answer");
+    assert.equal(control(card.host).getAttribute("aria-busy"), "true");
+    assert.equal(control(panelHost).getAttribute("aria-busy"), "true");
+    for (const until = Date.now() + 3000; progress(card.host)[0] === "Refreshing… · 0s" && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.match(progress(card.host)[0], /^Refreshing… · [1-9]\d*s$/, "elapsed time moves on while no answer comes");
+    assert.deepEqual(progress(panelHost), progress(card.host));
+    pending.shift()({ ok: true, result: going("Checking remote refs") });
+    await settle(); await settle();
+    const steady = control(card.host);
+    assert.match(progress(card.host)[0], /^Refreshing: Checking remote refs · \d+s$/);
+    assert.deepEqual(progress(panelHost), progress(card.host), "both views show the same refresh");
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    pending.shift()({ ok: true, result: going("Collected pull request facts 2/5") });
+    await settle(); await settle();
+    assert.match(progress(card.host)[0], /^Refreshing: Collected pull request facts 2\/5 · \d+s$/);
+    assert.equal(control(card.host), steady, "a new step changes the text, not the controls");
+    void click(panelHost);
+    await settle();
+    assert.match(progress(panelHost)[0], /^Already refreshing: Collected pull request facts 2\/5 · \d+s$/);
+    assert.equal(pending.length, 0, "a click while refreshing starts no read of its own");
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    pending.shift()({ ok: true, result: { ...data, statusRead: { state: "complete", at: 0, ageMs: 0, refreshing: false } } });
+    await refresh;
+    await settle();
+    assert.deepEqual(progress(card.host), []);
+    assert.equal(control(card.host).getAttribute("aria-busy"), "false");
+    assert.ok([...card.host.all()].some(n => n.className?.includes("header-feedback") && n.textContent === "Refreshed · no changes"));
+    assert.match(panelHost.textContent, /Collection status refreshed in \d+s; nothing changed\./);
+  } finally { controlledCollection = undefined; panel.dispose(); card.view.dispose(); }
+});
+
+test("a clicked refresh whose collection changed says it updated (#245)", async () => {
+  const { host, view } = await mount("panel", collection([repo("api")]));
+  controlledCollection = () => ({ ok: true, result: collection([repo("api", { ahead: 1, unpublished: 1 })]) });
+  try {
+    await [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+    await settle();
+    assert.match(host.textContent, /Collection status refreshed in \d+s; updated\./);
+  } finally { controlledCollection = undefined; view.dispose(); }
+});
+
+test("a refresh clicked after a failed one shows its progress in the card beside the old failure (#245)", async () => {
+  const card = await mount("composer", collection([repo("api")]));
+  const click = () => [...card.host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+  const progress = () => [...card.host.all()].filter(n => n.className === "taba-refresh-progress").map(n => n.textContent);
+  const pending = [];
+  controlledCollection = () => ({ ok: false, error: "Synthetic refresh failure" });
+  try {
+    await click();
+    await settle();
+    assert.match(readable(card.host), /Refresh failed/);
+    controlledCollection = () => new Promise(resolve => pending.push(resolve));
+    const retry = click();
+    await settle();
+    assert.deepEqual(progress(), ["Refreshing… · 0s"]);
+    pending.shift()({ ok: true, result: collection([repo("api")]) });
+    await retry;
+  } finally { controlledCollection = undefined; card.view.dispose(); }
+});
+
+test("a clicked refresh that only read its pull requests again says nothing changed (#245)", async () => {
+  const read = (observedAt) => collection([repo("api", { pullRequestRead: { state: "complete", observedAt } })]);
+  const { host, view } = await mount("panel", read("2026-12-08T00:00:00Z"));
+  controlledCollection = () => ({ ok: true, result: read("2026-12-08T00:00:30Z") });
+  try {
+    await [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+    await settle();
+    assert.match(host.textContent, /Collection status refreshed in \d+s; nothing changed\./);
+  } finally { controlledCollection = undefined; view.dispose(); }
 });

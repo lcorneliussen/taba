@@ -191,7 +191,7 @@ func TestGatewayCollectionStatusTimesEachStep(t *testing.T) {
 		tick = tick.Add(time.Second)
 		return tick
 	}
-	col := gatewayCollectionStatus(profileCollection, all, nil, openclaw.NewStatusProfileAt(clock))
+	col := gatewayCollectionStatus(profileCollection, all, nil, openclaw.NewStatusProfileAt(clock), nil)
 	if col.Profile == nil {
 		t.Fatal("no profile")
 	}

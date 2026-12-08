@@ -785,3 +785,60 @@ test("a fresh recheck beside a run of the same command line counts both as in fl
   assert.equal(r.statusProfile.runs[0].concurrent, 2, "the recheck's run overlapped the refresh's");
   assert.equal(r.statusProfile.gateway.started, 2);
 });
+
+test("a read of a run still going carries the step its collector wrote last, and the run's file goes when it settles (#245)", async (t) => {
+  const { appendFileSync, existsSync, mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const stateDir = mkdtempSync(path.join(os.tmpdir(), "taba-status-progress-"));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const run = controlled();
+  let file;
+  const { collection } = register(one, (argv, options) => {
+    file = options.env.TABA_STATUS_PROGRESS_FILE;
+    appendFileSync(file, '{"message":"Checking remote refs"}\n{"message":"Collected pull request facts 2/5"}\n{"mess');
+    return run.status();
+  }, undefined, stateDir);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const slow = collection("agent:main:c");
+  await turns();
+  t.mock.timers.tick(STATUS_WAIT_MS);
+  const early = await slow;
+  assert.ok(file.startsWith(path.join(stateDir, "plugins") + path.sep));
+  assert.deepEqual(early.statusRead.progress, { message: "Collected pull request facts 2/5", elapsedMs: STATUS_WAIT_MS });
+  run.answer(ok());
+  await turns();
+  const later = await collection("agent:main:c", { follow: true });
+  assert.equal(later.statusRead.state, "complete");
+  assert.equal(later.statusRead.progress, undefined);
+  assert.equal(existsSync(file), false);
+});
+
+test("a run without a progress file reports no progress while it goes (#245)", async (t) => {
+  const run = controlled();
+  const { collection, statusCalls } = register(one, run.status, undefined, "/dev/null/state");
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const slow = collection("agent:main:c");
+  await turns();
+  t.mock.timers.tick(STATUS_WAIT_MS);
+  const early = await slow;
+  assert.equal(statusCalls[0].options.env.TABA_STATUS_PROGRESS_FILE, undefined);
+  assert.equal(early.statusRead.state, "refreshing");
+  assert.equal(early.statusRead.progress, undefined);
+  run.answer(ok());
+});
+
+test("a progress file that cannot be removed does not fail the status read (#245)", async (t) => {
+  const { mkdirSync, mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const stateDir = mkdtempSync(path.join(os.tmpdir(), "taba-status-progress-"));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const { collection } = register(one, async (argv, options) => {
+    mkdirSync(path.join(options.env.TABA_STATUS_PROGRESS_FILE, "blocked"), { recursive: true });
+    return ok();
+  }, undefined, stateDir);
+  const read = await collection("agent:main:c");
+  assert.equal(read.statusRead.state, "complete");
+  assert.deepEqual(statusWarnings(read), []);
+});
