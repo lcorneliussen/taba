@@ -282,3 +282,34 @@ func TestLoadReportsRangeExclusionBeforeConfigErrors(t *testing.T) {
 		t.Fatalf("a readable config must still load for an excluded binary (doctor reports it): %v", err)
 	}
 }
+
+func TestLoadReportsRangeExclusionFromProjectSnapshot(t *testing.T) {
+	for _, name := range []string{"TABA_CONFIG_ROOT", "WTC_CONFIG_ROOT"} {
+		t.Setenv(name, "")
+	}
+	old := CLIVersion
+	t.Cleanup(func() { CLIVersion = old })
+	root := realPath(t, t.TempDir())
+	source := filepath.Join(root, "source")
+	fixtureFile(t, filepath.Join(source, "taba.toml"), "[compatibility]\nrequires = \">=0.2.12,<0.3\"\n\n[harness]\nname = [\"newer\"]\n", 0644)
+	fixtureFile(t, filepath.Join(source, ".taba-version"), "0.2.12\n", 0644)
+	fixtureFile(t, filepath.Join(source, ".harness-repos.yml"), "repos: []\n", 0644)
+	fixtureGit(t, "-C", source, "init", "-q", "-b", "main")
+	fixtureGit(t, "-C", source, "add", "-A")
+	fixtureGit(t, "-C", source, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
+	fixtureGit(t, "clone", "-q", "--bare", source, filepath.Join(root, ".bare/harness.git"))
+	fixtureFile(t, filepath.Join(root, ProjectDescriptorFile), "schema_version=1\nmode='harness'\n[harness]\nowner='.bare/harness.git'\nref='main'\n", 0644)
+	member := filepath.Join(root, "task")
+	fixtureFile(t, filepath.Join(member, CollectionDescriptorFile), "schema_version=1\nproject='..'\n", 0644)
+
+	CLIVersion = "0.1.54"
+	_, err := OpenCollection(member)
+	var exclusion *RangeExclusionError
+	if !errors.As(err, &exclusion) || exclusion.Pin != "0.2.12" || exclusion.Requires != ">=0.2.12,<0.3" {
+		t.Fatalf("snapshot source: %#v %v", exclusion, err)
+	}
+	CLIVersion = "0.2.12"
+	if _, err := OpenCollection(member); err == nil || errors.As(err, &exclusion) {
+		t.Fatalf("an admitted binary must keep the plain error: %v", err)
+	}
+}
