@@ -305,7 +305,7 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 		if _, err := os.Stat(in.installsDir); err == nil && !slices.Contains(s.Installed, selected.String()) {
 			notice(VersionNotInstalled, fmt.Sprintf("%s is selected but not installed", s.Selected), "mise install")
 		}
-		for i := len(s.Installed) - 1; i >= 0 && len(s.Overrides) == 0 && !edgeBuild(selected); i-- {
+		for i := len(s.Installed) - 1; i >= 0 && !edgeBuild(selected); i-- {
 			newest, _ := semver.StrictNewVersion(s.Installed[i])
 			if edgeBuild(newest) || newest.Prerelease() != "" && selected.Prerelease() == "" {
 				continue

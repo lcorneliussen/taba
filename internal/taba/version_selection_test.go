@@ -182,6 +182,13 @@ func TestVersionSelectionLocalOverrideIsVisible(t *testing.T) {
 	if drift := observeVersionSelection(f.in).Drift(); len(drift) != 0 {
 		t.Fatalf("edge override with a newer installed release counted as drift: %+v", drift)
 	}
+
+	f.mise(t, "mise.local.toml", "0.2.12")
+	f.in.running = "0.2.12"
+	s = observeVersionSelection(f.in)
+	if got := notice(t, s, VersionInstalledInactive); !strings.Contains(got.Text, "0.2.13 is installed but mise.local.toml selects 0.2.12") {
+		t.Fatalf("release override hid a newer installed release: %+v", got)
+	}
 }
 
 func TestVersionSelectionCustomToolConfigKeepsPin(t *testing.T) {
