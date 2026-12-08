@@ -24,6 +24,18 @@ type openOptions struct {
 	LayoutSet                                                   bool
 	Add                                                         []string
 	Tools                                                       []string // tool panes this open adds when missing
+	Progress                                                    func(string)
+}
+
+var openStartProgress = func(step string, machine bool) (func(string), func()) {
+	p := startProgress(step, machine)
+	return p.Step, p.Stop
+}
+
+func (opt openOptions) step(step string) {
+	if opt.Progress != nil {
+		opt.Progress(step)
+	}
 }
 
 type openItem struct {
@@ -104,6 +116,16 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
+		doing := "opening "
+		switch {
+		case opt.List, opt.DryRun:
+			doing = "reading "
+		case opt.Trim:
+			doing = "trimming "
+		}
+		progress, stopProgress := openStartProgress(doing+strings.Join(names, ", "), *asJSON)
+		defer stopProgress()
+		opt.Progress = progress
 		groups, refused, err := openRuntimeGroups(c, names, opt.Runtime, opt.Session)
 		if err != nil {
 			return err
@@ -141,6 +163,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 			}
 			notes = append(notes, note...)
 		}
+		stopProgress()
 		verb, failed := "", "could not be opened"
 		if opt.Trim {
 			verb, failed = " trimmed", "could not be trimmed"

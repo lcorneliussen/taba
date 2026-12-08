@@ -24,9 +24,10 @@ the description indented below it. Help that is captured or piped uses
 headings are bold unless `NO_COLOR` is set or `TERM=dumb`.
 
 Slow steps say what they are doing. At a terminal, the dev-mode rebuild,
-`catch-up`, a one-shot `status` pass, `upgrade`, `new` and `add-repo` show a
-spinner with one line naming the current step (for example `rebuilding taba
-(dev mode)`, `fetching repositories` or `checking out api`) on stderr, and
+`catch-up`, a one-shot `status` pass, `upgrade`, `new`, `add-repo` and `open`
+(including `new --open`) show a spinner with one line naming the current step
+(for example `rebuilding taba (dev mode)`, `fetching repositories`,
+`checking out api` or `api: waiting for the panes to settle`) on stderr, and
 erase it when the step ends, so the command's own output is unchanged. Nothing
 is drawn for a step that ends within a quarter of a second. The line steps
 aside whenever a hook, a repository's init or a question writes to the

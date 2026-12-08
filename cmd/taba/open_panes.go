@@ -30,6 +30,11 @@ func openTrimItems(c *taba.Context, names []string, opt openOptions, running boo
 			items = append(items, openItem{Collection: name, Actions: []string{}, Error: fmt.Sprintf("%s session %q is not running", openHostFor(opt).Kind(), opt.Session)})
 			continue
 		}
+		if opt.DryRun {
+			opt.step(name + ": checking idle tool panes")
+		} else {
+			opt.step(name + ": closing idle tool panes")
+		}
 		items = append(items, openTrimCollection(c, name, opt))
 	}
 	return items

@@ -67,7 +67,7 @@ func TestNewRecordsTheRuntimeItOpenedIn(t *testing.T) {
 	c, _, bin, _, collection := openTestFixture(t)
 	rexTestSetup(t, bin)
 	t.Setenv("WTC_MULTIPLEXER", "rex") // taba:allow-wtc: existing setting name
-	if err := openAfterNew(c, collection, true, false); err != nil {
+	if err := openAfterNew(c, collection, true, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if kind, err := taba.CollectionRuntime(collection); kind != "rex" || err != nil {
@@ -215,7 +215,7 @@ func TestNewRecordsTheRuntimeWhenALaterStepFails(t *testing.T) {
 	c, _, _, _, collection := openTestFixture(t)
 	t.Setenv("WTC_MULTIPLEXER", "herdr") // taba:allow-wtc: existing setting name
 	t.Setenv("OPEN_TEST_FAIL_PANE_RUN", "1")
-	if err := openAfterNew(c, collection, true, false); err == nil {
+	if err := openAfterNew(c, collection, true, false, true); err == nil {
 		t.Fatal("the synthetic pane failure was not reported")
 	}
 	if kind, err := taba.CollectionRuntime(collection); kind != "herdr" || err != nil {

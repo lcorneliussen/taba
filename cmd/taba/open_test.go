@@ -206,13 +206,13 @@ func TestOpenCreatesWideWorkspaceWithoutStartingDisabledProcesses(t *testing.T) 
 	if err := os.Remove(os.Getenv("OPEN_TEST_STATE")); err != nil {
 		t.Fatal(err)
 	}
-	if err := openAfterNew(c, collection, true, false); err != nil {
+	if err := openAfterNew(c, collection, true, false, true); err != nil {
 		t.Fatalf("new --open path failed: %v", err)
 	}
 	if err := os.Remove(os.Getenv("OPEN_TEST_STATE")); err != nil {
 		t.Fatal(err)
 	}
-	if err := openAfterNew(c, collection, false, false); err != nil {
+	if err := openAfterNew(c, collection, false, false, true); err != nil {
 		t.Fatalf("new automatic open path failed: %v", err)
 	}
 	autoState, err := os.ReadFile(os.Getenv("OPEN_TEST_STATE"))
@@ -224,7 +224,7 @@ func TestOpenCreatesWideWorkspaceWithoutStartingDisabledProcesses(t *testing.T) 
 	}
 	marker := filepath.Join(root, "session-running")
 	t.Setenv("OPEN_TEST_SESSION_MARKER", marker)
-	if err := openAfterNew(c, collection, true, false); err != nil {
+	if err := openAfterNew(c, collection, true, false, true); err != nil {
 		t.Fatalf("new --open with an absent session failed: %v", err)
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -234,7 +234,7 @@ func TestOpenCreatesWideWorkspaceWithoutStartingDisabledProcesses(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Setenv("OPEN_TEST_FAIL_PANE_RUN", "1")
-	if err := openAfterNew(c, collection, true, false); err == nil || !strings.Contains(err.Error(), "synthetic pane failure") {
+	if err := openAfterNew(c, collection, true, false, true); err == nil || !strings.Contains(err.Error(), "synthetic pane failure") {
 		t.Fatalf("new --open concealed pane startup failure: %v", err)
 	}
 	t.Setenv("OPEN_TEST_FAIL_PANE_RUN", "")
