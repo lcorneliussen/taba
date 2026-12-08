@@ -108,10 +108,15 @@ func statusVersionObservation(in statusVersionInputs) *StatusVersion {
 	if tip, err := semver.NewVersion(in.harnessTipPin); err == nil && pinErr == nil && tip.GreaterThan(pin) {
 		notice(StatusVersionHarnessTipPin, fmt.Sprintf(branding.Text("%s pins %s, collection %s; run {{command}} catch-up --harness-only"), in.harnessTipRef, in.harnessTipPin, in.collectionPin))
 	}
-	if runningErr == nil && pinErr == nil && !in.devFollowed && running.LessThan(pin) {
+	if runningErr == nil && pinErr == nil && !in.devFollowed && running.LessThan(pin) && !statusDevBuildOvertakesPin(in.devBuild, pin) {
 		notice(StatusVersionRunningBehindPin, fmt.Sprintf("collection selects %s; restart status", in.collectionPin))
 	}
 	return v
+}
+
+func statusDevBuildOvertakesPin(devBuild string, pin *semver.Version) bool {
+	build, err := semver.NewVersion(devBuild)
+	return err == nil && !build.LessThan(pin)
 }
 
 func (c *Context) statusVersion(ctx context.Context, repos []StatusRepo) *StatusVersion {

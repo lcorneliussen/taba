@@ -35,6 +35,9 @@ func TestStatusVersionObservationStates(t *testing.T) {
 		{"rc pinned at project tip", statusVersionInputs{running: "0.2.12", collectionPin: "0.2.12", harnessTipRef: "origin/main", harnessTipPin: "0.2.13-rc.1"}, []string{StatusVersionHarnessTipPin}},
 		{"local pin ahead of tip", statusVersionInputs{running: "0.2.13", collectionPin: "0.2.13", harnessTipRef: "origin/main", harnessTipPin: "0.2.12"}, []string{}},
 		{"running behind collection pin", statusVersionInputs{running: "0.2.11", collectionPin: "0.2.12", harnessTipRef: "origin/main", harnessTipPin: "0.2.12"}, []string{StatusVersionRunningBehindPin}},
+		{"dev build at or above pin under older release", statusVersionInputs{running: "0.2.11", devBuild: "0.2.13-dev.1+dev.gabc1234", collectionPin: "0.2.12"}, []string{StatusVersionDevBuildReplaced}},
+		{"running dev build above pin", statusVersionInputs{running: "0.2.13-dev.1+dev.gabc1234", devBuild: "0.2.13-dev.1+dev.gabc1234", collectionPin: "0.2.13-dev.0"}, []string{}},
+		{"dev build below pin", statusVersionInputs{running: "0.2.12-dev.1+dev.gabc1234", devBuild: "0.2.12-dev.1+dev.gabc1234", collectionPin: "0.2.12"}, []string{StatusVersionRunningBehindPin}},
 		{"followed build behind pin", statusVersionInputs{running: "0.2.13-dev.2+dev.gabc1234", collectionPin: "0.2.13", devFollowed: true}, []string{}},
 		{"unversioned build", statusVersionInputs{running: "dev", devBuild: "0.2.13-dev.1+dev.gabc1234", collectionPin: "0.2.12"}, []string{}},
 	} {

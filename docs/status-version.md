@@ -36,7 +36,7 @@ optional `version` object of local JSON snapshots, each with a stable `kind`:
 | `dev_build_replaced` | a dev build installed after this process started would now be selected | `newer build V installed; restart status` |
 | `dev_build_ignored` | a one-shot dev build is older than the running release, so it is not used | `older dev build V ignored; R selected` |
 | `harness_tip_pin` | the fetched harness development tip pins a newer release than the collection's harness, including a release candidate the project pinned | `origin/main pins V, collection P; run taba catch-up --harness-only` |
-| `running_behind_pin` | the running CLI is older than the collection's pin | `collection selects P; restart status` |
+| `running_behind_pin` | the running CLI is older than the collection's pin and no dev build at or above that pin would take over | `collection selects P; restart status` |
 
 The `version` object also carries the observed `running`, `dev_build`,
 `dev_source_ahead`, `collection_pin`, `harness_tip_ref` and `harness_tip_pin`
