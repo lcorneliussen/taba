@@ -26,8 +26,9 @@ type StatusSnapshot struct {
 	GeneratedAt       string    `json:"generated_at"`
 	// CLIVersion identifies the snapshot producer, not a later cache reader.
 	// Absent in older schema-1 snapshots.
-	CLIVersion           string `json:"cli_version,omitempty"`
-	ShowCollectionColumn bool   `json:"show_collection_column"`
+	CLIVersion           string         `json:"cli_version,omitempty"`
+	Version              *StatusVersion `json:"version,omitempty"`
+	ShowCollectionColumn bool           `json:"show_collection_column"`
 	// Standalone marks the status of one Git checkout outside every
 	// collection: Collection names the checkout's folder.
 	Standalone bool           `json:"standalone,omitempty"`
@@ -423,6 +424,9 @@ func (c *Context) statusLocalSnapshot(all, includeChoices bool) (StatusSnapshot,
 			snapshot.StaleCount++
 		}
 		snapshot.Repos = append(snapshot.Repos, row)
+	}
+	if !all && !c.Standalone && !c.statusSweep {
+		snapshot.Version = c.statusVersion(c.resourceContext(), snapshot.Repos)
 	}
 	if all {
 		c.statusRetired(&snapshot)

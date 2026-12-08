@@ -2330,6 +2330,10 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		}
 		lines[1] = statusTUIStyle(statusTUIProgressLine(m.progressStep, elapsed, width), statusToneWarning)
 	}
+	if notices := statusVersionNoticeLines(m.snapshot, width, true); len(notices) > 0 {
+		lines = append(lines, notices...)
+		lines = append(lines, "")
+	}
 	if m.showHelp {
 		keys := "n next actions   d service details   r refresh   l log   a archived PRs   v select/copy   ? help   q quit"
 		if m.procs {
@@ -2597,6 +2601,7 @@ func newStatusTUIModel(c *taba.Context, all, procs, reposOnly, noFetch, noClick,
 			// Saved runtime may come from another process for this collection.
 			// Display its original snapshot age until a newer observation replaces it.
 			model.snapshot = cached
+			model.snapshot.Version = nil
 			model.snapshotLoaded = true
 			model.lastRefresh = statusSnapshotTime(cached)
 			model.runtimeObservedAt = model.lastRefresh
