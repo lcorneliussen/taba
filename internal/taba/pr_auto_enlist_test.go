@@ -194,7 +194,7 @@ func TestStatusAutoEnlistHoldsWhatItCannotSettle(t *testing.T) {
 				if !row.NotEnlisted || row.EnlistHold != tc.hold || !strings.Contains(row.EnlistCommand, "pr enlist 'agent-harness' 7 --branch 'topic'") {
 					t.Fatalf("held PR lacks its reason or the manual command: %+v", row)
 				}
-				if !strings.Contains(row.DisplayTitle, "not enlisted ("+tc.hold+")") || !strings.Contains(snapshot.Markdown(), "_not enlisted_ ("+tc.hold+")") {
+				if row.DisplayTitle != "Synthetic change" || !strings.Contains(snapshot.Markdown(), "_not enlisted_ ("+tc.hold+")") {
 					t.Fatalf("hold not shown: %s\n%s", row.DisplayTitle, snapshot.Markdown())
 				}
 			}

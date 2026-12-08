@@ -1669,6 +1669,54 @@ func statusTUIBaseOverrideNote(snapshot taba.StatusSnapshot, width int) []string
 	return []string{"", statusTUIFit(statusTUISafe(text), max(1, width))}
 }
 
+const statusTUIUnenlistedMarker = "unenlisted"
+
+func statusTUIUnenlisted(row taba.StatusPRRow) bool {
+	return row.NotEnlisted && row.EnlistCommand != ""
+}
+
+func statusTUIUnenlistedDetail(row taba.StatusPRRow) string {
+	text := "#" + row.Number + " " + row.Repo + " not enlisted"
+	if row.EnlistHold != "" {
+		text += " (" + row.EnlistHold + ")"
+	}
+	return statusTUISafe(text + ": " + row.EnlistCommand)
+}
+
+func statusTUIUnenlistedDetails(snapshot taba.StatusSnapshot) []string {
+	var lines []string
+	for _, row := range snapshot.PRs {
+		if statusTUIUnenlisted(row) {
+			lines = append(lines, statusTUIUnenlistedDetail(row))
+		}
+	}
+	return lines
+}
+
+func statusTUIUnenlistedNote(snapshot taba.StatusSnapshot, width int) []string {
+	var rows []taba.StatusPRRow
+	for _, row := range snapshot.PRs {
+		if statusTUIUnenlisted(row) {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) == 0 || snapshot.ShowCollectionColumn {
+		return nil
+	}
+	text := statusTUISafe(statusTUIUnenlistedMarker + " (1): " + rows[0].EnlistCommand)
+	if rows[0].EnlistHold != "" {
+		text += statusTUISafe(" · " + rows[0].EnlistHold)
+	}
+	if len(rows) > 1 {
+		var names []string
+		for _, row := range rows {
+			names = append(names, row.Repo+"#"+row.Number)
+		}
+		text = statusTUISafe(statusTUIUnenlistedMarker + " (" + fmt.Sprint(len(rows)) + "): " + branding.Text("{{command}} pr enlist <repo> <n> --branch <branch>") + " · " + strings.Join(names, ", "))
+	}
+	return []string{"", statusTUIFit(text, max(1, width))}
+}
+
 func statusTUIRepoName(snapshot taba.StatusSnapshot, row taba.StatusRepo) string {
 	if snapshot.ShowCollectionColumn {
 		return row.Collection + "/" + row.Dir
@@ -2094,6 +2142,12 @@ func statusTUIPRLines(snapshot taba.StatusSnapshot, width int, showArchived, sty
 			// follows only where it fits. Help repeats it for every retained branch.
 			label = title + " · " + row.LandingLabel()
 		}
+		if statusTUIUnenlisted(row) {
+			if title := statusTUISafe(row.Title); title != "" {
+				label = title
+			}
+			label = statusTUIUnenlistedMarker + " · " + label
+		}
 		closed := !merged && knownClosed
 		if closed {
 			state = strings.ToLower(row.State)
@@ -2367,6 +2421,10 @@ func (m statusTUIModel) contentLayout() statusTUIContent {
 		if overrides := statusTUIBaseOverrideDetails(m.snapshot); len(overrides) > 0 {
 			help = append(help, statusTUIBaseMarker+" after a ↓ count: counted against a collection base override. Full values: "+branding.Text("{{command}} repo base show <repo>")+".")
 			help = append(help, overrides...)
+		}
+		if unenlisted := statusTUIUnenlistedDetails(m.snapshot); len(unenlisted) > 0 {
+			help = append(help, statusTUIUnenlistedMarker+" before a PR title: found on a checked-out branch but not enlisted in this collection. Run its command in the collection the PR belongs to.")
+			help = append(help, unenlisted...)
 		}
 		for _, row := range m.snapshot.PRs {
 			if row.Archived && !m.showArchived {

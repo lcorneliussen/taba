@@ -1136,11 +1136,6 @@ func (c *Context) statusForgePreviewFinalized(ctx context.Context, intent Status
 				if !enlist || hold != "" {
 					command := branding.Text("{{command}} pr enlist ") + shellQuote(row.Repo) + " " + number + " --branch " + shellQuote(row.Branch)
 					discovered.NotEnlisted, discovered.EnlistCommand, discovered.EnlistHold = true, command, hold
-					label := "not enlisted"
-					if hold != "" {
-						label += " (" + hold + ")"
-					}
-					discovered.DisplayTitle = label + " — " + command + "  " + detail.Title
 				}
 				snapshot.PRs = append(snapshot.PRs, discovered)
 				if valid {
