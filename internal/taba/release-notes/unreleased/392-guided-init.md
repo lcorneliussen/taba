@@ -9,8 +9,7 @@
   project repository with a first collection, replacing the manual bootstrap
   steps. A folder holding only `mise.toml` counts as empty and the file is
   kept. `taba new` works from a project root, and `add-repo` in an ad-hoc
-  project's collection registers the repository for the whole project.
-  `--adopt` and `--promote` show their plans only for now
+  project's collection registers the repository for the whole project
   ([#392](https://github.com/lcorneliussen/taba/issues/392)).
 - **Breaking: `taba init` no longer makes an ad-hoc collection.** That is
   `taba new --standalone [folder] [repo ...]`. A script that ran `taba init` in
