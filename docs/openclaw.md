@@ -645,8 +645,9 @@ step its status run reports and how long it has taken, in the card and the panel
 alike; a click while one runs joins it, and the result says whether anything
 changed. When its state folder is writable, the gateway passes each run a
 `TABA_STATUS_PROGRESS_FILE`, to which
-`taba status --json` appends its collector steps as JSON lines while stdout
-keeps the one document. Publication pauses
+`taba status --json` appends its steps as JSON lines while stdout keeps the one
+document. Under OpenClaw these are its stages: remote refs, each worktree with
+its pull request, services, then harness and workers. Publication pauses
 periodic refresh, discards responses begun before the operation, and waits for
 a fresh status before clearing the row's busy state. A refresh failure is
 distinct from a successful publication. `node --test openclaw-plugin/test/`
