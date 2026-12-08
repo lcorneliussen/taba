@@ -151,3 +151,44 @@ func TestResolvedCLIRowShowsADevBuildAsOverridden(t *testing.T) {
 		t.Fatalf("an older dev build counted as taking over: %s", outcome)
 	}
 }
+
+func TestCatchUpGivesEveryLeftHarnessItsRetryAndPaneRow(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	for _, slug := range []string{"detached", "pr"} {
+		if _, err := c.NewCollection(NewOptions{Slug: slug}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	detached := filepath.Join(c.Workspace, "detached", "harness")
+	fixtureFile(t, filepath.Join(detached, "in-flight.txt"), "work in progress\n", 0644)
+	fixtureGit(t, "-C", detached, "add", "in-flight.txt")
+	fixtureGit(t, "-C", detached, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "detached work")
+	branched := filepath.Join(c.Workspace, "pr", "harness")
+	fixtureGit(t, "-C", branched, "switch", "-q", "-c", "topic")
+	fixtureGit(t, "-C", branched, "remote", "set-url", "origin", "git@github.com:example/agent-harness.git")
+	bin := filepath.Join(c.Workspace, "bin")
+	fixtureFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\nprintf '%s\\n' '[{\"state\":\"OPEN\",\"isDraft\":false,\"baseRefName\":\"\"}]'\n", 0755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	report, _ := c.CatchUp(CatchUpOptions{Collections: []string{"detached", "pr"}, Repos: []string{"harness"}, ReloadStatus: true, DryRun: true,
+		NoSkills: true, NoMCP: true, NoSecrets: true, NoEnv: true, Panes: &fakeCatchUpPanes{}})
+	for collection, reason := range map[string]string{"detached": "detached commits not contained", "pr": "open PR merge target unavailable or invalid"} {
+		var repo, pane *CatchUpRow
+		for i, row := range report.Outcomes {
+			if row.Collection == collection && row.Kind == "repo" {
+				repo = &report.Outcomes[i]
+			}
+			if row.Collection == collection && row.Kind == "pane" {
+				pane = &report.Outcomes[i]
+			}
+		}
+		if repo == nil || repo.Outcome != "needs-owner" || !strings.Contains(repo.Reason, reason) {
+			t.Fatalf("%s harness row: %+v", collection, repo)
+		}
+		if !strings.HasSuffix(repo.NextAction, "`"+catchUpRetryCommand(collection, repo.Repo, true)+"` refreshes the environment and restarts the status pane.") {
+			t.Fatalf("%s harness row has no retry: %q", collection, repo.NextAction)
+		}
+		if pane == nil || pane.Outcome != "skipped" || pane.Reason != "harness update needs attention; pane left running" {
+			t.Fatalf("%s status pane row: %+v", collection, pane)
+		}
+	}
+}
