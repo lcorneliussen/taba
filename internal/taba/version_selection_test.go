@@ -175,6 +175,13 @@ func TestVersionSelectionLocalOverrideIsVisible(t *testing.T) {
 	if drift := s.Drift(); len(drift) != 0 {
 		t.Fatalf("override counted as drift: %+v", drift)
 	}
+
+	f.mise(t, "mise.local.toml", "0.2.13-edge.20261201.gabc1234")
+	f.in.running = "0.2.13-edge.20261201.gabc1234"
+	f.install(t, "0.2.12", "0.2.13", "0.2.13-edge.20261201.gabc1234")
+	if drift := observeVersionSelection(f.in).Drift(); len(drift) != 0 {
+		t.Fatalf("edge override with a newer installed release counted as drift: %+v", drift)
+	}
 }
 
 func TestVersionSelectionCustomToolConfigKeepsPin(t *testing.T) {
