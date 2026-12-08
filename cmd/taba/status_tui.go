@@ -1693,8 +1693,6 @@ func statusTUIUnenlistedDetails(snapshot taba.StatusSnapshot) []string {
 	return lines
 }
 
-// statusTUIUnenlistedNote is plain output's single line for unenlisted PRs:
-// the exact command for one, the command form and the PRs for several.
 func statusTUIUnenlistedNote(snapshot taba.StatusSnapshot, width int) []string {
 	var rows []taba.StatusPRRow
 	for _, row := range snapshot.PRs {
@@ -1705,7 +1703,10 @@ func statusTUIUnenlistedNote(snapshot taba.StatusSnapshot, width int) []string {
 	if len(rows) == 0 || snapshot.ShowCollectionColumn {
 		return nil
 	}
-	text := statusTUIUnenlistedDetail(rows[0])
+	text := statusTUISafe(statusTUIUnenlistedMarker + " (1): " + rows[0].EnlistCommand)
+	if rows[0].EnlistHold != "" {
+		text += statusTUISafe(" · " + rows[0].EnlistHold)
+	}
 	if len(rows) > 1 {
 		var names []string
 		for _, row := range rows {

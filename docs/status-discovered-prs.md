@@ -43,8 +43,8 @@ table row keeps the PR title behind a short marker, `unenlisted · <title>`.
 #7 widget not enlisted (branch topic is also checked out in collection other): taba pr enlist 'widget' 7 --branch 'topic'
 ```
 
-Plain output puts the same line, or the command form and the PRs when there
-are several, in one note under the PR table. A workspace sweep draws no PR
+Plain output adds one note under the PR table: the command, then the reason,
+or the command form and the PRs when there are several. A workspace sweep draws no PR
 table and no note. Markdown and `--json`
 (`enlist_hold`, `enlist_command`) carry the full values.
 

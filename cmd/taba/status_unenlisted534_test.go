@@ -43,8 +43,6 @@ func statusDenseEnlisted(snapshot taba.StatusSnapshot) taba.StatusSnapshot {
 	return snapshot
 }
 
-// An unenlisted PR keeps its title and one line; the marker replaces the
-// enlist command and reason, which never reach the table.
 func TestStatusDensePRRowsUnenlisted534(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	snapshot := statusDenseUnenlistedFixture()
@@ -95,8 +93,6 @@ func TestStatusDensePRRowsUnenlisted534(t *testing.T) {
 	}
 }
 
-// ? help lists each unenlisted PR's command and reason; opening it does not
-// move the PR rows.
 func TestStatusDenseUnenlistedDetailsInHelp534(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	snapshot := statusDenseUnenlistedFixture()
@@ -145,8 +141,6 @@ func TestStatusDenseUnenlistedDetailsInHelp534(t *testing.T) {
 	}
 }
 
-// Plain output gets one note line; Markdown and JSON keep the full command
-// and reason; a standalone checkout shows no marker.
 func TestStatusDenseUnenlistedPlainAndStructured534(t *testing.T) {
 	snapshot := statusDenseUnenlistedFixture()
 	for _, width := range statusDenseWidths {
@@ -170,8 +164,11 @@ func TestStatusDenseUnenlistedPlainAndStructured534(t *testing.T) {
 	}
 	single := snapshot
 	single.PRs = snapshot.PRs[:2]
-	if note := statusTUIUnenlistedNote(single, 400); len(note) != 2 || strings.TrimSpace(note[1]) != statusTUIUnenlistedDetail(single.PRs[0]) {
-		t.Fatalf("single plain note = %q", note)
+	if note := statusTUIUnenlistedNote(single, 80); len(note) != 2 || !strings.HasPrefix(note[1], statusTUIUnenlistedMarker+" (1): taba pr enlist 'repo-00' 100 --branch 'topic-with-a-long-name'") {
+		t.Fatalf("single plain note does not lead with the command = %q", note)
+	}
+	if note := statusTUIUnenlistedNote(single, 400); len(note) != 2 || !strings.HasSuffix(strings.TrimSpace(note[1]), "--branch 'topic-with-a-long-name' · "+statusDenseLongHold) {
+		t.Fatalf("single plain note does not lead with the command = %q", note)
 	}
 	if statusTUIUnenlistedNote(statusDenseEnlisted(snapshot), 80) != nil || statusTUIUnenlistedDetails(statusDenseEnlisted(snapshot)) != nil {
 		t.Fatal("enlisted PRs gained enlist output")
@@ -194,8 +191,6 @@ func TestStatusDenseUnenlistedPlainAndStructured534(t *testing.T) {
 	}
 }
 
-// A cache written before this change kept the enlist command in
-// display_title; the row still shows only the marker and the title.
 func TestStatusDenseUnenlistedLegacyCachedTitle534(t *testing.T) {
 	snapshot := statusDenseUnenlistedFixture()
 	snapshot.PRs[0].DisplayTitle = "not enlisted (" + statusDenseLongHold + ") — " + snapshot.PRs[0].EnlistCommand + "  " + snapshot.PRs[0].Title
