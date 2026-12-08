@@ -124,6 +124,7 @@ if args[:2]==["agent","start"]:
     if count>1: fail("agent_name_taken")
     fail("agent_not_ready")
 elif args[:2]==["agent","get"]:
+    if "running" not in state: fail("agent_not_found")
     if mode=="lookup-failed" or mode=="disappeared" and args[2]=="p1": fail("agent_not_found")
     a={"name":"test--sample","agent":"claude","pane_id":"p1","terminal_id":"term1","workspace_id":"ws1","cwd":os.environ["STARTUP_CWD"],"foreground_cwd":os.environ["STARTUP_CWD"],"agent_status":"blocked","interactive_ready":False,"launch_pending":False}
     for m,k,v in [("wrong-pane","pane_id","p9"),("wrong-cwd","cwd","/synthetic/other"),("wrong-foreground","foreground_cwd","/synthetic/other"),("wrong-kind","agent","codex"),("wrong-name","name","another"),("wrong-workspace","workspace_id","ws9"),("missing-identity","terminal_id","")]:

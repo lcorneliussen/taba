@@ -430,6 +430,12 @@ elif args[:2] == ["agent", "start"]:
     save(); emit({})
 elif args[:2] == ["agent", "prompt"]:
     emit({})
+elif args[:2] == ["agent", "get"]:
+    agent = state.get("agents", {}).get(args[2])
+    if not agent:
+        print(json.dumps({"error":{"code":"agent_not_found","message":"no agent"}}), file=sys.stderr)
+        sys.exit(1)
+    emit({"agent": agent})
 elif args[:2] == ["pane", "run"]:
     if os.environ.get("OPEN_TEST_FAIL_PANE_RUN"):
         print("synthetic pane failure", file=sys.stderr)
