@@ -135,12 +135,12 @@ func TestVersionSelectionGlobalFallback(t *testing.T) {
 
 func TestVersionSelectionLegacyPinConflict(t *testing.T) {
 	f := newVersionFixture(t, "0.2.12")
-	fixtureFile(t, filepath.Join(f.in.harness, ".wtc-cli-version"), "0.1.61\n", 0644)
+	fixtureFile(t, filepath.Join(f.in.harness, ".wtc-cli-version"), "0.1.61\n", 0644) // taba:allow-wtc: legacy pin and config fixtures
 	f.in.running = "0.1.61"
 	f.mise(t, "mise.toml", "0.1.61")
 	f.in.requires = ""
 	s := observeVersionSelection(f.in)
-	if s.Authority.File != filepath.Join("harness", ".wtc-cli-version") || s.Authority.Version != "0.1.61" {
+	if s.Authority.File != filepath.Join("harness", ".wtc-cli-version") || s.Authority.Version != "0.1.61" { // taba:allow-wtc: legacy pin and config fixtures
 		t.Fatalf("legacy pin must stay authoritative during the rename window: %+v", s.Authority)
 	}
 	if len(s.Legacy) != 1 || s.Legacy[0].Version != "0.2.12" || s.Legacy[0].State != "ignored" {
@@ -150,7 +150,7 @@ func TestVersionSelectionLegacyPinConflict(t *testing.T) {
 		t.Fatalf("conflict: %+v", got)
 	}
 
-	fixtureFile(t, filepath.Join(f.in.harness, ".wtc-cli-version"), "0.2.12\n", 0644)
+	fixtureFile(t, filepath.Join(f.in.harness, ".wtc-cli-version"), "0.2.12\n", 0644) // taba:allow-wtc: legacy pin and config fixtures
 	f.mise(t, "mise.toml", "0.2.12")
 	f.in.running = "0.2.12"
 	if s = observeVersionSelection(f.in); slices.Contains(noticeKinds(s), VersionLegacyPinConflict) {
@@ -251,8 +251,8 @@ func TestLoadReportsRangeExclusionBeforeConfigErrors(t *testing.T) {
 	c := newWorkspaceFixture(t)
 	old := CLIVersion
 	t.Cleanup(func() { CLIVersion = old })
-	fixtureFile(t, filepath.Join(c.Harness, "wtc.toml"), "[compatibility]\nrequires = \">=0.2.12,<0.3\"\n\n[harness]\nname = [\"a-list-in-a-newer-release\"]\n", 0644)
-	fixtureFile(t, filepath.Join(c.Harness, ".wtc-cli-version"), "0.2.12\n", 0644)
+	fixtureFile(t, filepath.Join(c.Harness, "wtc.toml"), "[compatibility]\nrequires = \">=0.2.12,<0.3\"\n\n[harness]\nname = [\"a-list-in-a-newer-release\"]\n", 0644) // taba:allow-wtc: legacy pin and config fixtures
+	fixtureFile(t, filepath.Join(c.Harness, ".wtc-cli-version"), "0.2.12\n", 0644)                                                                                     // taba:allow-wtc: legacy pin and config fixtures
 
 	CLIVersion = "0.1.54"
 	_, err := OpenCollection(c.Collection)
@@ -276,7 +276,7 @@ func TestLoadReportsRangeExclusionBeforeConfigErrors(t *testing.T) {
 		t.Fatalf("an admitted binary must keep the plain config error: %v", err)
 	}
 
-	fixtureFile(t, filepath.Join(c.Harness, "wtc.toml"), "[compatibility]\nrequires = \">=0.2.12,<0.3\"\n", 0644)
+	fixtureFile(t, filepath.Join(c.Harness, "wtc.toml"), "[compatibility]\nrequires = \">=0.2.12,<0.3\"\n", 0644) // taba:allow-wtc: legacy pin and config fixtures
 	CLIVersion = "0.1.54"
 	if _, err = OpenCollection(c.Collection); err != nil {
 		t.Fatalf("a readable config must still load for an excluded binary (doctor reports it): %v", err)
@@ -284,7 +284,7 @@ func TestLoadReportsRangeExclusionBeforeConfigErrors(t *testing.T) {
 }
 
 func TestLoadReportsRangeExclusionFromProjectSnapshot(t *testing.T) {
-	for _, name := range []string{"TABA_CONFIG_ROOT", "WTC_CONFIG_ROOT"} {
+	for _, name := range []string{"TABA_CONFIG_ROOT", "WTC_CONFIG_ROOT"} { // taba:allow-wtc: clears the legacy config root
 		t.Setenv(name, "")
 	}
 	old := CLIVersion

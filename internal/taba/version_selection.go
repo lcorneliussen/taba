@@ -231,7 +231,7 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 				pin = v.String()
 			}
 		}
-		for _, name := range []string{".wtc-cli-version", ".taba-version"} { // taba:allow-wtc: legacy pin read for conflict diagnostics
+		for _, name := range []string{".wtc-cli-version", ".taba-version"} { // taba:allow-wtc: reads the legacy and current pin names
 			path := filepath.Join(in.harness, name)
 			if path == file {
 				continue
@@ -373,7 +373,7 @@ func (c *Context) rangeExclusion(err error) error {
 	pin := ""
 	if c.Project != nil && c.Project.Source.Owner != "" {
 		config, _, _ = c.Project.configBytes()
-		if data, _, readErr := c.Project.snapshotFile(".wtc-cli-version", ".taba-version"); readErr == nil { // taba:allow-wtc: legacy pin during the rename window
+		if data, _, readErr := c.Project.snapshotFile(".wtc-cli-version", ".taba-version"); readErr == nil { // taba:allow-wtc: reads the legacy or current pin name
 			pin = strings.TrimSpace(string(data))
 		}
 	} else if c.Harness != "" {

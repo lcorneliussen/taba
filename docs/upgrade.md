@@ -11,9 +11,9 @@ The harness pin, `.taba-version` in the harness, is the only version you
 maintain. It holds one exact release, such as `0.2.12` or a release candidate
 `0.2.13-rc.1`. Changing it is a harness commit reviewed like any other.
 
-During the rename window a harness may still carry `.wtc-cli-version`. When both
-files exist, `.wtc-cli-version` wins, and `taba env version` reports the other
-file as `ignored`, with a `legacy_pin_conflict` notice if their versions
+During the rename window a harness may still carry the legacy pin file. When
+both files exist, the legacy file wins, and `taba env version` reports
+`.taba-version` as `ignored`, with a `legacy_pin_conflict` notice if their versions
 differ. Keep one file. See [rename configuration inputs](rename-config-inputs.md).
 
 The `[compatibility] requires` range in `taba.toml` is not a second pin. It
@@ -72,7 +72,7 @@ stable `kind` and a next action:
 |---|---|---|
 | `pin_missing` | the harness pins no release; whatever is on `PATH` runs | `taba upgrade --version <release>` |
 | `pin_invalid` | the pin file does not hold a release version | write one release version |
-| `legacy_pin_conflict` | `.wtc-cli-version` and `.taba-version` disagree | keep one pin file |
+| `legacy_pin_conflict` | the legacy pin file and `.taba-version` disagree | keep one pin file |
 | `range_excludes_pin` | the pin is outside `requires`, typically a half-finished or hand-edited upgrade | restore the harness files and rerun `taba upgrade`, or fix the range |
 | `generated_missing` | the collection has no `mise.toml`, so nothing selects the pin here | `taba env setup` |
 | `generated_stale` | `mise.toml` selects another release than the pin, or none | `taba env setup` |
