@@ -162,3 +162,23 @@ func TestNewOpenReportsStepsAndStopsTheLine(t *testing.T) {
 		t.Fatalf("new --open progress: started %q, steps %q, stops %d", got.started, got.steps, got.stops)
 	}
 }
+
+func TestOpenTrimDryRunDoesNotSayItIsClosing(t *testing.T) {
+	_, _, _, _, collection := openTestFixture(t)
+	countSettleSleeps(t)
+	if _, stderr, err := initCLI(t, collection, "open", "--no-agent", "--no-status", "--add", "shell"); err != nil {
+		t.Fatalf("open: %v\n%s", err, stderr)
+	}
+	got := recordOpenProgress(t)
+	if _, stderr, err := initCLI(t, collection, "open", "--trim", "--dry-run"); err != nil {
+		t.Fatalf("open --trim --dry-run: %v\n%s", err, stderr)
+	}
+	if len(got.started) != 1 || got.started[0] != "reading sample" || indexAfter(got.steps, 0, "sample: checking idle tool panes") < 0 {
+		t.Fatalf("a trim dry run reported closing: started %q, steps %q", got.started, got.steps)
+	}
+	for _, step := range got.steps {
+		if strings.Contains(step, "closing") {
+			t.Fatalf("a trim dry run reported closing: %q", got.steps)
+		}
+	}
+}

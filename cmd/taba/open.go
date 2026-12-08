@@ -118,10 +118,10 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		}
 		doing := "opening "
 		switch {
-		case opt.Trim:
-			doing = "trimming "
 		case opt.List, opt.DryRun:
 			doing = "reading "
+		case opt.Trim:
+			doing = "trimming "
 		}
 		progress, stopProgress := openStartProgress(doing+strings.Join(names, ", "), *asJSON)
 		defer stopProgress()
