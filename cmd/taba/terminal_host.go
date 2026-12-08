@@ -68,6 +68,10 @@ type agentRegistry interface {
 	AgentIdentity(name, pane string) (byName, byPane openAgentInfo, err error)
 }
 
+type agentLookup interface {
+	RegisteredAgent(ref string) (openAgentInfo, error)
+}
+
 // quietScreenHost holds agents that may report no state: a finished turn
 // shows only as a screen that stops changing.
 type quietScreenHost interface {
@@ -411,6 +415,11 @@ func (h *herdrHost) AgentIdentity(name, pane string) (openAgentInfo, openAgentIn
 		return openAgentInfo{}, openAgentInfo{}, fmt.Errorf("live startup pane lookup failed: %v", err)
 	}
 	return byName.Result.Agent, byPane.Result.Agent, nil
+}
+
+func (h *herdrHost) RegisteredAgent(ref string) (openAgentInfo, error) {
+	result, err := h.herdr("agent", "get", ref)
+	return result.Result.Agent, err
 }
 
 func (h *herdrHost) Here() (openHostLocation, bool) {

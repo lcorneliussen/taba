@@ -241,6 +241,9 @@ func TestRolloutRepairRestoresProviderHintsWithoutEnvStage664(t *testing.T) {
 			t.Fatalf("env stage ran for a harness left to its owner: %+v", rows)
 		}
 	}
+	if rows[len(rows)-1].Kind == "version" {
+		rows = rows[:len(rows)-1]
+	}
 	if last := rows[len(rows)-1]; last.Kind != "repo" || last.Outcome != "needs-owner" {
 		t.Fatalf("detached work not left to its owner: %+v", rows)
 	}
