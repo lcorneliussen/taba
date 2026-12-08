@@ -2142,6 +2142,9 @@ func statusTUIPRLines(snapshot taba.StatusSnapshot, width int, showArchived, sty
 			label = title + " · " + row.LandingLabel()
 		}
 		if statusTUIUnenlisted(row) {
+			if title := statusTUISafe(row.Title); title != "" {
+				label = title
+			}
 			label = statusTUIUnenlistedMarker + " · " + label
 		}
 		closed := !merged && knownClosed

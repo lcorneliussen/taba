@@ -193,3 +193,14 @@ func TestStatusDenseUnenlistedPlainAndStructured534(t *testing.T) {
 		t.Fatalf("standalone shows the unenlisted marker:\n%s", text)
 	}
 }
+
+// A cache written before this change kept the enlist command in
+// display_title; the row still shows only the marker and the title.
+func TestStatusDenseUnenlistedLegacyCachedTitle534(t *testing.T) {
+	snapshot := statusDenseUnenlistedFixture()
+	snapshot.PRs[0].DisplayTitle = "not enlisted (" + statusDenseLongHold + ") — " + snapshot.PRs[0].EnlistCommand + "  " + snapshot.PRs[0].Title
+	text := ansi.Strip(strings.Join(statusTUIPRLines(snapshot, 200, false, false), "\n"))
+	if strings.Contains(text, "pr enlist") || !strings.Contains(text, statusTUIUnenlistedMarker+" · Synthetic change 00") {
+		t.Fatalf("legacy cached title leaked into the row:\n%s", text)
+	}
+}

@@ -44,7 +44,8 @@ table row keeps the PR title behind a short marker, `unenlisted · <title>`.
 ```
 
 Plain output puts the same line, or the command form and the PRs when there
-are several, in one note under the PR table. Markdown and `--json`
+are several, in one note under the PR table. A workspace sweep draws no PR
+table and no note. Markdown and `--json`
 (`enlist_hold`, `enlist_command`) carry the full values.
 
 Run that command in the collection the PR belongs to. Typical reasons:
