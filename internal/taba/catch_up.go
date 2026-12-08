@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/gitref"
 )
@@ -45,6 +46,7 @@ type CatchUpOptions struct {
 	// for it; an ordinary catch-up is not a version transition.
 	UpgradeDoctor   bool
 	SimulateUpdates bool
+	ReportCLI       bool
 	// Panes reaches the multiplexer holding the collections; nil is herdr.
 	Panes CatchUpPanes
 	// Progress, when set, receives a short name for each slow step as it
@@ -62,7 +64,7 @@ func (opt CatchUpOptions) progress(step string) {
 }
 
 func RolloutOptions(dryRun bool) CatchUpOptions {
-	return CatchUpOptions{All: true, Repos: []string{"harness"}, CleanOnly: true, IdleOnly: true, InstallTools: true, UpgradeDoctor: true, SimulateUpdates: true, ReloadStatus: true, RepairGeneratedRoots: true, DryRun: dryRun}
+	return CatchUpOptions{All: true, Repos: []string{"harness"}, CleanOnly: true, IdleOnly: true, InstallTools: true, UpgradeDoctor: true, SimulateUpdates: true, ReloadStatus: true, ReportCLI: true, RepairGeneratedRoots: true, DryRun: dryRun}
 }
 
 type CatchUpRow struct {
@@ -156,12 +158,25 @@ func (r *CatchUpReport) add(kind, collection, repo, outcome, reason, source, tar
 			row.NextAction = "Resume in target collection " + row.CollectionPath + "; inspect git status and unmerged paths, resolve or abort the existing merge, then run relevant checks and push only if its PR is open or draft."
 		} else if strings.HasPrefix(reason, "merge abort failed;") {
 			row.NextAction = "Resume in target collection " + row.CollectionPath + "; preserve the in-progress merge, inspect git status and unmerged paths, then resolve and commit or safely abort it before any retry."
+		} else if strings.Contains(reason, "PR state unavailable") {
+			row.NextAction = "Resume in target collection " + row.CollectionPath + "; the reason names the PR or branch, the forge operation that failed and its cause. Fix that cause, or enlist the branch's PR with `" +
+				branding.Text("{{command}} pr enlist "+repo+" <number>") + "` in that collection, then run `" + catchUpRetryCommand(collection, repo) + "`."
+		}
+		if kind == "repo" && repo == "harness" && !strings.Contains(row.NextAction, "catch-up") {
+			row.NextAction += " Once the harness is settled, `" + catchUpRetryCommand(collection, repo) + "` refreshes the environment and restarts the status pane."
 		}
 	}
 	if outcome == "failed" || outcome == "needs-owner" {
 		r.ExitStatus = 1
 	}
 	r.Outcomes = append(r.Outcomes, row)
+}
+
+func catchUpRetryCommand(collection, repo string) string {
+	if repo == "harness" {
+		return branding.Text("{{command}} catch-up " + collection + " --harness-only --simulate --install-tools --reload-status")
+	}
+	return branding.Text("{{command}} catch-up " + collection + " --repos " + repo + " --simulate")
 }
 
 func catchUpMaybeSHA(value string) *string {

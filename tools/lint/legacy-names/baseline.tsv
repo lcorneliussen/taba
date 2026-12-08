@@ -226,7 +226,7 @@
 6	internal/taba/catch_up_pane_deadline_test.go
 2	internal/taba/catch_up_pane_retry_test.go
 3	internal/taba/catch_up_panes_test.go
-6	internal/taba/catch_up_run.go
+5	internal/taba/catch_up_run.go
 17	internal/taba/catch_up_test.go
 3	internal/taba/collection_directories.go
 19	internal/taba/collection_directories_test.go

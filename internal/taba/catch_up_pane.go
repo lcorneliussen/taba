@@ -550,6 +550,7 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 		return
 	}
 	command := "cd '" + strings.ReplaceAll(target.Collection, "'", "'\"'\"'") + "' && "
+	release := ""
 	if opt.InstallTools {
 		// A pane's PATH may still name the previous release. This process uses
 		// the installed pin with automatic installs and dev handover disabled.
@@ -620,6 +621,7 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 			add("needs-owner", "installed input chain changed; pane left running")
 			return
 		}
+		release = " with release " + version.String()
 		command += "TABA_DEV_BUILD=off WTC_DEV_BUILD=off MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 '" + strings.ReplaceAll(mise, "'", "'\"'\"'") + "' exec '" + cliMiseTool + "@" + version.String() + "' -- "
 	}
 	command += "wtc status --tui"
@@ -627,7 +629,7 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 		return
 	}
 	if opt.DryRun {
-		add("planned", "would reload "+pane)
+		add("planned", "would reload "+pane+release)
 		return
 	}
 	// Tool/input inspection can be slow. Herdr reads are snapshots; validate
@@ -710,7 +712,7 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 		// Command delivery is not proof that the status process has started.
 		return err == nil && ops.err() == nil && catchUpStatusProcess(argv), nil
 	}) == nil {
-		add("restarted", "observed status process in "+pane+"; ongoing health not monitored")
+		add("restarted", "observed status process in "+pane+release+"; ongoing health not monitored")
 		return
 	}
 	if expired("failed", "command delivered to "+pane+" but status restart not observed") {

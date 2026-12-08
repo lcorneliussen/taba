@@ -241,7 +241,7 @@ func (c *Context) catchUpPRState(t catchUpTarget, branch string) catchUpPR {
 	operation := identity + " branch " + catchUpLookupLabel(branch) + ": gh pr list"
 	if len(selected) == 0 {
 		if forge != "github.com" {
-			return catchUpLookupUnavailable(identity+" branch "+catchUpLookupLabel(branch), "branch PR lookup unsupported; enlist the PR number with wtc pr enlist and retry")
+			return catchUpLookupUnavailable(identity+" branch "+catchUpLookupLabel(branch), branding.Text("branch PR lookup unsupported; enlist the PR number with {{command}} pr enlist and retry"))
 		}
 		out, err := catchUpJSON("gh", "pr", "list", "--repo", slug, "--head", branch, "--state", "all", "--json", "state,isDraft,baseRefName")
 		if err != nil {
@@ -727,6 +727,9 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		source, err := catchUpGit(t.path, "rev-parse", "--verify", "HEAD")
 		if status := busy[t.collection]; status != "" {
 			report.add("repo", t.collection, t.repo, "needs-owner", "agent "+status+"; idle-only leaves it untouched", source, "", source)
+			if t.harness && opt.ReloadStatus {
+				report.add("pane", t.collection, "status", "skipped", "agent "+status+"; status pane left running on its current binary", "", "", "")
+			}
 			continue
 		}
 		if fetched[t.owner] == "failed" {
@@ -785,6 +788,13 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 			c.catchUpHooks(&report, t, opt, false)
 		} else if t.harness && opt.ReloadStatus {
 			report.add("pane", t.collection, "status", "skipped", "harness update needs attention; pane left running", "", "", "")
+		}
+	}
+	if opt.ReportCLI {
+		for _, t := range targets {
+			if t.harness {
+				c.catchUpResolvedCLI(&report, t, opt)
+			}
 		}
 	}
 	if err := SaveCatchUpReport(&report, opt.Report); err != nil {

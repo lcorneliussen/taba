@@ -68,8 +68,6 @@ type agentRegistry interface {
 	AgentIdentity(name, pane string) (byName, byPane openAgentInfo, err error)
 }
 
-// agentLookup reads one registered agent by name or pane. A pane whose
-// foreground is a shell can still hold an agent stuck at a startup dialog.
 type agentLookup interface {
 	RegisteredAgent(ref string) (openAgentInfo, error)
 }

@@ -305,10 +305,6 @@ func openHeldAgentState(kind, status, elsewhere string) string {
 	return state
 }
 
-// openLabelledPaneState reads a pane like openPaneState and, for the agent
-// pane only, asks the agent registry before calling a shell-fronted pane
-// empty: an agent stuck at a startup dialog is registered and blocked, and
-// starting another under its name fails with agent_name_taken.
 func openLabelledPaneState(host terminalHost, opt openOptions, collection string, pane openPaneInfo) (string, error) {
 	state, err := openPaneState(host, pane)
 	if err != nil || pane.Label != "agent" || pane.ID == "" || !openPaneEmpty(state) {
