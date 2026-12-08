@@ -221,6 +221,7 @@ func newRootCommand(jsonFlag *bool) *cobra.Command {
 	envCmd.AddCommand(setup)
 	addEnvListCommand(envCmd, jsonFlag, cwd)
 	addEnvRootCommand(envCmd, jsonFlag)
+	addEnvVersionCommand(envCmd, jsonFlag, cwd)
 	root.AddCommand(envCmd)
 	commands := &cobra.Command{Use: "commands", Short: "List commands and machine-readable metadata", Args: cobra.NoArgs}
 	commands.RunE = func(cmd *cobra.Command, args []string) error {
@@ -242,7 +243,7 @@ func newRootCommand(jsonFlag *bool) *cobra.Command {
 	root.AddCommand(commands)
 	doctor := &cobra.Command{Use: "doctor", Short: "Check this collection's configuration and dependencies", Args: cobra.NoArgs,
 		Long: `Check this collection's configuration and dependencies: the registry, git, mise
-and herdr, the harness's compatibility range, conventions still in use,
+and herdr, the harness's compatibility range, the CLI version selection, conventions still in use,
 configuration requirements, Bitbucket access and named tunnels.
 
 Under OpenClaw, or with --openclaw, doctor checks the OpenClaw gateway on this
@@ -288,6 +289,8 @@ collection in the workspace for conventions still in use.`}
 		if c.Config.Compatibility.Requires != "" {
 			checks = append(checks, map[string]any{"name": "compatibility", "ok": compatible(c.Config.Compatibility.Requires, version), "detail": fmt.Sprintf("requires %s; running %s", c.Config.Compatibility.Requires, version)})
 		}
+		selection := c.VersionSelection()
+		checks = append(checks, map[string]any{"name": "version", "ok": len(selection.Drift()) == 0, "detail": versionSelectionSummary(selection)})
 		findings, err := c.ConventionFindings()
 		if err != nil {
 			return err
@@ -337,6 +340,9 @@ collection in the workspace for conventions still in use.`}
 				}
 				if check["name"] == "named-tunnels" {
 					state = "problem"
+				}
+				if check["name"] == "version" {
+					state = "drift"
 				}
 			}
 			fmt.Printf("%-15s %-8s %v\n", check["name"], state, check["detail"])

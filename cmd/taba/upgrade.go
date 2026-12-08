@@ -104,7 +104,7 @@ func addUpgradeCommand(root *cobra.Command, asJSON *bool) {
 		}
 		printUpgradeDoctor(result.Doctor)
 		if !result.DryRun {
-			fmt.Println(branding.Text("\nNext: decide what to adapt or adopt from these notes, commit the harness change on a branch, open its PR,\nand after it merges run `{{command}} upgrade --rollout`."))
+			fmt.Println(branding.Text("\nNext: decide what to adapt or adopt from these notes, commit the harness change on a branch, open its PR,\nand after it merges run `{{command}} upgrade --rollout`;\n`{{command}} env version` then shows what each collection selects and runs."))
 		}
 		return nil
 	}

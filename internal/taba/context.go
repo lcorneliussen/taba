@@ -297,6 +297,10 @@ func ParseRegistry(b []byte) (Registry, error) {
 }
 
 func (c *Context) load() error {
+	return c.rangeExclusion(c.loadFiles())
+}
+
+func (c *Context) loadFiles() error {
 	receiver, err := c.receivingContext()
 	if err != nil {
 		return err
