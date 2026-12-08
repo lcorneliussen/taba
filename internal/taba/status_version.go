@@ -86,37 +86,38 @@ type statusVersionInputs struct {
 var devBuildCommitPattern = regexp.MustCompile(`[+.]dev\.g([0-9a-f]{7,40})(?:\.|$)`)
 
 func statusVersionObservation(in statusVersionInputs) *StatusVersion {
-	v := &StatusVersion{Running: StatusVersionLabel(in.running), DevBuild: in.devBuild, DevSourceAhead: in.devSourceAhead,
+	v := &StatusVersion{Running: StatusVersionLabel(in.running), DevBuild: in.devBuild,
 		CollectionPin: in.collectionPin, HarnessTipRef: in.harnessTipRef, HarnessTipPin: in.harnessTipPin}
 	notice := func(kind, text string) {
 		v.Notices = append(v.Notices, StatusVersionNotice{Kind: kind, Text: runtimeTextSafe(text)})
 	}
 	running, runningErr := semver.NewVersion(in.running)
+	pin, pinErr := semver.NewVersion(in.collectionPin)
+	selected := in.running
+	if runningErr == nil && pinErr == nil && !in.devFollowed && running.LessThan(pin) {
+		selected = in.collectionPin
+	}
+	devSelected := false
 	if in.devBuild != "" && runningErr == nil {
-		build := &DevBuild{Version: in.devBuild}
+		devSelected = DevBuildTakesOver(selected, &DevBuild{Version: in.devBuild})
 		switch {
-		case !DevBuildTakesOver(in.running, build):
-			notice(StatusVersionDevBuildIgnored, fmt.Sprintf("older dev build %s ignored; %s selected", in.devBuild, in.running))
+		case !devSelected:
+			notice(StatusVersionDevBuildIgnored, fmt.Sprintf("older dev build %s ignored; %s selected", in.devBuild, selected))
 		case in.devBuild != in.running:
 			notice(StatusVersionDevBuildReplaced, fmt.Sprintf("newer build %s installed; restart status", in.devBuild))
 		}
 	}
-	if in.devSourceAhead > 0 {
+	if devSelected && in.devSourceAhead > 0 {
+		v.DevSourceAhead = in.devSourceAhead
 		notice(StatusVersionDevSourceAhead, fmt.Sprintf(branding.Text("dev build source %d commit(s) ahead; run {{command}} dev install"), in.devSourceAhead))
 	}
-	pin, pinErr := semver.NewVersion(in.collectionPin)
 	if tip, err := semver.NewVersion(in.harnessTipPin); err == nil && pinErr == nil && tip.GreaterThan(pin) {
 		notice(StatusVersionHarnessTipPin, fmt.Sprintf(branding.Text("%s pins %s, collection %s; run {{command}} catch-up --harness-only"), in.harnessTipRef, in.harnessTipPin, in.collectionPin))
 	}
-	if runningErr == nil && pinErr == nil && !in.devFollowed && running.LessThan(pin) && !statusDevBuildOvertakesPin(in.devBuild, pin) {
+	if selected != in.running && !devSelected {
 		notice(StatusVersionRunningBehindPin, fmt.Sprintf("collection selects %s; restart status", in.collectionPin))
 	}
 	return v
-}
-
-func statusDevBuildOvertakesPin(devBuild string, pin *semver.Version) bool {
-	build, err := semver.NewVersion(devBuild)
-	return err == nil && !build.LessThan(pin)
 }
 
 func (c *Context) statusVersion(ctx context.Context, repos []StatusRepo) *StatusVersion {
@@ -125,9 +126,7 @@ func (c *Context) statusVersion(ctx context.Context, repos []StatusRepo) *Status
 	in.devFollowed = followed
 	if build != nil {
 		in.devBuild = build.Version
-		if DevBuildTakesOver(CLIVersion, build) {
-			in.devSourceAhead = statusDevSourceAhead(ctx, build)
-		}
+		in.devSourceAhead = statusDevSourceAhead(ctx, build)
 	}
 	if c.Harness == "" {
 		return statusVersionObservation(in)

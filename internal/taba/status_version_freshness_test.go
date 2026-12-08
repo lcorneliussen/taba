@@ -37,7 +37,8 @@ func TestStatusVersionObservationStates(t *testing.T) {
 		{"running behind collection pin", statusVersionInputs{running: "0.2.11", collectionPin: "0.2.12", harnessTipRef: "origin/main", harnessTipPin: "0.2.12"}, []string{StatusVersionRunningBehindPin}},
 		{"dev build at or above pin under older release", statusVersionInputs{running: "0.2.11", devBuild: "0.2.13-dev.1+dev.gabc1234", collectionPin: "0.2.12"}, []string{StatusVersionDevBuildReplaced}},
 		{"running dev build above pin", statusVersionInputs{running: "0.2.13-dev.1+dev.gabc1234", devBuild: "0.2.13-dev.1+dev.gabc1234", collectionPin: "0.2.13-dev.0"}, []string{}},
-		{"dev build below pin", statusVersionInputs{running: "0.2.12-dev.1+dev.gabc1234", devBuild: "0.2.12-dev.1+dev.gabc1234", collectionPin: "0.2.12"}, []string{StatusVersionRunningBehindPin}},
+		{"dev build below pin", statusVersionInputs{running: "0.2.12-dev.1+dev.gabc1234", devBuild: "0.2.12-dev.1+dev.gabc1234", collectionPin: "0.2.12"}, []string{StatusVersionDevBuildIgnored, StatusVersionRunningBehindPin}},
+		{"dev build below pin under older release", statusVersionInputs{running: "0.2.11", devBuild: "0.2.12-dev.1+dev.gabc1234", devSourceAhead: 2, collectionPin: "0.2.12"}, []string{StatusVersionDevBuildIgnored, StatusVersionRunningBehindPin}},
 		{"followed build behind pin", statusVersionInputs{running: "0.2.13-dev.2+dev.gabc1234", collectionPin: "0.2.13", devFollowed: true}, []string{}},
 		{"unversioned build", statusVersionInputs{running: "dev", devBuild: "0.2.13-dev.1+dev.gabc1234", collectionPin: "0.2.12"}, []string{}},
 	} {
@@ -53,9 +54,17 @@ func TestStatusVersionObservationStates(t *testing.T) {
 func TestStatusVersionNoticeTexts(t *testing.T) {
 	v := statusVersionObservation(statusVersionInputs{running: "0.2.11", devBuild: "0.2.10-dev.1+dev.gabc1234", devSourceAhead: 2,
 		collectionPin: "0.2.12", harnessTipRef: "origin/main", harnessTipPin: "0.2.13-rc.1"})
-	got := strings.Join(StatusSnapshot{Version: v}.VersionNotices(), "\n")
+	selected := statusVersionObservation(statusVersionInputs{running: "0.2.12", devBuild: "0.2.13-dev.1+dev.gabc1234", devSourceAhead: 2, collectionPin: "0.2.12"})
+	if selected.DevSourceAhead != 2 || v.DevSourceAhead != 0 {
+		t.Fatalf("source ahead reported for an ignored build or lost for a selected one: %d, %d", selected.DevSourceAhead, v.DevSourceAhead)
+	}
+	got := strings.Join(append(StatusSnapshot{Version: v}.VersionNotices(), StatusSnapshot{Version: selected}.VersionNotices()...), "\n")
+	if strings.Count(got, "commit(s) ahead") != 1 {
+		t.Fatalf("source ahead notice for an ignored build:\n%s", got)
+	}
 	for _, want := range []string{
-		"older dev build 0.2.10-dev.1+dev.gabc1234 ignored; 0.2.11 selected",
+		"older dev build 0.2.10-dev.1+dev.gabc1234 ignored; 0.2.12 selected",
+		"newer build 0.2.13-dev.1+dev.gabc1234 installed; restart status",
 		"dev build source 2 commit(s) ahead; run " + branding.Text("{{command}}") + " dev install",
 		"origin/main pins 0.2.13-rc.1, collection 0.2.12; run " + branding.Text("{{command}}") + " catch-up --harness-only",
 		"collection selects 0.2.12; restart status",
