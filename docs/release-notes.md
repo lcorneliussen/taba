@@ -35,6 +35,10 @@ A collection that sat idle while the control root moved is re-pointed to the
 receiving policy's root when that is unambiguous; see
 [commands](commands.md) for the conditions.
 
+[Choosing and upgrading the CLI version](upgrade.md) lists which files hold
+the selection and which are derived from it, and `taba env version` checks
+each collection afterwards.
+
 The [rename configuration-input groundwork](rename-config-inputs.md) also
 accepts `.taba-version` and `taba.toml`. When only those names exist, upgrade
 updates them in place and applies dirty-file protection to those same files.
