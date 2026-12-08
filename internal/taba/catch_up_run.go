@@ -766,6 +766,10 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		ref, refErr = catchUpRefForPR(t.path, ref, pr)
 		if refErr != nil {
 			report.add("repo", t.collection, t.repo, "needs-owner", refErr.Error()+"; branch left untouched", source, "", source)
+			catchUpHarnessRetry(&report.Outcomes[len(report.Outcomes)-1], t)
+			if t.harness && opt.ReloadStatus {
+				report.add("pane", t.collection, "status", "skipped", "harness update needs attention; pane left running", "", "", "")
+			}
 			continue
 		}
 		target, targetErr := catchUpGit(t.path, "rev-parse", "--verify", ref.String()+"^{commit}")

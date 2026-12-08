@@ -26,7 +26,7 @@
 - **`open --list` shows an agent stuck at startup as blocked.** An agent pane
   whose foreground is a shell is checked against herdr's agent registry, by
   pane and by the collection's agent name, before it is called empty. A
-  blocked or working agent is listed as `blocked (claude)` (with `in pane
-  <id>` when its name is held elsewhere), and `open` leaves it for its owner
-  instead of failing with `agent_name_taken`
+  blocked agent is listed as `blocked (claude)` and a working one as `claude
+  working` (with `in pane <id>` when its name is held elsewhere); `open`
+  leaves either for its owner instead of failing with `agent_name_taken`
   ([#242](https://github.com/lcorneliussen/taba/issues/242)).

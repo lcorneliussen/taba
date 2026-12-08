@@ -19,7 +19,7 @@ func (c *Context) catchUpResolvedCLI(report *CatchUpReport, t catchUpTarget, opt
 	outcome, reason, next := resolvedCLIRow(observeVersionSelection(in), ReadDevBuild(target.Collection), opt.DryRun)
 	report.add("version", t.collection, "cli", outcome, reason, "", "", "")
 	if next != "" {
-		report.Outcomes[len(report.Outcomes)-1].NextAction = "In target collection " + report.Outcomes[len(report.Outcomes)-1].CollectionPath + ", run `" + next + "`, then restart its shells and status pane."
+		report.Outcomes[len(report.Outcomes)-1].NextAction = "In target collection " + report.Outcomes[len(report.Outcomes)-1].CollectionPath + ": " + next + "; then restart its shells and status pane."
 	}
 }
 

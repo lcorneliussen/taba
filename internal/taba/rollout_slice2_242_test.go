@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"taba.sh/taba/internal/branding"
 )
 
 func TestResolvedCLIRowJudgesTheSelectionNotThisProcess(t *testing.T) {
@@ -110,5 +112,42 @@ func TestCatchUpMarksTheStatusPaneOfABusyCollection(t *testing.T) {
 	}
 	if len(panes.interrupts) != 0 || len(panes.runs) != 0 {
 		t.Fatalf("busy collection's panes were touched: %q %q", panes.interrupts, panes.runs)
+	}
+}
+
+func TestRolloutReportsTheResolvedCLIWithItsFix(t *testing.T) {
+	if !RolloutOptions(false).ReportCLI || !RolloutOptions(true).ReportCLI {
+		t.Fatal("the rollout does not report the resolved CLI")
+	}
+	if (CatchUpOptions{All: true}).ReportCLI {
+		t.Fatal("a plain catch-up reports the resolved CLI")
+	}
+	c := newWorkspaceFixture(t)
+	if _, err := c.NewCollection(NewOptions{Slug: "stale"}); err != nil {
+		t.Fatal(err)
+	}
+	collection := filepath.Join(c.Workspace, "stale")
+	fixtureFile(t, filepath.Join(collection, "mise.toml"), "[tools]\n\""+cliMiseTool+"\" = \"0.1.8\"\n", 0644)
+	t.Setenv("MISE_GLOBAL_CONFIG_FILE", filepath.Join(t.TempDir(), "none.toml"))
+	report := CatchUpReport{Initiator: c.Collection}
+	c.catchUpResolvedCLI(&report, catchUpTarget{collection: "stale", harness: true}, CatchUpOptions{})
+	row := report.Outcomes[len(report.Outcomes)-1]
+	if row.Kind != "version" || row.Outcome != "needs-owner" || !strings.Contains(row.Reason, "selects 0.1.8 via mise.toml; harness pins 0.1.9") {
+		t.Fatalf("stale collection's CLI row: %+v", row)
+	}
+	if row.NextAction != "In target collection "+row.CollectionPath+": "+branding.Text("{{command}} env setup")+"; then restart its shells and status pane." || report.ExitStatus != 1 {
+		t.Fatalf("stale collection's next action: %q exit %d", row.NextAction, report.ExitStatus)
+	}
+}
+
+func TestResolvedCLIRowShowsADevBuildAsOverridden(t *testing.T) {
+	f := newVersionFixture(t, "0.2.12")
+	f.install(t, "0.2.12")
+	outcome, reason, next := resolvedCLIRow(observeVersionSelection(f.in), &DevBuild{Version: "0.2.13-0.dev.gabc"}, false)
+	if outcome != "overridden" || !strings.Contains(reason, "dev build 0.2.13-0.dev.gabc takes over") || next != "" {
+		t.Fatalf("dev build: %s %q %q", outcome, reason, next)
+	}
+	if outcome, _, _ := resolvedCLIRow(observeVersionSelection(f.in), &DevBuild{Version: "0.2.11"}, false); outcome != "current" {
+		t.Fatalf("an older dev build counted as taking over: %s", outcome)
 	}
 }

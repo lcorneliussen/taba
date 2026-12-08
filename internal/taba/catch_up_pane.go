@@ -622,6 +622,9 @@ func (c *Context) catchUpReloadStatusWithOps(report *CatchUpReport, t catchUpTar
 			return
 		}
 		release = " with release " + version.String()
+		if opt.DryRun {
+			release = " (currently pinned " + version.String() + "; the rollout runs the pin it checks out)"
+		}
 		command += "TABA_DEV_BUILD=off WTC_DEV_BUILD=off MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 '" + strings.ReplaceAll(mise, "'", "'\"'\"'") + "' exec '" + cliMiseTool + "@" + version.String() + "' -- "
 	}
 	command += "wtc status --tui"
