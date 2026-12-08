@@ -30,6 +30,7 @@ func statusTable(snapshot taba.StatusSnapshot, reposOnly bool, width int) string
 	lines = append(lines, statusRuntimeProblemNote(snapshot.Runtime, width)...)
 	if !reposOnly {
 		lines = append(lines, statusTUIPRLines(snapshot, width, false, false)...)
+		lines = append(lines, statusTUIUnenlistedNote(snapshot, width)...)
 	}
 	lines = append(lines, statusTUIRetiredLines(snapshot, width, false)...)
 	lines = append(lines, statusUnreadableLines(snapshot, width)...)

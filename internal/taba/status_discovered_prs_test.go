@@ -65,8 +65,8 @@ func TestStatusDiscoveredPRInventory(t *testing.T) {
 				if row.Draft != draft || row.Freshness != inline.Freshness || row.ObservedAt != inline.ObservedAt || row.OnBranch || row.Landing != nil || row.Archived || row.Follow != nil {
 					t.Fatalf("discovery changed facts/authority: %+v", row)
 				}
-				if !strings.Contains(row.DisplayTitle, "not enlisted") || !strings.Contains(row.DisplayTitle, "pr enlist") {
-					t.Fatalf("TUI title lacks provenance/action: %s", row.DisplayTitle)
+				if row.DisplayTitle != row.Title || row.Title == "" {
+					t.Fatalf("display title is not the PR title: %q / %q", row.DisplayTitle, row.Title)
 				}
 				if !strings.Contains(snapshot.Markdown(), "not enlisted") || !strings.Contains(snapshot.Markdown(), "pr enlist") {
 					t.Fatal("markdown lacks provenance/action")

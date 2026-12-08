@@ -35,12 +35,18 @@ the PR as discovered:
 
 ## When status cannot settle ownership
 
-A PR that fails one of the checks above is marked **not enlisted**, with the
-reason and an explicit command, for example:
+A PR that fails one of the checks above is marked **not enlisted**. The
+table row keeps the PR title behind a short marker, `unenlisted · <title>`.
+`?` help gives the reason and an explicit command, for example:
 
 ```text
-not enlisted (branch topic is also checked out in collection other) — taba pr enlist 'widget' 7 --branch 'topic'
+#7 widget not enlisted (branch topic is also checked out in collection other): taba pr enlist 'widget' 7 --branch 'topic'
 ```
+
+Plain output adds one note under the PR table: the command, then the reason,
+or the command form and the PRs when there are several. A workspace sweep draws no PR
+table and no note. Markdown and `--json`
+(`enlist_hold`, `enlist_command`) carry the full values.
 
 Run that command in the collection the PR belongs to. Typical reasons:
 
