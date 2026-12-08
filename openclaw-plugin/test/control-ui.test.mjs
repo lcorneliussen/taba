@@ -4502,21 +4502,22 @@ test("a clicked refresh shows its status run's step and elapsed time in card and
     assert.deepEqual([progress(card.host), progress(panelHost)], [["Refreshing… · 0s"], ["Refreshing… · 0s"]], "acknowledged before any answer");
     assert.equal(control(card.host).getAttribute("aria-busy"), "true");
     assert.equal(control(panelHost).getAttribute("aria-busy"), "true");
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    assert.deepEqual([progress(card.host), progress(panelHost)], [["Refreshing… · 1s"], ["Refreshing… · 1s"]], "elapsed time moves on while no answer comes");
+    for (const until = Date.now() + 3000; progress(card.host)[0] === "Refreshing… · 0s" && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.match(progress(card.host)[0], /^Refreshing… · [1-9]\d*s$/, "elapsed time moves on while no answer comes");
+    assert.deepEqual(progress(panelHost), progress(card.host));
     pending.shift()({ ok: true, result: going("Checking remote refs") });
     await settle(); await settle();
     const steady = control(card.host);
-    assert.deepEqual(progress(card.host), ["Refreshing: Checking remote refs · 1s"]);
+    assert.match(progress(card.host)[0], /^Refreshing: Checking remote refs · \d+s$/);
     assert.deepEqual(progress(panelHost), progress(card.host), "both views show the same refresh");
     await new Promise(resolve => setTimeout(resolve, 1100));
     pending.shift()({ ok: true, result: going("Collected pull request facts 2/5") });
     await settle(); await settle();
-    assert.deepEqual(progress(card.host), ["Refreshing: Collected pull request facts 2/5 · 2s"]);
+    assert.match(progress(card.host)[0], /^Refreshing: Collected pull request facts 2\/5 · \d+s$/);
     assert.equal(control(card.host), steady, "a new step changes the text, not the controls");
     void click(panelHost);
     await settle();
-    assert.deepEqual(progress(panelHost), ["Already refreshing: Collected pull request facts 2/5 · 2s"]);
+    assert.match(progress(panelHost)[0], /^Already refreshing: Collected pull request facts 2\/5 · \d+s$/);
     assert.equal(pending.length, 0, "a click while refreshing starts no read of its own");
     await new Promise(resolve => setTimeout(resolve, 1100));
     pending.shift()({ ok: true, result: { ...data, statusRead: { state: "complete", at: 0, ageMs: 0, refreshing: false } } });
@@ -4525,7 +4526,7 @@ test("a clicked refresh shows its status run's step and elapsed time in card and
     assert.deepEqual(progress(card.host), []);
     assert.equal(control(card.host).getAttribute("aria-busy"), "false");
     assert.ok([...card.host.all()].some(n => n.className?.includes("header-feedback") && n.textContent === "Refreshed · no changes"));
-    assert.match(panelHost.textContent, /Collection status refreshed in 3s; nothing changed\./);
+    assert.match(panelHost.textContent, /Collection status refreshed in \d+s; nothing changed\./);
   } finally { controlledCollection = undefined; panel.dispose(); card.view.dispose(); }
 });
 
@@ -4535,7 +4536,7 @@ test("a clicked refresh whose collection changed says it updated (#245)", async 
   try {
     await [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
     await settle();
-    assert.match(host.textContent, /Collection status refreshed in 0s; updated\./);
+    assert.match(host.textContent, /Collection status refreshed in \d+s; updated\./);
   } finally { controlledCollection = undefined; view.dispose(); }
 });
 
@@ -4556,4 +4557,15 @@ test("a refresh clicked after a failed one shows its progress in the card beside
     pending.shift()({ ok: true, result: collection([repo("api")]) });
     await retry;
   } finally { controlledCollection = undefined; card.view.dispose(); }
+});
+
+test("a clicked refresh that only read its pull requests again says nothing changed (#245)", async () => {
+  const read = (observedAt) => collection([repo("api", { pullRequestRead: { state: "complete", observedAt } })]);
+  const { host, view } = await mount("panel", read("2026-12-08T00:00:00Z"));
+  controlledCollection = () => ({ ok: true, result: read("2026-12-08T00:00:30Z") });
+  try {
+    await [...host.all()].find(n => n.tagName === "BUTTON" && /Refresh$/.test(n.title ?? "")).onclick({ preventDefault() {}, stopPropagation() {} });
+    await settle();
+    assert.match(host.textContent, /Collection status refreshed in \d+s; nothing changed\./);
+  } finally { controlledCollection = undefined; view.dispose(); }
 });

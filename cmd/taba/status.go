@@ -184,7 +184,9 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 		}
 		if *asJSON && !cached && !procs && c.StatusProgress == nil {
 			if path := os.Getenv(statusProgressFileEnv); path != "" {
-				defer logStatusProgressToFile(c, path)()
+				progress, stop := statusProgressFile(path)
+				defer stop()
+				c.StatusProgress = progress
 			}
 		}
 		if !procs && !cmd.Flags().Changed("repos") && statusTrue(statusSetting(c, "WTC_STATUS_REPOS")) {

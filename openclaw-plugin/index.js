@@ -811,10 +811,11 @@ export default {
     };
     const progressOf = (own) => {
       let message = null;
-      try {
-        const lines = readFileSync(own.progressFile, "utf8").trim().split("\n");
-        message = JSON.parse(lines[lines.length - 1]).message ?? null;
-      } catch {}
+      let lines = [];
+      try { lines = readFileSync(own.progressFile, "utf8").split("\n"); } catch {}
+      for (let i = lines.length - 1; i >= 0 && message == null; i--) {
+        try { message = JSON.parse(lines[i]).message ?? null; } catch {}
+      }
       return { message, elapsedMs: Math.max(0, Date.now() - own.startedAt) };
     };
     const wtcStatus = (argv, { fresh = false } = {}) => {
@@ -839,7 +840,7 @@ export default {
           })
           .finally(() => {
             liveStatusRuns.delete(own); if (statusRuns.get(key) === own) statusRuns.delete(key);
-            if (own.progressFile) rmSync(own.progressFile, { force: true });
+            if (own.progressFile) try { rmSync(own.progressFile, { force: true }); } catch {}
           });
         statusRuns.set(key, own);
         liveStatusRuns.add(own);

@@ -796,7 +796,7 @@ test("a read of a run still going carries the step its collector wrote last, and
   let file;
   const { collection } = register(one, (argv, options) => {
     file = options.env.TABA_STATUS_PROGRESS_FILE;
-    appendFileSync(file, '{"message":"Checking remote refs"}\n{"message":"Collected pull request facts 2/5"}\n');
+    appendFileSync(file, '{"message":"Checking remote refs"}\n{"message":"Collected pull request facts 2/5"}\n{"mess');
     return run.status();
   }, undefined, stateDir);
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
@@ -826,4 +826,19 @@ test("a run without a progress file reports no progress while it goes (#245)", a
   assert.equal(early.statusRead.state, "refreshing");
   assert.equal(early.statusRead.progress, undefined);
   run.answer(ok());
+});
+
+test("a progress file that cannot be removed does not fail the status read (#245)", async (t) => {
+  const { mkdirSync, mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const stateDir = mkdtempSync(path.join(os.tmpdir(), "taba-status-progress-"));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const { collection } = register(one, async (argv, options) => {
+    mkdirSync(path.join(options.env.TABA_STATUS_PROGRESS_FILE, "blocked"), { recursive: true });
+    return ok();
+  }, undefined, stateDir);
+  const read = await collection("agent:main:c");
+  assert.equal(read.statusRead.state, "complete");
+  assert.deepEqual(statusWarnings(read), []);
 });

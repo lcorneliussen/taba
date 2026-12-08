@@ -4,19 +4,17 @@ import (
 	"encoding/json"
 	"os"
 	"sync"
-
-	"taba.sh/taba/internal/taba"
 )
 
 const statusProgressFileEnv = "TABA_STATUS_PROGRESS_FILE"
 
-func logStatusProgressToFile(c *taba.Context, path string) (stop func()) {
+func statusProgressFile(path string) (progress func(string), stop func()) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
-		return func() {}
+		return nil, func() {}
 	}
 	var mu sync.Mutex
-	c.StatusProgress = func(message string) {
+	progress = func(message string) {
 		line, err := json.Marshal(struct {
 			Message string `json:"message"`
 		}{message})
@@ -27,7 +25,7 @@ func logStatusProgressToFile(c *taba.Context, path string) (stop func()) {
 		defer mu.Unlock()
 		_, _ = f.Write(append(line, '\n'))
 	}
-	return func() {
+	return progress, func() {
 		mu.Lock()
 		defer mu.Unlock()
 		_ = f.Close()

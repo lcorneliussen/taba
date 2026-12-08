@@ -451,7 +451,7 @@ const timeLabel = (at, { prefix = "", updated = false } = {}) => Object.assign(e
 const refreshing = (entry) => !!(entry?.inflight || entry?.manual || entry?.following);
 const refreshTitle = (entry) => `${refreshing(entry) ? "Refreshing… " : ""}Updated ${ago(entry.at)}. Refresh`;
 const elapsedText = (ms) => { const s = Math.floor(Math.max(0, ms) / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
-const factsOf = (data) => { const { statusRead, busy, ...facts } = stampData(data) ?? {}; return JSON.stringify(facts); };
+const factsOf = (data) => { const { statusRead, busy, ...facts } = stampData(data) ?? {}; return JSON.stringify(facts, (key, value) => key === "observedAt" ? undefined : value); };
 function refreshProgressText(entry) {
   const op = entry?.manual;
   if (!op) return "";
