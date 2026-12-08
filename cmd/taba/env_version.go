@@ -35,10 +35,13 @@ func addEnvVersionCommand(envCmd *cobra.Command, asJSON *bool, cwd func() (*taba
 }
 
 func versionSelectionSummary(s taba.VersionSelection) string {
-	if len(s.Notices) == 0 {
-		return fmt.Sprintf("running %s, selected by %s", s.Running, s.SelectedBy)
+	if drift := s.Drift(); len(drift) > 0 {
+		return drift[0].Text
 	}
-	return s.Notices[0].Text
+	if len(s.Notices) > 0 {
+		return s.Notices[0].Text
+	}
+	return fmt.Sprintf("running %s, selected by %s", s.Running, s.SelectedBy)
 }
 
 func versionValue(src taba.VersionSource) string {

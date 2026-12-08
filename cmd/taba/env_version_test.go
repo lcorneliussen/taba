@@ -32,3 +32,21 @@ func TestPrintVersionSelectionNamesSourceAndNextAction(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionSelectionSummaryPrefersDrift(t *testing.T) {
+	override := taba.VersionNotice{Kind: taba.VersionLocalOverride, Text: "mise.local.toml selects 0.2.13-rc.1 for this collection only"}
+	drift := taba.VersionNotice{Kind: taba.VersionNotInstalled, Text: "0.2.13-rc.1 is selected but not installed"}
+	for _, tc := range []struct {
+		notices []taba.VersionNotice
+		want    string
+	}{
+		{nil, "running 0.2.12, selected by mise.toml"},
+		{[]taba.VersionNotice{override}, override.Text},
+		{[]taba.VersionNotice{override, drift}, drift.Text},
+	} {
+		s := taba.VersionSelection{Running: "0.2.12", SelectedBy: "mise.toml", Notices: tc.notices}
+		if got := versionSelectionSummary(s); got != tc.want {
+			t.Fatalf("summary %q, want %q", got, tc.want)
+		}
+	}
+}
