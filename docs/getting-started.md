@@ -16,8 +16,13 @@ Install with Homebrew or mise, or download a [published release](https://github.
 ```sh
 brew install lcorneliussen/taba/taba
 # or
-mise use -g github:lcorneliussen/taba@0.2.0
+mise use -g github:lcorneliussen/taba@latest
 ```
+
+The global mise entry follows the latest release and only bootstraps; each
+project and collection selects its exact release itself. `taba doctor` warns
+when the global entry is an outdated exact version or still uses the tool's
+name from before the rename.
 
 Each release installs `taba` and `wtc`, the same program under two names. The
 examples use `taba`; existing scripts and pins can keep `wtc`. File and

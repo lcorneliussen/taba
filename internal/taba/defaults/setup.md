@@ -10,7 +10,7 @@ matches that version. Without wtc yet, install a
 [release](https://github.com/lcorneliussen/taba/releases) first: the
 `taba_<version>_<os>_<arch>.tar.gz` for the machine (`wtc_…` before the
 taba releases; it holds both `taba` and `wtc`), checked against
-`checksums.txt`, or `mise use -g github:lcorneliussen/taba@<version>`.
+`checksums.txt`, or `mise use -g github:lcorneliussen/taba@latest`.
 
 ## 1. Where does wtc run?
 

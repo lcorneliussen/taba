@@ -27,7 +27,7 @@ You need Git and macOS or Linux. Install with Homebrew, use mise, or download a 
 ```sh
 brew install lcorneliussen/taba/taba
 # or
-mise use -g github:lcorneliussen/taba@0.2.0
+mise use -g github:lcorneliussen/taba@latest
 taba --version
 ```
 
