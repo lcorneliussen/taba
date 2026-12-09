@@ -454,7 +454,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 		// harness, or, when the person chose none, to none, so that a later
 		// add-repo does not bind it to a harness after all.
 		if harness != nil {
-			if err := taba.RecordGatewayHarness(openclaw.NewCollectionFolder(gatewayStateDir(), worktree, harness.Name), harness.Name, harness.Remote); err != nil {
+			if err := taba.RecordGatewayHarnessAt(openclaw.NewCollectionFolder(gatewayStateDir(), worktree, harness.Name), harness.Name, harness.Remote, harness.Ref); err != nil {
 				return err
 			}
 		} else if harnessFlag == openclaw.NoHarness {

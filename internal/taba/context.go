@@ -111,6 +111,7 @@ type Config struct {
 		// HarnessRemote its repository.
 		Harness       string `toml:"harness"`
 		HarnessRemote string `toml:"harness_remote"`
+		HarnessRef    string `toml:"harness_ref"`
 	} `toml:"openclaw"`
 }
 type Context struct {

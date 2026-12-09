@@ -274,8 +274,6 @@ func List(ctx Context) ([]Provenance, error) {
 	return list, nil
 }
 
-// displayPath joins a directory label with a slash path; other labels (a git
-// ref such as "clone@origin/main:") are prefixed as they are.
 func displayPath(label, name string) string {
 	if strings.HasSuffix(label, ":") {
 		return label + name

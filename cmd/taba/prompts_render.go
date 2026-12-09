@@ -121,10 +121,16 @@ func readPromptRenderRequests(stdin io.Reader, args []string, requestsFile strin
 func gatewayPromptContext(collection string, harness *openclaw.Harness) prompts.Context {
 	state := gatewayStateDir()
 	if harness == nil && collection != "" {
-		if folder := openclaw.CollectionFolder(state, openclaw.TaskOf(collection)); folder != "" {
-			name, remote, err := taba.GatewayHarness(folder)
-			if err == nil && name != openclaw.NoHarness && remote != "" {
-				harness = &openclaw.Harness{Name: name, Remote: remote}
+		name := collection
+		if task := openclaw.TaskOf(collection); task != "" {
+			name = task
+		}
+		if folder := openclaw.CollectionFolder(state, name); folder != "" {
+			if c, err := taba.OpenCollection(folder); err == nil {
+				binding := c.Config.OpenClaw
+				if binding.Harness != openclaw.NoHarness && binding.HarnessRemote != "" {
+					harness = &openclaw.Harness{Name: binding.Harness, Remote: binding.HarnessRemote, Ref: binding.HarnessRef}
+				}
 			}
 		}
 	}

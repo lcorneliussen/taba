@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"taba.sh/taba/internal/openclaw"
 	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/taba"
 )
@@ -101,4 +102,46 @@ func TestPromptsRenderSingleAndBatch(t *testing.T) {
 	if _, err := runPrompts(t, "", true, "render", promptID, "--input", "repo=app"); err == nil {
 		t.Fatal("render accepted a missing required input")
 	}
+}
+
+func TestOpenClawPromptSources(t *testing.T) {
+	state, git := harnessGateway(t)
+	const remote = "https://github.com/example-org/platform-harness.git"
+	clone := filepath.Join(state, "repos", "platform-harness")
+	data := map[string]string{"repo": "api", "collection": "sample"}
+	writePrompt := func(dir, body string) {
+		t.Helper()
+		path := filepath.Join(dir, "prompts", "openclaw", "separate.md")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(ctx prompts.Context, want string) {
+		t.Helper()
+		text, err := prompts.Render(ctx, "openclaw.separate", data)
+		if err != nil || text.String() != want || text.Provenance().Source != prompts.SourceProject {
+			t.Fatalf("render: %q, %+v (%v)", text.String(), text.Provenance(), err)
+		}
+	}
+	writePrompt(clone, "Fetched override for {{repo}}.")
+	git(clone, "add", "prompts")
+	git(clone, "commit", "-m", "add prompt override")
+	git(clone, "update-ref", "refs/remotes/origin/develop", "HEAD")
+	writePrompt(clone, "Uncommitted clone override for {{repo}}.")
+	harness := &openclaw.Harness{Name: "platform", Remote: remote, Ref: "develop"}
+	check(openclaw.Prompts(state, "", harness), "Fetched override for api.")
+
+	folder := openclaw.NewCollectionFolder(state, "sample", "platform")
+	if err := taba.RecordGatewayHarnessAt(folder, "platform", remote, "develop"); err != nil {
+		t.Fatal(err)
+	}
+	check(gatewayPromptContext("sample", nil), "Fetched override for api.")
+	worktree := filepath.Join(state, "worktrees", "platform-harness", "sample")
+	git(clone, "worktree", "add", "--detach", worktree)
+	writePrompt(worktree, "Collection override for {{repo}}.")
+	check(gatewayPromptContext("sample", nil), "Collection override for api.")
+	check(gatewayPromptContext("sample--worker", nil), "Collection override for api.")
 }

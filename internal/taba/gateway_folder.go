@@ -106,6 +106,10 @@ func GatewayHarness(dir string) (name, remote string, err error) {
 // without one. A collection has one harness or none: a different one already
 // recorded is an error.
 func RecordGatewayHarness(dir, name, remote string) error {
+	return RecordGatewayHarnessAt(dir, name, remote, "")
+}
+
+func RecordGatewayHarnessAt(dir, name, remote, ref string) error {
 	c, err := LinkGatewayCollection(dir, nil)
 	if err != nil {
 		return err
@@ -128,7 +132,11 @@ func RecordGatewayHarness(dir, name, remote string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(f, "\n[openclaw]\nharness = %q\nharness_remote = %q\n", name, remote); err != nil {
+	section := fmt.Sprintf("\n[openclaw]\nharness = %q\nharness_remote = %q\n", name, remote)
+	if ref != "" {
+		section += fmt.Sprintf("harness_ref = %q\n", ref)
+	}
+	if _, err := f.WriteString(section); err != nil {
 		f.Close()
 		return err
 	}
