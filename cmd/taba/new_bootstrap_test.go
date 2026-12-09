@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -194,5 +195,15 @@ func TestOpenBootstrapIsNotDeliveredToABusyOrUnconfirmedAgent(t *testing.T) {
 				t.Fatalf("started %d times, want %d: %s", n, tc.starts, calls)
 			}
 		})
+	}
+}
+
+func TestRexStartPromptKeepsTheBootstrapUnchanged(t *testing.T) {
+	out, err := exec.Command("sh", "-c", "printf %s "+shellQuote(bootstrapText)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != bootstrapText {
+		t.Fatalf("Rex would start the agent with %q", out)
 	}
 }
