@@ -112,11 +112,11 @@ func TestTunnelCollectionStopIsShownAsStoppedHere(t *testing.T) {
 	key := tunnelKey{"widget", "web", "tailnet"}
 	project := tunnelPolicy{Source: "/synthetic/project/.config/tunnels.toml", Entries: map[tunnelKey]tunnelPolicyEntry{key: {Provider: "tailscale", Mode: "serve", Access: "tailnet", StartWithService: true}}}
 	for _, tc := range []struct {
-		name           string
-		start          bool
-		projectStarts  map[tunnelKey]bool
-		collectionOff  bool
-		wantStoppedHer bool
+		name            string
+		start           bool
+		projectStarts   map[tunnelKey]bool
+		collectionOff   bool
+		wantStoppedHere bool
 	}{
 		{"collection stop of a start-with-service default", true, nil, true, true},
 		{"collection stop of a project start selection", false, map[tunnelKey]bool{key: true}, true, true},
@@ -135,7 +135,7 @@ func TestTunnelCollectionStopIsShownAsStoppedHere(t *testing.T) {
 			if err != nil || len(entries) != 1 {
 				t.Fatal(entries, err)
 			}
-			if entries[0].StoppedHere != tc.wantStoppedHer {
+			if entries[0].StoppedHere != tc.wantStoppedHere {
 				t.Fatalf("StoppedHere = %v", entries[0].StoppedHere)
 			}
 		})
