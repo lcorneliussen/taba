@@ -860,8 +860,9 @@ func (c *Context) catchUpHooks(report *CatchUpReport, t catchUpTarget, opt Catch
 					return err
 				}
 				var refused *SecretRefusalError
-				if _, err := target.LinkSecrets(SecretLinkOptions{Repo: t.repo}); deferSecretRefusal(err, &refused) != nil {
-					return err
+				_, linkErr := target.LinkSecrets(SecretLinkOptions{Repo: t.repo})
+				if err := deferSecretRefusal(linkErr, &refused); err != nil {
+					return JoinSecretRefusal(err, refused)
 				}
 				return errors.Join(target.RunHook("secrets.link.post", values), refusalError(refused))
 			})

@@ -203,8 +203,9 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	target.reportProgress("linking secrets")
 	var refused *SecretRefusalError
 	for _, name := range result.Added {
-		if _, err := target.LinkSecrets(SecretLinkOptions{Repo: name}); deferSecretRefusal(err, &refused) != nil {
-			return result, errors.Join(err, refusalError(refused))
+		_, linkErr := target.LinkSecrets(SecretLinkOptions{Repo: name})
+		if err := deferSecretRefusal(linkErr, &refused); err != nil {
+			return result, JoinSecretRefusal(err, refused)
 		}
 	}
 	if err := target.RunHook("secrets.link.post", nil); err != nil {

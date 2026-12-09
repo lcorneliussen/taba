@@ -711,8 +711,9 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 	registered = true
 	var refused *SecretRefusalError
 	if len(result.Repositories) > 0 {
-		if _, err := target.AddRepositories(AddRepoOptions{Repos: result.Repositories, Branch: opt.Branch, Progress: c.progress}); deferSecretRefusal(err, &refused) != nil {
-			return result, fmt.Errorf("%w (partial collection at %s)", err, result.Collection)
+		_, addErr := target.AddRepositories(AddRepoOptions{Repos: result.Repositories, Branch: opt.Branch, Progress: c.progress})
+		if err := deferSecretRefusal(addErr, &refused); err != nil {
+			return result, JoinSecretRefusal(fmt.Errorf("%w (partial collection at %s)", err, result.Collection), refused)
 		}
 	}
 	ctx := target.Prompts()

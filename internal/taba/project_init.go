@@ -656,8 +656,8 @@ func applyRemote(plan InitPlan) (*Context, error) {
 			}
 		}
 		var refused *SecretRefusalError
-		if err := c.prepareCollection(paths); deferSecretRefusal(err, &refused) != nil {
-			return c, err
+		if err := deferSecretRefusal(c.prepareCollection(paths), &refused); err != nil {
+			return c, JoinSecretRefusal(err, refused)
 		}
 		return c, errors.Join(c.InstallMise(), refusalError(refused))
 	}
@@ -667,8 +667,9 @@ func applyRemote(plan InitPlan) (*Context, error) {
 		opt.BaseReason = "selected with init --ref"
 	}
 	var refused *SecretRefusalError
-	if _, _, err := NewCollectionAtRoot(root, opt); deferSecretRefusal(err, &refused) != nil {
-		return nil, err
+	_, _, newErr := NewCollectionAtRoot(root, opt)
+	if err := deferSecretRefusal(newErr, &refused); err != nil {
+		return nil, JoinSecretRefusal(err, refused)
 	}
 	c, err := OpenCollection(plan.Target)
 	if err != nil {
@@ -684,26 +685,27 @@ func ApplyInit(plan InitPlan) (InitPlan, error) {
 	var refused *SecretRefusalError
 	switch plan.Choice {
 	case InitLocal:
-		if err := applyLocal(plan); deferSecretRefusal(err, &refused) != nil {
-			return plan, err
+		if err := deferSecretRefusal(applyLocal(plan), &refused); err != nil {
+			return plan, JoinSecretRefusal(err, refused)
 		}
 	case InitRemote:
 		if plan.Place == InitProjectRoot && plan.Project != nil && plan.Project.Mode == "local" {
-			if err := applyAttach(plan.Directory, plan.Remote, nil); deferSecretRefusal(err, &refused) != nil {
-				return plan, err
+			if err := deferSecretRefusal(applyAttach(plan.Directory, plan.Remote, nil), &refused); err != nil {
+				return plan, JoinSecretRefusal(err, refused)
 			}
 			break
 		}
-		if _, err := applyRemote(plan); deferSecretRefusal(err, &refused) != nil {
-			return plan, err
+		_, remoteErr := applyRemote(plan)
+		if err := deferSecretRefusal(remoteErr, &refused); err != nil {
+			return plan, JoinSecretRefusal(err, refused)
 		}
 	case InitAdopt:
-		if err := applyAdopt(plan); deferSecretRefusal(err, &refused) != nil {
-			return plan, err
+		if err := deferSecretRefusal(applyAdopt(plan), &refused); err != nil {
+			return plan, JoinSecretRefusal(err, refused)
 		}
 	case InitPromote:
-		if err := applyPromote(plan); deferSecretRefusal(err, &refused) != nil {
-			return plan, err
+		if err := deferSecretRefusal(applyPromote(plan), &refused); err != nil {
+			return plan, JoinSecretRefusal(err, refused)
 		}
 	default:
 		return plan, errors.New("no choice to apply")

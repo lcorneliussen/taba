@@ -800,8 +800,8 @@ func applyAdopt(plan InitPlan) error {
 		return err
 	}
 	var refused *SecretRefusalError
-	if err := c.prepareCollection([]string{worktree}); deferSecretRefusal(err, &refused) != nil {
-		return err
+	if err := deferSecretRefusal(c.prepareCollection([]string{worktree}), &refused); err != nil {
+		return JoinSecretRefusal(err, refused)
 	}
 	if err := os.Remove(filepath.Join(staging, adoptJournalFile)); err != nil {
 		return JoinSecretRefusal(err, refused)

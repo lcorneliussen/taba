@@ -300,8 +300,8 @@ func setupAttached(collections []string) error {
 				}
 			}
 		}
-		if err := c.prepareCollection(paths); deferSecretRefusal(err, &refused) != nil {
-			return err
+		if err := deferSecretRefusal(c.prepareCollection(paths), &refused); err != nil {
+			return JoinSecretRefusal(err, refused)
 		}
 	}
 	var failed []error

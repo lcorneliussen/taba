@@ -317,8 +317,8 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		}
 	}
 	var refused *SecretRefusalError
-	if err := target.prepareCollection(paths); deferSecretRefusal(err, &refused) != nil {
-		return result, err
+	if err := deferSecretRefusal(target.prepareCollection(paths), &refused); err != nil {
+		return result, JoinSecretRefusal(err, refused)
 	}
 	ctx := target.Prompts()
 	var branchNote prompts.Text
@@ -420,8 +420,9 @@ func (c *Context) prepareCollection(paths []string) error {
 	}
 	c.reportProgress("linking secrets")
 	var refused *SecretRefusalError
-	if _, err := c.LinkSecrets(SecretLinkOptions{}); deferSecretRefusal(err, &refused) != nil {
-		return errors.Join(err, refusalError(refused))
+	_, linkErr := c.LinkSecrets(SecretLinkOptions{})
+	if err := deferSecretRefusal(linkErr, &refused); err != nil {
+		return JoinSecretRefusal(err, refused)
 	}
 	if err := c.RunHook("secrets.link.post", nil); err != nil {
 		return errors.Join(err, refusalError(refused))

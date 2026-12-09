@@ -87,6 +87,9 @@ func TestAddRepositoriesKeepsRefusalWhenALaterStepFails(t *testing.T) {
 	if rest == nil || !strings.Contains(rest.Error(), "schema_version") || refused == nil || !slices.Equal(refused.Paths, []string{"widget/public.txt"}) {
 		t.Fatalf("want the MCP render failure and the refusal, got %v", err)
 	}
+	if n := strings.Count(err.Error(), "REFUSED (not gitignored): widget/public.txt"); n != 1 {
+		t.Fatalf("refused path reported %d times: %v", n, err)
+	}
 }
 
 func TestAddRepositoriesStartsOnRequestedBase(t *testing.T) {
@@ -281,5 +284,27 @@ func TestNewCollectionKeepsRefusalWhenALaterStepFails(t *testing.T) {
 	refused, rest := SplitSecretRefusal(err)
 	if rest == nil || !strings.Contains(err.Error(), "schema_version") || refused == nil || !slices.Equal(refused.Paths, []string{"widget/public.txt"}) {
 		t.Fatalf("want the MCP render failure and the refusal, got %v", err)
+	}
+	if n := strings.Count(err.Error(), "REFUSED (not gitignored): widget/public.txt"); n != 1 {
+		t.Fatalf("refused path reported %d times: %v", n, err)
+	}
+}
+
+func TestPromoteStyleWrapReportsEachRefusalOnce(t *testing.T) {
+	var refused *SecretRefusalError
+	first := &SecretRefusalError{Paths: []string{"a/x"}}
+	if err := deferSecretRefusal(first, &refused); err != nil {
+		t.Fatal(err)
+	}
+	later := errors.Join(errors.New("render failed"), &SecretRefusalError{Paths: []string{"b/y"}})
+	err := deferSecretRefusal(later, &refused)
+	if err == nil {
+		t.Fatal("render failure dropped")
+	}
+	got := JoinSecretRefusal(fmt.Errorf("wrapped: %w", err), refused).Error()
+	for _, path := range []string{"a/x", "b/y"} {
+		if n := strings.Count(got, "REFUSED (not gitignored): "+path); n != 1 {
+			t.Fatalf("%s reported %d times:\n%s", path, n, got)
+		}
 	}
 }
