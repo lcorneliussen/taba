@@ -355,9 +355,17 @@ func upgradeNotes(dir string, from, to *semver.Version, dryRun bool) ([]ReleaseN
 }
 
 func latestCLIRelease() (string, error) {
-	out, err := forgecli.Command("gh", "api", "repos/"+cliReleaseRepo+"/releases/latest", "--jq", ".tag_name").Output()
+	tag, err := queryLatestCLIRelease()
 	if err != nil {
 		return "", fmt.Errorf("cannot resolve the latest wtc release with gh; pass --version: %w", err)
+	}
+	return tag, nil
+}
+
+func queryLatestCLIRelease() (string, error) {
+	out, err := forgecli.Command("gh", "api", "repos/"+cliReleaseRepo+"/releases/latest", "--jq", ".tag_name").Output()
+	if err != nil {
+		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
 }

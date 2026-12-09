@@ -243,7 +243,8 @@ func newRootCommand(jsonFlag *bool) *cobra.Command {
 	root.AddCommand(commands)
 	doctor := &cobra.Command{Use: "doctor", Short: "Check this collection's configuration and dependencies", Args: cobra.NoArgs,
 		Long: `Check this collection's configuration and dependencies: the registry, git, mise
-and herdr, the harness's compatibility range, the CLI version selection, conventions still in use,
+and herdr, the harness's compatibility range, the CLI version selection, the global taba
+selection in mise, conventions still in use,
 configuration requirements, Bitbucket access and named tunnels.
 
 Under OpenClaw, or with --openclaw, doctor checks the OpenClaw gateway on this
@@ -291,6 +292,8 @@ collection in the workspace for conventions still in use.`}
 		}
 		selection := c.VersionSelection()
 		checks = append(checks, map[string]any{"name": "version", "ok": len(selection.Drift()) == 0, "detail": versionSelectionSummary(selection)})
+		globalPin := c.GlobalPin()
+		checks = append(checks, globalPinCheck(globalPin))
 		findings, err := c.ConventionFindings()
 		if err != nil {
 			return err
@@ -344,9 +347,13 @@ collection in the workspace for conventions still in use.`}
 				if check["name"] == "version" {
 					state = "drift"
 				}
+				if check["name"] == "global-pin" {
+					state = check["state"].(string)
+				}
 			}
 			fmt.Printf("%-15s %-8s %v\n", check["name"], state, check["detail"])
 		}
+		printGlobalPinSection(os.Stdout, globalPin)
 		printConventionSection(os.Stdout, findings)
 		printRequirementsRows(inventory)
 		printNamedTunnelSection(os.Stdout, tunnels)
