@@ -168,14 +168,21 @@ func checkPromoted(t *testing.T, f promoteFixture, crowded bool, before, webBefo
 	if got := adoptTestState(t, filepath.Join(collection, "web")); got != webBefore {
 		t.Fatalf("web state changed:\nbefore:\n%s\nafter:\n%s", webBefore, got)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(f.appOwner, "worktrees")); len(entries) != 1 {
-		t.Fatalf("the per-user owner should keep only other's worktree: %v", entries)
+	kept, otherKind, otherOwner := 1, LocationAdHoc, f.appOwner
+	if !crowded {
+		kept, otherKind, otherOwner = 0, LocationCollection, filepath.Join(root, ".bare", "app.git")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(f.appOwner, "worktrees")); len(entries) != kept {
+		t.Fatalf("the per-user owner should keep %d worktrees: %v", kept, entries)
 	}
 	if after := adoptTestState(t, filepath.Join(f.other, "app")); after != otherBefore {
 		t.Fatalf("the other ad-hoc collection changed:\nbefore:\n%s\nafter:\n%s", otherBefore, after)
 	}
-	if location, err := DiscoverLocation(f.other); err != nil || location.Kind != LocationAdHoc {
-		t.Fatalf("other is no longer a standalone ad-hoc collection: %v %+v", err, location)
+	if location, err := DiscoverLocation(f.other); err != nil || location.Kind != otherKind {
+		t.Fatalf("other is %v, not %s: %+v", err, otherKind, location)
+	}
+	if common := adoptGit(t, filepath.Join(f.other, "app"), "rev-parse", "--path-format=absolute", "--git-common-dir"); common != otherOwner {
+		t.Fatalf("other's app hangs off %s, not %s", common, otherOwner)
 	}
 	if _, err := os.Stat(filepath.Join(f.webCheckout, "wip.txt")); err != nil {
 		t.Fatalf("the user's checkout lost its own work: %v", err)

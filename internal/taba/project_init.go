@@ -28,6 +28,7 @@ const (
 	InitUnrelatedFolder   InitPlace = "unrelated-folder"
 	InitConflictLocation  InitPlace = "conflict"
 	InitIncompleteProject InitPlace = "incomplete"
+	InitAdHocFolder       InitPlace = "ad-hoc-collections"
 )
 
 // InitChoice is one way to initialize, each with its own flag.
@@ -38,6 +39,7 @@ const (
 	InitRemote  InitChoice = "remote"
 	InitAdopt   InitChoice = "adopt"
 	InitPromote InitChoice = "promote"
+	InitJoin    InitChoice = "join"
 )
 
 // DefaultInitCollection names the first collection of a project set up from
@@ -95,6 +97,7 @@ type InitPlan struct {
 	// ignored files that may move to scoped configuration.
 	Adopt       *AdoptPlan   `json:"adopt,omitempty"`
 	Promote     *PromotePlan `json:"promote,omitempty"`
+	Joins       []*JoinPlan  `json:"joins,omitempty"`
 	name        string
 	promoteRoot string
 }
@@ -156,7 +159,7 @@ func DetectInit(dir string) (InitPlan, error) {
 	if resumableAdopt(&plan) {
 		return plan, nil
 	}
-	if resumablePromote(&plan) {
+	if resumablePromote(&plan) || resumableJoin(&plan) {
 		return plan, nil
 	}
 	inspection, err := InspectProject(plan.Directory, false)
@@ -177,6 +180,10 @@ func DetectInit(dir string) (InitPlan, error) {
 		plan.Next = initializedNext("")
 		if plan.Project != nil && plan.Project.Mode == "local" {
 			plan.Next = append(plan.Next, branding.Text("{{command}} init --remote <url> — attach an existing project repository, keeping this project's owners and checkouts"))
+			if joinable := joinableCollections(plan.Directory); len(joinable) > 0 {
+				plan.Reason = fmt.Sprintf("this is a project root, and ad-hoc collections beside its members can join it: %s", strings.Join(joinable, ", "))
+				plan.Options = append(plan.Options, InitOption{Choice: InitJoin, Flag: "--join", Label: "Join these ad-hoc collections to the project, keeping their checkouts and local work", Default: true})
+			}
 		}
 		return plan, nil
 	case LocationCollection:
@@ -186,6 +193,11 @@ func DetectInit(dir string) (InitPlan, error) {
 		return plan, nil
 	case LocationAdHoc:
 		plan.Place = InitAdHocCollection
+		if root, ok := localProjectRoot(filepath.Dir(plan.Collection)); ok {
+			plan.Reason = "this ad-hoc collection sits in the local project at " + root
+			plan.Options = append(plan.Options, InitOption{Choice: InitJoin, Flag: "--join", Label: "Join the project as a member collection, keeping its checkouts, branches and uncommitted work", Default: true})
+			return plan, nil
+		}
 		plan.Options = append(plan.Options, InitOption{Choice: InitPromote, Flag: "--promote", Label: "Promote this ad-hoc collection to a local project, keeping its checkouts, branches and uncommitted work", Default: true})
 		return plan, nil
 	}
@@ -221,6 +233,12 @@ func DetectInit(dir string) (InitPlan, error) {
 		return plan, err
 	}
 	plan.KeptVersion = keptCLIVersion(plan.Directory, plan.Kept)
+	if collections := AdHocCollectionsIn(plan.Directory); len(collections) > 0 {
+		plan.Place, plan.Blocking = InitAdHocFolder, nil
+		plan.Reason = "this folder holds ad-hoc collections: " + strings.Join(collections, ", ")
+		plan.Options = append(plan.Options, InitOption{Choice: InitPromote, Flag: "--promote", Label: "Promote them together into a local project in this folder, each staying where it is with its checkouts and local work", Default: true})
+		return plan, nil
+	}
 	if len(plan.Blocking) > 0 {
 		plan.Place = InitUnrelatedFolder
 		plan.Reason = "the folder is not empty, and nothing in it is moved or guessed at"
@@ -386,6 +404,8 @@ func PlanInit(opt InitOptions) (InitPlan, error) {
 		err = planAdopt(&plan, opt)
 	case InitPromote:
 		err = planPromote(&plan, opt)
+	case InitJoin:
+		err = planJoin(&plan, opt)
 	}
 	return plan, err
 }
@@ -427,6 +447,8 @@ func PlacePhrase(place InitPlace) string {
 		return "conflicting project metadata"
 	case InitIncompleteProject:
 		return "incomplete project metadata"
+	case InitAdHocFolder:
+		return "a folder of ad-hoc collections"
 	}
 	return string(place)
 }
@@ -705,6 +727,20 @@ func ApplyInit(plan InitPlan) (InitPlan, error) {
 		}
 	case InitPromote:
 		if err := deferSecretRefusal(applyPromote(plan), &refused); err != nil {
+			return plan, JoinSecretRefusal(err, refused)
+		}
+		stale := []string{filepath.Join(plan.Promote.Source, ".config")}
+		for _, jp := range plan.Joins {
+			stale = append(stale, jp.Secrets)
+		}
+		restore := withoutStaleRoots(stale...)
+		err := deferSecretRefusal(applyJoins(plan.Joins), &refused)
+		restore()
+		if err != nil {
+			return plan, JoinSecretRefusal(fmt.Errorf("the project at %s is set up with %s, but not every ad-hoc collection beside it joined: %w", plan.Promote.Root, plan.Promote.Name, err), refused)
+		}
+	case InitJoin:
+		if err := deferSecretRefusal(applyJoins(plan.Joins), &refused); err != nil {
 			return plan, JoinSecretRefusal(err, refused)
 		}
 	default:

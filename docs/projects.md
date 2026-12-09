@@ -46,7 +46,8 @@ renamed or aliased by these commands.
 | `taba init` / `taba project init` | shipped | Guided setup where it runs; see [Setting a project up](#setting-a-project-up). The two spellings are the same command. |
 | `taba init --adopt` | shipped | Adopts a Git checkout in place into a local project, keeping its history, branches, stashes and uncommitted work; see [Adopting a checkout](#adopting-a-checkout). |
 | `taba init --remote <url>` at a local project root | shipped | Attaches an existing project repository, reusing the project's owners and checkouts. |
-| `taba init --promote` | shipped | Promotes an ad-hoc collection to a local project, keeping its checkouts, branches, stashes and uncommitted work; see [Promoting an ad-hoc collection](#promoting-an-ad-hoc-collection). |
+| `taba init --promote` | shipped | Promotes an ad-hoc collection, together with the ad-hoc collections beside it, to a local project, keeping their checkouts, branches, stashes and uncommitted work; see [Promoting an ad-hoc collection](#promoting-an-ad-hoc-collection). Also runs from the folder that holds them. |
+| `taba init --join` | shipped | Makes an ad-hoc collection in a local project's root a member collection, keeping its checkouts and local work; see [Joining a project](#joining-a-project). |
 | `taba new <slug>` in an ad-hoc collection | shipped | Offers the promotion first, then creates `<slug>` in the project; `--standalone <slug>` makes an ad-hoc sibling instead. |
 | `taba new --standalone [folder] [repo ...]` | shipped | One ad-hoc collection that belongs to no project. |
 
@@ -62,8 +63,10 @@ out where it runs, with the location kinds above, then offers what fits:
 | --- | --- |
 | Empty folder | `--local` (default): an **ad-hoc project**, a local project in this folder with no project repository, remote or publishing. `--remote <url>`: set up from an existing project repository. |
 | Git checkout (`uninitialized`, at its top level) | `--adopt`: adopt the checkout in place into a local project, keeping local work; with `--remote <url>` also attach an existing project repository. A checkout adoption does not support is refused with the reason. |
-| Ad-hoc collection | `--promote`: promote it to a local project, keeping its checkouts and local work; see [Promoting an ad-hoc collection](#promoting-an-ad-hoc-collection). |
-| Project root or member collection | Nothing to initialize: it names the next commands. At a local project root, `--remote <url>` attaches an existing project repository. |
+| Ad-hoc collection | `--promote`: promote it, with the ad-hoc collections beside it, to a local project, keeping its checkouts and local work; see [Promoting an ad-hoc collection](#promoting-an-ad-hoc-collection). |
+| Folder holding ad-hoc collections | `--promote`: promote them together into a local project in this folder, each staying where it is. |
+| Ad-hoc collection in a local project's root | `--join`: make it a member collection of the project; see [Joining a project](#joining-a-project). |
+| Project root or member collection | Nothing to initialize: it names the next commands. At a local project root, `--remote <url>` attaches an existing project repository, and `--join` joins the ad-hoc collections beside its members. |
 | Anything else: a folder with other files, a subfolder of a checkout, conflicting or incomplete metadata | Explains and refuses, naming what is in the way and the alternative. Nothing is guessed or moved. |
 
 A folder holding only a version-manager file (`mise.toml`, `.mise.toml` or
@@ -188,19 +191,31 @@ the same before it creates anything.
 
 Where the project root goes depends on the collection's parent folder:
 
-- **The parent fits** when it holds only this collection, other ad-hoc
-  collections, version-manager files such as `mise.toml`, `.DS_Store`, or a
-  `.config` folder the collections share as their secrets root. It becomes
-  the project root in place; the collection stays where it is as a member
-  collection, and the other ad-hoc collections stay standalone. A `.config`
-  already there stays and becomes the project's secrets root. It counts only
-  when the collection names it as its secrets root or has no secrets of its
-  own; otherwise the collection moves one level down.
+- **The parent fits** when it holds only ad-hoc collections, version-manager
+  files such as `mise.toml`, `.DS_Store`, a `.config` folder they share as
+  their secrets root, and their own owners in `.bare/`. It becomes the
+  project root in place, and every ad-hoc collection there becomes a member
+  collection where it is: the one promotion runs in, and each of the others,
+  which [join](#joining-a-project) the new project. A `.config` already there
+  stays and becomes the project's secrets root. It counts when one of the
+  collections names it as its secrets root, or when none of them has
+  secrets of its own. An owner in `.bare/<repo>.git` that a collection
+  records for `<repo>` is taken along as the project's owner of it rather
+  than mirrored again.
 - **Otherwise the collection moves one level down.** Its own folder becomes
   the project root and everything in it moves into `main/` by renaming, not
   copying. `--collection <name>` (or the answer on a terminal) names it.
   Other processes working in a subfolder of the collection are refused, since
-  they would lose their place.
+  they would lose their place. The plan lists each entry of the parent that
+  is in the way of the in-place layout, with what to do about it, such as
+  `notes.txt: not a collection, move it out`; move them and plan again to
+  keep every collection where it is.
+
+`taba init` run in the folder itself finds the ad-hoc collections in it and
+offers `--promote` for all of them. From there every collection must stay
+where it is, so anything in the way is refused, named. The collection whose
+settings and hooks are the fullest provides the project's configuration;
+promotion run inside one of them makes the same choice.
 
 ```text
 Parent fits:                     Moves down:
@@ -210,7 +225,7 @@ ws/                              task/                 project root
   .taba/project.toml               .taba/project.toml
   .taba/config/repos.yml           .taba/config/repos.yml
   task/   (member collection)      main/               the collection, moved down
-  other/  (still ad-hoc)             api/  .env.collection  SCOPE.md ...
+  other/  (member collection)        api/  .env.collection  SCOPE.md ...
 ```
 
 Each owner the collection uses, from the per-user cache or a checkout of
@@ -241,6 +256,40 @@ journal in `.taba-promoting/` at the new root. The journal stays until every
 re-pointed worktree shows the same state and the collection is set up as
 `taba new` sets one up; `taba init` run again at the root or anywhere below it
 completes an interrupted promotion rather than starting another.
+
+## Joining a project
+
+An ad-hoc collection whose folder is in a local project's root joins it with
+`taba init --join`, run in the collection, or at the root for every such
+collection there. Promoting a group of ad-hoc collections joins the others
+the same way. `--dry-run` shows the plan.
+
+Each repository joins the project's registry, unless the project registers
+it already under the same remote. The project's owner of each repository
+gets every branch, tag and stash of the collection's owner that it lacks,
+with the objects behind them, hard-linked where possible and without
+fetching; a branch only moves forward. A repository the project has no
+owner for yet gets a mirror, as promotion makes one. The collection's
+worktrees are then re-pointed at the project's owners, still on their branch
+or detached HEAD with their index and uncommitted work. Its secrets join the
+project's secrets root, identical files skipped, and links in its worktrees
+follow. Its own registry and settings folder and a secrets root inside it
+are removed, and it becomes a member collection where it is.
+
+Before anything changes, joining refuses, naming the conflict:
+
+- two collections registering one name for different remotes;
+- a secret that differs from the project's at the same path;
+- a setting the project does not set the same way, or a file of the
+  collection's configuration folder, such as a hook, that the project's
+  lacks;
+- a branch or tag that moved apart between the owners, a branch checked out
+  in two worktrees, or an owner hook that differs;
+- what promotion refuses, such as an operation in progress or a lock file.
+
+A journal in `.taba-joining/` in the collection lets `taba init` run again
+complete an interrupted join. A group promotion stopped part way leaves a
+project with some members; `taba init --join` at its root joins the rest.
 
 From an ad-hoc collection, `taba new <slug>` shows the plan and offers:
 

@@ -26,6 +26,7 @@ var initInput io.Reader = os.Stdin
 
 type initFlags struct {
 	local, adopt, promote bool
+	join                  bool
 	remote                string
 	collection, ref       string
 	config                []string
@@ -57,9 +58,16 @@ func initCommand(use string, asJSON *bool) *cobra.Command {
                              an existing project repository
   ad-hoc collection          --promote: promote it to a local project, keeping
                              its checkouts, branches, stashes and uncommitted
-                             work; --collection names it if it moves down
+                             work, together with the ad-hoc collections beside
+                             it; --collection names it if it moves down
+  folder of ad-hoc           --promote: promote them together into a local
+  collections                project in this folder, each staying where it is
+  ad-hoc collection in a     --join: make it a member collection of the
+  local project root         project, keeping its checkouts and local work
   local project root         --remote <url>: attach an existing project
-                             repository, keeping owners and checkouts
+                             repository, keeping owners and checkouts;
+                             --join: join the ad-hoc collections beside its
+                             members
   project root or collection nothing to initialize; shows the next commands
   anything else              explains and refuses; nothing is guessed or moved
 
@@ -74,10 +82,11 @@ before anything moves. An interrupted adoption is completed by running init
 again in the same folder.
 
 Promoting an ad-hoc collection makes its parent folder the project root when
-that folder holds only this collection, other ad-hoc collections and
-version-manager files; the collection stays where it is. Otherwise the
-collection's own folder becomes the root and the collection moves one level
-down into main/ (or --collection <name>). Each owner is mirrored into the
+that folder holds only ad-hoc collections, version-manager files, a .config
+they share and their own owners in .bare/; every collection there stays where
+it is and joins the project. Otherwise the plan names each entry in the way
+and what to do about it, and the collection's own folder becomes the root and
+the collection moves one level down into main/ (or --collection <name>). Each owner is mirrored into the
 project's .bare/ and the collection's worktrees are re-pointed at the mirror;
 the old owner, from the per-user cache or a checkout of yours, stays where it
 is for the other worktrees that use it. The registry, settings, hooks and
@@ -85,6 +94,14 @@ secrets root become the project's. HEAD, status, refs and stashes of each
 worktree are checked after the move, and running init again completes an
 interrupted promotion. From an ad-hoc collection, {{command}} new <slug>
 offers the same promotion before it creates <slug>.
+
+Joining an ad-hoc collection to a local project re-points its worktrees at the
+project's owners, after copying in every branch, tag and stash the project's
+owners lack, merges its registry and secrets into the project's, and makes it
+a member collection where it is. Two collections that register one name for
+different remotes, a secret that differs at the same path, a setting that
+differs from the project's or a branch that moved apart are refused, named,
+before anything changes.
 
 A folder holding only a version-manager file such as the mise.toml that
 mise use writes, or Finder's .DS_Store, counts as empty. The file is kept, and the {{command}} release
@@ -103,6 +120,8 @@ standalone collection, what {{command}} init used to make, is
   {{command}} init --local --yes
   {{command}} init --remote git@example.com:example-org/project.git --dry-run
   {{command}} init --adopt --config .env --dry-run
+  {{command}} init --promote --dry-run
+  {{command}} init --join --dry-run
   {{command}} project init ~/Code/example --remote https://example.com/example-org/project.git --yes`),
 		Args: cobra.MaximumNArgs(1),
 	}
@@ -110,7 +129,8 @@ standalone collection, what {{command}} init used to make, is
 	cmd.Flags().StringVar(&f.remote, "remote", "", "Empty folder: set up from this existing project repository; with --adopt or at a local project root: attach it")
 	cmd.Flags().BoolVar(&f.adopt, "adopt", false, "Git checkout: adopt it in place into a local project, keeping local work")
 	cmd.Flags().StringArrayVar(&f.config, "config", nil, "With --adopt: move this ignored file to scoped configuration and link it back (repeatable)")
-	cmd.Flags().BoolVar(&f.promote, "promote", false, "Ad-hoc collection: promote it to a local project, keeping its checkouts")
+	cmd.Flags().BoolVar(&f.promote, "promote", false, "Ad-hoc collection or a folder of them: promote them together to a local project, keeping their checkouts")
+	cmd.Flags().BoolVar(&f.join, "join", false, "Ad-hoc collection in a local project root, or that root: join the project as member collections, keeping their checkouts")
 	cmd.Flags().StringVar(&f.collection, "collection", "", "With --remote or --adopt: name of the first collection (default main); with --promote: the collection's name when it moves one level down (default main)")
 	cmd.Flags().StringVar(&f.ref, "ref", "", "With --remote: start the first collection's project repository at this ref, such as origin/main (default: the ref its registry declares); with --adopt: the repository's development base (default: what origin/HEAD names, else origin/main or origin/master)")
 	cmd.Flags().BoolVarP(&f.yes, "yes", "y", false, "Apply the plan without asking")
@@ -145,8 +165,11 @@ func (f initFlags) choice() (taba.InitChoice, error) {
 	if f.promote {
 		chosen = append(chosen, taba.InitPromote)
 	}
+	if f.join {
+		chosen = append(chosen, taba.InitJoin)
+	}
 	if len(chosen) > 1 {
-		return "", errors.New("choose one of --local, --remote, --adopt and --promote")
+		return "", errors.New("choose one of --local, --remote, --adopt, --promote and --join")
 	}
 	choice := taba.InitChoice("")
 	if len(chosen) == 1 {
@@ -359,6 +382,12 @@ func initText(plan taba.InitPlan) string {
 	if len(plan.Blocking) > 0 {
 		fmt.Fprintf(&b, "In the way: %s\n", strings.Join(plan.Blocking, ", "))
 	}
+	if plan.Promote != nil && len(plan.Promote.InTheWay) > 0 {
+		fmt.Fprintf(&b, "Not in place: %s cannot become the project root, because of:\n", filepath.Dir(plan.Promote.Source))
+		for _, e := range plan.Promote.InTheWay {
+			fmt.Fprintf(&b, "  %s: %s\n", e.Entry, e.Detail)
+		}
+	}
 	if plan.Choice == "" && len(plan.Options) > 0 {
 		b.WriteString("Options:\n")
 		for i, o := range plan.Options {
@@ -410,12 +439,25 @@ func appliedText(plan taba.InitPlan) string {
 		}
 	case taba.InitPromote:
 		fmt.Fprintf(&b, "done: promoted the ad-hoc collection to the project at %s; the collection is now %s\n", plan.Promote.Root, plan.Promote.Collection)
+		if len(plan.Joins) > 0 {
+			fmt.Fprintf(&b, "joined: %s\n", joinNames(plan.Joins))
+		}
+	case taba.InitJoin:
+		fmt.Fprintf(&b, "done: joined %s to the project at %s\n", joinNames(plan.Joins), plan.Directory)
 	}
 	b.WriteString("next:\n")
 	for _, n := range plan.Next {
 		fmt.Fprintf(&b, "  %s\n", n)
 	}
 	return b.String()
+}
+
+func joinNames(joins []*taba.JoinPlan) string {
+	names := make([]string, 0, len(joins))
+	for _, jp := range joins {
+		names = append(names, jp.Name)
+	}
+	return strings.Join(names, ", ")
 }
 
 func displayPath(root, path string) string {
