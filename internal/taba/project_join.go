@@ -870,8 +870,11 @@ func applyJoin(plan *JoinPlan) error {
 		}
 		switch to := owner(*r); {
 		case sameCanonicalPath(r.From, to):
+			err = projectOwnerFetch(to, r.Remote)
 		case exists(to):
-			err = mergeOwner(r.From, to)
+			if err = mergeOwner(r.From, to); err == nil {
+				err = projectOwnerFetch(to, r.Remote)
+			}
 		default:
 			err = mirrorOwner(r.From, to, r.Remote)
 		}
@@ -925,9 +928,11 @@ func applyJoin(plan *JoinPlan) error {
 			worktrees[r.Name] = filepath.Join(collection, r.Worktree)
 		}
 	}
-	if j.Secrets != "" && !sameCanonicalPath(j.Secrets, newSecrets) && exists(j.Secrets) {
-		if err := mergeSecretRoot(j.Secrets, newSecrets); err != nil {
-			return err
+	if j.Secrets != "" && !sameCanonicalPath(j.Secrets, newSecrets) {
+		if exists(j.Secrets) {
+			if err := mergeSecretRoot(j.Secrets, newSecrets); err != nil {
+				return err
+			}
 		}
 		if err := followSecretLinks(worktrees, j.Secrets, newSecrets); err != nil {
 			return err

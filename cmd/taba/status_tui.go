@@ -2657,12 +2657,12 @@ func newStatusTUIModel(c *taba.Context, all, procs, reposOnly, noFetch, noClick,
 	if !all && !procs {
 		model.snapshot.Collection = filepath.Base(c.Collection)
 		model.snapshot.Standalone = c.Standalone
-		model.snapshot.AdHoc = c.AdHoc && !c.Standalone
+		model.snapshot.AdHoc = c.AdHoc && !c.Standalone && !all
 		if cached, err := c.ReadScopedStatusSnapshot(); err == nil {
 			// Saved runtime may come from another process for this collection.
 			// Display its original snapshot age until a newer observation replaces it.
 			model.snapshot = cached
-			model.snapshot.AdHoc = c.AdHoc && !c.Standalone
+			model.snapshot.AdHoc = c.AdHoc && !c.Standalone && !all
 			model.snapshot.Version = nil
 			model.snapshotLoaded = true
 			model.lastRefresh = statusSnapshotTime(cached)

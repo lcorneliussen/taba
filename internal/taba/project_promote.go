@@ -1055,22 +1055,22 @@ func adoptOwnerAlong(from, owner, remote string) error {
 			return err
 		}
 	}
+	if err := projectOwnerFetch(owner, remote); err != nil {
+		return err
+	}
+	_, err := gitOutput("--git-dir="+owner, "remote", "set-url", "origin", remote)
+	return err
+}
+
+func projectOwnerFetch(owner, remote string) error {
 	_, _ = gitOutput("--git-dir="+owner, "config", "--unset-all", "remote.origin.mirror")
 	if _, err := gitOutput("--git-dir="+owner, "remote", "get-url", "origin"); err != nil {
-		_, err = gitOutput("--git-dir="+owner, "remote", "add", "origin", remote)
-		if err != nil {
+		if _, err := gitOutput("--git-dir="+owner, "remote", "add", "origin", remote); err != nil {
 			return err
 		}
 	}
-	for _, args := range [][]string{
-		{"remote", "set-url", "origin", remote},
-		{"config", "--replace-all", "remote.origin.fetch", gitref.RemoteBranch("origin", "*").FetchSpec()},
-	} {
-		if _, err := gitOutput(append([]string{"--git-dir=" + owner}, args...)...); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := gitOutput("--git-dir="+owner, "config", "--replace-all", "remote.origin.fetch", gitref.RemoteBranch("origin", "*").FetchSpec())
+	return err
 }
 
 func mirrorOwner(from, owner, remote string) error {
