@@ -59,17 +59,22 @@ func sandboxCatchUp(gw *openclaw.HTTPGateway, cont, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	var summary []string
 	ctx := gatewayPromptContext(strings.TrimPrefix(r.Branch, openclaw.BranchPrefix), nil)
+	return emitSandboxCatchUp(ctx, r, asJSON)
+}
+
+func emitSandboxCatchUp(ctx prompts.Context, r openclaw.SandboxCatchUp, asJSON bool) error {
+	var summary []string
 	switch {
 	case len(r.Conflicts) > 0:
 		text, err := prompts.Render(ctx, "openclaw.sandbox-conflicts", map[string]string{
 			"base": gitref.RemoteBranch("origin", r.Base).Short(), "paths": strings.Join(r.Conflicts, ", "),
 		})
 		if err != nil {
-			return err
+			summary = append(summary, "merge stopped with conflicts in "+strings.Join(r.Conflicts, ", "), promptGuidanceWarning(err))
+		} else {
+			summary = append(summary, text.String())
 		}
-		summary = append(summary, text.String())
 	case r.Merged:
 		summary = append(summary, fmt.Sprintf("merged %s into %s", gitref.RemoteBranch("origin", r.Base).Short(), r.Branch))
 	case r.Note != "":
@@ -84,9 +89,10 @@ func sandboxCatchUp(gw *openclaw.HTTPGateway, cont, asJSON bool) error {
 	if len(r.Unstashed) > 0 {
 		text, err := prompts.Render(ctx, "openclaw.sandbox-unstashed", map[string]string{"paths": strings.Join(r.Unstashed, ", ")})
 		if err != nil {
-			return err
+			summary = append(summary, "restored edits conflict in "+strings.Join(r.Unstashed, ", "), promptGuidanceWarning(err))
+		} else {
+			summary = append(summary, text.String())
 		}
-		summary = append(summary, text.String())
 	}
 	return emit(envelope{OK: true, Data: r, Summary: strings.Join(summary, "\n")}, asJSON)
 }

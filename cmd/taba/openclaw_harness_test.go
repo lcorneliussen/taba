@@ -714,3 +714,28 @@ func TestAddRepoUnlistedChoicesRunAsPrinted(t *testing.T) {
 		}
 	}
 }
+
+func TestAddRepoPlanSurvivesUnavailableGuidance(t *testing.T) {
+	state, git := harnessGateway(t)
+	const remote = "https://github.com/example-org/platform-harness"
+	withGatewayConfig(t, `{"harnesses":[{"name":"platform","remote":"`+remote+`","ref":"develop"}]}`)
+	clone := filepath.Join(state, "repos", "platform-harness")
+	prompt := filepath.Join(clone, "prompts", "openclaw", "plan-tool.md")
+	if err := os.MkdirAll(filepath.Dir(prompt), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(prompt, []byte("{{unknown}}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git(clone, "add", "prompts")
+	git(clone, "commit", "-m", "add invalid plan guidance")
+	git(clone, "update-ref", "refs/remotes/origin/develop", "HEAD")
+	intents, err := addRepoPlan(t, "api", "--worktree", "sample")
+	if err != nil || len(intents) != 2 {
+		t.Fatalf("add-repo plan: %+v (%v)", intents, err)
+	}
+	folder := openclaw.CollectionFolder(state, "sample")
+	if name, _, err := taba.GatewayHarness(folder); err != nil || name != "platform" {
+		t.Fatalf("collection binding: %q (%v)", name, err)
+	}
+}

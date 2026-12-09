@@ -4,6 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+	"golang.org/x/sys/unix"
 )
 
 // LinkedRepo is a repository of a collection whose worktree someone else
@@ -114,31 +119,89 @@ func RecordGatewayHarnessAt(dir, name, remote, ref string) error {
 	if err != nil {
 		return err
 	}
-	current, _, err := GatewayHarness(dir)
-	if err != nil {
-		return err
-	}
-	if current == name {
-		return nil
-	}
-	if current != "" {
-		return fmt.Errorf("collection %s already uses harness %s", filepath.Base(dir), current)
-	}
 	config, err := configInput(c.Harness)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(config, os.O_APPEND|os.O_WRONLY, 0o644)
+	config, err = filepath.EvalSymlinks(config)
 	if err != nil {
 		return err
 	}
-	section := fmt.Sprintf("\n[openclaw]\nharness = %q\nharness_remote = %q\n", name, remote)
-	if ref != "" {
-		section += fmt.Sprintf("harness_ref = %q\n", ref)
-	}
-	if _, err := f.WriteString(section); err != nil {
-		f.Close()
+	lock, err := os.OpenFile(config+".gateway-harness.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
 		return err
 	}
-	return f.Close()
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(config)
+	if err != nil {
+		return err
+	}
+	var existing Config
+	meta, err := toml.Decode(string(data), &existing)
+	if err != nil {
+		return err
+	}
+	current := existing.OpenClaw.Harness
+	if current != "" && current != name {
+		return fmt.Errorf("collection %s already uses harness %s", filepath.Base(dir), current)
+	}
+	switch {
+	case current == "" && name != "":
+		data = fmt.Appendf(data, "\n[openclaw]\nharness = %q\nharness_remote = %q\n", name, remote)
+		if ref != "" {
+			data = fmt.Appendf(data, "harness_ref = %q\n", ref)
+		}
+	case ref == "" || meta.IsDefined("openclaw", "harness_ref"):
+		return nil
+	default:
+		data, err = insertGatewayHarnessRef(data, ref)
+		if err != nil {
+			return err
+		}
+	}
+	info, err := os.Stat(config)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(config), ".gateway-harness-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if err := f.Chmod(info.Mode().Perm()); err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), config)
+}
+
+var gatewayHarnessTable = regexp.MustCompile(`(?m)^[ \t]*\[[ \t]*(?:openclaw|"openclaw"|'openclaw')[ \t]*\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)`)
+
+func insertGatewayHarnessRef(data []byte, ref string) ([]byte, error) {
+	for _, match := range gatewayHarnessTable.FindAllIndex(data, -1) {
+		end := match[1]
+		newline := "\n"
+		if strings.HasSuffix(string(data[match[0]:end]), "\r\n") {
+			newline = "\r\n"
+		}
+		insert := fmt.Sprintf("harness_ref = %q%s", ref, newline)
+		if data[end-1] != '\n' {
+			insert = newline + insert
+		}
+		candidate := append(append(append([]byte(nil), data[:end]...), insert...), data[end:]...)
+		var decoded Config
+		if _, err := toml.Decode(string(candidate), &decoded); err == nil && decoded.OpenClaw.HarnessRef == ref {
+			return candidate, nil
+		}
+	}
+	return nil, fmt.Errorf("could not update the existing OpenClaw binding table")
 }

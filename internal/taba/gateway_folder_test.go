@@ -106,3 +106,43 @@ func TestGatewayFolderWithAHarnessCalledHarness(t *testing.T) {
 		t.Error("a second harness was recorded")
 	}
 }
+
+func TestRecordGatewayHarnessAtBackfillsExistingBinding(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := filepath.Join(t.TempDir(), "sample")
+	const remote = "https://example.invalid/harness.git"
+	if err := RecordGatewayHarness(dir, "platform", remote); err != nil {
+		t.Fatal(err)
+	}
+	c, err := OpenCollection(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := configInput(c.Harness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = append(original, "\n[other]\nkey = 'preserve this' # local setting\n"...)
+	if err := os.WriteFile(path, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordGatewayHarnessAt(dir, "platform", remote, "develop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordGatewayHarnessAt(dir, "platform", remote, "different"); err != nil {
+		t.Fatal(err)
+	}
+	c, err = OpenCollection(dir)
+	if err != nil || c.Config.OpenClaw.HarnessRef != "develop" ||
+		c.Config.OpenClaw.Harness != "platform" || c.Config.OpenClaw.HarnessRemote != remote {
+		t.Fatalf("updated collection binding: %+v (%v)", c, err)
+	}
+	updated, err := os.ReadFile(path)
+	if err != nil || strings.Replace(string(updated), "harness_ref = \"develop\"\n", "", 1) != string(original) {
+		t.Fatalf("unrelated config changed: %s (%v)", updated, err)
+	}
+}

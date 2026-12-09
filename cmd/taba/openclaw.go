@@ -79,7 +79,8 @@ func printPlan(ctx prompts.Context, plan openclaw.Plan) error {
 		}
 		text, err := prompts.Render(ctx, id, inputs)
 		if err != nil {
-			return err
+			plan.Warnings = append(plan.Warnings, promptGuidanceWarning(err))
+			continue
 		}
 		guidance = append(guidance, text)
 	}
@@ -95,6 +96,10 @@ func printPlan(ctx prompts.Context, plan openclaw.Plan) error {
 		fmt.Fprintln(os.Stderr, branding.Text("{{command}}: warning:"), w)
 	}
 	return nil
+}
+
+func promptGuidanceWarning(err error) string {
+	return fmt.Sprintf("prompt guidance unavailable: %v", err)
 }
 
 func addHostCommands(root *cobra.Command, asJSON *bool) {
@@ -187,9 +192,10 @@ pull request with them. One left out keeps what was recorded before.`,
 		if checkout.Private {
 			text, err := prompts.Render(ctx, "openclaw.publish-sandbox", nil)
 			if err != nil {
-				return err
+				plan.Warnings = append(plan.Warnings, promptGuidanceWarning(err))
+			} else {
+				plan.Warnings = append(plan.Warnings, text.String())
 			}
-			plan.Warnings = append(plan.Warnings, text.String())
 		} else if proposal, err := checkout.Propose(opt.Title, opt.Body); err != nil {
 			return fmt.Errorf("cannot record the title and description: %w", err)
 		} else if proposal == nil || proposal.Title == "" || proposal.Body == "" {
@@ -202,9 +208,10 @@ pull request with them. One left out keeps what was recorded before.`,
 			}
 			text, err := prompts.Render(ctx, "openclaw.publish-proposal", map[string]string{"missing": what, "branch": checkout.Branch()})
 			if err != nil {
-				return err
+				plan.Warnings = append(plan.Warnings, promptGuidanceWarning(err))
+			} else {
+				plan.Warnings = append(plan.Warnings, text.String())
 			}
-			plan.Warnings = append(plan.Warnings, text.String())
 		}
 		return printPlan(ctx, plan)
 	}

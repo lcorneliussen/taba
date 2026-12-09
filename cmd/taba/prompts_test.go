@@ -142,6 +142,9 @@ func TestOpenClawPromptSources(t *testing.T) {
 	}
 
 	folder := openclaw.NewCollectionFolder(state, "sample", "platform")
+	if err := taba.RecordGatewayHarness(folder, "platform", remote); err != nil {
+		t.Fatal(err)
+	}
 	if err := taba.RecordGatewayHarnessAt(folder, "platform", remote, "develop"); err != nil {
 		t.Fatal(err)
 	}
