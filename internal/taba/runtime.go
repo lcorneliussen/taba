@@ -88,6 +88,9 @@ type RuntimeItem struct {
 	// TunnelIntent is the explicit collection choice: on, off, stale, or empty
 	// when no choice exists.
 	TunnelIntent string `json:"tunnel_intent,omitempty"`
+	// TunnelStoppedHere marks a named tunnel this collection stopped although
+	// its policy starts it with the service.
+	TunnelStoppedHere bool `json:"tunnel_stopped_here,omitempty"`
 	// Lifecycle describes a missing intended tunnel or a changed declaration
 	// that requires a fresh choice.
 	Lifecycle string `json:"lifecycle,omitempty"`

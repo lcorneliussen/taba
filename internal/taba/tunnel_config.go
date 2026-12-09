@@ -165,6 +165,9 @@ type tunnelEffectiveEntry struct {
 	// policy left them out (see tunnel_derived.go). Absent for explicit values,
 	// so definitions without derived options keep their recorded digests.
 	Derived []string `json:"derived,omitempty"`
+	// StoppedHere marks a collection start-off selection, as --stop writes,
+	// that keeps off an entry the project would otherwise start.
+	StoppedHere bool `json:"-"`
 }
 
 // A collection entry replaces the complete project entry. A tombstone remains
@@ -203,6 +206,11 @@ func effectiveTunnelPolicy(project, collection tunnelPolicy, services map[string
 				entry = tunnelEffectiveEntry{Key: key, Source: policy.Source, Scope: scope}
 			}
 			value := on
+			wanted := entry.Policy.StartWithService
+			if entry.Selected != nil {
+				wanted = *entry.Selected
+			}
+			entry.StoppedHere = index == 1 && !on && wanted
 			entry.Selected = &value
 			merged[key] = entry
 		}

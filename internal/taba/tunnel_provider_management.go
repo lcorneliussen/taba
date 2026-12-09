@@ -195,7 +195,7 @@ func (p *tunnelProviderRuntime) reserveTailscale(ctx context.Context, call tunne
 						continue
 					}
 					if tailscaleReservationOverlap(receipt.ID, candidate.ID) {
-						return fmt.Errorf("Tailscale listener/path is reserved by another named entry")
+						return fmt.Errorf("Tailscale listener/path is reserved by another named entry: held by %s/%s", filepath.Base(collection), entry.Key)
 					}
 				}
 			}
