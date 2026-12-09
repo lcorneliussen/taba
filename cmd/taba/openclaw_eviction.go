@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/gitref"
 	"taba.sh/taba/internal/openclaw"
+	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/taba"
 )
 
@@ -171,8 +171,10 @@ func missingGatewayCheckouts(stateDir, folder, name string, read nativeRecords) 
 		return missing, err
 	}
 	records, listErr := read()
+	ctx := gatewayPromptContext(name, nil)
 	for i := range missing {
 		classifyMissing(&missing[i], stateDir, name, records, listErr)
+		missing[i].Recover = recoverAdvice(ctx, missing[i], name)
 	}
 	return missing, nil
 }
@@ -224,21 +226,27 @@ func classifyMissing(m *missingCheckout, stateDir, name string, records []native
 	if project != "" && openclaw.HasRemoteBranch(project, m.Branch) {
 		m.RemoteBranch = gitref.RemoteBranch("origin", m.Branch).Short()
 	}
-	m.Recover = recoverAdvice(*m, name)
 }
 
-func recoverAdvice(m missingCheckout, name string) string {
+func recoverAdvice(ctx prompts.Context, m missingCheckout, name string) string {
+	var text prompts.Text
+	var err error
 	switch m.Recovery {
 	case RecoveryRestorable:
-		return fmt.Sprintf("restore it with Restore on the Collection card, or ask a gateway admin to run `openclaw worktrees restore %s` (restoring needs operator.admin)", m.WorktreeID)
+		text, err = prompts.Render(ctx, "openclaw.recovery-restore", map[string]string{"id": m.WorktreeID})
 	case RecoveryUnknown:
-		return "use Restore on the Collection card if it offers one, or ask a gateway admin to check `openclaw worktrees list`"
+		text, err = prompts.Render(ctx, "openclaw.recovery-unknown", nil)
+	default:
+		start := "no pushed " + m.Branch + " exists, so a fresh worktree starts from the base and work that was never pushed is not in it"
+		if m.RemoteBranch != "" {
+			start = "a fresh worktree continues from " + m.RemoteBranch
+		}
+		text, err = prompts.Render(ctx, "openclaw.recovery-replace", map[string]string{"start": start, "repo": m.Repo, "collection": name})
 	}
-	from := "no pushed " + m.Branch + " exists, so a fresh worktree starts from the base and work that was never pushed is not in it"
-	if m.RemoteBranch != "" {
-		from = "a fresh worktree continues from " + m.RemoteBranch
+	if err != nil {
+		return "recovery guidance unavailable: " + err.Error()
 	}
-	return fmt.Sprintf(branding.Text("nothing can be restored; %s. Ask the person first, then: {{command}} add-repo %s --worktree %s --replace-missing"), from, m.Repo, name)
+	return text.String()
 }
 
 // missingCheckoutsError explains missing checkouts as one error: what the

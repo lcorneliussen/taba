@@ -34,13 +34,23 @@ const (
 	Public  Audience = "public"
 )
 
-// Context selects where prompts resolve from. An empty Harness means no
-// project layer. A Public audience never reads or applies project overrides
-// (#221); it only notes that one exists.
 type Context struct {
-	Harness  string
-	Defaults fs.FS
-	Audience Audience
+	Harness      string
+	Project      fs.FS
+	ProjectLabel string
+	Unavailable  string
+	Defaults     fs.FS
+	Audience     Audience
+}
+
+func (ctx Context) project() (fs.FS, string) {
+	if ctx.Project != nil {
+		return ctx.Project, ctx.ProjectLabel
+	}
+	if ctx.Harness != "" {
+		return os.DirFS(ctx.Harness), ctx.Harness
+	}
+	return nil, ""
 }
 
 type Definition struct {
@@ -143,42 +153,48 @@ func Resolve(ctx Context, id string) (Resolution, error) {
 	}
 	body := def.Body
 	prov.Source, prov.File = SourceEmbedded, "embedded:prompts/"+def.Path
-	if ctx.Harness != "" {
-		override := filepath.Join(ctx.Harness, "prompts", filepath.FromSlash(def.Path))
-		if ctx.Audience == Public {
-			if _, err := os.Lstat(override); err == nil {
-				prov.Skipped = append(prov.Skipped, Skip{File: override, Reason: "public audience uses embedded text"})
-			}
-			return Resolution{Provenance: prov, Body: body}, nil
+	project, label := ctx.project()
+	if project == nil {
+		if ctx.Unavailable != "" {
+			prov.Skipped = append(prov.Skipped, Skip{Reason: ctx.Unavailable})
 		}
-		raw, err := os.ReadFile(override)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
-			return Resolution{}, err
-		default:
-			project, err := Parse(def.Path, raw)
-			if err != nil {
-				return Resolution{}, fmt.Errorf("%s: %w", override, err)
-			}
-			if project.ID != "" && project.ID != id {
-				return Resolution{}, fmt.Errorf("%s declares id %q, expected %q", override, project.ID, id)
-			}
-			if err := checkPlaceholders(project.Body, def.Inputs); err != nil {
-				return Resolution{}, fmt.Errorf("%s: %w", override, err)
-			}
-			body = project.Body
-			prov.Source, prov.File = SourceProject, override
+		return Resolution{Provenance: prov, Body: body}, nil
+	}
+	name := path.Join("prompts", def.Path)
+	override := displayPath(label, name)
+	if ctx.Audience == Public {
+		if _, err := fs.Stat(project, name); err == nil {
+			prov.Skipped = append(prov.Skipped, Skip{File: override, Reason: "public audience uses embedded text"})
 		}
-		base := filepath.Join(ctx.Harness, "prompts", BaseDir, filepath.FromSlash(def.Path))
-		if raw, err := os.ReadFile(base); err == nil {
-			prov.BaseFile = base
-			if recorded, err := Parse(def.Path, raw); err == nil && recorded.Version > 0 {
-				prov.BaseVersion = recorded.Version
-			}
-			embedded, _ := fs.ReadFile(ctx.Defaults, def.Path)
-			prov.BaseCurrent = bytes.Equal(raw, embedded)
+		return Resolution{Provenance: prov, Body: body}, nil
+	}
+	raw, err := fs.ReadFile(project, name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return Resolution{}, err
+	default:
+		custom, err := Parse(def.Path, raw)
+		if err != nil {
+			return Resolution{}, fmt.Errorf("%s: %w", override, err)
 		}
+		if custom.ID != "" && custom.ID != id {
+			return Resolution{}, fmt.Errorf("%s declares id %q, expected %q", override, custom.ID, id)
+		}
+		if err := checkPlaceholders(custom.Body, def.Inputs); err != nil {
+			return Resolution{}, fmt.Errorf("%s: %w", override, err)
+		}
+		body = custom.Body
+		prov.Source, prov.File = SourceProject, override
+	}
+	baseName := path.Join("prompts", BaseDir, def.Path)
+	if raw, err := fs.ReadFile(project, baseName); err == nil {
+		prov.BaseFile = displayPath(label, baseName)
+		if recorded, err := Parse(def.Path, raw); err == nil && recorded.Version > 0 {
+			prov.BaseVersion = recorded.Version
+		}
+		embedded, _ := fs.ReadFile(ctx.Defaults, def.Path)
+		prov.BaseCurrent = bytes.Equal(raw, embedded)
 	}
 	return Resolution{Provenance: prov, Body: body}, nil
 }
@@ -253,6 +269,13 @@ func List(ctx Context) ([]Provenance, error) {
 		list = append(list, res.Provenance)
 	}
 	return list, nil
+}
+
+func displayPath(label, name string) string {
+	if strings.HasSuffix(label, ":") {
+		return label + name
+	}
+	return filepath.Join(label, filepath.FromSlash(name))
 }
 
 var placeholder = regexp.MustCompile(`\{\{\s*([^{}\s]+)\s*\}\}`)

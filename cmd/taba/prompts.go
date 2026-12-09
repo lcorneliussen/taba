@@ -7,25 +7,47 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"taba.sh/taba/internal/openclaw"
 	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/taba"
 )
 
 // Outside a collection only the embedded defaults resolve.
 func promptsCommand(asJSON *bool, cwd func() (*taba.Context, error)) *cobra.Command {
-	promptsContext := func() prompts.Context {
-		if c, err := cwd(); err == nil {
-			return c.Prompts()
-		}
-		return prompts.Context{Defaults: taba.PromptDefaults(), Audience: prompts.Private}
-	}
 	group := &cobra.Command{Use: "prompts", Short: "Inspect the agent prompts Taba sends and where each one resolves from"}
+	var collection, remote, ref string
+	group.PersistentFlags().StringVar(&collection, "openclaw-collection", "", "Resolve against this OpenClaw collection")
+	group.PersistentFlags().StringVar(&remote, "harness-remote", "", "Use this OpenClaw harness repository")
+	group.PersistentFlags().StringVar(&ref, "harness-ref", "", "Use this OpenClaw harness branch")
+	promptsContext := func(cmd *cobra.Command) (prompts.Context, error) {
+		if collection != "" && !openclaw.ValidWorktreeName(collection) {
+			return prompts.Context{}, fmt.Errorf("invalid OpenClaw collection %q", collection)
+		}
+		if ref != "" && remote == "" {
+			return prompts.Context{}, fmt.Errorf("--harness-ref requires --harness-remote")
+		}
+		if cmd.Flags().Changed("openclaw-collection") || remote != "" {
+			var harness *openclaw.Harness
+			if remote != "" {
+				harness = &openclaw.Harness{Name: "selected harness", Remote: remote, Ref: ref}
+			}
+			return gatewayPromptContext(collection, harness), nil
+		}
+		if c, err := cwd(); err == nil {
+			return c.Prompts(), nil
+		}
+		return prompts.Context{Defaults: taba.PromptDefaults(), Audience: prompts.Private}, nil
+	}
 	group.AddCommand(&cobra.Command{
 		Use:   "list",
 		Short: "List every prompt ID with its effective source",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			list, err := prompts.List(promptsContext())
+			ctx, err := promptsContext(cmd)
+			if err != nil {
+				return err
+			}
+			list, err := prompts.List(ctx)
 			if err != nil {
 				return err
 			}
@@ -45,7 +67,11 @@ func promptsCommand(asJSON *bool, cwd func() (*taba.Context, error)) *cobra.Comm
 		Short: "Print the effective template for a prompt ID",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			res, err := prompts.Resolve(promptsContext(), args[0])
+			ctx, err := promptsContext(cmd)
+			if err != nil {
+				return err
+			}
+			res, err := prompts.Resolve(ctx, args[0])
 			if err != nil {
 				return err
 			}
@@ -64,7 +90,11 @@ func promptsCommand(asJSON *bool, cwd func() (*taba.Context, error)) *cobra.Comm
 		Short: "Show which file a prompt resolves from, its inputs and recorded base",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			res, err := prompts.Resolve(promptsContext(), args[0])
+			ctx, err := promptsContext(cmd)
+			if err != nil {
+				return err
+			}
+			res, err := prompts.Resolve(ctx, args[0])
 			if err != nil {
 				return err
 			}
@@ -92,5 +122,6 @@ func promptsCommand(asJSON *bool, cwd func() (*taba.Context, error)) *cobra.Comm
 			return nil
 		},
 	})
+	group.AddCommand(promptsRenderCommand(asJSON, promptsContext))
 	return group
 }
