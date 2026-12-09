@@ -72,8 +72,11 @@ func TestPromptsRenderSingleAndBatch(t *testing.T) {
 		var item promptRenderResult
 		if batch {
 			var items []promptRenderResult
-			if err := json.Unmarshal(result.Data, &items); err != nil || len(items) != 1 {
+			if err := json.Unmarshal(result.Data, &items); err != nil || len(items) != 2 {
 				t.Fatalf("batch data: %s (%v)", result.Data, err)
+			}
+			if items[1].Provenance.ID != "openclaw.classifier-repo" || items[1].Text != "Work on app (taba project sample)" {
+				t.Fatalf("second render result: %+v", items[1])
 			}
 			item = items[0]
 		} else if err := json.Unmarshal(result.Data, &item); err != nil {
@@ -93,7 +96,7 @@ func TestPromptsRenderSingleAndBatch(t *testing.T) {
 	asJSON := true
 	cmd := promptsCommand(&asJSON, func() (*taba.Context, error) { return nil, errors.New("not in a collection") })
 	cmd.SetArgs([]string{"render", "--requests", "-"})
-	cmd.SetIn(strings.NewReader(`[{"id":"openclaw.separate","inputs":{"repo":"app=v2","collection":"sample"}}]`))
+	cmd.SetIn(strings.NewReader(`[{"id":"openclaw.separate","inputs":{"repo":"app=v2","collection":"sample"}},{"id":"openclaw.classifier-repo","inputs":{"repo":"app","project":"sample"}}]`))
 	data, err := recoveryOutput(t, cmd.Execute)
 	if err != nil {
 		t.Fatal(err)

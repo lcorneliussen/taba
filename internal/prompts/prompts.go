@@ -34,9 +34,6 @@ const (
 	Public  Audience = "public"
 )
 
-// Context selects where prompts resolve from. An empty Harness means no
-// project layer. A Public audience never reads or applies project overrides
-// (#221); it only notes that one exists.
 type Context struct {
 	Harness      string
 	Project      fs.FS

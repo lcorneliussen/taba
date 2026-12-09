@@ -94,6 +94,16 @@ func (g gitRefFS) ReadFile(name string) ([]byte, error) {
 	return cmd.Output()
 }
 
+func (g gitRefFS) Stat(name string) (fs.FileInfo, error) {
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrInvalid}
+	}
+	if !g.files[name] {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrNotExist}
+	}
+	return &refFile{name: filepath.Base(name)}, nil
+}
+
 func (g gitRefFS) Open(name string) (fs.File, error) {
 	data, err := g.ReadFile(name)
 	if err != nil {

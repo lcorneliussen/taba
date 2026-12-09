@@ -635,6 +635,7 @@ test("the suggest action asks wtc projects once a minute, the decision model fir
   const actions = new Map();
   let projectRuns = 0;
   let decide = null;
+  let renderFails = false;
   const agents = [];
   plugin.register({
     pluginConfig: {},
@@ -643,7 +644,7 @@ test("the suggest action asks wtc projects once a minute, the decision model fir
       state: { resolveStateDir: () => "/nonexistent" },
       agent: { session: { listSessionEntries: () => [], getSessionEntry: async () => undefined } },
       system: { runCommandWithTimeout: async (argv, options) => {
-        if (argv[1] === "prompts") return promptRenderReply(options);
+        if (argv[1] === "prompts") return renderFails ? { code: 1 } : promptRenderReply(options);
         if (argv[1] === "projects") projectRuns += 1;
         return { code: 0, stdout: argv[1] === "projects" ? JSON.stringify({ ok: true, data: { projects: PROJECTS } }) : "", stderr: "" };
       } },
@@ -666,6 +667,10 @@ test("the suggest action asks wtc projects once a minute, the decision model fir
   assert.equal((await suggest("hello")).result, null);
   assert.equal((await suggest("")).result, null);
   assert.equal(projectRuns, 1);
+  const priorCalls = agents.length;
+  renderFails = true;
+  assert.equal((await suggest("work on the site")).result, null);
+  assert.equal(agents.length, priorCalls);
 });
 
 test("without a runtime (CLI metadata, setup) the plugin registers nothing", () => {

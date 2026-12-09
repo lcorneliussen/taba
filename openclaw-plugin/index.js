@@ -422,10 +422,10 @@ export async function decideProjects(decisions, agentId, text, projects, renderR
   try {
     rubric = await renderRubric(requests);
   } catch {
-    return { none: true };
+    return { renderFailed: true };
   }
   const timeoutMs = deadline - Date.now();
-  if (timeoutMs <= 0) return { none: true };
+  if (timeoutMs <= 0) return { renderFailed: true };
   const [instructions, none, ...optionsText] = rubric;
   const criteria = Object.fromEntries([["none", none], ...labels.map((label, index) => [label, optionsText[index]])]);
   const message = String(text).slice(0, 2000);
@@ -1125,6 +1125,10 @@ export default {
         let decided = draft ? null : await decideProjects(api.runtime.decisions, action.agentId, text, projects, renderRubric);
         const key = productEnv("WTC_DECISIONS_OPENAI_API_KEY");
         if (!decided && key && !draft) decided = await decideProjects(openaiDecisions({ apiKey: key, model: api.pluginConfig?.decisionModel || undefined }), action.agentId, text, projects, renderRubric);
+        if (decided?.renderFailed) {
+          api.logger?.warn?.("taba: repository suggestion skipped because its prompts could not render");
+          return { ok: true, result: null };
+        }
         return { ok: true, result: decided?.none ? null : decided ?? matchProjects(text, projects) };
       },
     });

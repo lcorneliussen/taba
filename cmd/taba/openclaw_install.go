@@ -66,7 +66,7 @@ another host or in an image build.`,
 		target := filepath.Join(tmp, "wtc")
 		cfg, err := gatewayConfig()
 		if err != nil {
-			return err
+			fmt.Fprintln(os.Stderr, "taba: could not read the OpenClaw harness configuration; using embedded action descriptions")
 		}
 		ctx := openclaw.Prompts(gatewayStateDir(), "", cfg.Find(cfg.DefaultHarness))
 		if err := writeOpenClawPluginWithPrompts(target, version, ctx); err != nil {
