@@ -86,8 +86,9 @@ that folder holds only ad-hoc collections, version-manager files, a .config
 they share and their own owners in .bare/; every collection there stays where
 it is and joins the project. Otherwise the plan names each entry in the way
 and what to do about it, and the collection's own folder becomes the root and
-the collection moves one level down into main/ (or --collection <name>). Each owner is mirrored into the
-project's .bare/ and the collection's worktrees are re-pointed at the mirror;
+the collection moves one level down into main/ (or --collection <name>). Each
+owner is mirrored into the project's .bare/ and the collection's worktrees are
+re-pointed at the mirror;
 the old owner, from the per-user cache or a checkout of yours, stays where it
 is for the other worktrees that use it. The registry, settings, hooks and
 secrets root become the project's. HEAD, status, refs and stashes of each

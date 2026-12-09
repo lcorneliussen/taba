@@ -162,6 +162,10 @@ func TestStatusHeaderSaysAdHoc(t *testing.T) {
 	if header := model.headerLine(); !strings.Contains(header, "task · "+taba.StatusAdHocLabel) {
 		t.Fatalf("TUI header: %s", header)
 	}
+	model.all = true
+	if header := model.headerLine(); strings.Contains(header, taba.StatusAdHocLabel) {
+		t.Fatalf("a workspace sweep is labelled ad-hoc: %s", header)
+	}
 	snapshot.AdHoc = false
 	if table := statusTable(snapshot, true, 120); strings.Contains(table, taba.StatusAdHocLabel) {
 		t.Fatalf("a member collection is labelled ad-hoc:\n%s", table)
