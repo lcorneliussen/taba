@@ -423,9 +423,6 @@ export function matchProjects(text, projects) {
   return best ? { project: best.project, repos: best.repos, source: "match" } : null;
 }
 
-// The same through a decision model (the gateway's, or openaiDecisions): one
-// choice among every project's repositories, and "none". Repositories within
-// half of the chosen one's probability, in its project, come along.
 export async function decideProjects(decisions, agentId, text, projects, renderRubric) {
   if (!decisions?.evaluate && !decisions?.evaluateV2) return null;
   const requests = [{ id: "openclaw.classifier-question" }, { id: "openclaw.classifier-none" }];
@@ -800,7 +797,8 @@ export default {
             inputs: { news: lines.map((line) => "- " + line).join("\n") },
           }], { collection });
           const text = "wtc: pull request news for this collection\n" + body;
-          await api.runtime.system.enqueueSystemEvent(text, { agentId, sessionKey });
+          const accepted = await api.runtime.system.enqueueSystemEvent(text, { agentId, sessionKey });
+          if (accepted === false) throw new Error("OpenClaw did not enqueue the system event");
         });
         if (!count) return;
         // Now, as the gateway's own system event with --mode now does: an

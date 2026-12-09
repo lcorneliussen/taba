@@ -483,7 +483,7 @@ test("the collection's conversation hears what changed, and is woken for it", as
           return { code: 0, stdout: "" };
         },
         enqueueSystemEvent: (text, options) => {
-          if (enqueueFailure) throw new Error("event queue unavailable");
+          if (enqueueFailure) return false;
           events.push({ text, ...options });
         },
         requestHeartbeat: (options) => wakes.push(options),
@@ -548,7 +548,7 @@ test("the collection's conversation hears what changed, and is woken for it", as
   enqueueFailure = true;
   await look();
   assert.equal(events.length, before);
-  assert.match(warnings.at(-1), /event queue unavailable/);
+  assert.match(warnings.at(-1), /did not enqueue the system event/);
   enqueueFailure = false;
   await Promise.all([look(), look()]);
   assert.equal(events.length, before + 1);
