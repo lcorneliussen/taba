@@ -164,8 +164,8 @@ type tunnelEffectiveEntry struct {
 	// Derived names the provider options this collection resolved because the
 	// policy left them out (see tunnel_derived.go). Absent for explicit values,
 	// so definitions without derived options keep their recorded digests.
-	Derived []string `json:"derived,omitempty"`
-	StoppedHere bool `json:"-"`
+	Derived     []string `json:"derived,omitempty"`
+	StoppedHere bool     `json:"-"`
 }
 
 // A collection entry replaces the complete project entry. A tombstone remains
