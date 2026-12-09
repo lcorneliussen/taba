@@ -799,25 +799,26 @@ func applyAdopt(plan InitPlan) error {
 	if err != nil {
 		return err
 	}
-	if err := c.prepareCollection([]string{worktree}); err != nil {
-		return err
+	var refused *SecretRefusalError
+	if err := deferSecretRefusal(c.prepareCollection([]string{worktree}), &refused); err != nil {
+		return JoinSecretRefusal(err, refused)
 	}
 	if err := os.Remove(filepath.Join(staging, adoptJournalFile)); err != nil {
-		return err
+		return JoinSecretRefusal(err, refused)
 	}
 	if err := os.Remove(staging); err != nil {
-		return fmt.Errorf("%s is not empty after the adoption; check what is left in it: %w", staging, err)
+		return JoinSecretRefusal(fmt.Errorf("%s is not empty after the adoption; check what is left in it: %w", staging, err), refused)
 	}
 	if a != nil && a.Attach != "" {
-		if err := applyAttach(root, a.Attach, []string{collection}); err != nil {
+		if err := deferSecretRefusal(applyAttach(root, a.Attach, []string{collection}), &refused); err != nil {
 			var setup attachSetupError
 			if errors.As(err, &setup) {
-				return fmt.Errorf("%s is adopted into %s, but %w", j.Repo, worktree, err)
+				return errors.Join(fmt.Errorf("%s is adopted into %s, but %w", j.Repo, worktree, err), refusalError(refused))
 			}
-			return fmt.Errorf("%s is adopted into %s, but %w. %s", j.Repo, worktree, err, branding.Text("To retry, run {{command}} init --remote "+a.Attach+" at the project root"))
+			return errors.Join(fmt.Errorf("%s is adopted into %s, but %w. %s", j.Repo, worktree, err, branding.Text("To retry, run {{command}} init --remote "+a.Attach+" at the project root")), refusalError(refused))
 		}
 	}
-	return nil
+	return refusalError(refused)
 }
 
 // startAdoption records the checkout's state in a new journal, after

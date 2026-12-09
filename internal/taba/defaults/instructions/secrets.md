@@ -153,7 +153,9 @@ What it will not do:
 
 - **Link a target that is not gitignored.** It refuses and exits nonzero. Add
   the ignore rule in the repo first — never after the fact, when the secret
-  has already been one `git add -A` away from a commit.
+  has already been one `git add -A` away from a commit. `add-repo`, `new` and
+  catch-up still link every other target and finish their other steps, then
+  list each `REFUSED (not gitignored): <repo>/<path>` and exit nonzero.
 - **Link prod-capable paths** (rule 3 below) without `--include-prod`.
 - **Destroy a hand-made copy.** An existing regular file is moved to the
   collection's `.harness-backups/` first — outside every worktree, since a

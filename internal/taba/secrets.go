@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"taba.sh/taba/internal/branding"
 )
 
 type SecretLinkOptions struct {
@@ -18,13 +20,73 @@ type SecretLinkOptions struct {
 }
 
 type SecretLinkResult struct {
-	Linked      int      `json:"linked"`
-	Current     int      `json:"already_current"`
-	Refused     int      `json:"refused"`
-	ProdSkipped int      `json:"prod_skipped"`
-	BackedUp    int      `json:"backed_up"`
-	Actions     []string `json:"actions"`
-	DryRun      bool     `json:"dry_run"`
+	Linked       int      `json:"linked"`
+	Current      int      `json:"already_current"`
+	Refused      int      `json:"refused"`
+	ProdSkipped  int      `json:"prod_skipped"`
+	BackedUp     int      `json:"backed_up"`
+	Actions      []string `json:"actions"`
+	RefusedPaths []string `json:"refused_paths,omitempty"`
+	DryRun       bool     `json:"dry_run"`
+}
+
+type SecretRefusalError struct {
+	Paths []string
+}
+
+func (e *SecretRefusalError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d secret targets are not gitignored; everything else was linked", len(e.Paths))
+	for _, path := range e.Paths {
+		b.WriteString("\n  REFUSED (not gitignored): " + path)
+	}
+	b.WriteString(branding.Text("\nIgnore them in the repository, or check it out on the branch that does ({{command}} repo base set), then run {{command}} secrets link"))
+	return b.String()
+}
+
+func deferSecretRefusal(err error, refused **SecretRefusalError) error {
+	if err == nil {
+		return nil
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var rest []error
+		for _, e := range joined.Unwrap() {
+			if r := deferSecretRefusal(e, refused); r != nil {
+				rest = append(rest, r)
+			}
+		}
+		if len(rest) == 1 {
+			return rest[0]
+		}
+		return errors.Join(rest...)
+	}
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if refusal, ok := e.(*SecretRefusalError); ok {
+			if *refused == nil {
+				*refused = &SecretRefusalError{}
+			}
+			(*refused).Paths = append((*refused).Paths, refusal.Paths...)
+			return nil
+		}
+	}
+	return err
+}
+
+func JoinSecretRefusal(err error, refused *SecretRefusalError) error {
+	return errors.Join(err, refusalError(refused))
+}
+
+func SplitSecretRefusal(err error) (*SecretRefusalError, error) {
+	var refused *SecretRefusalError
+	rest := deferSecretRefusal(err, &refused)
+	return refused, rest
+}
+
+func refusalError(refused *SecretRefusalError) error {
+	if refused == nil {
+		return nil
+	}
+	return refused
 }
 
 func (c *Context) LinkSecrets(opt SecretLinkOptions) (SecretLinkResult, error) {
@@ -119,6 +181,7 @@ func (c *Context) LinkSecrets(opt SecretLinkOptions) (SecretLinkResult, error) {
 			}
 			if !ignored {
 				result.Refused++
+				result.RefusedPaths = append(result.RefusedPaths, key)
 				result.Actions = append(result.Actions, "REFUSED (not gitignored): "+key)
 				return nil
 			}
@@ -173,7 +236,7 @@ func (c *Context) LinkSecrets(opt SecretLinkOptions) (SecretLinkResult, error) {
 		}
 	}
 	if result.Refused > 0 {
-		return result, fmt.Errorf("%d secret targets are not gitignored", result.Refused)
+		return result, &SecretRefusalError{Paths: append([]string(nil), result.RefusedPaths...)}
 	}
 	return result, nil
 }

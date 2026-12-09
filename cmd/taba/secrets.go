@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"text/tabwriter"
@@ -41,14 +42,14 @@ func addSecretsCommands(root *cobra.Command, asJSON *bool) {
 			}
 		}
 		result, linkErr := c.LinkSecrets(taba.SecretLinkOptions{Repo: repo, DryRun: dryRun, IncludeProd: includeProd})
-		if linkErr == nil && !dryRun {
-			if err := c.RunHook("secrets.link.post", values); err != nil {
-				return err
-			}
+		var refusal *taba.SecretRefusalError
+		var postErr error
+		if (linkErr == nil || errors.As(linkErr, &refusal)) && !dryRun {
+			postErr = c.RunHook("secrets.link.post", values)
 		}
 		summary := fmt.Sprintf("linked=%d already-current=%d refused=%d prod-skipped=%d backed-up=%d", result.Linked, result.Current, result.Refused, result.ProdSkipped, result.BackedUp)
 		if *asJSON {
-			if err := emit(envelope{OK: linkErr == nil, Data: result, Summary: summary}, true); err != nil {
+			if err := emit(envelope{OK: linkErr == nil && postErr == nil, Data: result, Summary: summary}, true); err != nil {
 				return err
 			}
 		} else {
@@ -57,7 +58,10 @@ func addSecretsCommands(root *cobra.Command, asJSON *bool) {
 			}
 			fmt.Println(summary)
 		}
-		return linkErr
+		if refusal != nil {
+			linkErr = fmt.Errorf("%d secret targets are not gitignored", len(refusal.Paths))
+		}
+		return errors.Join(postErr, linkErr)
 	}
 	secrets.AddCommand(link)
 	list := &cobra.Command{Use: "list", Short: "List control-root file names and their link state without reading contents", Args: cobra.NoArgs}

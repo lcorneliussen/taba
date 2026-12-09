@@ -709,9 +709,11 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 		return result, err
 	}
 	registered = true
+	var refused *SecretRefusalError
 	if len(result.Repositories) > 0 {
-		if _, err := target.AddRepositories(AddRepoOptions{Repos: result.Repositories, Branch: opt.Branch, Progress: c.progress}); err != nil {
-			return result, fmt.Errorf("%w (partial collection at %s)", err, result.Collection)
+		_, addErr := target.AddRepositories(AddRepoOptions{Repos: result.Repositories, Branch: opt.Branch, Progress: c.progress})
+		if err := deferSecretRefusal(addErr, &refused); err != nil {
+			return result, JoinSecretRefusal(fmt.Errorf("%w (partial collection at %s)", err, result.Collection), refused)
 		}
 	}
 	ctx := target.Prompts()
@@ -720,18 +722,18 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 		branchNote, err = prompts.Render(ctx, "launch.branch-explicit", nil)
 	}
 	if err != nil {
-		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+		return result, JoinSecretRefusal(fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection), refused)
 	}
 	handoff, err := prompts.Render(ctx, "launch.handoff-adhoc", map[string]string{"collection": name, "goal": defaultSource(result.Source), "branch_note": branchNote.String()})
 	if err != nil {
-		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+		return result, JoinSecretRefusal(fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection), refused)
 	}
 	if err := writeLaunchNote(result.Collection, handoff); err != nil {
-		return result, err
+		return result, JoinSecretRefusal(err, refused)
 	}
 	c.reportProgress("running the new.post hook")
 	if err := c.RunHook("new.post", values); err != nil {
-		return result, err
+		return result, JoinSecretRefusal(err, refused)
 	}
-	return result, nil
+	return result, refusalError(refused)
 }

@@ -528,15 +528,15 @@ func runRepoLifecycle(worktree, hook string) {
 		fmt.Fprintln(os.Stderr, "lifecycle hook refused:", err)
 		return
 	}
-	c.runRepoLifecycle(worktree, hook)
+	_ = c.runRepoLifecycle(worktree, hook)
 }
 
-func (c *Context) runRepoLifecycle(worktree, hook string) {
+func (c *Context) runRepoLifecycle(worktree, hook string) error {
 	env, err := c.ReceivingEnvironment(os.Environ())
 	if err != nil {
 		c.reportProgress("")
 		fmt.Fprintln(os.Stderr, "lifecycle hook refused:", err)
-		return
+		return err
 	}
 	if mise, err := exec.LookPath("mise"); err == nil {
 		if _, err := os.Stat(filepath.Join(worktree, "mise.toml")); err == nil {
@@ -547,8 +547,7 @@ func (c *Context) runRepoLifecycle(worktree, hook string) {
 				scanner := bufio.NewScanner(strings.NewReader(string(output)))
 				for scanner.Scan() {
 					if fields := strings.Fields(scanner.Text()); len(fields) > 0 && fields[0] == "harness:"+hook {
-						c.runRepoCommand(worktree, hook, mise, "run", "harness:"+hook)
-						return
+						return c.runRepoCommand(worktree, hook, mise, "run", "harness:"+hook)
 					}
 				}
 			}
@@ -556,22 +555,25 @@ func (c *Context) runRepoLifecycle(worktree, hook string) {
 	}
 	path := filepath.Join(worktree, ".harness", hook+".sh")
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0 {
-		c.runRepoCommand(worktree, hook, path)
+		return c.runRepoCommand(worktree, hook, path)
 	}
+	return nil
 }
 
-func (c *Context) runRepoCommand(worktree, hook, program string, args ...string) {
+func (c *Context) runRepoCommand(worktree, hook, program string, args ...string) error {
 	// A hook may write to the terminal, and so may its refusal: hide the line
 	// before every hook either way.
 	c.reportProgress("")
 	cmd, err := c.ReceivingCommand(program, args...)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "lifecycle hook refused:", err)
-		return
+		return err
 	}
 	cmd.Dir = worktree
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, branding.Text("{{command}}: warning: %s hook for %s failed: %v\n"), hook, filepath.Base(worktree), err)
+		return err
 	}
+	return nil
 }

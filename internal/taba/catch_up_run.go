@@ -859,10 +859,12 @@ func (c *Context) catchUpHooks(report *CatchUpReport, t catchUpTarget, opt Catch
 				if err := target.RunHook("secrets.link.pre", values); err != nil {
 					return err
 				}
-				if _, err := target.LinkSecrets(SecretLinkOptions{Repo: t.repo}); err != nil {
-					return err
+				var refused *SecretRefusalError
+				_, linkErr := target.LinkSecrets(SecretLinkOptions{Repo: t.repo})
+				if err := deferSecretRefusal(linkErr, &refused); err != nil {
+					return JoinSecretRefusal(err, refused)
 				}
-				return target.RunHook("secrets.link.post", values)
+				return errors.Join(target.RunHook("secrets.link.post", values), refusalError(refused))
 			})
 		} else {
 			report.add("hook", t.collection, "secrets:"+t.repo, "skipped", "unmanaged sibling; no registry secrets to link", "", "", "")

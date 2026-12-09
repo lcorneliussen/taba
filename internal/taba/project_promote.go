@@ -751,16 +751,17 @@ func applyPromote(plan InitPlan) error {
 			worktrees = append(worktrees, filepath.Join(collection, r.Worktree))
 		}
 	}
-	if err := c.prepareCollection(worktrees); err != nil {
-		return err
+	var refused *SecretRefusalError
+	if err := deferSecretRefusal(c.prepareCollection(worktrees), &refused); err != nil {
+		return JoinSecretRefusal(err, refused)
 	}
 	if err := os.Remove(filepath.Join(staging, promoteJournalFile)); err != nil {
-		return err
+		return JoinSecretRefusal(err, refused)
 	}
 	if err := os.Remove(staging); err != nil {
-		return fmt.Errorf("%s is not empty after the promotion; check what is left in it: %w", staging, err)
+		return JoinSecretRefusal(fmt.Errorf("%s is not empty after the promotion; check what is left in it: %w", staging, err), refused)
 	}
-	return nil
+	return refusalError(refused)
 }
 
 func startPromotion(plan InitPlan) (*promoteJournal, error) {
@@ -1126,15 +1127,16 @@ func PromoteThenNew(plan InitPlan, opt NewOptions) (InitPlan, NewResult, *Contex
 			return plan, NewResult{}, nil, fmt.Errorf("%s already exists; choose another name for the new collection. Nothing was changed", target)
 		}
 	}
+	var refused *SecretRefusalError
 	applied, err := ApplyInit(plan)
-	if err != nil {
-		return applied, NewResult{}, nil, err
+	if err := deferSecretRefusal(err, &refused); err != nil {
+		return applied, NewResult{}, nil, JoinSecretRefusal(err, refused)
 	}
 	restore := withoutStaleRoot(filepath.Join(plan.Promote.Source, ".config"))
 	defer restore()
 	result, creating, err := NewCollectionInLocalProject(plan.Promote.Root, opt)
-	if err != nil {
-		return applied, result, creating, fmt.Errorf("the collection is promoted into the project at %s, but %s was not created: %w", plan.Promote.Root, name, err)
+	if err := deferSecretRefusal(err, &refused); err != nil {
+		return applied, result, creating, JoinSecretRefusal(fmt.Errorf("the collection is promoted into the project at %s, but %s was not created: %w", plan.Promote.Root, name, err), refused)
 	}
-	return applied, result, creating, nil
+	return applied, result, creating, refusalError(refused)
 }
