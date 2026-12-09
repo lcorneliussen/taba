@@ -1,0 +1,404 @@
+package taba
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+	"github.com/Masterminds/semver/v3"
+	"taba.sh/taba/internal/branding"
+)
+
+const (
+	VersionPinMissing          = "pin_missing"
+	VersionPinInvalid          = "pin_invalid"
+	VersionLegacyPinConflict   = "legacy_pin_conflict"
+	VersionRangeExcludesPin    = "range_excludes_pin"
+	VersionGeneratedMissing    = "generated_missing"
+	VersionGeneratedStale      = "generated_stale"
+	VersionLocalOverride       = "local_override"
+	VersionDevBuild            = "dev_build"
+	VersionNotInstalled        = "not_installed"
+	VersionInstalledInactive   = "installed_inactive"
+	VersionRunningDiffers      = "running_differs"
+	VersionGlobalFallback      = "global_fallback"
+	VersionRunningOutsideRange = "running_outside_range"
+)
+
+type VersionSource struct {
+	File    string `json:"file"`
+	Version string `json:"version,omitempty"`
+	State   string `json:"state,omitempty"`
+}
+
+type VersionNotice struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+	Next string `json:"next,omitempty"`
+}
+
+type VersionSelection struct {
+	Authority   VersionSource   `json:"authority"`
+	Legacy      []VersionSource `json:"legacy,omitempty"`
+	Requires    string          `json:"requires,omitempty"`
+	Generated   VersionSource   `json:"generated"`
+	Overrides   []VersionSource `json:"overrides,omitempty"`
+	Global      *VersionSource  `json:"global,omitempty"`
+	Selected    string          `json:"selected,omitempty"`
+	SelectedBy  string          `json:"selected_by,omitempty"`
+	Installed   []string        `json:"installed,omitempty"`
+	Running     string          `json:"running"`
+	RunningPath string          `json:"running_path,omitempty"`
+	DevBuild    string          `json:"dev_build,omitempty"`
+	Notices     []VersionNotice `json:"notices,omitempty"`
+}
+
+type versionSelectionInputs struct {
+	collection  string
+	harness     string
+	requires    string
+	running     string
+	runningPath string
+	devBuild    *DevBuild
+	globalFile  string
+	installsDir string
+}
+
+var requiresValue = regexp.MustCompile(`^\s*requires\s*=\s*"([^"]*)"`)
+
+func compatibilityRequires(config string) string {
+	inTable := false
+	for _, line := range strings.Split(config, "\n") {
+		body := strings.TrimRight(line, "\r")
+		if tomlHeader.MatchString(body) {
+			inTable = compatibilityHeader.MatchString(body)
+			continue
+		}
+		if m := requiresValue.FindStringSubmatch(body); inTable && m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+func rangeAdmits(requirement, version string) (admits, known bool) {
+	constraint, err := semver.NewConstraint(requirement)
+	if err != nil {
+		return false, false
+	}
+	constraint.IncludePrerelease = true
+	v, err := semver.StrictNewVersion(strings.TrimPrefix(version, "v"))
+	if err != nil {
+		return false, false
+	}
+	return constraint.Check(v), true
+}
+
+func cliToolSelection(path string) (string, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	if filepath.Base(path) == ".tool-versions" {
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 0 && (fields[0] == cliMiseTool || fields[0] == legacyCLIMiseTool) {
+				return strings.Join(fields[1:], " "), true
+			}
+		}
+		return "", false
+	}
+	var doc struct {
+		Tools map[string]any `toml:"tools"`
+	}
+	if _, err := toml.Decode(string(data), &doc); err != nil {
+		return "", false
+	}
+	for _, tool := range []string{cliMiseTool, legacyCLIMiseTool} {
+		if value, ok := doc.Tools[tool]; ok {
+			if s, ok := value.(string); ok {
+				return s, true
+			}
+			return fmt.Sprint(value), true
+		}
+	}
+	return "", false
+}
+
+func miseGlobalConfig() string {
+	if path := os.Getenv("MISE_GLOBAL_CONFIG_FILE"); path != "" {
+		return path
+	}
+	if dir := os.Getenv("MISE_CONFIG_DIR"); dir != "" {
+		return filepath.Join(dir, "config.toml")
+	}
+	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
+		return filepath.Join(dir, "mise", "config.toml")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".config", "mise", "config.toml")
+	}
+	return ""
+}
+
+func miseInstallsDir() string {
+	data := os.Getenv("MISE_DATA_DIR")
+	if data == "" {
+		if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
+			data = filepath.Join(xdg, "mise")
+		} else if home, err := os.UserHomeDir(); err == nil {
+			data = filepath.Join(home, ".local", "share", "mise")
+		}
+	}
+	if data == "" {
+		return ""
+	}
+	return filepath.Join(data, "installs", strings.NewReplacer(":", "-", "/", "-").Replace(cliMiseTool))
+}
+
+func installedReleases(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var versions []*semver.Version
+	for _, e := range entries {
+		if v, err := semver.StrictNewVersion(e.Name()); err == nil && e.IsDir() {
+			versions = append(versions, v)
+		}
+	}
+	slices.SortFunc(versions, func(a, b *semver.Version) int { return a.Compare(b) })
+	out := make([]string, 0, len(versions))
+	for _, v := range versions {
+		out = append(out, v.String())
+	}
+	return out
+}
+
+func (c *Context) VersionSelection() VersionSelection {
+	in := versionSelectionInputs{collection: c.Collection, harness: c.Harness, requires: c.Config.Compatibility.Requires,
+		running: CLIVersion, globalFile: miseGlobalConfig(), installsDir: miseInstallsDir()}
+	if exe, err := os.Executable(); err == nil {
+		in.runningPath = exe
+	}
+	if !DevBuildDisabled() {
+		in.devBuild = ReadDevBuild(c.Collection)
+	}
+	if c.AdHoc {
+		in.harness = ""
+	}
+	return observeVersionSelection(in)
+}
+
+func relativeTo(base, path string) string {
+	if rel, err := filepath.Rel(base, path); err == nil && !strings.HasPrefix(rel, "..") {
+		return rel
+	}
+	return path
+}
+
+func observeVersionSelection(in versionSelectionInputs) VersionSelection {
+	s := VersionSelection{Requires: in.requires, Running: StatusVersionLabel(in.running), RunningPath: in.runningPath}
+	command := branding.Text("{{command}}")
+	notice := func(kind, text, next string) {
+		s.Notices = append(s.Notices, VersionNotice{Kind: kind, Text: runtimeTextSafe(text), Next: runtimeTextSafe(next)})
+	}
+	pin := ""
+	if in.harness == "" {
+		s.Authority = VersionSource{State: "none"}
+	} else {
+		file, err := pinInput(in.harness)
+		s.Authority = VersionSource{File: relativeTo(in.collection, file)}
+		data, readErr := os.ReadFile(file)
+		switch {
+		case err != nil || readErr != nil && !os.IsNotExist(readErr):
+			s.Authority.State = "unreadable"
+		case os.IsNotExist(readErr):
+			s.Authority.State = "missing"
+			notice(VersionPinMissing, "the harness pins no CLI release; whatever is on PATH runs", command+" upgrade --version <release>")
+		default:
+			value := strings.TrimSpace(string(data))
+			s.Authority.Version = value
+			if v, err := releaseVersion(value); err != nil {
+				s.Authority.State = "invalid"
+				notice(VersionPinInvalid, fmt.Sprintf("%s holds %q, not a release version", s.Authority.File, value), "write one release version such as 0.2.12 to "+s.Authority.File)
+			} else {
+				s.Authority.State = "current"
+				pin = v.String()
+			}
+		}
+		for _, name := range []string{".wtc-cli-version", ".taba-version"} { // taba:allow-wtc: reads the legacy and current pin names
+			path := filepath.Join(in.harness, name)
+			if path == file {
+				continue
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			other := VersionSource{File: relativeTo(in.collection, path), Version: strings.TrimSpace(string(data)), State: "ignored"}
+			s.Legacy = append(s.Legacy, other)
+			if other.Version != s.Authority.Version {
+				notice(VersionLegacyPinConflict, fmt.Sprintf("%s selects %s; %s (%s) is ignored", s.Authority.File, s.Authority.Version, other.File, other.Version),
+					"keep one pin file: remove "+filepath.Base(file)+" or "+name+" in a harness commit")
+			}
+		}
+		if pin != "" && in.requires != "" {
+			if admits, known := rangeAdmits(in.requires, pin); known && !admits {
+				notice(VersionRangeExcludesPin, fmt.Sprintf("pin %s is outside [compatibility] requires %q; the upgrade was interrupted or edited by hand", pin, in.requires),
+					command+" upgrade --version "+pin+" after restoring the harness files, or set requires to match the pin")
+			}
+		}
+	}
+	if pin != "" {
+		s.Selected, s.SelectedBy = pin, s.Authority.File
+	}
+	if in.collection != "" && in.harness != "" {
+		generated := filepath.Join(in.collection, "mise.toml")
+		s.Generated = VersionSource{File: "mise.toml"}
+		if version, ok := cliToolSelection(generated); ok {
+			s.Generated.Version = version
+			if pin == "" || version == pin {
+				s.Generated.State = "current"
+			} else {
+				s.Generated.State = "stale"
+				notice(VersionGeneratedStale, fmt.Sprintf("mise.toml selects %s, the harness pins %s", version, pin), command+" env setup")
+			}
+			s.Selected, s.SelectedBy = version, "mise.toml"
+		} else if _, err := os.Stat(generated); err != nil {
+			s.Generated.State = "missing"
+			if pin != "" {
+				notice(VersionGeneratedMissing, "this collection has no generated mise.toml, so nothing selects the pin here", command+" env setup")
+				s.Selected, s.SelectedBy = "", ""
+			}
+		} else {
+			s.Generated.State = "unselected"
+			if pin != "" {
+				notice(VersionGeneratedStale, "mise.toml does not select the pinned CLI", command+" env setup")
+				s.Selected, s.SelectedBy = "", ""
+			}
+		}
+		for _, name := range []string{"mise.local.toml", ".mise.local.toml"} {
+			version, ok := cliToolSelection(filepath.Join(in.collection, name))
+			if !ok {
+				continue
+			}
+			s.Overrides = append(s.Overrides, VersionSource{File: name, Version: version, State: "override"})
+			s.Selected, s.SelectedBy = version, name
+			notice(VersionLocalOverride, fmt.Sprintf("%s selects %s for this collection only", name, version), "remove the entry from "+name+" to return to the pin")
+		}
+	}
+	if in.globalFile != "" {
+		if version, ok := cliToolSelection(in.globalFile); ok {
+			s.Global = &VersionSource{File: in.globalFile, Version: version, State: "global"}
+			if s.Selected == "" {
+				s.Selected, s.SelectedBy = version, in.globalFile
+			}
+		}
+	}
+	s.Installed = installedReleases(in.installsDir)
+	if selected, err := semver.StrictNewVersion(s.Selected); err == nil && in.installsDir != "" {
+		if _, err := os.Stat(in.installsDir); err == nil && !slices.Contains(s.Installed, selected.String()) {
+			notice(VersionNotInstalled, fmt.Sprintf("%s is selected but not installed", s.Selected), "mise install")
+		}
+		for i := len(s.Installed) - 1; i >= 0 && !edgeBuild(selected); i-- {
+			newest, _ := semver.StrictNewVersion(s.Installed[i])
+			if edgeBuild(newest) || newest.Prerelease() != "" && selected.Prerelease() == "" {
+				continue
+			}
+			if newest.GreaterThan(selected) {
+				notice(VersionInstalledInactive, fmt.Sprintf("%s is installed but %s selects %s", newest, s.SelectedBy, s.Selected),
+					command+" upgrade --version "+newest.String()+" to pin it for the project")
+			}
+			break
+		}
+	}
+	devRuns := in.devBuild != nil && in.devBuild.Version == in.running && DevBuildTakesOver(s.Selected, in.devBuild)
+	if in.devBuild != nil {
+		s.DevBuild = in.devBuild.Version
+	}
+	switch {
+	case devRuns:
+		notice(VersionDevBuild, fmt.Sprintf("dev build %s runs in place of %s", in.devBuild.Version, s.Selected), "set TABA_DEV_BUILD=off to run the selected release")
+	case s.Selected != "" && in.running != s.Selected:
+		if s.Global != nil && s.SelectedBy != s.Global.File && in.running == s.Global.Version {
+			notice(VersionGlobalFallback, fmt.Sprintf("running %s from the global default %s; %s selects %s", in.running, s.Global.File, s.SelectedBy, s.Selected),
+				"activate mise in this shell (`mise trust` and `mise activate`), then restart the pane")
+		} else {
+			notice(VersionRunningDiffers, fmt.Sprintf("running %s; %s selects %s", s.Running, s.SelectedBy, s.Selected), "restart the shell or pane in this collection")
+		}
+	}
+	if in.requires != "" && !devRuns {
+		if admits, known := rangeAdmits(in.requires, in.running); known && !admits {
+			notice(VersionRunningOutsideRange, fmt.Sprintf("running %s is outside this harness's range %q", in.running, in.requires), "run the pinned release: mise install, then restart")
+		}
+	}
+	return s
+}
+
+type RangeExclusionError struct {
+	Running  string
+	Requires string
+	Pin      string
+	Err      error
+}
+
+func (e *RangeExclusionError) Error() string {
+	command := branding.Text("{{command}}")
+	pin := ""
+	if e.Pin != "" {
+		pin = ", pin " + e.Pin
+	}
+	state := "is outside this project's range"
+	if running, err := semver.NewVersion(e.Running); err == nil {
+		if p, err := semver.NewVersion(e.Pin); err == nil && running.LessThan(p) {
+			state = "is too old for this project"
+		}
+	}
+	return fmt.Sprintf("%s %s %s (requires %s%s); run `mise install` in the collection and restart the shell or pane, then retry (%s env version explains the selection): %v",
+		command, e.Running, state, e.Requires, pin, command, e.Err)
+}
+
+func (e *RangeExclusionError) Unwrap() error { return e.Err }
+
+func (c *Context) rangeExclusion(err error) error {
+	if err == nil || c.AdHoc {
+		return err
+	}
+	var config []byte
+	pin := ""
+	if c.Project != nil && c.Project.Source.Owner != "" {
+		config, _, _ = c.Project.configBytes()
+		if data, _, readErr := c.Project.snapshotFile(".wtc-cli-version", ".taba-version"); readErr == nil { // taba:allow-wtc: reads the legacy or current pin name
+			pin = strings.TrimSpace(string(data))
+		}
+	} else if c.Harness != "" {
+		if file, readErr := configInput(c.Harness); readErr == nil {
+			config, _ = os.ReadFile(file)
+		}
+		if file, readErr := pinInput(c.Harness); readErr == nil {
+			if data, readErr := os.ReadFile(file); readErr == nil {
+				pin = strings.TrimSpace(string(data))
+			}
+		}
+	}
+	requires := compatibilityRequires(string(config))
+	if admits, known := rangeAdmits(requires, CLIVersion); !known || admits {
+		return err
+	}
+	return &RangeExclusionError{Running: CLIVersion, Requires: requires, Pin: pin, Err: err}
+}
+
+func (s VersionSelection) Drift() []VersionNotice {
+	var drift []VersionNotice
+	for _, n := range s.Notices {
+		if n.Kind != VersionLocalOverride && n.Kind != VersionDevBuild {
+			drift = append(drift, n)
+		}
+	}
+	return drift
+}

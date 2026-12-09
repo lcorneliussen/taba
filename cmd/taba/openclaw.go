@@ -37,7 +37,7 @@ func hostName() (string, error) {
 			c = found
 		}
 	}
-	kind, err := openMultiplexer(c)
+	kind, err := machineMultiplexer(c)
 	if kind == "rex" {
 		return kind, nil
 	}
@@ -1088,9 +1088,15 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 		}
 		sort.Strings(names)
 	}
+	var progress func(string)
+	if path := os.Getenv(statusProgressFileEnv); asJSON && path != "" {
+		var stop func()
+		progress, stop = statusProgressFile(path)
+		defer stop()
+	}
 	result := map[string]gatewayCollection{}
 	for _, name := range names {
-		col := gatewayCollectionStatus(name, all, subs, openclaw.NewStatusProfile())
+		col := gatewayCollectionStatus(name, all, subs, openclaw.NewStatusProfile(), progress)
 		if native && col.Folder != "" {
 			missing, err := missingGatewayCheckouts(gatewayStateDir(), col.Folder, name, read)
 			switch {
@@ -1175,14 +1181,26 @@ func gatewayStatus(names, subs []string, asJSON bool) error {
 
 // gatewayCollectionStatus is the status of the collection called name,
 // with where reading it spent its time recorded into profile.
-func gatewayCollectionStatus(name string, all map[string][]string, subs []string, profile *openclaw.StatusProfile) gatewayCollection {
+func gatewayCollectionStatus(name string, all map[string][]string, subs []string, profile *openclaw.StatusProfile, progress func(string)) gatewayCollection {
+	step := func(message string) {
+		if progress != nil {
+			progress(message)
+		}
+	}
+	step("Checking remote refs")
 	endFetch := profile.Phase(openclaw.ProfileFetch)
 	openclaw.FetchBases(all[name], openclaw.FetchBaseInterval)
 	endFetch()
-	col := gatewayCollection{Collection: openclaw.ProfiledCheckoutsStatus(all[name], true, profile), Services: []taba.RuntimeItem{}}
+	col := gatewayCollection{Collection: openclaw.Collection{Schema: openclaw.CollectionSchema, Repos: []openclaw.CheckoutStatus{}}, Services: []taba.RuntimeItem{}}
+	for i, dir := range all[name] {
+		step(fmt.Sprintf("Reading worktrees and pull requests %d/%d", i+1, len(all[name])))
+		col.Repos = append(col.Repos, openclaw.ProfiledCheckoutsStatus([]string{dir}, true, profile).Repos...)
+	}
+	step("Reading services")
 	endServices := profile.Phase(openclaw.ProfileServices)
 	col.Folder, col.Services, col.Error = linkGatewayFolder(name, col.Repos)
 	endServices()
+	step("Reading harness and workers")
 	endGit := profile.Phase(openclaw.ProfileGit)
 	col.Harness = gatewayHarness(col.Folder, all[name])
 	col.Workers = gatewayWorkers(name, all)

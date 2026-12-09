@@ -1,4 +1,5 @@
 import { renderPRPreview } from "./pr-preview.js";
+import { busynessFrom, busynessText, contentionBadge, refreshDiagnostics, slowOrTimedOut } from "./status-profile.js";
 // The Collection panel: everything a collection's session works with — its
 // repositories, their pull requests and the services running for it — in one
 // place. Plain ESM, no build step and no SDK import.
@@ -344,15 +345,31 @@ function watchCollection(host, sessionKey, agentId, onChange) {
     // Refresh buttons join a read; refresh() retains forced reloads for actions and the palette.
     manualRefresh: (logKey) => {
       if (disposed) return Promise.resolve(null);
-      if (entry.manual) return entry.manual.host === host && entry.manual.agentId === agentId ? entry.manual.promise : Promise.resolve({ refused: "Refresh was not started: another host or agent context owns the active refresh." });
+      if (entry.manual) {
+        if (entry.manual.host !== host || entry.manual.agentId !== agentId) return Promise.resolve({ refused: "Refresh was not started: another host or agent context owns the active refresh." });
+        entry.manual.joined = true; syncRefreshProgress(entry);
+        return entry.manual.promise;
+      }
       if (entry.inflight && (entry.readHost !== host || entry.readAgent !== agentId)) return Promise.resolve({ refused: "Refresh was not started: another host or agent context owns the active read." });
       const generation = entry.generation ?? 0, id = uuid();
-      const operation = { host, agentId };
+      const clickAt = Date.now();
+      const operation = { host, agentId, startedAt: clickAt, before: factsOf(entry.data) };
       entry.manual = operation;
-      const finish = (state, status) => {
+      operation.tick = setInterval(() => syncRefreshProgress(entry), 1000);
+      let firstDataMs = null;
+      const finish = (state, status, extra = {}) => {
         if (entry.manual !== operation) return;
         entry.manual = null;
-        recordActivity(logKey, id, { state, status });
+        clearInterval(operation.tick);
+        recordActivity(logKey, id, { state, status, ...extra });
+      };
+      const explain = (error) => {
+        const totalMs = Date.now() - clickAt;
+        const statusProfile = entry.data?.statusProfile;
+        const slow = slowOrTimedOut(totalMs, [error, ...(firstDataMs == null ? [] : entry.data?.warnings ?? [])].filter(Boolean).join(" "));
+        const diagnostics = refreshDiagnostics({ firstDataMs, totalMs, statusProfile: firstDataMs == null ? null : statusProfile });
+        if (slow) void hostBusyness(host, statusProfile?.gateway?.host).then(b => annotateActivity(logKey, id, { busyness: `Host: ${busynessText(b)}` }));
+        return diagnostics.length ? { diagnostics } : {};
       };
       // Ending this observation does not cancel the host read.
       operation.cancel = (status = "Refresh observation ended when the collection view closed.") => finish("cancelled", status);
@@ -361,6 +378,7 @@ function watchCollection(host, sessionKey, agentId, onChange) {
         // Done when the follow-ups are: a read answered with what was known
         // while its runs go on has not refreshed the collection yet.
         let result = await load(true);
+        if (result && !result.error) firstDataMs = Date.now() - clickAt;
         while (result && !result.error && entry.following && entry.manual === operation) result = await entry.following;
         return result;
       }).then(result => {
@@ -372,12 +390,13 @@ function watchCollection(host, sessionKey, agentId, onChange) {
           operation.cancel("Refresh was superseded by a collection action or a newer status read."); return null;
         }
         const error = result.error;
-        finish(error ? "failed" : "completed", error || "Collection status refreshed.");
-        return { id, error };
+        const status = error || `Collection status refreshed in ${elapsedText(Date.now() - clickAt)}; ${factsOf(result.data) === operation.before ? "nothing changed" : "updated"}.`;
+        finish(error ? "failed" : "completed", status, explain(error));
+        return { id, error, status };
       }, error => {
         if (entry.manual !== operation) return null;
         const message = String(error?.message ?? error);
-        finish("failed", message);
+        finish("failed", message, explain(message));
         return { id, error: message };
       });
       recordActivity(logKey, id, { repo: "Collection", action: "refresh", state: "running", status: "Refreshing collection status…" });
@@ -429,15 +448,34 @@ const ago = (at) => {
 // Clock ticks change labels, not controls: replacing a hovered or focused node
 // resets its native tooltip and can dismiss an open menu.
 const timeLabel = (at, { prefix = "", updated = false } = {}) => Object.assign(el("span", { className:"wtc-time-label", textContent:prefix + ago(at) }), { wtcTimeAt:at, wtcTimePrefix:prefix, wtcUpdated:updated });
-const refreshTitle = (entry) => `${entry.inflight ? "Refreshing… " : ""}Updated ${ago(entry.at)}. Refresh`;
+const refreshing = (entry) => !!(entry?.inflight || entry?.manual || entry?.following);
+const refreshTitle = (entry) => `${refreshing(entry) ? "Refreshing… " : ""}Updated ${ago(entry.at)}. Refresh`;
+const elapsedText = (ms) => { const s = Math.floor(Math.max(0, ms) / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`; };
+const factsOf = (data) => { const { statusRead, busy, ...facts } = stampData(data) ?? {}; return JSON.stringify(facts, (key, value) => key === "observedAt" ? undefined : value); };
+function refreshProgressText(entry) {
+  const op = entry?.manual;
+  if (!op) return "";
+  const step = stillReading(entry.data) ? entry.data.statusRead.progress?.message : null;
+  return `${op.joined ? "Already refreshing" : "Refreshing"}${step ? `: ${step}` : "…"} · ${elapsedText(Date.now() - op.startedAt)}`;
+}
+const refreshProgress = (entry, view) => {
+  const node = el("span", { className: "taba-refresh-progress", textContent: refreshProgressText(entry) });
+  (entry.progressNodes ??= new Map()).set(view, node);
+  return node;
+};
+function syncRefreshProgress(entry) {
+  const text = refreshProgressText(entry);
+  for (const node of entry.progressNodes?.values() ?? []) if (node.textContent !== text) node.textContent = text;
+}
 function syncTimeLabels(root, entry, { composer = false } = {}) {
+  syncRefreshProgress(entry);
   for (const n of root.querySelectorAll?.(".wtc-time-label") ?? []) {
     if (n.wtcUpdated) n.wtcTimeAt = entry.at;
     const text = n.wtcTimePrefix + ago(n.wtcTimeAt);
     if (n.textContent !== text) n.textContent = text;
   }
   for (const b of root.querySelectorAll?.(".wtc-refresh-control") ?? []) {
-    const busy = String(!!entry.inflight);
+    const busy = String(refreshing(entry));
     if (b.getAttribute("aria-busy") !== busy) b.setAttribute("aria-busy", busy);
     // Changing a hovered title resets its tooltip; catch its age up when idle.
     if (composer && !b.matches(":hover,:focus-visible")) {
@@ -448,8 +486,12 @@ function syncTimeLabels(root, entry, { composer = false } = {}) {
 }
 // What a view shows of a read, without when it was read: the age is a label
 // that ticks on its own, and a newer read of the same facts changes nothing.
-const stampData = (data) => data?.statusRead ? { ...data, statusRead: { state: data.statusRead.state, refreshing: data.statusRead.refreshing } } : data;
-function collectionStamp(entry, sessionKey) {
+const stampData = (data) => {
+  if (!data) return data;
+  const { statusProfile, ...rest } = data;
+  return { ...rest, ...(data.statusRead ? { statusRead: { state: data.statusRead.state, refreshing: data.statusRead.refreshing } } : {}), busy: contentionBadge(statusProfile)?.title ?? null };
+};
+export function collectionStamp(entry, sessionKey) {
   const key = entry?.data?.collection?.sessionKey ?? sessionKey;
   return JSON.stringify([stampData(entry?.data), entry?.error, feedbackStore.get(key), [...(activityStore.get(key)?.values() ?? [])], [...requestFeedback].filter(([id]) => id.startsWith(`${key}|`))]);
 }
@@ -1007,11 +1049,12 @@ const feedbackStore = new Map();
 // Hand off the requested service locally, independently of optional host panel
 // props; log output stays in the panel that fetched it.
 const serviceLogIntents = new Map(), serviceLogListeners = new Set();
-function recordActivity(collection, id, item) {
+export function recordActivity(collection, id, item) {
   const records = activityStore.get(collection) ?? new Map();
   const previous = records.get(id);
   // A late handoff response cannot undo a verified native recovery receipt.
   const updated = previous?.completedRecovery ? { ...previous, ...item, state:previous.state, status:previous.status, detail:previous.detail, followUp:undefined, at:previous.at } : { ...previous, ...item, at: Date.now() };
+  if (updated.state === "running" && (previous?.state !== "running" || updated.startedAt == null)) updated.startedAt = updated.at;
   records.set(id, updated);
   while (records.size > 100) {
     const removable = [...records.keys()].find(id => ![...requestFeedback.values()].some(state => state.id === id && ["running","pending","unconfirmed"].includes(state.phase)));
@@ -1020,7 +1063,28 @@ function recordActivity(collection, id, item) {
   }
   activityStore.set(collection, records);
   for (const [key, entry] of store) if (key === collection || entry.data?.collection?.sessionKey === collection) for (const notify of entry.listeners) notify(entry);
+  if (previous?.state === "running" && updated.state !== "running" && updated.action !== "refresh" && updated.startedAt != null && !updated.busyness
+    && slowOrTimedOut(updated.at - updated.startedAt, `${updated.status ?? ""} ${updated.detail ?? ""}`)) {
+    const viewed = [...store].find(([key, entry]) => (key === collection || entry.data?.collection?.sessionKey === collection) && entry.readHost)?.[1];
+    if (viewed) void hostBusyness(viewed.readHost, viewed.data?.statusProfile?.gateway?.host).then(b => annotateActivity(collection, id, { busyness: `Host: ${busynessText(b)}` }));
+  }
   return updated;
+}
+function annotateActivity(collection, id, fields) {
+  const records = activityStore.get(collection), item = records?.get(id);
+  if (!item) return;
+  records.set(id, { ...item, ...fields });
+  notifyFactFeedback(collection);
+}
+const SYSTEM_INFO_WAIT_MS = 3000;
+async function hostBusyness(host, gatewayHost) {
+  let timer;
+  const info = await Promise.race([
+    Promise.resolve().then(() => host?.request?.("system.info", {})).catch(() => null),
+    new Promise(resolve => { timer = setTimeout(() => resolve(null), SYSTEM_INFO_WAIT_MS); }),
+  ]);
+  clearTimeout(timer);
+  return busynessFrom(info, gatewayHost);
 }
 // Native completion is durable evidence; the surrounding activity remains
 // browser-session feedback. Never infer success merely from a missing marker.
@@ -1066,7 +1130,7 @@ async function trackedRefresh(watch, sessionKey, say, currentSession = () => ses
   if (result.refused) { say(result.refused, true); return; }
   const { id, error } = result;
   if (error) say(`Refresh failed: ${error}`, true, null, id);
-  else say("Collection status refreshed.", false, null, id);
+  else say(result.status ?? "Collection status refreshed.", false, null, id);
 }
 
 const REPO_NEXT_WIDTH = 132, REPO_COLUMN_GAP = 10;
@@ -1816,7 +1880,9 @@ function collectionTables(v) {
           css(el("span", {}, css(el("span", { textContent: failed ? "⚠" : label === "Done" ? "✓" : "", ariaHidden: "true" }), "display:inline-block;width:14px;flex:none"), css(el("span", { textContent: `${item.repo}${item.action ? ` · ${nextLabel({ step: item.action })}` : ""}` }), "overflow:hidden;text-overflow:ellipsis;min-width:0")), "display:flex;align-items:baseline;min-width:0;overflow:hidden;white-space:nowrap"),
           css(el("span", { textContent: label }), `font-size:11px;color:${failed ? TONE.failure : "var(--muted,#888)"};white-space:nowrap`),
           css(timeLabel(item.at), "font-size:11px;color:var(--muted,#888);white-space:nowrap"), el("span", { textContent: "⌄", ariaHidden: "true" })), "display:grid;grid-template-columns:minmax(0,1fr) 96px 48px 12px;gap:8px;align-items:baseline;cursor:pointer;min-height:28px;list-style:none"),
-        css(el("div", {}, el("span", { textContent: item.detail ?? item.status }), resultAction(item.followUp, v.say),
+        css(el("div", {}, el("span", { textContent: item.detail ?? item.status }),
+          item.diagnostics?.length || item.busyness ? css(el("div", { className: "taba-activity-diagnostics" }, ...[...(item.diagnostics ?? []), item.busyness].filter(Boolean).map(line => el("div", { textContent: line }))), "flex-basis:100%;display:grid;gap:2px;font-size:11px") : null,
+          resultAction(item.followUp, v.say),
           item.id && ["Failed","Unconfirmed","Sent to agent","Needs attention"].includes(label) ? nextButton(item.help === "sent" ? "Help requested" : item.help === "sending" ? "Requesting help…" : "Ask agent for help", "Ask this conversation's agent to diagnose the blocker without retrying the action", () => askForActionHelp(item), ["sending","sent"].includes(item.help)) : null,
           requestFeedback.get(`${key}|${item.repoSessionKey}`)?.id === item.id && requestFeedback.get(`${key}|${item.repoSessionKey}`)?.phase === "unconfirmed"
             ? nextButton("I checked: request has finished", "Only after checking the conversation: release this browser's action reservation. This does not cancel work, retry anything or verify a commit.", () => acknowledgeRequest(item)) : null,
@@ -2804,7 +2870,7 @@ export const startMessage = (s, main = false) => main
 function feedbackLabel(text, failed) {
   const name = String(text).match(/^([\w.-]+):/)?.[1];
   const prefix = name ? `${name}: ` : "";
-  if (/Collection status refreshed/.test(text)) return "Refreshed";
+  if (/Collection status refreshed/.test(text)) return /nothing changed/.test(text) ? "Refreshed · no changes" : "Refreshed";
   if (/cancelled/i.test(text)) return "Cancelled";
   if (failed) return "Failed" + (name ? ` · ${name}` : "");
   if (/confirm to push|confirm to publish/.test(text)) return prefix + "confirm push";
@@ -2880,7 +2946,7 @@ function mountComposer(container, context) {
   const iconButton = (text, title, run) => {
     const b = css(el("button", { type: "button", title, ariaLabel: title }, controlIcon(text)),
       "display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--muted, #888);cursor:pointer;font:inherit;font-size:14px;line-height:20px;min-width:var(--wtc-icon-size,24px);min-height:var(--wtc-icon-size,24px);padding:0 3px;border-radius:4px");
-    if (text === "↻") { b.className = "wtc-refresh-control"; b.setAttribute("aria-busy", String(!!entry?.inflight)); }
+    if (text === "↻") { b.className = "wtc-refresh-control"; b.setAttribute("aria-busy", String(refreshing(entry))); }
     b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); return run(); };
     return b;
   };
@@ -2989,7 +3055,7 @@ function mountComposer(container, context) {
   const pill = (text, title, run, strong) => {
     const b = css(el("button", { type: "button", textContent: text, title }),
       `border:1px solid var(--border, rgba(128,128,128,.3));background:${strong ? "var(--accent, #2563eb)" : "transparent"};color:${strong ? "var(--accent-foreground, #fff)" : "inherit"};cursor:pointer;font:inherit;font-size:12px;padding:2px 10px;border-radius:999px`);
-    if (text === "↻") { b.className = "wtc-refresh-control"; b.setAttribute("aria-busy", String(!!entry?.inflight)); }
+    if (text === "↻") { b.className = "wtc-refresh-control"; b.setAttribute("aria-busy", String(refreshing(entry))); }
     b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); return run(); };
     return b;
   };
@@ -3081,13 +3147,16 @@ function mountComposer(container, context) {
       headerFacts.remove();
       if (diagnostic.parentNode !== summary) summary.insertBefore(diagnostic, headerControls);
     } else {
-      diagnostic.remove(); headerFacts.replaceChildren(facts);
+      diagnostic.remove(); headerFacts.replaceChildren(entry.manual ? css(refreshProgress(entry, card), "font-size:12px;color:var(--muted,#888);white-space:nowrap") : facts);
       if (headerFacts.parentNode !== summary) summary.insertBefore(headerFacts, headerControls);
     }
     headerFacts.style.cssText = "flex:1;min-width:0;overflow:hidden";
     headerControls.className = "wtc-header-controls";
     headerControls.style.cssText = "margin-left:auto;flex:none;display:flex;align-items:baseline;justify-content:flex-end;gap:4px;white-space:nowrap";
-    headerControls.replaceChildren(...[tables.actionToolbar(repos, true, { failed: headerFailed, text: headerNote }),
+    const busy = contentionBadge(entry.data.statusProfile);
+    headerControls.replaceChildren(...[headerNote && entry.manual ? css(refreshProgress(entry, card), "font-size:12px;color:var(--muted,#888);align-self:center") : null,
+      tables.actionToolbar(repos, true, { failed: headerFailed, text: headerNote }),
+      busy ? css(el("span", { className: "taba-busy-badge", role: "status", title: busy.title, ariaLabel: busy.title, textContent: busy.text }), `font-size:11px;line-height:16px;padding:0 6px;border-radius:8px;border:1px solid ${TONE.pending};color:${TONE.pending};align-self:center`) : null,
       iconButton("↻", refreshTitle(entry), () => trackedRefresh(watch, entry?.data?.collection?.sessionKey ?? key, say, () => entry?.data?.collection?.sessionKey ?? key, () => !disposed)),
       iconButton("⤢", headerNote ? "Open Activity in the taba Collection panel" : "Open the taba Collection panel", () => ctx.host.ui.openPanel("collection", { sessionKey: key, agentId: agentOf(ctx), ...(headerNote ? { focus:"activity" } : {}) })),
       css(el("span", { ariaHidden:"true" }, controlIcon(card.open ? "⌃" : "⌄")), "display:inline-flex;align-items:center;justify-content:center;color:var(--muted,#888);padding:0 2px")].filter(Boolean));
@@ -3113,6 +3182,7 @@ function mountComposer(container, context) {
     const sessionKey = keyOf(next);
     if (sessionKey === key) return;
     resetCopy(); diagnosticText = "";
+    entry?.progressNodes?.delete(card);
     serviceLogIntents.delete(entry?.data?.collection?.sessionKey ?? key);
     tables.clearServiceLogs();
     watch?.dispose();
@@ -3152,6 +3222,7 @@ function mountComposer(container, context) {
       resetCopy();
       tables.dispose();
       clearInterval(tick);
+      entry?.progressNodes?.delete(card);
       clearTimeout(draftTimer);
       clearTimeout(noteTimer);
       sized?.disconnect();
@@ -3194,7 +3265,7 @@ function mountCollection(container, context) {
   const iconButton = (text, title, run) => {
     const b = css(el("button", { type: "button", title, ariaLabel: title }, controlIcon(text)),
       "display:inline-flex;align-items:center;justify-content:center;min-height:24px;border:0;background:transparent;color:var(--muted, #888);font:inherit;font-size:15px;padding:2px 6px;border-radius:8px;cursor:pointer");
-    if (text === "↻") { b.className = "wtc-refresh-control"; b.setAttribute("aria-busy", String(!!entry?.inflight)); }
+    if (text === "↻") { b.className = "wtc-refresh-control"; b.setAttribute("aria-busy", String(refreshing(entry))); }
     b.onclick = run;
     return b;
   };
@@ -3481,7 +3552,8 @@ function mountCollection(container, context) {
     }
     const toolbar = tables.actionToolbar(repos);
     header.replaceChildren(
-      row(brand("14px", data.version), css(el("span", {}, css(timeLabel(entry.at, { prefix: stillReading(data) ? "Refreshing… updated " : "Updated ", updated: true }), "font-size:12px;color:var(--muted,#888)"),
+      row(brand("14px", data.version), css(el("span", {}, entry.manual ? css(refreshProgress(entry, root), "font-size:12px;color:var(--muted,#888);margin-right:6px") : null,
+        css(timeLabel(entry.at, { prefix: stillReading(data) ? "Refreshing… updated " : "Updated ", updated: true }), "font-size:12px;color:var(--muted,#888)"),
         iconButton("↻", "Refresh", () => trackedRefresh(watch, sessionKeyOf(), say, sessionKeyOf, () => !disposed))), "margin-left:auto;display:flex;align-items:center;gap:2px")),
       css(el("div", { textContent: data.collection.label ?? data.collection.sessionKey }), "font-size:16px;font-weight:600;color:var(--text-strong, inherit);overflow-wrap:anywhere"),
       row(data.collection.project ? muted(data.collection.project === "ad-hoc" ? "ad-hoc taba project" : `taba project ${data.collection.project}`) : null,
@@ -3540,6 +3612,7 @@ function mountCollection(container, context) {
   };
   function follow() {
     tables.clearServiceLogs();
+    entry?.progressNodes?.delete(root);
     watch?.dispose();
     watch = null;
     entry = null;
@@ -3570,6 +3643,7 @@ function mountCollection(container, context) {
       serviceLogListeners.delete(consumeServiceLogIntent);
       tables.dispose();
       clearInterval(tick);
+      entry?.progressNodes?.delete(root);
       sized?.disconnect();
       watch?.dispose();
       root.remove();

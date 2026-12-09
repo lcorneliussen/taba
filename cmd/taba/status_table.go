@@ -21,13 +21,16 @@ func statusTable(snapshot taba.StatusSnapshot, reposOnly bool, width int) string
 	if remaining := width - runewidth.StringWidth(header); remaining > 0 {
 		header += statusTUIFit(" · "+taba.StatusVersionLabel(snapshot.CLIVersion), remaining)
 	}
-	lines := []string{statusTUIFit(header, width), ""}
+	lines := []string{statusTUIFit(header, width)}
+	lines = append(lines, statusVersionNoticeLines(snapshot, width, false)...)
+	lines = append(lines, "")
 	lines = append(lines, statusTUIRepoLines(snapshot, width, false)...)
 	lines = append(lines, statusTUIBaseOverrideNote(snapshot, width)...)
 	lines = append(lines, statusTUIRuntimeLines(snapshot, width, false)...)
 	lines = append(lines, statusRuntimeProblemNote(snapshot.Runtime, width)...)
 	if !reposOnly {
 		lines = append(lines, statusTUIPRLines(snapshot, width, false, false)...)
+		lines = append(lines, statusTUIUnenlistedNote(snapshot, width)...)
 	}
 	lines = append(lines, statusTUIRetiredLines(snapshot, width, false)...)
 	lines = append(lines, statusUnreadableLines(snapshot, width)...)
@@ -38,6 +41,18 @@ func statusTable(snapshot taba.StatusSnapshot, reposOnly bool, width int) string
 	lines = append(lines, statusRetirementLines(snapshot, width)...)
 	lines = append(lines, statusSyncNotes(snapshot, width)...)
 	return strings.Join(lines, "\n") + "\n"
+}
+
+func statusVersionNoticeLines(snapshot taba.StatusSnapshot, width int, styled bool) []string {
+	var lines []string
+	for _, text := range snapshot.VersionNotices() {
+		line := statusTUIFit(statusTUISafe("⚠ "+text), width)
+		if styled {
+			line = statusTUIStyle(line, statusToneWarning)
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // statusUnreadableLines names the collections a workspace sweep could not

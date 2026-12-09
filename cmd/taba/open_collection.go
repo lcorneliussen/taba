@@ -18,6 +18,7 @@ import (
 func openCollection(source *taba.Context, name string, opt openOptions, desired string, running, last bool) openItem {
 	item := openItem{Collection: name, Layout: desired, Actions: []string{}}
 	host := openHostFor(opt)
+	opt.step(name + ": reading the workspace")
 	targetDir := filepath.Join(source.Workspace, name)
 	target, err := taba.OpenCollection(targetDir)
 	if err != nil {
@@ -48,6 +49,7 @@ func openCollection(source *taba.Context, name string, opt openOptions, desired 
 			item.Actions = append(item.Actions, "would create workspace ("+desired+")")
 			return item
 		}
+		opt.step(name + ": creating the workspace")
 		if err := openCreateWorkspace(target, host, name); err != nil {
 			item.Error = err.Error()
 			return item
@@ -67,6 +69,7 @@ func openCollection(source *taba.Context, name string, opt openOptions, desired 
 			item.Error = host.Kind() + " created a workspace but did not list it"
 			return item
 		}
+		opt.step(name + ": arranging the " + desired + " layout")
 		if _, err := openEnsureLayout(host, item.Workspace, target.Collection, desired); err != nil {
 			item.Error = err.Error()
 			return item
@@ -84,7 +87,7 @@ func openCollection(source *taba.Context, name string, opt openOptions, desired 
 			item.Layout = current
 			item.Actions = append(item.Actions, openLayoutDescription(current, panes))
 			for _, label := range []string{"agent", "browse", "shell", "review", "status"} {
-				state, inspectErr := openPaneState(host, openPaneByLabel(panes, label))
+				state, inspectErr := openLabelledPaneState(host, opt, name, openPaneByLabel(panes, label))
 				item.Actions = append(item.Actions, label+": "+state)
 				if inspectErr != nil {
 					if item.Error != "" {
@@ -102,6 +105,7 @@ func openCollection(source *taba.Context, name string, opt openOptions, desired 
 			if opt.DryRun {
 				item.Actions = append(item.Actions, "would layout "+current+" → "+desired)
 			} else {
+				opt.step(name + ": arranging the " + desired + " layout")
 				change, err := openEnsureLayout(host, item.Workspace, target.Collection, desired)
 				if err != nil {
 					item.Error = err.Error()
@@ -109,6 +113,7 @@ func openCollection(source *taba.Context, name string, opt openOptions, desired 
 				}
 				if change != "unchanged" {
 					item.Actions = append(item.Actions, "layout "+change+" ("+desired+")")
+					opt.step(name + ": waiting for the panes to settle")
 					openWaitWorkspaceIdle(host, item.Workspace)
 				}
 			}
@@ -132,7 +137,12 @@ func openCollection(source *taba.Context, name string, opt openOptions, desired 
 		}
 		return item
 	}
-	added, err := openEnsureTools(host, item.Workspace, target.Collection, item.Layout, opt.Tools)
+	added, err := openEnsureTools(host, item.Workspace, target.Collection, item.Layout, opt.Tools, func(kind string) {
+		opt.step(name + ": adding the " + kind + " pane")
+	})
+	if fresh || len(added) > 0 {
+		opt.step(name + ": waiting for the panes to settle")
+	}
 	if fresh {
 		// Tool panes are split after the layout shells, so settle once after
 		// the split: the guard then covers every pane, the new ones included.
@@ -245,6 +255,9 @@ func openPaneState(host terminalHost, pane openPaneInfo) (string, error) {
 		if pane.Label == "shell" {
 			return "ready", nil
 		}
+		if pane.Agent != "" && openAgentHolds(pane.AgentStatus) {
+			return openHeldAgentState(pane.Agent, pane.AgentStatus, ""), nil
+		}
 		if pane.Agent != "" {
 			return "empty (" + pane.Agent + " exited)", nil
 		}
@@ -270,6 +283,51 @@ func openPaneState(host terminalHost, pane openPaneInfo) (string, error) {
 	return filepath.Base(argv[0]), nil
 }
 
+func openPaneEmpty(state string) bool {
+	return state == "empty" || strings.HasPrefix(state, "empty (")
+}
+
+func openAgentHolds(status string) bool {
+	return status == "blocked" || status == "working"
+}
+
+func openHeldAgentState(kind, status, elsewhere string) string {
+	if kind == "" {
+		kind = "agent"
+	}
+	state := kind + " " + status
+	if status == "blocked" {
+		state = "blocked (" + kind + ")"
+	}
+	if elsewhere != "" {
+		state += " in pane " + elsewhere
+	}
+	return state
+}
+
+func openLabelledPaneState(host terminalHost, opt openOptions, collection string, pane openPaneInfo) (string, error) {
+	state, err := openPaneState(host, pane)
+	if err != nil || pane.Label != "agent" || pane.ID == "" || !openPaneEmpty(state) {
+		return state, err
+	}
+	lookup, ok := host.(agentLookup)
+	if !ok {
+		return state, nil
+	}
+	for _, ref := range []string{pane.ID, openAgentName(opt.Session, collection)} {
+		agent, err := lookup.RegisteredAgent(ref)
+		if err != nil || agent.Name == "" || !openAgentHolds(agent.Status) {
+			continue
+		}
+		elsewhere := ""
+		if agent.Pane != "" && agent.Pane != pane.ID {
+			elsewhere = agent.Pane
+		}
+		return openHeldAgentState(agent.Kind, agent.Status, elsewhere), nil
+	}
+	return state, nil
+}
+
 func openPlanPanes(item *openItem, panes []openPaneInfo, opt openOptions) error {
 	host := openHostFor(opt)
 	var failures []error
@@ -281,12 +339,12 @@ func openPlanPanes(item *openItem, panes []openPaneInfo, opt openOptions) error 
 			continue
 		}
 		pane := openPaneByLabel(panes, label)
-		state, err := openPaneState(host, pane)
+		state, err := openLabelledPaneState(host, opt, item.Collection, pane)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", label, err))
 			continue
 		}
-		if state == "empty" || strings.HasPrefix(state, "empty (") {
+		if openPaneEmpty(state) {
 			item.Actions = append(item.Actions, label+" empty → would start")
 		}
 	}
@@ -305,7 +363,8 @@ func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, 
 		if pane.ID == "" && (label == "browse" || label == "shell" || label == "review") && !openWants(opt, label) {
 			continue // Tool panes come on demand.
 		}
-		state, inspectErr := openPaneState(host, pane)
+		opt.step(filepath.Base(target.Collection) + ": checking the " + label + " pane")
+		state, inspectErr := openLabelledPaneState(host, opt, filepath.Base(target.Collection), pane)
 		if inspectErr != nil {
 			item.Actions = append(item.Actions, label+" inspection failed")
 			failures = append(failures, fmt.Errorf("%s: %w", label, inspectErr))
@@ -318,10 +377,15 @@ func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, 
 				failures = append(failures, errors.New("agent pane is missing"))
 				continue
 			}
-			if state != "empty" && !strings.HasPrefix(state, "empty (") {
+			if strings.HasPrefix(state, "blocked (") {
+				item.Actions = append(item.Actions, "agent "+state+"; not started: finish its startup in the pane")
+				continue
+			}
+			if !openPaneEmpty(state) {
 				item.Actions = append(item.Actions, "agent live ("+state+")")
 				continue
 			}
+			opt.step(filepath.Base(target.Collection) + ": starting the agent")
 			if err := openStartAgent(target, opt, pane.ID); err != nil {
 				failures = append(failures, fmt.Errorf("agent: %w", err))
 				var pending *openAgentStartedError
@@ -341,7 +405,7 @@ func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, 
 				failures = append(failures, fmt.Errorf("%s pane is missing", label))
 				continue
 			}
-			if state != "empty" && !strings.HasPrefix(state, "empty (") {
+			if !openPaneEmpty(state) {
 				item.Actions = append(item.Actions, label+" live ("+state+")")
 				continue
 			}
@@ -373,6 +437,7 @@ func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, 
 				item.Actions = append(item.Actions, label+" busy — left alone")
 				continue
 			}
+			opt.step(filepath.Base(target.Collection) + ": starting the " + label + " pane")
 			if err := host.Run(pane.ID, command); err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", label, err))
 				item.Actions = append(item.Actions, label+" start failed: "+err.Error())
@@ -451,6 +516,7 @@ func openStartAgent(target *taba.Context, opt openOptions, pane string) error {
 			}
 			return retry.Unknown, err
 		case failure.Code == "agent_pane_busy" && openPaneIdle(host, pane):
+			opt.step(filepath.Base(target.Collection) + ": waiting for the agent pane")
 			return retry.Busy, err // A busy shell can settle during cold startup.
 		case failure.Code == "agent_pane_busy", failure.Code == "agent_name_taken", failure.Code == "agent_start_failed":
 			return retry.Refused, err

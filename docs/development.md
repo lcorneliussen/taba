@@ -63,7 +63,8 @@ Rows compete for the same screen space, so new features must follow these rules:
   under or inside a row. A row shows at most a short state or marker. The full
   text goes on an explicit detail surface reachable by keyboard (`?` help,
   `l` log, next actions); Markdown and JSON keep it complete.
-- Names and titles are names and titles, not diagnostic text.
+- Names and titles are names and titles, not diagnostic text. An unenlisted
+  PR, for example, shows `unenlisted · <title>`; its enlist command is in help.
 - A marker must not turn unknown or failure into success, and must have a
   legend and a plain-text form.
 - A global notice outside a table gets a fixed budget (for example one line in

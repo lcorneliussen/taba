@@ -98,7 +98,7 @@
 5	cmd/taba/status_version_test.go
 3	cmd/taba/terminal_host.go
 23	cmd/taba/terminal_panes_test.go
-53	cmd/taba/terminal_rex_test.go
+51	cmd/taba/terminal_rex_test.go
 4	cmd/taba/testdata/status-refresh424/native.py
 6	cmd/taba/upgrade.go
 13	cmd/taba/upgrade_contract_test.go
@@ -219,14 +219,14 @@
 3	internal/taba/bitbucket_transport.go
 8	internal/taba/bitbucket_transport_test.go
 1	internal/taba/bitbucket_write.go
-3	internal/taba/catch_up.go
+2	internal/taba/catch_up.go
 12	internal/taba/catch_up_dev_follow_test.go
 2	internal/taba/catch_up_lookup_diagnostics_test.go
 8	internal/taba/catch_up_pane.go
 6	internal/taba/catch_up_pane_deadline_test.go
 2	internal/taba/catch_up_pane_retry_test.go
 3	internal/taba/catch_up_panes_test.go
-6	internal/taba/catch_up_run.go
+5	internal/taba/catch_up_run.go
 17	internal/taba/catch_up_test.go
 3	internal/taba/collection_directories.go
 19	internal/taba/collection_directories_test.go

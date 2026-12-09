@@ -227,8 +227,10 @@ func TestRolloutRepairRestoresProviderHintsWithoutEnvStage664(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "gh"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	// A dirty harness is left to its owner, so the env stage never runs here.
-	fixtureFile(t, filepath.Join(collection, "harness", "in-flight.txt"), "work in progress\n", 0644)
+	harness := filepath.Join(collection, "harness")
+	fixtureFile(t, filepath.Join(harness, "in-flight.txt"), "work in progress\n", 0644)
+	fixtureGit(t, "-C", harness, "add", "in-flight.txt")
+	fixtureGit(t, "-C", harness, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "detached work")
 	report, _ := c.CatchUp(rolloutRepairOptions(false, &fakeCatchUpPanes{}))
 	rows := rolloutRepairRows(report, "conflict")
 	if len(rows) < 2 || rows[0].Outcome != "repaired-root" {
@@ -236,11 +238,14 @@ func TestRolloutRepairRestoresProviderHintsWithoutEnvStage664(t *testing.T) {
 	}
 	for _, row := range rows {
 		if row.Kind == "hook" && row.Repo == "env" {
-			t.Fatalf("env stage ran for a dirty harness: %+v", rows)
+			t.Fatalf("env stage ran for a harness left to its owner: %+v", rows)
 		}
 	}
+	if rows[len(rows)-1].Kind == "version" {
+		rows = rows[:len(rows)-1]
+	}
 	if last := rows[len(rows)-1]; last.Kind != "repo" || last.Outcome != "needs-owner" {
-		t.Fatalf("dirty harness not left to its owner: %+v", rows)
+		t.Fatalf("detached work not left to its owner: %+v", rows)
 	}
 	env := readFixture(t, filepath.Join(collection, ".env.collection"))
 	if !strings.Contains(env, "GH_CONFIG_DIR='"+filepath.Join(root, "gh")+"'") || strings.Contains(env, stale) {

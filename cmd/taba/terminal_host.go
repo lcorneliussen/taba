@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -67,6 +68,10 @@ type agentRegistry interface {
 	AgentIdentity(name, pane string) (byName, byPane openAgentInfo, err error)
 }
 
+type agentLookup interface {
+	RegisteredAgent(ref string) (openAgentInfo, error)
+}
+
 // quietScreenHost holds agents that may report no state: a finished turn
 // shows only as a screen that stops changing.
 type quietScreenHost interface {
@@ -99,8 +104,25 @@ func newTerminalHost(kind, session string) terminalHost {
 	return &herdrHost{session: session}
 }
 
-// openMultiplexer reads only the environment when c is nil, outside a collection.
 func openMultiplexer(c *taba.Context) (string, error) {
+	if c != nil {
+		if kind, err := taba.CollectionRuntime(c.Collection); err != nil || kind != "" {
+			return kind, err
+		}
+	}
+	return machineMultiplexer(c)
+}
+
+func collectionMultiplexer(c *taba.Context, name string) (string, error) {
+	if c != nil && c.Workspace != "" && name != "" {
+		if kind, err := taba.CollectionRuntime(filepath.Join(c.Workspace, name)); err != nil || kind != "" {
+			return kind, err
+		}
+	}
+	return machineMultiplexer(c)
+}
+
+func machineMultiplexer(c *taba.Context) (string, error) {
 	setting := envcompat.Getenv("WTC_MULTIPLEXER")
 	if c != nil {
 		setting = statusSetting(c, "WTC_MULTIPLEXER")
@@ -393,6 +415,11 @@ func (h *herdrHost) AgentIdentity(name, pane string) (openAgentInfo, openAgentIn
 		return openAgentInfo{}, openAgentInfo{}, fmt.Errorf("live startup pane lookup failed: %v", err)
 	}
 	return byName.Result.Agent, byPane.Result.Agent, nil
+}
+
+func (h *herdrHost) RegisteredAgent(ref string) (openAgentInfo, error) {
+	result, err := h.herdr("agent", "get", ref)
+	return result.Result.Agent, err
 }
 
 func (h *herdrHost) Here() (openHostLocation, bool) {

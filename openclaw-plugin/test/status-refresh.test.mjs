@@ -682,3 +682,163 @@ test("a run that started before a change is not what a later read knows", async 
   assert.equal(later.repos[0].error, "status unavailable");
   assert.equal(later.repos[0].ahead, undefined);
 });
+
+const PROFILE = { schema: 1, outcome: "complete", wall_ms: 58000, phases: { fetch_ms: 0, git_ms: 6000, forge_ms: 49000, builds_ms: 0, services_ms: 3000, publish_ms: 0, other_ms: 0 }, forge_calls: [{ kind: "pr", client: "gh", count: 23, failed: 0, total_ms: 48000, max_ms: 7000 }], budget: { admitted: 0, deferred: 0, skipped: 0, rate_limited: 0, cached: 0 }, waits: { admissions: 0, admission_ms: 0, locks: 0, lock_ms: 0 } };
+const profiled = (name, path) => JSON.stringify({ [name]: { repos: [{ repo: "site", path, branch: `openclaw/${name}` }], profile: PROFILE } });
+
+test("a read carries each run's profile and the plugin's account of it, with counts and durations only", async () => {
+  const run = controlled();
+  const { collection } = register(one, run.status);
+  const first = collection("agent:main:c");
+  const second = collection(one[1].sessionKey);
+  await turns();
+  run.answer({ code: 0, stdout: profiled("9-x", "/worktrees/w1"), stderr: "" });
+  const [a, b] = await Promise.all([first, second]);
+  for (const r of [a, b]) {
+    assert.equal(r.statusProfile.schema, 1);
+    assert.equal(r.statusProfile.runs.length, 1);
+    const [only] = r.statusProfile.runs;
+    assert.equal(only.role, "collection");
+    assert.equal(only.outcome, "complete");
+    assert.deepEqual(only.profile, PROFILE, "the CLI's profile passes through unchanged");
+    assert.ok(Number.isFinite(only.runMs) && only.runMs >= 0);
+    assert.ok(Number.isFinite(only.queuedMs) && only.queuedMs >= 0);
+    assert.equal(only.concurrent, 1);
+    const host = r.statusProfile.gateway.host;
+    assert.ok(host.cpuCount > 0);
+    assert.ok(host.loadAverage === null || (host.loadAverage.length === 3 && host.loadAverage.every(Number.isFinite)));
+    const text = JSON.stringify(r.statusProfile);
+    for (const secret of ["9-x", "site", "/worktrees", "openclaw/", "agent:main"]) assert.ok(!text.includes(secret), secret);
+  }
+  assert.deepEqual([a.statusProfile.runs[0].how, b.statusProfile.runs[0].how].sort(), ["joined", "started"], "one read started the run, the other joined it");
+  assert.equal(b.statusProfile.gateway.started, 1);
+  assert.equal(b.statusProfile.gateway.joined, 1);
+  assert.equal(b.statusProfile.gateway.inFlight, 0, "nothing is running once both settled");
+});
+
+test("a follow-up read that reuses a run says so, and a failed run carries no profile", async () => {
+  let fail = false;
+  const { collection } = register(one, async () => (fail ? { code: 124, stdout: "", stderr: "", termination: "timeout" } : { code: 0, stdout: profiled("9-x", "/worktrees/w1"), stderr: "" }));
+  await collection("agent:main:c");
+  const reused = await collection("agent:main:c", { follow: true });
+  assert.equal(reused.statusProfile.runs[0].how, "reused");
+  assert.equal(reused.statusProfile.gateway.reused, 1);
+  fail = true;
+  const failed = await collection("agent:main:c");
+  const [r] = failed.statusProfile.runs;
+  assert.equal(r.how, "started");
+  assert.equal(r.outcome, "failed");
+  assert.equal(r.profile, null, "a failed run does not borrow the last good run's profile");
+  assert.ok(Number.isFinite(r.runMs));
+});
+
+test("status runs of different collections in flight at once are counted on each", async () => {
+  const entries = [
+    { sessionKey: "agent:main:a", entry: {} }, child("agent:main:a", "1-a", "wa"),
+    { sessionKey: "agent:main:b", entry: {} }, child("agent:main:b", "2-b", "wb"),
+    { sessionKey: "agent:main:c", entry: {} }, child("agent:main:c", "3-c", "wc"),
+  ];
+  const run = controlled();
+  const { collection, statusCalls } = register(entries, run.status);
+  const reads = ["agent:main:a", "agent:main:b", "agent:main:c"].map((k) => collection(k));
+  while (statusCalls.length < 3) await turns(1);
+  const names = statusCalls.map((c) => c.argv[2]);
+  for (const name of names) run.answer({ code: 0, stdout: statusOf(name, `/worktrees/w${name.slice(-1)}`), stderr: "" });
+  const results = await Promise.all(reads);
+  for (const r of results) assert.equal(r.statusProfile.runs[0].concurrent, 3);
+});
+
+test("a worker's run queued behind the collection's says how long it queued, and one still going has no run time yet", async (t) => {
+  const entries = [{ sessionKey: "agent:main:s", entry: {} }, child("agent:main:s", "9-x", "w3"), child("agent:main:s", "9-x--worker", "w4")];
+  const run = controlled();
+  const { collection, statusCalls } = register(entries, run.status);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const read = collection("agent:main:s");
+  await turns();
+  assert.equal(statusCalls.length, 1);
+  t.mock.timers.tick(2000);
+  run.answer({ code: 0, stdout: statusOf("9-x", "/worktrees/w3"), stderr: "" });
+  await turns();
+  assert.equal(statusCalls.length, 2, "the worker's run starts once the collection's settles");
+  t.mock.timers.tick(STATUS_WAIT_MS - 2000);
+  const r = await read;
+  const [own, worker] = r.statusProfile.runs;
+  assert.deepEqual({ ...own, profile: undefined }, { role: "collection", how: "started", queuedMs: 0, outcome: "complete", runMs: 2000, concurrent: 1, profile: undefined });
+  assert.deepEqual(worker, { role: "worker", how: "started", queuedMs: 2000, outcome: "refreshing", runMs: null, concurrent: 1, profile: null });
+  assert.equal(r.statusProfile.gateway.inFlight, 1);
+  run.answer({ code: 0, stdout: statusOf("9-x--worker", "/worktrees/w4"), stderr: "" });
+  await turns();
+});
+
+test("a fresh recheck beside a run of the same command line counts both as in flight", async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const { collection, act, statusCalls } = register(one, async (argv) => { await held; return { code: 0, stdout: statusOf(argv[2], "/worktrees/w1"), stderr: "" }; });
+  const refresh = collection("agent:main:c");
+  await turns();
+  const next = act("next", "agent:main:c", { ownerSessionKey: one[1].sessionKey, key: "none" });
+  await turns();
+  assert.equal(statusCalls.length, 2);
+  release();
+  const r = await refresh;
+  await next;
+  assert.equal(r.statusProfile.runs[0].concurrent, 2, "the recheck's run overlapped the refresh's");
+  assert.equal(r.statusProfile.gateway.started, 2);
+});
+
+test("a read of a run still going carries the step its collector wrote last, and the run's file goes when it settles (#245)", async (t) => {
+  const { appendFileSync, existsSync, mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const stateDir = mkdtempSync(path.join(os.tmpdir(), "taba-status-progress-"));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const run = controlled();
+  let file;
+  const { collection } = register(one, (argv, options) => {
+    file = options.env.TABA_STATUS_PROGRESS_FILE;
+    appendFileSync(file, '{"message":"Checking remote refs"}\n{"message":"Collected pull request facts 2/5"}\n{"mess');
+    return run.status();
+  }, undefined, stateDir);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const slow = collection("agent:main:c");
+  await turns();
+  t.mock.timers.tick(STATUS_WAIT_MS);
+  const early = await slow;
+  assert.ok(file.startsWith(path.join(stateDir, "plugins") + path.sep));
+  assert.deepEqual(early.statusRead.progress, { message: "Collected pull request facts 2/5", elapsedMs: STATUS_WAIT_MS });
+  run.answer(ok());
+  await turns();
+  const later = await collection("agent:main:c", { follow: true });
+  assert.equal(later.statusRead.state, "complete");
+  assert.equal(later.statusRead.progress, undefined);
+  assert.equal(existsSync(file), false);
+});
+
+test("a run without a progress file reports no progress while it goes (#245)", async (t) => {
+  const run = controlled();
+  const { collection, statusCalls } = register(one, run.status, undefined, "/dev/null/state");
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const slow = collection("agent:main:c");
+  await turns();
+  t.mock.timers.tick(STATUS_WAIT_MS);
+  const early = await slow;
+  assert.equal(statusCalls[0].options.env.TABA_STATUS_PROGRESS_FILE, undefined);
+  assert.equal(early.statusRead.state, "refreshing");
+  assert.equal(early.statusRead.progress, undefined);
+  run.answer(ok());
+});
+
+test("a progress file that cannot be removed does not fail the status read (#245)", async (t) => {
+  const { mkdirSync, mkdtempSync, rmSync } = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const stateDir = mkdtempSync(path.join(os.tmpdir(), "taba-status-progress-"));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const { collection } = register(one, async (argv, options) => {
+    mkdirSync(path.join(options.env.TABA_STATUS_PROGRESS_FILE, "blocked"), { recursive: true });
+    return ok();
+  }, undefined, stateDir);
+  const read = await collection("agent:main:c");
+  assert.equal(read.statusRead.state, "complete");
+  assert.deepEqual(statusWarnings(read), []);
+});

@@ -201,11 +201,11 @@ esac
 							t.Error("skip lacks needs-owner exit status")
 						}
 					} else if dry {
-						if pane.Outcome != "planned" || strings.Contains(string(calls), "pane run") || strings.Contains(string(calls), "pane send-keys") {
+						if pane.Outcome != "planned" || !strings.Contains(pane.Reason, " (currently pinned 0.2.2;") || strings.Contains(string(calls), "pane run") || strings.Contains(string(calls), "pane send-keys") {
 							t.Errorf("normal dry run changed pane: %+v %s", pane, calls)
 						}
 					} else {
-						if pane.Outcome != "restarted" || snapshot.CLIVersion != "0.2.2" || !diagnostic.Data.HandoverBypassed {
+						if pane.Outcome != "restarted" || !strings.Contains(pane.Reason, " with release 0.2.2;") || snapshot.CLIVersion != "0.2.2" || !diagnostic.Data.HandoverBypassed {
 							t.Errorf("installed stable control: %+v version=%s dev=%s calls=%s", pane, snapshot.CLIVersion, devRaw, calls)
 						}
 						child, _ := os.ReadFile(filepath.Join(state, "child-env"))

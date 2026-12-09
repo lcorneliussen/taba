@@ -330,6 +330,10 @@ func TestPromotionRefusesBeforeMovingAnything(t *testing.T) {
 		"shallow owner": func(t *testing.T, f promoteFixture) {
 			fixtureFile(t, filepath.Join(f.appOwner, "shallow"), adoptGit(t, filepath.Join(f.source, "app"), "rev-parse", "main")+"\n", 0o644)
 		},
+		"shallow owner of a repository with no checkout": func(t *testing.T, f promoteFixture) {
+			adoptGit(t, f.source, "-C", filepath.Join(f.source, "app"), "worktree", "remove", "--force", filepath.Join(f.source, "app"))
+			fixtureFile(t, filepath.Join(f.appOwner, "shallow"), adoptGit(t, filepath.Join(f.other, "app"), "rev-parse", "main")+"\n", 0o644)
+		},
 		"submodules": func(t *testing.T, f promoteFixture) {
 			fixtureFile(t, filepath.Join(f.source, "app", ".gitmodules"), "", 0o644)
 		},

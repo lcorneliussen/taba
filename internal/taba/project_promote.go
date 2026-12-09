@@ -386,9 +386,6 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 				blocking = append(blocking, fmt.Sprintf("%s: it has submodules (.gitmodules), which promotion does not support yet", r.Name))
 			}
 		}
-		if repo.From != "" && repo.Record == "" && len(promoteRepoBlockers(r.Name, repo.From, "")) > 0 {
-			repo.From = ""
-		}
 		if repo.From != "" {
 			blocking = append(blocking, promoteRepoBlockers(r.Name, repo.From, recordPath(repo))...)
 			if records, err := os.ReadDir(filepath.Join(repo.From, "worktrees")); err == nil {

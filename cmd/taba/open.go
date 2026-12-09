@@ -18,11 +18,24 @@ type openOptions struct {
 	NoAgent, NoBrowse, NoStatus, NoFirstPrompt, NoRemoteControl bool
 	Session, Agent, AgentArgs                                   string
 	Multiplexer                                                 string // "" is herdr
+	Runtime                                                     string
 	AgentArgsSet                                                bool
 	Layout                                                      string
 	LayoutSet                                                   bool
 	Add                                                         []string
 	Tools                                                       []string // tool panes this open adds when missing
+	Progress                                                    func(string)
+}
+
+var openStartProgress = func(step string, machine bool) (func(string), func()) {
+	p := startProgress(step, machine)
+	return p.Step, p.Stop
+}
+
+func (opt openOptions) step(step string) {
+	if opt.Progress != nil {
+		opt.Progress(step)
+	}
 }
 
 type openItem struct {
@@ -53,6 +66,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 	cmd.Flags().BoolVar(&opt.Full, "full", false, "Also open the browse and shell panes (default: WTC_PANES)")
 	cmd.Flags().StringSliceVar(&opt.Add, "add", nil, "Add a tool pane to the workspace: browse, shell or review (repeatable)")
 	cmd.Flags().BoolVar(&opt.Trim, "trim", false, "Close idle browse, shell and review panes; never agent or status")
+	cmd.Flags().StringVar(&opt.Runtime, "runtime", "", "Open in this runtime (herdr or rex) and record it for the collection")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if opt.All && len(args) != 0 {
 			return errors.New("--all cannot be combined with collection names")
@@ -95,71 +109,89 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		if !cmd.Flags().Changed("full") && statusSetting(c, "WTC_PANES") == "full" {
 			opt.Tools = openWantedTools(true, opt.Add)
 		}
-		if opt.Multiplexer, err = openMultiplexer(c); err != nil {
-			return err
-		}
-		if host := newTerminalHost(opt.Multiplexer, ""); host.Available() != nil {
-			return errors.New(host.Kind() + " is not installed")
+		if opt.Trim && opt.Runtime != "" {
+			return errors.New("--trim works where each collection is open; drop --runtime")
 		}
 		names, err := openSelectedCollections(c, opt.All, args)
 		if err != nil {
 			return err
 		}
-		opt.Session = openSession(c, opt.Session)
-		host := openHostFor(opt)
-		running := host.Running()
-		budget, low := openPtyReport(host)
-		if low && !*asJSON {
-			fmt.Fprintln(os.Stderr, "warning: "+budget)
+		doing := "opening "
+		switch {
+		case opt.List, opt.DryRun:
+			doing = "reading "
+		case opt.Trim:
+			doing = "trimming "
 		}
-		if opt.Trim {
-			return openTrimCommand(c, names, opt, running, asJSON)
+		progress, stopProgress := openStartProgress(doing+strings.Join(names, ", "), *asJSON)
+		defer stopProgress()
+		opt.Progress = progress
+		groups, refused, err := openRuntimeGroups(c, names, opt.Runtime, opt.Session)
+		if err != nil {
+			return err
 		}
-		if !running && !opt.List && !opt.DryRun {
-			if err := host.EnsureRunning(); err != nil {
-				return err
+		focus := ""
+		if len(names) > 0 {
+			focus = names[len(names)-1]
+		}
+		items := refused
+		failures := len(refused)
+		var attach []string
+		var notes []string
+		for _, group := range groups {
+			run := opt
+			run.Multiplexer = group.kind
+			got, failed, hint, note, err := openRunGroup(c, group.names, focus, run, cmd, asJSON)
+			if err != nil {
+				for _, name := range group.names {
+					items = append(items, openItem{Collection: name, Actions: []string{}, Error: err.Error()})
+				}
+				failures += len(group.names)
+				continue
 			}
-			running = true
-		}
-		layout := openDesiredLayout(c, opt, running)
-		items := make([]openItem, 0, len(names))
-		failures := 0
-		for i, name := range names {
-			item := openCollection(c, name, opt, layout, running, i == len(names)-1)
-			if item.Error != "" {
-				failures++
-				if strings.Contains(item.Error, "openpty") {
-					item.Error += "; " + openPtyHint(host)
+			if !opt.List && !opt.DryRun && !opt.Trim {
+				for i := range got {
+					if recordOpenedItem(filepath.Join(c.Workspace, got[i].Collection), group.kind, &got[i]) {
+						failures++
+					}
 				}
 			}
-			items = append(items, item)
+			items = append(items, got...)
+			failures += failed
+			if hint != "" {
+				attach = append(attach, hint)
+			}
+			notes = append(notes, note...)
+		}
+		stopProgress()
+		verb, failed := "", "could not be opened"
+		if opt.Trim {
+			verb, failed = " trimmed", "could not be trimmed"
 		}
 		if *asJSON {
-			summary := fmt.Sprintf("%d collection(s), %d failed", len(items), failures)
-			if low {
-				summary += "; " + budget
+			summary := fmt.Sprintf("%d collection(s)%s, %d failed", len(items), verb, failures)
+			for _, note := range notes {
+				summary += "; " + note
 			}
 			if err := emit(envelope{OK: failures == 0, Data: items, Summary: summary}, true); err != nil {
 				return err
 			}
 		} else {
-			if opt.List && budget != "" && !low {
-				fmt.Println("pty budget: " + budget)
+			for _, note := range notes {
+				fmt.Println(note)
 			}
-			if opt.List && !running {
-				fmt.Printf("%s session %q: not running\n", host.Kind(), opt.Session)
-			} else {
-				for _, item := range items {
-					fmt.Printf("==> %s: %s — %s\n", item.Collection, item.Workspace, strings.Join(item.Actions, ", "))
-					if item.Error != "" {
-						fmt.Fprintln(os.Stderr, "error:", item.Error)
-					}
+			for _, item := range items {
+				fmt.Printf("==> %s: %s — %s\n", item.Collection, item.Workspace, strings.Join(item.Actions, ", "))
+				if item.Error != "" {
+					fmt.Fprintln(os.Stderr, "error:", item.Error)
 				}
 			}
-			fmt.Printf("attach: %s\n", host.AttachHint())
+			for _, hint := range attach {
+				fmt.Printf("attach: %s\n", hint)
+			}
 		}
 		if failures != 0 {
-			return fmt.Errorf("%d collection(s) could not be opened", failures)
+			return fmt.Errorf("%d collection(s) %s", failures, failed)
 		}
 		return nil
 	}
