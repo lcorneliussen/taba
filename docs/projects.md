@@ -193,9 +193,9 @@ Where the project root goes depends on the collection's parent folder:
   `.config` folder the collections share as their secrets root. It becomes
   the project root in place; the collection stays where it is as a member
   collection, and the other ad-hoc collections stay standalone. A `.config`
-  already there stays and becomes the project's secrets root; promotion
-  refuses when the collection has secrets of its own as well, until they are
-  merged into one.
+  already there stays and becomes the project's secrets root. It counts only
+  when the collection names it as its secrets root or has no secrets of its
+  own; otherwise the collection moves one level down.
 - **Otherwise the collection moves one level down.** Its own folder becomes
   the project root and everything in it moves into `main/` by renaming, not
   copying. `--collection <name>` (or the answer on a terminal) names it.

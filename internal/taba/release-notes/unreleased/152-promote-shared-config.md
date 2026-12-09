@@ -5,6 +5,6 @@
   now becomes the project root in place, and that `.config` becomes the
   project's secrets root. Before, the folder made `taba init --promote` move
   the collection down into `main/` and give the project an empty secrets root
-  of its own. Promotion refuses when the collection has its own secrets too,
-  until they are merged
+  of its own. A parent `.config` the collection does not use still moves it
+  down, as before
   ([#152](https://github.com/lcorneliussen/taba/issues/152)).
