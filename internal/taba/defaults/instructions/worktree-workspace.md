@@ -128,6 +128,7 @@ taba new fix-login-flow api                   # slug
 taba new --issue api-foh7 paging-clamp       # issue (owning repo auto-included)
 taba new --tracker PROJ-123 rate-limits api
 taba new --pr api#41                          # review wtc on the PR's head branch
+taba new fix-login --bootstrap "…"            # no repos yet; the text is its agent's first message
 taba review start api#41                      # review-only: someone else's PR, no writes
 taba add-repo api console                     # bring repos into this collection later
 ```

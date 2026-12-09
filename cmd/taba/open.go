@@ -25,6 +25,7 @@ type openOptions struct {
 	Add                                                         []string
 	Tools                                                       []string // tool panes this open adds when missing
 	Progress                                                    func(string)
+	Bootstrap                                                   string
 }
 
 var openStartProgress = func(step string, machine bool) (func(string), func()) {
@@ -39,11 +40,12 @@ func (opt openOptions) step(step string) {
 }
 
 type openItem struct {
-	Collection string   `json:"collection"`
-	Workspace  string   `json:"workspace,omitempty"`
-	Layout     string   `json:"layout,omitempty"`
-	Actions    []string `json:"actions"`
-	Error      string   `json:"error,omitempty"`
+	Collection   string   `json:"collection"`
+	Workspace    string   `json:"workspace,omitempty"`
+	Layout       string   `json:"layout,omitempty"`
+	Actions      []string `json:"actions"`
+	Error        string   `json:"error,omitempty"`
+	Bootstrapped bool     `json:"-"`
 }
 
 func addOpenCommand(root *cobra.Command, asJSON *bool) {

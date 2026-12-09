@@ -398,6 +398,7 @@ func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, 
 				}
 			} else {
 				item.Actions = append(item.Actions, "agent started")
+				item.Bootstrapped = opt.Bootstrap != "" && !opt.NoFirstPrompt
 			}
 		case "browse", "review", "status":
 			if pane.ID == "" {
@@ -488,11 +489,11 @@ func openStartAgent(target *taba.Context, opt openOptions, pane string) error {
 	argv := strings.Fields(args)
 	startPrompt := host.PromptsAtStart(kind)
 	if startPrompt && !opt.NoFirstPrompt {
-		if _, err := os.Stat(filepath.Join(target.Collection, "HANDOFF.md")); err == nil {
-			prompt, err := firstAgentPrompt(target.Prompts(), target.Collection, kind)
-			if err != nil {
-				return fmt.Errorf("first prompt was not rendered; no agent started: %w", err)
-			}
+		prompt, ok, err := openFirstPrompt(target, opt, kind)
+		if err != nil {
+			return fmt.Errorf("first prompt was not rendered; no agent started: %w", err)
+		}
+		if ok {
 			argv = append(argv, prompt.String())
 		}
 	}
@@ -540,14 +541,28 @@ func openStartAgent(target *taba.Context, opt openOptions, pane string) error {
 	if opt.NoFirstPrompt || startPrompt {
 		return nil
 	}
-	if _, err := os.Stat(filepath.Join(target.Collection, "HANDOFF.md")); err != nil {
-		return nil
-	}
-	prompt, err := firstAgentPrompt(target.Prompts(), target.Collection, kind)
+	prompt, ok, err := openFirstPrompt(target, opt, kind)
 	if err != nil {
 		return fmt.Errorf("agent started, but first prompt was not rendered: %w", err)
 	}
+	if !ok {
+		return nil
+	}
 	return host.SubmitFirstPrompt(pane, prompt)
+}
+
+func openFirstPrompt(target *taba.Context, opt openOptions, kind string) (prompts.Text, bool, error) {
+	if opt.Bootstrap == "" {
+		if _, err := os.Stat(filepath.Join(target.Collection, "HANDOFF.md")); err != nil {
+			return prompts.Text{}, false, nil
+		}
+	}
+	prompt, err := firstAgentPrompt(target.Prompts(), target.Collection, kind)
+	if err != nil || opt.Bootstrap == "" {
+		return prompt, err == nil, err
+	}
+	prompt, err = prompts.Render(target.Prompts(), "launch.first-agent-bootstrap", map[string]string{"start": prompt.String(), "bootstrap": opt.Bootstrap})
+	return prompt, err == nil, err
 }
 
 // A verified partial launch remains incomplete. Never submit the initial task

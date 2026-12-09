@@ -1,6 +1,7 @@
 package taba
 
 import (
+	"bytes"
 	"embed"
 	"fmt"
 	"io/fs"
@@ -34,6 +35,22 @@ func (c *Context) Prompts() prompts.Context {
 
 func writeLaunchNote(collection string, note prompts.Text) error {
 	return os.WriteFile(filepath.Join(collection, "HANDOFF.md"), []byte(note.String()+"\n"), 0644)
+}
+
+func AppendBootstrap(ctx prompts.Context, collection, text string) error {
+	section, err := prompts.Render(ctx, "launch.bootstrap-handoff", map[string]string{"bootstrap": text})
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(collection, "HANDOFF.md")
+	note, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if len(note) > 0 {
+		note = append(bytes.TrimRight(note, "\n"), "\n\n"...)
+	}
+	return os.WriteFile(path, append(note, section.String()+"\n"...), 0644)
 }
 
 func DefaultPaths() ([]string, error) {

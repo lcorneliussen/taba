@@ -426,9 +426,14 @@ elif args[:2] == ["pane", "process-info"]:
     argv = state.get("running", {}).get(args[args.index("--pane")+1], ["-zsh"])
     emit({"process_info":{"foreground_process_group_id":1,"foreground_processes":[{"pid":1,"argv":argv}]}})
 elif args[:2] == ["agent", "start"]:
+    if os.environ.get("OPEN_TEST_FAIL_AGENT_START"):
+        print(json.dumps({"error":{"code":"agent_start_failed","message":"synthetic agent start failure"}}), file=sys.stderr)
+        sys.exit(1)
     state.setdefault("running", {})[args[args.index("--pane")+1]] = ["claude"]
     save(); emit({})
 elif args[:2] == ["agent", "prompt"]:
+    if os.environ.get("OPEN_TEST_PROMPT"):
+        with open(os.environ["OPEN_TEST_PROMPT"], "a") as f: f.write(args[3])
     emit({})
 elif args[:2] == ["agent", "get"]:
     agent = state.get("agents", {}).get(args[2])
