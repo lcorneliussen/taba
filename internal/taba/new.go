@@ -2,6 +2,7 @@ package taba
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -333,24 +334,24 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 		branchNote, err = prompts.Render(ctx, "launch.branch-detached", map[string]string{"branch": result.IntendedBranch})
 	}
 	if err != nil {
-		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+		return result, errors.Join(fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection), refusalError(refused))
 	}
 	handoff, err := prompts.Render(ctx, "launch.handoff", map[string]string{"collection": filepath.Base(result.Collection), "goal": defaultSource(result.Source), "branch_note": branchNote.String()})
 	if err != nil {
-		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+		return result, errors.Join(fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection), refusalError(refused))
 	}
 	if err := writeLaunchNote(result.Collection, handoff); err != nil {
-		return result, err
+		return result, errors.Join(err, refusalError(refused))
 	}
 	if prID != "" {
 		target.reportProgress("recording pull request " + opt.PR)
 		if _, err := target.EnlistPR(PRRecord{Repo: primary, Number: prID, Branch: result.LocalBranch, URL: prWebURL, Title: prTitle}); err != nil {
-			return result, err
+			return result, errors.Join(err, refusalError(refused))
 		}
 	}
 	c.reportProgress("running the new.post hook")
 	if err := c.RunHook("new.post", values); err != nil {
-		return result, err
+		return result, errors.Join(err, refusalError(refused))
 	}
 	return result, refusalError(refused)
 }
@@ -420,26 +421,26 @@ func (c *Context) prepareCollection(paths []string) error {
 	c.reportProgress("linking secrets")
 	var refused *SecretRefusalError
 	if _, err := c.LinkSecrets(SecretLinkOptions{}); deferSecretRefusal(err, &refused) != nil {
-		return err
+		return errors.Join(err, refusalError(refused))
 	}
 	if err := c.RunHook("secrets.link.post", nil); err != nil {
-		return err
+		return errors.Join(err, refusalError(refused))
 	}
 	c.reportProgress("rendering skills")
 	if _, err := c.RenderSkillsWithHooks(SkillRenderOptions{SeedScope: true}); err != nil {
-		return err
+		return errors.Join(err, refusalError(refused))
 	}
 	if _, err := os.Stat(filepath.Join(c.Harness, ".mcp-servers.yml")); err == nil {
 		c.reportProgress("rendering MCP configuration")
 		outputs, err := c.RenderMCP()
 		if err != nil {
-			return err
+			return errors.Join(err, refusalError(refused))
 		}
 		if _, err := c.WriteMCP(outputs, false); err != nil {
-			return err
+			return errors.Join(err, refusalError(refused))
 		}
 	} else if !os.IsNotExist(err) {
-		return err
+		return errors.Join(err, refusalError(refused))
 	}
 	sort.Strings(paths)
 	for _, path := range paths {

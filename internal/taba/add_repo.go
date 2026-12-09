@@ -204,27 +204,27 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	var refused *SecretRefusalError
 	for _, name := range result.Added {
 		if _, err := target.LinkSecrets(SecretLinkOptions{Repo: name}); deferSecretRefusal(err, &refused) != nil {
-			return result, err
+			return result, errors.Join(err, refusalError(refused))
 		}
 	}
 	if err := target.RunHook("secrets.link.post", nil); err != nil {
-		return result, err
+		return result, errors.Join(err, refusalError(refused))
 	}
 	target.reportProgress("rendering skills")
 	if _, err := target.RenderSkillsWithHooks(SkillRenderOptions{}); err != nil {
-		return result, err
+		return result, errors.Join(err, refusalError(refused))
 	}
 	if _, err := os.Stat(filepath.Join(target.Harness, ".mcp-servers.yml")); err == nil {
 		target.reportProgress("rendering MCP configuration")
 		outputs, err := target.RenderMCP()
 		if err != nil {
-			return result, err
+			return result, errors.Join(err, refusalError(refused))
 		}
 		if _, err := target.WriteMCP(outputs, false); err != nil {
-			return result, err
+			return result, errors.Join(err, refusalError(refused))
 		}
 	} else if !os.IsNotExist(err) {
-		return result, err
+		return result, errors.Join(err, refusalError(refused))
 	}
 	for _, name := range result.Added {
 		target.reportProgress("running init in " + name)
@@ -234,7 +234,7 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	_, _ = target.AgentToolchainPath(true)
 	target.reportProgress("running the add-repo.post hook")
 	if err := target.RunHook("add-repo.post", values); err != nil {
-		return result, err
+		return result, errors.Join(err, refusalError(refused))
 	}
 	return result, refusalError(refused)
 }

@@ -24,7 +24,7 @@ func addRefusedSecret(t *testing.T, c *Context) {
 
 func TestAddRepositoriesFinishesSetupAndReportsRefusedSecrets(t *testing.T) {
 	c := newWorkspaceFixture(t)
-	t.Setenv("WTC_CONFIG_ROOT", c.ConfigRoot)
+	t.Setenv("TABA_CONFIG_ROOT", c.ConfigRoot)
 	addRefusedSecret(t, c)
 	base, err := c.NewCollection(NewOptions{Slug: "existing"})
 	if err != nil {
@@ -69,9 +69,29 @@ func TestAddRepositoriesFinishesSetupAndReportsRefusedSecrets(t *testing.T) {
 	}
 }
 
+func TestAddRepositoriesKeepsRefusalWhenALaterStepFails(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	t.Setenv("TABA_CONFIG_ROOT", c.ConfigRoot)
+	addRefusedSecret(t, c)
+	base, err := c.NewCollection(NewOptions{Slug: "existing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := OpenCollection(base.Collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, filepath.Join(target.Harness, ".mcp-servers.yml"), "schema_version: 99\n", 0644)
+	_, err = target.AddRepositories(AddRepoOptions{Repos: []string{"widget"}})
+	refused, rest := SplitSecretRefusal(err)
+	if rest == nil || !strings.Contains(rest.Error(), "schema_version") || refused == nil || !slices.Equal(refused.Paths, []string{"widget/public.txt"}) {
+		t.Fatalf("want the MCP render failure and the refusal, got %v", err)
+	}
+}
+
 func TestAddRepositoriesStartsOnRequestedBase(t *testing.T) {
 	c := newWorkspaceFixture(t)
-	t.Setenv("WTC_CONFIG_ROOT", c.ConfigRoot)
+	t.Setenv("TABA_CONFIG_ROOT", c.ConfigRoot)
 	addRefusedSecret(t, c)
 	base, err := c.NewCollection(NewOptions{Slug: "existing"})
 	if err != nil {
@@ -99,7 +119,7 @@ func TestAddRepositoriesStartsOnRequestedBase(t *testing.T) {
 
 func TestAddRepositoriesHonorsBaseSetBeforehand(t *testing.T) {
 	c := newWorkspaceFixture(t)
-	t.Setenv("WTC_CONFIG_ROOT", c.ConfigRoot)
+	t.Setenv("TABA_CONFIG_ROOT", c.ConfigRoot)
 	addRefusedSecret(t, c)
 	base, err := c.NewCollection(NewOptions{Slug: "existing"})
 	if err != nil {
@@ -137,7 +157,7 @@ func TestAddRepositoriesRestoresBasesWhenCheckoutRollsBack(t *testing.T) {
 
 func TestNewCollectionFinishesAndReportsRefusedSecrets(t *testing.T) {
 	c := newWorkspaceFixture(t)
-	t.Setenv("WTC_CONFIG_ROOT", c.ConfigRoot)
+	t.Setenv("TABA_CONFIG_ROOT", c.ConfigRoot)
 	addRefusedSecret(t, c)
 	result, err := c.NewCollection(NewOptions{Slug: "demo", Repos: []string{"widget"}})
 	var refusal *SecretRefusalError
@@ -153,7 +173,7 @@ func TestNewCollectionFinishesAndReportsRefusedSecrets(t *testing.T) {
 
 func TestSetupDriftReportsIncompleteInit(t *testing.T) {
 	c := newWorkspaceFixture(t)
-	t.Setenv("WTC_CONFIG_ROOT", c.ConfigRoot)
+	t.Setenv("TABA_CONFIG_ROOT", c.ConfigRoot)
 	result, err := c.NewCollection(NewOptions{Slug: "demo", Repos: []string{"widget"}})
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +231,7 @@ func TestAddRepositoriesRepoBaseWithAndWithoutReason(t *testing.T) {
 	for _, reason := range []string{"", "develops on beta"} {
 		t.Run("reason="+reason, func(t *testing.T) {
 			c := newWorkspaceFixture(t)
-			t.Setenv("WTC_CONFIG_ROOT", c.ConfigRoot)
+			t.Setenv("TABA_CONFIG_ROOT", c.ConfigRoot)
 			addRefusedSecret(t, c)
 			base, err := c.NewCollection(NewOptions{Slug: "existing"})
 			if err != nil {
