@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/gitref"
 	"taba.sh/taba/internal/openclaw"
+	"taba.sh/taba/internal/prompts"
 )
 
 // addSandboxGitCommands adds what the plugin's git service runs on the
@@ -60,9 +60,16 @@ func sandboxCatchUp(gw *openclaw.HTTPGateway, cont, asJSON bool) error {
 		return err
 	}
 	var summary []string
+	ctx := gatewayPromptContext(strings.TrimPrefix(r.Branch, openclaw.BranchPrefix), nil)
 	switch {
 	case len(r.Conflicts) > 0:
-		summary = append(summary, fmt.Sprintf(branding.Text("merging %s stopped on conflicts in: %s. Resolve them with git as in any merge (git log --merge, git show :1:<file>, :2:, :3:), git add each, then run {{command}} catch-up --continue. Do not rebase"), gitref.RemoteBranch("origin", r.Base).Short(), strings.Join(r.Conflicts, ", ")))
+		text, err := prompts.Render(ctx, "openclaw.sandbox-conflicts", map[string]string{
+			"base": gitref.RemoteBranch("origin", r.Base).Short(), "paths": strings.Join(r.Conflicts, ", "),
+		})
+		if err != nil {
+			return err
+		}
+		summary = append(summary, text.String())
 	case r.Merged:
 		summary = append(summary, fmt.Sprintf("merged %s into %s", gitref.RemoteBranch("origin", r.Base).Short(), r.Branch))
 	case r.Note != "":
@@ -75,7 +82,11 @@ func sandboxCatchUp(gw *openclaw.HTTPGateway, cont, asJSON bool) error {
 		summary = append(summary, fmt.Sprintf("the gateway's %s is now at %.12s (%d commits, %d merges); the person publishes it with ↑ when the task is ready", r.Delivered.Branch, r.Delivered.Head, r.Delivered.Commits, r.Delivered.Merges))
 	}
 	if len(r.Unstashed) > 0 {
-		summary = append(summary, fmt.Sprintf("your uncommitted edits conflict with the merge in %s: resolve the markers there", strings.Join(r.Unstashed, ", ")))
+		text, err := prompts.Render(ctx, "openclaw.sandbox-unstashed", map[string]string{"paths": strings.Join(r.Unstashed, ", ")})
+		if err != nil {
+			return err
+		}
+		summary = append(summary, text.String())
 	}
 	return emit(envelope{OK: true, Data: r, Summary: strings.Join(summary, "\n")}, asJSON)
 }

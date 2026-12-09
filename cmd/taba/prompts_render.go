@@ -23,9 +23,9 @@ type promptRenderResult struct {
 	Provenance prompts.Provenance `json:"provenance"`
 }
 
-func promptsRenderCommand(asJSON *bool, localContext func() prompts.Context) *cobra.Command {
+func promptsRenderCommand(asJSON *bool, localContext func(*cobra.Command) (prompts.Context, error)) *cobra.Command {
 	var inputs []string
-	var requestsFile, collection, remote, ref string
+	var requestsFile string
 	cmd := &cobra.Command{
 		Use:   "render [id]",
 		Short: "Render agent prompts with supplied inputs",
@@ -35,21 +35,9 @@ func promptsRenderCommand(asJSON *bool, localContext func() prompts.Context) *co
 			if err != nil {
 				return err
 			}
-			if collection != "" && !openclaw.ValidWorktreeName(collection) {
-				return fmt.Errorf("invalid OpenClaw collection %q", collection)
-			}
-			if ref != "" && remote == "" {
-				return errors.New("--harness-ref requires --harness-remote")
-			}
-			var ctx prompts.Context
-			if cmd.Flags().Changed("openclaw-collection") || remote != "" {
-				var harness *openclaw.Harness
-				if remote != "" {
-					harness = &openclaw.Harness{Name: remote, Remote: remote, Ref: ref}
-				}
-				ctx = gatewayPromptContext(collection, harness)
-			} else {
-				ctx = localContext()
+			ctx, err := localContext(cmd)
+			if err != nil {
+				return err
 			}
 			results := make([]promptRenderResult, 0, len(requests))
 			for _, request := range requests {
@@ -76,9 +64,6 @@ func promptsRenderCommand(asJSON *bool, localContext func() prompts.Context) *co
 	}
 	cmd.Flags().StringArrayVar(&inputs, "input", nil, "Supply a template input as key=value (repeatable)")
 	cmd.Flags().StringVar(&requestsFile, "requests", "", "Read a JSON array of requests from stdin (-)")
-	cmd.Flags().StringVar(&collection, "openclaw-collection", "", "Resolve against this OpenClaw collection")
-	cmd.Flags().StringVar(&remote, "harness-remote", "", "Use this OpenClaw harness repository")
-	cmd.Flags().StringVar(&ref, "harness-ref", "", "Use this OpenClaw harness branch")
 	return cmd
 }
 

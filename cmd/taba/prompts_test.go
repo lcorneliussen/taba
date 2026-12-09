@@ -133,6 +133,10 @@ func TestOpenClawPromptSources(t *testing.T) {
 	writePrompt(clone, "Uncommitted clone override for {{repo}}.")
 	harness := &openclaw.Harness{Name: "platform", Remote: remote, Ref: "develop"}
 	check(openclaw.Prompts(state, "", harness), "Fetched override for api.")
+	out, err := runPrompts(t, "", true, "explain", "openclaw.separate", "--harness-remote", remote, "--harness-ref", "develop")
+	if err != nil || !strings.Contains(out, "@refs/remotes/origin/develop:prompts/openclaw/separate.md") {
+		t.Fatalf("explain gateway prompt: %q (%v)", out, err)
+	}
 
 	folder := openclaw.NewCollectionFolder(state, "sample", "platform")
 	if err := taba.RecordGatewayHarnessAt(folder, "platform", remote, "develop"); err != nil {

@@ -6,8 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"taba.sh/taba/internal/gitref"
 	"taba.sh/taba/internal/prompts"
 	promptdefaults "taba.sh/taba/internal/taba/defaults/prompts"
 )
@@ -29,17 +31,28 @@ func Prompts(stateDir, collection string, h *Harness) prompts.Context {
 		ctx.Unavailable = "harness " + h.Name + " is not on the gateway"
 		return ctx
 	}
-	ref := "origin/HEAD"
+	ref := gitref.RemoteBranch("origin", "HEAD").String()
 	if h.Ref != "" {
-		ref = "refs/remotes/origin/" + h.Ref
+		ref = gitref.RemoteBranch("origin", gitref.OriginBranch(h.Ref)).String()
 	}
 	commit, err := git(dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	if err == nil {
-		ctx.Project = gitRefFS{dir: dir, commit: commit}
-		ctx.ProjectLabel = dir + "@" + ref + ":"
+	if err != nil {
+		ctx.Unavailable = "harness " + h.Name + " has no commit at " + ref
 		return ctx
 	}
-	ctx.Unavailable = "harness " + h.Name + " has no commit at " + ref
+	tree, err := git(dir, "ls-tree", "-r", "-z", "--name-only", commit, "--", "prompts")
+	if err != nil {
+		ctx.Unavailable = "harness " + h.Name + " has no readable prompt tree at " + ref
+		return ctx
+	}
+	files := make(map[string]bool)
+	for _, name := range strings.Split(strings.TrimSuffix(tree, "\x00"), "\x00") {
+		if name != "" {
+			files[name] = true
+		}
+	}
+	ctx.Project = gitRefFS{dir: dir, commit: commit, files: files}
+	ctx.ProjectLabel = dir + "@" + ref + ":"
 	return ctx
 }
 
@@ -61,21 +74,24 @@ func harnessCheckout(stateDir, collection string, h *Harness) string {
 	return ""
 }
 
-type gitRefFS struct{ dir, commit string }
+type gitRefFS struct {
+	dir, commit string
+	files       map[string]bool
+}
 
 func (g gitRefFS) ReadFile(name string) ([]byte, error) {
 	if !fs.ValidPath(name) {
 		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrInvalid}
 	}
+	if !g.files[name] {
+		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
+	}
 	cmd, err := gitCommand(context.Background(), g.dir, "show", g.commit+":"+name)
 	if err != nil {
 		return nil, err
 	}
-	data, err := cmd.Output()
-	if err != nil {
-		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
-	}
-	return data, nil
+	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
+	return cmd.Output()
 }
 
 func (g gitRefFS) Open(name string) (fs.File, error) {
