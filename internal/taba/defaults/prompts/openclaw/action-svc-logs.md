@@ -4,4 +4,4 @@ version: 1
 inputs: []
 audience: private
 ---
-Read recent output from one service in this session's collection (wtc svc logs).
+Read recent output from one service in this session's collection (taba svc logs).

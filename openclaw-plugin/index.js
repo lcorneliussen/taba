@@ -771,10 +771,11 @@ export default {
       const mode = api.pluginConfig?.pullRequestEvents ?? "wake";
       if (lines.length === 0 || mode === "off") return;
       try {
-        const [text] = await renderPrompts([{
+        const [body] = await renderPrompts([{
           id: "openclaw.pr-news",
           inputs: { news: lines.map((line) => "- " + line).join("\n") },
         }], { collection });
+        const text = "wtc: pull request news for this collection\n" + body;
         api.runtime.system.enqueueSystemEvent(text, { agentId, sessionKey });
         // Now, as the gateway's own system event with --mode now does: an
         // "event" wake waits for the agent's next heartbeat to be due. The

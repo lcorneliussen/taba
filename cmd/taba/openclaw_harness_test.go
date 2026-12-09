@@ -491,7 +491,7 @@ func TestAddRepoHarnessEdgeCases(t *testing.T) {
 
 	// A harness that is not on the gateway, or has no registry.
 	withGatewayConfig(t, `{"harnesses": [{"name": "gone", "remote": "https://github.com/example-org/gone-harness"}]}`)
-	if _, err := addRepoPlan(t, "api", "--worktree", "5-x"); err == nil || !strings.Contains(err.Error(), "wtc project gone is not on the gateway yet") {
+	if _, err := addRepoPlan(t, "api", "--worktree", "5-x"); err == nil || !strings.Contains(err.Error(), "taba project gone is not on the gateway yet") {
 		t.Errorf("harness not on the gateway: %v", err)
 	}
 	withGatewayConfig(t, `{"harnesses": [{"name": "web", "remote": "https://github.com/example-org/web"}]}`)

@@ -4,4 +4,4 @@ version: 1
 inputs: [repo, role, project]
 audience: private
 ---
-Work on {{repo}}: {{role}} (wtc project {{project}})
+Work on {{repo}}: {{role}} (taba project {{project}})

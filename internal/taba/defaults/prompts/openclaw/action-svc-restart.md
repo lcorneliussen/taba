@@ -4,4 +4,4 @@ version: 1
 inputs: []
 audience: private
 ---
-Restart one service of this session's collection (wtc svc restart).
+Restart one service of this session's collection (taba svc restart).
