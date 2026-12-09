@@ -56,3 +56,49 @@ func TestPromptsCommandsReportEffectiveSource(t *testing.T) {
 		t.Fatal("explained an unknown prompt")
 	}
 }
+
+func TestPromptsRenderSingleAndBatch(t *testing.T) {
+	const promptID = "openclaw.separate"
+	check := func(out, want string, batch bool) {
+		t.Helper()
+		var result struct {
+			OK   bool            `json:"ok"`
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(out), &result); err != nil || !result.OK {
+			t.Fatalf("render: %q (%v)", out, err)
+		}
+		var item promptRenderResult
+		if batch {
+			var items []promptRenderResult
+			if err := json.Unmarshal(result.Data, &items); err != nil || len(items) != 1 {
+				t.Fatalf("batch data: %s (%v)", result.Data, err)
+			}
+			item = items[0]
+		} else if err := json.Unmarshal(result.Data, &item); err != nil {
+			t.Fatal(err)
+		}
+		if item.Text != want || item.Provenance.ID != promptID {
+			t.Fatalf("render result: %+v", item)
+		}
+	}
+	const want = "Work on app=v2 for sample. Wait for instructions from the collection's session."
+	out, err := runPrompts(t, "", true, "render", promptID, "--input", "repo=app=v2", "--input", "collection=sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(out, want, false)
+
+	asJSON := true
+	cmd := promptsCommand(&asJSON, func() (*taba.Context, error) { return nil, errors.New("not in a collection") })
+	cmd.SetArgs([]string{"render", "--requests", "-"})
+	cmd.SetIn(strings.NewReader(`[{"id":"openclaw.separate","inputs":{"repo":"app=v2","collection":"sample"}}]`))
+	data, err := recoveryOutput(t, cmd.Execute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(string(data), want, true)
+	if _, err := runPrompts(t, "", true, "render", promptID, "--input", "repo=app"); err == nil {
+		t.Fatal("render accepted a missing required input")
+	}
+}

@@ -1,3 +1,4 @@
+import { renderTestPrompts } from "./render-prompts.mjs";
 // OpenAI's Decisions API on the question the card's project suggestion asks,
 // for real. Runs only with WTC_DECISIONS_OPENAI_API_KEY set (CI passes its
 // OpenAI secret); a few decisions cost a fraction of a cent.
@@ -26,7 +27,7 @@ test("OpenAI decides where clear messages ask to work", { skip: !apiKey && "no W
     ["checkout page is slow on mobile", "shop/storefront"],
     ["what's the weather tomorrow?", "none"],
   ]) {
-    const got = await decideProjects(decisions, "main", text, PROJECTS);
+    const got = await decideProjects(decisions, "main", text, PROJECTS, renderTestPrompts);
     const where = got?.none ? "none" : got ? `${got.project}/${got.repos[0]}` : "unavailable";
     assert.equal(where, want, text);
   }

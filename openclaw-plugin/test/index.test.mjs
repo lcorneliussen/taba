@@ -1,3 +1,4 @@
+import { promptRenderReply, renderTestPrompts } from "./render-prompts.mjs";
 // The gateway side of the plugin, where it needs no gateway.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -468,9 +469,16 @@ test("the collection's conversation hears what changed, and is woken for it", as
         return entries;
       }, getSessionEntry: async () => undefined } },
       system: {
-        runCommandWithTimeout: async (argv) => argv[1] === "status"
-          ? { code: 0, stdout: JSON.stringify({ "9-x": { repos: [{ path: "/worktrees/w1", repo: "site", pullRequest: pr }] } }), stderr: "" }
-          : { code: 0, stdout: "", stderr: "" },
+        runCommandWithTimeout: async (argv, options) => {
+          if (argv[1] === "status") {
+            return { code: 0, stdout: JSON.stringify({ "9-x": { repos: [{ path: "/worktrees/w1", repo: "site", pullRequest: pr }] } }) };
+          }
+          if (argv[1] === "prompts") {
+            assert.deepEqual(argv.slice(2), ["render", "--requests", "-", "--json", "--openclaw-collection", "9-x"]);
+            return promptRenderReply(options);
+          }
+          return { code: 0, stdout: "" };
+        },
         enqueueSystemEvent: (text, options) => events.push({ text, ...options }),
         requestHeartbeat: (options) => wakes.push(options),
       },
@@ -479,7 +487,7 @@ test("the collection's conversation hears what changed, and is woken for it", as
     registerService: (s) => services.push(s),
     registerHttpRoute() {},
     on() {},
-    logger: { warn: (message) => warnings.push(message) },
+    logger: { warn: (message) => { if (!message.includes("action descriptions are unavailable")) warnings.push(message); } },
   });
   register({});
   const look = () => actions.get("collection").handler({ sessionKey: "agent:main:repo:site", agentId: "main", payload: {} });
@@ -582,7 +590,7 @@ test("the decision model chooses when the gateway selected one", async () => {
       return { status: "ok", answers: { where: { choice: "shop/storefront", probabilities: { none: 0.05, "wtc/wtc-site": 0.02, "wtc/wtc-cli": 0.01, "shop/storefront": 0.6, "shop/billing": 0.32 } } } };
     },
   };
-  assert.deepEqual(await decideProjects(decisions, "main", "the checkout page breaks", PROJECTS), { project: "shop", repos: ["storefront", "billing"], source: "decision" });
+  assert.deepEqual(await decideProjects(decisions, "main", "the checkout page breaks", PROJECTS, renderTestPrompts), { project: "shop", repos: ["storefront", "billing"], source: "decision" });
   const { batch, opts } = asked[0];
   assert.equal(batch.questions.where.type, "choice");
   assert.ok("none" in batch.questions.where.criteria && "wtc/wtc-site" in batch.questions.where.criteria);
@@ -590,14 +598,14 @@ test("the decision model chooses when the gateway selected one", async () => {
   assert.equal(batch.state, "the checkout page breaks");
   // Contract 2: typed evidence.
   let v2;
-  await decideProjects({ evaluateV2: async (b) => { v2 = b; return { status: "ok", result: { answers: { where: { type: "choice", choice: "wtc/wtc-site", probabilities: { "wtc/wtc-site": 0.9 } } } } }; }, evaluate: async () => { throw new Error("v1 used"); } }, "main", "the site", PROJECTS)
+  await decideProjects({ evaluateV2: async (b) => { v2 = b; return { status: "ok", result: { answers: { where: { type: "choice", choice: "wtc/wtc-site", probabilities: { "wtc/wtc-site": 0.9 } } } } }; }, evaluate: async () => { throw new Error("v1 used"); } }, "main", "the site", PROJECTS, renderTestPrompts)
     .then((r) => assert.deepEqual(r, { project: "wtc", repos: ["wtc-site"], source: "decision" }));
   assert.deepEqual(v2.state, { type: "text", text: "the site" });
   // None chosen, unavailable, failing or absent: no suggestion from it.
-  assert.deepEqual(await decideProjects({ evaluate: async () => ({ status: "ok", answers: { where: { choice: "none", probabilities: {} } } }) }, "main", "hi", PROJECTS), { none: true });
-  assert.equal(await decideProjects({ evaluate: async () => ({ status: "unavailable", reason: "no model" }) }, "main", "site", PROJECTS), null);
-  assert.equal(await decideProjects({ evaluate: async () => { throw new Error("down"); } }, "main", "site", PROJECTS), null);
-  assert.equal(await decideProjects(undefined, "main", "site", PROJECTS), null);
+  assert.deepEqual(await decideProjects({ evaluate: async () => ({ status: "ok", answers: { where: { choice: "none", probabilities: {} } } }) }, "main", "hi", PROJECTS, renderTestPrompts), { none: true });
+  assert.equal(await decideProjects({ evaluate: async () => ({ status: "unavailable", reason: "no model" }) }, "main", "site", PROJECTS, renderTestPrompts), null);
+  assert.equal(await decideProjects({ evaluate: async () => { throw new Error("down"); } }, "main", "site", PROJECTS, renderTestPrompts), null);
+  assert.equal(await decideProjects(undefined, "main", "site", PROJECTS, renderTestPrompts), null);
 });
 
 test("a draft not sent yet never reaches the gateway's decision runtime", async () => {
@@ -609,7 +617,7 @@ test("a draft not sent yet never reaches the gateway's decision runtime", async 
       decisions: { evaluateV2: async () => { asked += 1; return { status: "ok", result: { answers: { where: { choice: "none", probabilities: {} } } } }; } },
       state: { resolveStateDir: () => "/nonexistent" },
       agent: { session: { listSessionEntries: () => [], getSessionEntry: async () => undefined } },
-      system: { runCommandWithTimeout: async (argv) => ({ code: 0, stdout: argv[1] === "projects" ? JSON.stringify({ ok: true, data: { projects: PROJECTS } }) : "", stderr: "" }) },
+      system: { runCommandWithTimeout: async (argv, options) => argv[1] === "prompts" ? promptRenderReply(options) : ({ code: 0, stdout: argv[1] === "projects" ? JSON.stringify({ ok: true, data: { projects: PROJECTS } }) : "", stderr: "" }) },
     },
     session: { controls: { registerSessionAction: (a) => actions.set(a.id, a), registerControlUiDescriptor() {} } },
     registerHttpRoute() {},
@@ -634,7 +642,8 @@ test("the suggest action asks wtc projects once a minute, the decision model fir
       decisions: { evaluate: async (batch, opts) => { agents.push(opts.agentId); return decide; } },
       state: { resolveStateDir: () => "/nonexistent" },
       agent: { session: { listSessionEntries: () => [], getSessionEntry: async () => undefined } },
-      system: { runCommandWithTimeout: async (argv) => {
+      system: { runCommandWithTimeout: async (argv, options) => {
+        if (argv[1] === "prompts") return promptRenderReply(options);
         if (argv[1] === "projects") projectRuns += 1;
         return { code: 0, stdout: argv[1] === "projects" ? JSON.stringify({ ok: true, data: { projects: PROJECTS } }) : "", stderr: "" };
       } },
@@ -669,7 +678,7 @@ test("OpenAI's Decisions API called directly answers like the gateway's runtime"
   const sent = [];
   const reply = (status, body) => async (url, init) => { sent.push({ url, init }); return { ok: status === 200, status, json: async () => body }; };
   const ok = openaiDecisions({ apiKey: "sk-test", fetchImpl: reply(200, { model: "gpt-6-luna", answers: [{ name: "where", type: "choice", choice: "shop/billing", confidence: 0.9, probabilities: [{ value: "none", probability: 0.05 }, { value: "shop/billing", probability: 0.8 }, { value: "shop/storefront", probability: 0.15 }] }] }) });
-  assert.deepEqual(await decideProjects(ok, "main", "the invoices are wrong", PROJECTS), { project: "shop", repos: ["billing"], source: "decision" });
+  assert.deepEqual(await decideProjects(ok, "main", "the invoices are wrong", PROJECTS, renderTestPrompts), { project: "shop", repos: ["billing"], source: "decision" });
   const { url, init } = sent[0];
   assert.equal(url, "https://api.openai.com/v1/decisions");
   assert.equal(init.headers.authorization, "Bearer sk-test");
@@ -680,9 +689,9 @@ test("OpenAI's Decisions API called directly answers like the gateway's runtime"
   assert.ok(body.questions[0].choices.some((c) => c.value === "none") && body.questions[0].choices.some((c) => c.value === "wtc/wtc-site"));
   // Refused, failing or malformed: unavailable, so the words decide.
   for (const [status, body] of [[401, {}], [500, {}], [200, { answers: [] }]]) {
-    assert.equal(await decideProjects(openaiDecisions({ apiKey: "k", fetchImpl: reply(status, body) }), "main", "site", PROJECTS), null);
+    assert.equal(await decideProjects(openaiDecisions({ apiKey: "k", fetchImpl: reply(status, body) }), "main", "site", PROJECTS, renderTestPrompts), null);
   }
-  assert.equal(await decideProjects(openaiDecisions({ apiKey: "k", fetchImpl: async () => { throw new Error("offline"); } }), "main", "site", PROJECTS), null);
+  assert.equal(await decideProjects(openaiDecisions({ apiKey: "k", fetchImpl: async () => { throw new Error("offline"); } }), "main", "site", PROJECTS, renderTestPrompts), null);
 });
 
 test("the suggest action calls OpenAI itself with WTC_DECISIONS_OPENAI_API_KEY, and only then", async () => {
@@ -692,7 +701,7 @@ test("the suggest action calls OpenAI itself with WTC_DECISIONS_OPENAI_API_KEY, 
     runtime: {
       state: { resolveStateDir: () => "/nonexistent" },
       agent: { session: { listSessionEntries: () => [], getSessionEntry: async () => undefined } },
-      system: { runCommandWithTimeout: async (argv) => ({ code: 0, stdout: argv[1] === "projects" ? JSON.stringify({ ok: true, data: { projects: PROJECTS } }) : "", stderr: "" }) },
+      system: { runCommandWithTimeout: async (argv, options) => argv[1] === "prompts" ? promptRenderReply(options) : ({ code: 0, stdout: argv[1] === "projects" ? JSON.stringify({ ok: true, data: { projects: PROJECTS } }) : "", stderr: "" }) },
     },
     session: { controls: { registerSessionAction: (a) => actions.set(a.id, a), registerControlUiDescriptor() {} } },
     registerHttpRoute() {},

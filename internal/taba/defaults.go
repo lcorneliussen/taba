@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"taba.sh/taba/internal/prompts"
+	promptdefaults "taba.sh/taba/internal/taba/defaults/prompts"
 )
 
 //go:embed defaults/*.md defaults/agent-envrc defaults/browse/*.lua defaults/skills/*/SKILL.md defaults/skills/*/SKILL.*.md defaults/instructions/*.md defaults/review/concerns/*.md defaults/review/prompts/*.md defaults/prompts/*/*.md
@@ -18,13 +19,7 @@ func ReadDefault(path string) ([]byte, error) {
 	return defaults.ReadFile("defaults/" + path)
 }
 
-func PromptDefaults() fs.FS {
-	sub, err := fs.Sub(defaults, "defaults/prompts")
-	if err != nil {
-		panic(err)
-	}
-	return sub
-}
+func PromptDefaults() fs.FS { return promptdefaults.FS }
 
 // Prompts resolves agent prompts against this harness. Callers rendering for
 // a public review set Audience on the returned value.

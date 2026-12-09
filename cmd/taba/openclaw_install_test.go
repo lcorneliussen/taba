@@ -21,7 +21,7 @@ func TestWriteOpenClawPluginStampsTheVersion(t *testing.T) {
 	if err := writeOpenClawPlugin(dir, "v1.2.3"); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"index.js", "package.json", "openclaw.plugin.json", "dist/control-ui/v1/index.js", "skills/taba/SKILL.md", "skills/wtc/SKILL.md",
+	for _, f := range []string{"index.js", "prompts.json", "package.json", "openclaw.plugin.json", "dist/control-ui/v1/index.js", "skills/taba/SKILL.md", "skills/wtc/SKILL.md",
 		// The taba skills' OpenClaw variants, under their own names.
 		"skills/taba-catch-up/SKILL.md", "skills/taba-pr/SKILL.md", "skills/taba-follow/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
@@ -74,7 +74,7 @@ func TestOpenClawInstallRunsOpenClaw(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The fake records its arguments and that the plugin it is given exists.
-	fake := "#!/bin/sh\necho \"$*\" >> " + log + "\nif [ \"$2\" = install ]; then test -f \"$3/openclaw.plugin.json\" && echo manifest >> " + log + "; fi\nexit 0\n"
+	fake := "#!/bin/sh\nif [ \"$2\" = get ]; then echo '{}'; exit 0; fi\necho \"$*\" >> " + log + "\nif [ \"$2\" = install ]; then test -f \"$3/openclaw.plugin.json\" && echo manifest >> " + log + "; fi\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "openclaw"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestOpenClawInstallFlagsAndErrors(t *testing.T) {
 	// --no-config installs without touching the setting; a failing
 	// openclaw is an error, except a failing reload, which only asks for a
 	// restart.
-	fake := "#!/bin/sh\necho \"$*\" >> " + log + "\n[ -n \"$FAIL\" ] && [ \"$2\" = \"$FAIL\" ] && exit 1\nexit 0\n"
+	fake := "#!/bin/sh\nif [ \"$2\" = get ]; then echo '{}'; exit 0; fi\necho \"$*\" >> " + log + "\n[ -n \"$FAIL\" ] && [ \"$2\" = \"$FAIL\" ] && exit 1\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "openclaw"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}

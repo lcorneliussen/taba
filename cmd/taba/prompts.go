@@ -92,5 +92,6 @@ func promptsCommand(asJSON *bool, cwd func() (*taba.Context, error)) *cobra.Comm
 			return nil
 		},
 	})
+	group.AddCommand(promptsRenderCommand(asJSON, promptsContext))
 	return group
 }

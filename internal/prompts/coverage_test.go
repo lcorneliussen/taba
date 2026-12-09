@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,7 +17,7 @@ import (
 // Producers that hand text to an agent. Each dispatch must sit in a function
 // that receives prompts.Text and send that value's String(), so the payload
 // can only come from Render.
-var producerDirs = []string{"../../cmd/taba", "../taba"}
+var producerDirs = []string{"../../cmd/taba", "../taba", "../openclaw"}
 
 // Assembly helpers that must take their instruction text as prompts.Text.
 var textHelpers = map[string]bool{"reviewCheckPrompt": true}
@@ -163,7 +164,7 @@ func TestEveryEmbeddedPromptIsRenderedAndEveryRenderIsEmbedded(t *testing.T) {
 	embedded := map[string]bool{}
 	root := "../taba/defaults/prompts"
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".md" {
 			return err
 		}
 		rel, _ := filepath.Rel(root, path)
@@ -186,31 +187,65 @@ func TestEveryEmbeddedPromptIsRenderedAndEveryRenderIsEmbedded(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered := map[string]bool{}
+	record := func(source, id string) {
+		rendered[id] = true
+		if !embedded[id] {
+			t.Errorf("%s: renders %q, which has no embedded default", source, id)
+		}
+	}
 	for _, f := range producerFiles(t) {
-		ast.Inspect(f.file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) < 2 {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Render" {
-				return true
-			}
-			if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "prompts" {
-				return true
-			}
-			lit, ok := call.Args[1].(*ast.BasicLit)
+		for _, decl := range f.file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
 			if !ok {
-				t.Errorf("%s: prompts.Render needs a literal prompt id so coverage is auditable", f.path)
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.BasicLit); ok && filepath.Base(f.path) == "openclaw.go" {
+					value, _ := strconv.Unquote(lit.Value)
+					if strings.HasPrefix(value, "openclaw.") && !strings.ContainsAny(value, " /") {
+						record(f.path, value)
+					}
+				}
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) < 2 {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Render" {
+					return true
+				}
+				if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "prompts" {
+					return true
+				}
+				if lit, ok := call.Args[1].(*ast.BasicLit); ok {
+					id, _ := strconv.Unquote(lit.Value)
+					record(f.path, id)
+					return true
+				}
+				switch filepath.Base(f.path) + ":" + fn.Name.Name {
+				case "openclaw.go:printPlan", "openclaw.go:addRepoIntents", "openclaw.go:openclawPromptError",
+					"openclaw_install.go:writeOpenClawPromptDescriptions", "prompts_render.go:promptsRenderCommand":
+				default:
+					t.Errorf("%s: prompts.Render in %s needs a literal prompt id", f.path, fn.Name.Name)
+				}
 				return true
-			}
-			id, _ := strconv.Unquote(lit.Value)
-			rendered[id] = true
-			if !embedded[id] {
-				t.Errorf("%s: renders %q, which has no embedded default", f.path, id)
-			}
-			return true
-		})
+			})
+		}
+	}
+	const plugin = "../../openclaw-plugin/index.js"
+	source, err := os.ReadFile(plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, match := range regexp.MustCompile(`"(openclaw\.[a-z-]+)"`).FindAllSubmatch(source, -1) {
+		record(plugin, string(match[1]))
+	}
+	for _, match := range regexp.MustCompile(`registerSessionAction\(\{\s+id: "([a-z-]+)",\s+description: ([^,]+),`).FindAllSubmatch(source, -1) {
+		action := string(match[1])
+		if string(match[2]) != `descriptions["`+action+`"]` {
+			t.Errorf("%s: %s must use its rendered description", plugin, action)
+		}
+		record(plugin, "openclaw.action-"+action)
 	}
 	var unused []string
 	for id := range embedded {

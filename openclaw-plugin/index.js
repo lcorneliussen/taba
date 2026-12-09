@@ -401,21 +401,35 @@ export function matchProjects(text, projects) {
 // half of the chosen one's probability, in its project, come along. null when
 // there is no decision model or it is unavailable; { none: true } when it
 // found the message to be about none of them.
-export async function decideProjects(decisions, agentId, text, projects) {
+export async function decideProjects(decisions, agentId, text, projects, renderRubric) {
   if (!decisions?.evaluate && !decisions?.evaluateV2) return null;
-  const criteria = { none: "The message is not about working on any of these repositories" };
+  const requests = [{ id: "openclaw.classifier-question" }, { id: "openclaw.classifier-none" }];
   const where = {};
   for (const p of projects ?? []) {
     for (const r of p.repos ?? []) {
       const label = `${p.name}/${r.name}`;
-      criteria[label] = `Work on ${r.name}${r.role ? `: ${r.role}` : ""} (wtc project ${p.name})`;
+      const inputs = { repo: r.name, project: p.name };
+      if (r.role) inputs.role = r.role;
+      requests.push({ id: r.role ? "openclaw.classifier-repo-role" : "openclaw.classifier-repo", inputs });
       where[label] = { project: p.name, repo: r.name };
     }
   }
-  if (Object.keys(where).length === 0) return null;
+  const labels = Object.keys(where);
+  if (labels.length === 0) return null;
+  const deadline = Date.now() + 3000;
+  let rubric;
+  try {
+    rubric = await renderRubric(requests);
+  } catch {
+    return { none: true };
+  }
+  const timeoutMs = deadline - Date.now();
+  if (timeoutMs <= 0) return { none: true };
+  const [instructions, none, ...optionsText] = rubric;
+  const criteria = Object.fromEntries([["none", none], ...labels.map((label, index) => [label, optionsText[index]])]);
   const message = String(text).slice(0, 2000);
-  const questions = { where: { type: "choice", instructions: "Which repository does this message ask to work on, look into or change?", criteria } };
-  const options = { agentId, purpose: "wtc.suggest-project", rubricVersion: "1", timeoutMs: 3000 };
+  const questions = { where: { type: "choice", instructions, criteria } };
+  const options = { agentId, purpose: "wtc.suggest-project", rubricVersion: "1", timeoutMs };
   let outcome;
   try {
     // Contract 2 takes typed evidence; contract 1 any JSON, which a
@@ -499,6 +513,12 @@ export default {
     // Without a runtime (the openclaw CLI's metadata capture, setup of a
     // disabled plugin) the session actions and services cannot work.
     if (api.registrationMode === "cli-metadata" || api.registrationMode === "setup-only") return;
+    let descriptions = {};
+    try {
+      descriptions = JSON.parse(readFileSync(new URL("./prompts.json", import.meta.url), "utf8"));
+    } catch (error) {
+      api.logger?.warn?.(`wtc: action descriptions are unavailable; reinstall the plugin (${error.code ?? error.name})`);
+    }
     const run = async (argv, options = {}) => {
       const r = await api.runtime.system.runCommandWithTimeout(argv, { timeoutMs: 60000, killProcessTree: true, ...options });
       return {
@@ -586,6 +606,26 @@ export default {
       return cliProbe.result;
     };
     const cli = async () => (await probeCli()).name;
+    const renderPrompts = async (requests, { collection, harness, timeoutMs = 3000 } = {}) => {
+      const args = ["prompts", "render", "--requests", "-", "--json"];
+      if (collection !== undefined || !harness?.harness) args.push("--openclaw-collection", collection ?? "");
+      if (harness?.harness) {
+        args.push("--harness-remote", harness.harness);
+        if (harness.ref) args.push("--harness-ref", harness.ref);
+      }
+      const result = await run([await cli(), ...args], {
+        timeoutMs,
+        input: JSON.stringify(requests),
+        env: { OPENCLAW_STATE_DIR: stateDir },
+      });
+      if (result.code !== 0) throw new Error("prompt renderer failed");
+      const reply = JSON.parse(result.stdout);
+      if (!reply.ok || !Array.isArray(reply.data) || reply.data.length !== requests.length ||
+          reply.data.some((item, index) => typeof item?.text !== "string" || item.provenance?.id !== requests[index].id)) {
+        throw new Error("invalid prompt renderer response");
+      }
+      return reply.data.map((item) => item.text);
+    };
     const wtcVersionOutput = async () => (await probeCli()).output;
 
     // Coalesce missing-checkout reads. Native listing may reconcile its own registry,
@@ -607,7 +647,7 @@ export default {
     // starting a native CLI under the gateway host's own credentials.
     api.session.controls.registerSessionAction({
       id: "restore-checkout",
-      description: "Superseded by the wtc.checkout.restore Gateway method; reload the Collection view.",
+      description: descriptions["restore-checkout"],
       requiredScopes: ["operator.admin"],
       async handler() {
         return { ok: false, error: "Reload the Collection view: checkout restore now runs as an authenticated gateway request" };
@@ -628,7 +668,7 @@ export default {
     // has no search for itself. GitHub's is the gateway's projects.searchRemote.
     api.session.controls.registerSessionAction({
       id: "repo-search",
-      description: "Search the Bitbucket repositories of the person this session belongs to, with their Bitbucket login.",
+      description: descriptions["repo-search"],
       requiredScopes: ["operator.read"],
       async handler(action) {
         const login = bitbucketLogin(stateDir, await sessionOwnerProfileId(getSessionEntry, action.sessionKey, action.agentId));
@@ -647,7 +687,7 @@ export default {
     // person's Bitbucket login for private repositories.
     api.session.controls.registerSessionAction({
       id: "repo-branches",
-      description: "List the branches of a GitHub or Bitbucket repository, or of a project on the gateway.",
+      description: descriptions["repo-branches"],
       requiredScopes: ["operator.read"],
       async handler(action) {
         let url = String(action.payload?.url ?? "");
@@ -694,7 +734,7 @@ export default {
     // GitHub only; the Control UI registers the clone with projects.register.
     api.session.controls.registerSessionAction({
       id: "clone-repo",
-      description: "Clone a Bitbucket repository onto the gateway for this session's collection.",
+      description: descriptions["clone-repo"],
       requiredScopes: ["operator.write"],
       async handler(action) {
         const repo = parseBitbucketRepo(action.payload?.url);
@@ -726,18 +766,14 @@ export default {
     // that one changed, as pullRequestEvents says: queued for its next turn
     // and, with wake (the default), a turn now.
     const watch = pullRequestWatch(path.join(stateDir, "plugins", PLUGIN_ID, "pull-requests.json"));
-    const tell = (agentId, sessionKey, lines) => {
+    const tell = async (agentId, sessionKey, collection, lines) => {
       const mode = api.pluginConfig?.pullRequestEvents ?? "wake";
       if (lines.length === 0 || mode === "off") return;
-      // A heartbeat turn tends to find nothing to do: say what is.
-      const text = [
-        "wtc: pull request news for this collection",
-        ...lines.map((l) => `- ${l}`),
-        // What to do about each is the taba-follow skill's.
-        "Act on it with the taba-follow skill, and bring the task's progress up to date.",
-        "Tell the person only what they need to act on.",
-      ].join("\n");
       try {
+        const [text] = await renderPrompts([{
+          id: "openclaw.pr-news",
+          inputs: { news: lines.map((line) => "- " + line).join("\n") },
+        }], { collection });
         api.runtime.system.enqueueSystemEvent(text, { agentId, sessionKey });
         // Now, as the gateway's own system event with --mode now does: an
         // "event" wake waits for the agent's next heartbeat to be due. The
@@ -994,7 +1030,7 @@ export default {
       }
       result.subSessions = [...subs.values()].sort((a, b) => a.name.localeCompare(b.name));
       // Only a complete read is news: what was known is not looked at again.
-      if (result.statusRead.state === "complete") tell(agentId, parentKey, watch.observe(agentId, parentKey, result.repos));
+      if (result.statusRead.state === "complete") await tell(agentId, parentKey, task, watch.observe(agentId, parentKey, result.repos));
       return result;
     };
 
@@ -1017,7 +1053,7 @@ export default {
     // else the words' match.
     api.session.controls.registerSessionAction({
       id: "suggest",
-      description: "Suggest the wtc project and repositories a conversation's latest message asks to work on.",
+      description: descriptions["suggest"],
       requiredScopes: ["operator.read"],
       async handler(action) {
         const text = String(action.payload?.text ?? "").trim();
@@ -1028,16 +1064,17 @@ export default {
         // decide only without either.
         // A draft not sent yet stays on the gateway: the words only.
         const draft = action.payload?.draft === true;
-        let decided = draft ? null : await decideProjects(api.runtime.decisions, action.agentId, text, projects);
+        const renderRubric = (requests) => renderPrompts(requests, { harness: projects.find((project) => project.default) });
+        let decided = draft ? null : await decideProjects(api.runtime.decisions, action.agentId, text, projects, renderRubric);
         const key = productEnv("WTC_DECISIONS_OPENAI_API_KEY");
-        if (!decided && key && !draft) decided = await decideProjects(openaiDecisions({ apiKey: key, model: api.pluginConfig?.decisionModel || undefined }), action.agentId, text, projects);
+        if (!decided && key && !draft) decided = await decideProjects(openaiDecisions({ apiKey: key, model: api.pluginConfig?.decisionModel || undefined }), action.agentId, text, projects, renderRubric);
         return { ok: true, result: decided?.none ? null : decided ?? matchProjects(text, projects) };
       },
     });
 
     api.session.controls.registerSessionAction({
       id: "collection",
-      description: "The repositories of this session's worktree collection: branch, pending changes and pull request of each.",
+      description: descriptions["collection"],
       requiredScopes: ["operator.read"],
       async handler(action) {
         if (!action.sessionKey || !action.agentId) return { ok: false, error: "sessionKey and agentId are required" };
@@ -1135,20 +1172,20 @@ export default {
     };
     api.session.controls.registerSessionAction({
       id: "svc-logs",
-      description: "Read recent output from one service in this session's collection (wtc svc logs).",
+      description: descriptions["svc-logs"],
       requiredScopes: ["operator.read"],
       handler: (action) => svcAction(action, "logs"),
     });
     api.session.controls.registerSessionAction({
       id: "svc",
-      description: "Start, stop or restart this session's collection's services, all or one, or open or close a service's tunnel (wtc svc up|down|restart|tunnel).",
+      description: descriptions["svc"],
       requiredScopes: ["operator.write"],
       handler: (action) => svcAction(action, String(action.payload?.op ?? "")),
     });
     // The earlier name, for a Control UI still loaded from before.
     api.session.controls.registerSessionAction({
       id: "svc-restart",
-      description: "Restart one service of this session's collection (wtc svc restart).",
+      description: descriptions["svc-restart"],
       requiredScopes: ["operator.write"],
       handler: (action) => svcAction(action, "restart"),
     });
@@ -1204,7 +1241,7 @@ export default {
     const acting = new Set();
     api.session.controls.registerSessionAction({
       id: "next",
-      description: "Recheck a repository's next step; run a catch-up needing no approval or offer its current handoff.",
+      description: descriptions["next"],
       requiredScopes: ["operator.write"],
       async handler(action) {
         const { ownerSessionKey, key } = action.payload ?? {};
@@ -1232,7 +1269,7 @@ export default {
 
     api.session.controls.registerSessionAction({
       id: "catch-up",
-      description: "Merge the destination branch into this session's worktree (wtc catch-up; in a worker's worktree, the task's branch), or with payload.from another branch of the repository, a sub-session's (wtc catch-up --from). Never rebases, never pushes.",
+      description: descriptions["catch-up"],
       requiredScopes: ["operator.write"],
       handler: catchUp,
     });
