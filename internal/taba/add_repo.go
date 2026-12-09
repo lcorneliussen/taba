@@ -15,10 +15,6 @@ type AddRepoOptions struct {
 	Collection string
 	Repos      []string
 	Branch     string
-	// Base, when set, becomes the receiving collection's base for every
-	// added repository before it is checked out, so its worktree, the secret
-	// ignore check and its init hook all see the branch the collection works
-	// on. RepoBases sets it per repository and wins over Base.
 	Base       string
 	RepoBases  map[string]string
 	BaseReason string
@@ -166,8 +162,6 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 		}
 		result.Added = append(result.Added, name)
 	}
-	// Until each init hook has completed, doctor reports the repository as
-	// set up only in part, also when this command stops before init.
 	if err := target.markInitPending(result.Added); err != nil {
 		return result, err
 	}
@@ -205,8 +199,6 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 		return result, err
 	}
 	target.reportProgress("linking secrets")
-	// A refused target leaves the rest of the setup to run; it is reported
-	// once everything else is done.
 	var refused *SecretRefusalError
 	for _, name := range result.Added {
 		if _, err := target.LinkSecrets(SecretLinkOptions{Repo: name}); deferSecretRefusal(err, &refused) != nil {
@@ -245,7 +237,6 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	return result, refusalError(refused)
 }
 
-// addRepoBases resolves the requested base of each repository to add.
 func (c *Context) addRepoBases(opt AddRepoOptions, toAdd []string) (map[string]string, error) {
 	bases := map[string]string{}
 	if opt.Base != "" {
@@ -266,8 +257,6 @@ func (c *Context) addRepoBases(opt AddRepoOptions, toAdd []string) (map[string]s
 	return bases, nil
 }
 
-// applyAddRepoBases records each base in the receiving collection, and
-// returns how to put back what was there before, for a rolled-back add.
 func (c *Context) applyAddRepoBases(bases map[string]string, reason string) (func() error, error) {
 	type previous struct{ ref, reason string }
 	before := map[string]previous{}

@@ -9,11 +9,6 @@ import (
 	"slices"
 )
 
-// setupStateFile records the setup steps of a collection that have not
-// completed: a worktree's init hook stays recorded from checkout until it
-// succeeds, so a command that stopped part way, or a failed hook, remains
-// visible to doctor. Collections made before this record have none, and
-// nothing is reported for them.
 const setupStateFile = ".taba-setup.json"
 
 const (
@@ -75,8 +70,6 @@ func (c *Context) updateSetupState(change func(*setupState)) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// markInitPending records that each worktree directory still needs its init
-// hook.
 func (c *Context) markInitPending(dirs []string) error {
 	if len(dirs) == 0 {
 		return nil
@@ -88,8 +81,6 @@ func (c *Context) markInitPending(dirs []string) error {
 	})
 }
 
-// runRepoInit runs a worktree's init hook and records its outcome. A failed
-// hook is reported but keeps the worktree, as before.
 func (c *Context) runRepoInit(worktree string) {
 	err := c.runRepoLifecycle(worktree, "init")
 	dir := filepath.Base(worktree)
@@ -104,8 +95,6 @@ func (c *Context) runRepoInit(worktree string) {
 	}
 }
 
-// incompleteInit lists, sorted, the worktrees whose init hook has not
-// completed, with their recorded state, skipping worktrees no longer present.
 func (c *Context) incompleteInit() ([]string, error) {
 	state, err := readSetupState(c.Collection)
 	if err != nil {

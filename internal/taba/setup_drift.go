@@ -8,13 +8,8 @@ import (
 	"strings"
 )
 
-// SetupDrift is what add-repo, new or catch-up would still change in this
-// collection's own setup: secrets to link or refused, init hooks that did not
-// complete, and generated skills, MCP configuration and toolchain cache that
-// are out of date. Finding it reads and writes nothing.
 type SetupDrift struct {
-	Findings []string `json:"findings"`
-	// Unchecked names the parts that could not be checked, and why.
+	Findings  []string `json:"findings"`
 	Unchecked []string `json:"unchecked,omitempty"`
 }
 
@@ -73,7 +68,6 @@ func (c *Context) SetupDrift() SetupDrift {
 	return d
 }
 
-// listSome joins the first few items and counts the rest.
 func listSome(items []string) string {
 	const shown = 5
 	if len(items) <= shown {
@@ -82,8 +76,6 @@ func listSome(items []string) string {
 	return strings.Join(items[:shown], ", ") + fmt.Sprintf(", +%d more", len(items)-shown)
 }
 
-// skillRenderChanges keeps the dry-run actions that would change a file.
-// The toolchain cache is checked on its own: a dry run always lists it.
 func skillRenderChanges(actions []string) []string {
 	var out []string
 	for _, action := range actions {
@@ -95,8 +87,6 @@ func skillRenderChanges(actions []string) []string {
 	return out
 }
 
-// toolchainCacheCurrent reports whether .env.toolchain exists for the current
-// configuration and still names existing directories.
 func (c *Context) toolchainCacheCurrent() (bool, error) {
 	cache := filepath.Join(c.Collection, ".env.toolchain")
 	if _, err := os.Stat(cache); os.IsNotExist(err) {
@@ -114,6 +104,5 @@ func (c *Context) toolchainCacheCurrent() (bool, error) {
 	if readToolchainCacheField(cache, "# Config-SHA256=") != fingerprint {
 		return false, nil
 	}
-	// An empty path is a valid cache: the collection pins no tools.
 	return readToolchainCache(cache) == "" || toolchainCacheFresh(c.Collection, cache), nil
 }

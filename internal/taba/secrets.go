@@ -20,21 +20,16 @@ type SecretLinkOptions struct {
 }
 
 type SecretLinkResult struct {
-	Linked      int      `json:"linked"`
-	Current     int      `json:"already_current"`
-	Refused     int      `json:"refused"`
-	ProdSkipped int      `json:"prod_skipped"`
-	BackedUp    int      `json:"backed_up"`
-	Actions     []string `json:"actions"`
-	// RefusedPaths names each refused target as <repo>/<path>.
+	Linked       int      `json:"linked"`
+	Current      int      `json:"already_current"`
+	Refused      int      `json:"refused"`
+	ProdSkipped  int      `json:"prod_skipped"`
+	BackedUp     int      `json:"backed_up"`
+	Actions      []string `json:"actions"`
 	RefusedPaths []string `json:"refused_paths,omitempty"`
 	DryRun       bool     `json:"dry_run"`
 }
 
-// SecretRefusalError reports secret targets that were not linked because the
-// worktree does not ignore them. Every other target was still linked, so a
-// command that links secrets as one of its steps finishes its other steps
-// and reports this at the end.
 type SecretRefusalError struct {
 	Paths []string
 }
@@ -49,8 +44,6 @@ func (e *SecretRefusalError) Error() string {
 	return b.String()
 }
 
-// deferSecretRefusal returns nil for a secret refusal, after adding its paths
-// to *refused, and every other error unchanged.
 func deferSecretRefusal(err error, refused **SecretRefusalError) error {
 	var refusal *SecretRefusalError
 	if !errors.As(err, &refusal) {
@@ -63,7 +56,6 @@ func deferSecretRefusal(err error, refused **SecretRefusalError) error {
 	return nil
 }
 
-// refusalError is refused as an error, or nil when nothing was refused.
 func refusalError(refused *SecretRefusalError) error {
 	if refused == nil {
 		return nil

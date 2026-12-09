@@ -8,8 +8,6 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-// setupCheck is doctor's row for drift between this collection's setup and
-// what add-repo, new or catch-up would produce. It is not a required check.
 func setupCheck(c *taba.Context) (map[string]any, taba.SetupDrift) {
 	drift := c.SetupDrift()
 	detail := "matches what add-repo and new produce"

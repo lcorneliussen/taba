@@ -60,7 +60,6 @@ func addSecretsCommands(root *cobra.Command, asJSON *bool) {
 			fmt.Println(summary)
 		}
 		if refusal != nil {
-			// The refused paths are already listed above.
 			return fmt.Errorf("%d secret targets are not gitignored", len(refusal.Paths))
 		}
 		return linkErr

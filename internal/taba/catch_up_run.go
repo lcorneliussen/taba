@@ -859,7 +859,6 @@ func (c *Context) catchUpHooks(report *CatchUpReport, t catchUpTarget, opt Catch
 				if err := target.RunHook("secrets.link.pre", values); err != nil {
 					return err
 				}
-				// The other targets were linked: their post hook still runs.
 				var refused *SecretRefusalError
 				if _, err := target.LinkSecrets(SecretLinkOptions{Repo: t.repo}); deferSecretRefusal(err, &refused) != nil {
 					return err

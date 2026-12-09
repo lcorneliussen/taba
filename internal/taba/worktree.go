@@ -531,8 +531,6 @@ func runRepoLifecycle(worktree, hook string) {
 	_ = c.runRepoLifecycle(worktree, hook)
 }
 
-// runRepoLifecycle runs a worktree's lifecycle hook, if it has one, and
-// reports a failure on stderr as well as returning it.
 func (c *Context) runRepoLifecycle(worktree, hook string) error {
 	env, err := c.ReceivingEnvironment(os.Environ())
 	if err != nil {

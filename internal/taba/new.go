@@ -315,7 +315,6 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 			paths = append(paths, filepath.Join(result.Collection, name))
 		}
 	}
-	// Secret refusals are reported once the collection is otherwise complete.
 	var refused *SecretRefusalError
 	if err := target.prepareCollection(paths); deferSecretRefusal(err, &refused) != nil {
 		return result, err
@@ -419,8 +418,6 @@ func (c *Context) prepareCollection(paths []string) error {
 		return err
 	}
 	c.reportProgress("linking secrets")
-	// A refused target leaves the rest of the setup to run; it is reported
-	// once everything else is done.
 	var refused *SecretRefusalError
 	if _, err := c.LinkSecrets(SecretLinkOptions{}); deferSecretRefusal(err, &refused) != nil {
 		return err

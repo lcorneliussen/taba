@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// addRefusedSecret stores a widget secret that widget's main branch does not
-// ignore, and a beta branch whose .gitignore does.
 func addRefusedSecret(t *testing.T, c *Context) {
 	t.Helper()
 	fixtureFile(t, filepath.Join(c.ConfigRoot, "widget", "secrets.txt"), "fixture secret\n", 0600)
