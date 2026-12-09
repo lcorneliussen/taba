@@ -235,3 +235,15 @@ func TestAddRepositoriesRepoBaseWithAndWithoutReason(t *testing.T) {
 		})
 	}
 }
+
+func TestDeferSecretRefusalKeepsErrorsJoinedWithARefusal(t *testing.T) {
+	install := errors.New("mise install failed")
+	refused, rest := SplitSecretRefusal(errors.Join(install, &SecretRefusalError{Paths: []string{"a/x"}}))
+	if rest != install || refused == nil || !slices.Equal(refused.Paths, []string{"a/x"}) {
+		t.Fatalf("joined error lost or refusal not split: %v %+v", rest, refused)
+	}
+	wrapped := fmt.Errorf("adopt: %w", errors.Join(install, &SecretRefusalError{Paths: []string{"b/y"}}))
+	if refused, rest := SplitSecretRefusal(wrapped); rest != wrapped || refused != nil {
+		t.Fatalf("wrapped join must stay whole: %v %+v", rest, refused)
+	}
+}

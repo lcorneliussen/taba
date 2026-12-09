@@ -45,15 +45,37 @@ func (e *SecretRefusalError) Error() string {
 }
 
 func deferSecretRefusal(err error, refused **SecretRefusalError) error {
-	var refusal *SecretRefusalError
-	if !errors.As(err, &refusal) {
-		return err
+	if err == nil {
+		return nil
 	}
-	if *refused == nil {
-		*refused = &SecretRefusalError{}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var rest []error
+		for _, e := range joined.Unwrap() {
+			if r := deferSecretRefusal(e, refused); r != nil {
+				rest = append(rest, r)
+			}
+		}
+		if len(rest) == 1 {
+			return rest[0]
+		}
+		return errors.Join(rest...)
 	}
-	(*refused).Paths = append((*refused).Paths, refusal.Paths...)
-	return nil
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if refusal, ok := e.(*SecretRefusalError); ok {
+			if *refused == nil {
+				*refused = &SecretRefusalError{}
+			}
+			(*refused).Paths = append((*refused).Paths, refusal.Paths...)
+			return nil
+		}
+	}
+	return err
+}
+
+func SplitSecretRefusal(err error) (*SecretRefusalError, error) {
+	var refused *SecretRefusalError
+	rest := deferSecretRefusal(err, &refused)
+	return refused, rest
 }
 
 func refusalError(refused *SecretRefusalError) error {
