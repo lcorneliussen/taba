@@ -730,9 +730,16 @@ func TestAddRepoPlanSurvivesUnavailableGuidance(t *testing.T) {
 	git(clone, "add", "prompts")
 	git(clone, "commit", "-m", "add invalid plan guidance")
 	git(clone, "update-ref", "refs/remotes/origin/develop", "HEAD")
-	intents, err := addRepoPlan(t, "api", "--worktree", "sample")
-	if err != nil || len(intents) != 2 {
-		t.Fatalf("add-repo plan: %+v (%v)", intents, err)
+	output, err := recoveryOutput(t, func() error {
+		return addRepoIntents([]string{"api"}, "sample", "", "", false, false, "", "", false)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan openclaw.Plan
+	if err := json.Unmarshal(output, &plan); err != nil || len(plan.Intents) != 2 ||
+		!strings.Contains(strings.Join(plan.Warnings, "\n"), "prompt guidance unavailable") {
+		t.Fatalf("add-repo plan: %s (%v)", output, err)
 	}
 	folder := openclaw.CollectionFolder(state, "sample")
 	if name, _, err := taba.GatewayHarness(folder); err != nil || name != "platform" {

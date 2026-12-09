@@ -130,6 +130,9 @@ func TestRecordGatewayHarnessAtBackfillsExistingBinding(t *testing.T) {
 	if err := os.WriteFile(path, original, 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := RecordGatewayHarnessAt(dir, "platform", "https://example.invalid/another.git", "unrelated"); err != nil {
+		t.Fatal(err)
+	}
 	if err := RecordGatewayHarnessAt(dir, "platform", remote, "develop"); err != nil {
 		t.Fatal(err)
 	}
@@ -144,5 +147,43 @@ func TestRecordGatewayHarnessAtBackfillsExistingBinding(t *testing.T) {
 	updated, err := os.ReadFile(path)
 	if err != nil || strings.Replace(string(updated), "harness_ref = \"develop\"\n", "", 1) != string(original) {
 		t.Fatalf("unrelated config changed: %s (%v)", updated, err)
+	}
+}
+
+func TestRecordGatewayHarnessAtPreservesAlternateTOMLBindings(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const remote = "https://example.invalid/harness.git"
+	for _, tc := range []struct {
+		name, original, insertion string
+	}{
+		{"dotted keys", "openclaw.harness = 'platform'\nopenclaw.harness_remote = '" + remote + "'\n", "openclaw.harness_ref = \"develop\"\n"},
+		{"inline table", "openclaw = { harness = 'platform', harness_remote = '" + remote + "' }\n", " harness_ref = \"develop\","},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "sample")
+			c, err := LinkGatewayCollection(dir, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, err := configInput(c.Harness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := tc.original + "\n[other]\nkey = 'preserve this' # local setting\n"
+			if err := os.WriteFile(path, []byte(data), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err := RecordGatewayHarnessAt(dir, "platform", remote, "develop"); err != nil {
+				t.Fatal(err)
+			}
+			c, err = OpenCollection(dir)
+			if err != nil || c.Config.OpenClaw.HarnessRef != "develop" {
+				t.Fatalf("harness ref not backfilled: %+v (%v)", c, err)
+			}
+			updated, err := os.ReadFile(path)
+			if err != nil || strings.Replace(string(updated), tc.insertion, "", 1) != data {
+				t.Fatalf("unrelated config changed: %s (%v)", updated, err)
+			}
+		})
 	}
 }
