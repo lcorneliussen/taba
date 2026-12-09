@@ -292,7 +292,7 @@ collection in the workspace for conventions still in use.`}
 		}
 		selection := c.VersionSelection()
 		checks = append(checks, map[string]any{"name": "version", "ok": len(selection.Drift()) == 0, "detail": versionSelectionSummary(selection)})
-		globalPin := observeGlobalPin(c)
+		globalPin := c.GlobalPin()
 		checks = append(checks, globalPinCheck(globalPin))
 		findings, err := c.ConventionFindings()
 		if err != nil {

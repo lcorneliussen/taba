@@ -7,8 +7,6 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-var observeGlobalPin = func(c *taba.Context) taba.GlobalPinReport { return c.GlobalPin() }
-
 func globalPinCheck(r taba.GlobalPinReport) map[string]any {
 	return map[string]any{"name": "global-pin", "ok": r.State == taba.GlobalPinOK, "state": r.State, "detail": r.Detail, "global_pin": r}
 }

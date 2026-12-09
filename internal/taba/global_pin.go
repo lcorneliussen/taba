@@ -208,11 +208,6 @@ func globalResolution(global, resolved []GlobalPinEntry) string {
 	return describeEntries(fromGlobal)
 }
 
-var (
-	globalPinMise   = func() (string, error) { return exec.LookPath("mise") }
-	globalPinLatest = queryLatestCLIRelease
-)
-
 func miseToolList(mise, dir string, args ...string) ([]GlobalPinEntry, error) {
 	cmd := exec.Command(mise, append([]string{"ls", "--json"}, args...)...)
 	cmd.Dir = dir
@@ -224,7 +219,7 @@ func miseToolList(mise, dir string, args ...string) ([]GlobalPinEntry, error) {
 }
 
 func (c *Context) GlobalPin() GlobalPinReport {
-	mise, err := globalPinMise()
+	mise, err := exec.LookPath("mise")
 	if err != nil {
 		return ObserveGlobalPin(GlobalPinInputs{MiseMissing: true})
 	}
@@ -241,7 +236,7 @@ func (c *Context) GlobalPin() GlobalPinReport {
 		_, err := semver.StrictNewVersion(strings.TrimPrefix(e.Requested, "v"))
 		return e.Tool == cliMiseTool && err == nil
 	}) {
-		in.Latest, in.LatestErr = globalPinLatest()
+		in.Latest, in.LatestErr = queryLatestCLIRelease()
 	}
 	if in.InCollection {
 		in.Resolved, in.ResolvedErr = miseToolList(mise, dir, "--current")
