@@ -42,6 +42,10 @@ commit.
   name is used; otherwise it is created from the receiving effective base. Use it when
   picking up a branch someone else pushed.
 - `--tip` — accepted and ignored; detached at the tip is the default now.
+- `--base origin/<branch>` — start the new worktrees on the branch the
+  collection works on, recorded as its repository base (`--repo-base
+  repo=origin/<branch>` for one repository, `--base-reason` to say why). A
+  base already set with `taba repo base set` is used without it.
 
 The CLI fetches a missing bare owner, adds a detached worktree, links that
 repository's gitignored control-root files, refreshes skills and MCP settings,
@@ -50,8 +54,11 @@ repo's port, so nothing needs re-wiring.
 
 ## 3. Wire the rest
 
-`taba add-repo` links secrets before init. A nonzero exit means a target is
-not gitignored — fix the ignore rule in that repo first.
+`taba add-repo` links secrets before init. A target that is not gitignored is
+refused, everything else still runs, and the command ends nonzero listing each
+`REFUSED (not gitignored): <repo>/<path>`. Fix the ignore rule in that repo, or
+re-add it on the branch whose `.gitignore` has it (`--base`), then run
+`taba secrets link`. `taba doctor` shows what is left in its `setup` row.
 
 ## 4. Before changing anything in it
 

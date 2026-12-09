@@ -315,7 +315,9 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 			paths = append(paths, filepath.Join(result.Collection, name))
 		}
 	}
-	if err := target.prepareCollection(paths); err != nil {
+	// Secret refusals are reported once the collection is otherwise complete.
+	var refused *SecretRefusalError
+	if err := target.prepareCollection(paths); deferSecretRefusal(err, &refused) != nil {
 		return result, err
 	}
 	ctx := target.Prompts()
@@ -351,7 +353,7 @@ func (c *Context) NewCollection(opt NewOptions) (NewResult, error) {
 	if err := c.RunHook("new.post", values); err != nil {
 		return result, err
 	}
-	return result, nil
+	return result, refusalError(refused)
 }
 
 func primaryDir(primary, harnessRepo string) string {
@@ -409,8 +411,18 @@ func (c *Context) prepareCollection(paths []string) error {
 	if err := c.RunHook("secrets.link.pre", nil); err != nil {
 		return err
 	}
+	dirs := make([]string, 0, len(paths))
+	for _, path := range paths {
+		dirs = append(dirs, filepath.Base(path))
+	}
+	if err := c.markInitPending(dirs); err != nil {
+		return err
+	}
 	c.reportProgress("linking secrets")
-	if _, err := c.LinkSecrets(SecretLinkOptions{}); err != nil {
+	// A refused target leaves the rest of the setup to run; it is reported
+	// once everything else is done.
+	var refused *SecretRefusalError
+	if _, err := c.LinkSecrets(SecretLinkOptions{}); deferSecretRefusal(err, &refused) != nil {
 		return err
 	}
 	if err := c.RunHook("secrets.link.post", nil); err != nil {
@@ -435,9 +447,9 @@ func (c *Context) prepareCollection(paths []string) error {
 	sort.Strings(paths)
 	for _, path := range paths {
 		c.reportProgress("running init in " + filepath.Base(path))
-		c.runRepoLifecycle(path, "init")
+		c.runRepoInit(path)
 	}
 	c.reportProgress("resolving the agent toolchain")
 	_, _ = c.AgentToolchainPath(true) // A bare agent shell can fill this later.
-	return nil
+	return refusalError(refused)
 }

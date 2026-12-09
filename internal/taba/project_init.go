@@ -655,10 +655,11 @@ func applyRemote(plan InitPlan) (*Context, error) {
 				}
 			}
 		}
-		if err := c.prepareCollection(paths); err != nil {
+		var refused *SecretRefusalError
+		if err := c.prepareCollection(paths); deferSecretRefusal(err, &refused) != nil {
 			return c, err
 		}
-		return c, c.InstallMise()
+		return c, errors.Join(c.InstallMise(), refusalError(refused))
 	}
 	opt := NewOptions{Slug: filepath.Base(plan.Target)}
 	if plan.Ref != "" {

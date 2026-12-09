@@ -16,6 +16,8 @@ import (
 
 func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 	var collection, branch, name, target, worktree, base, harness, worker, work string
+	var baseReason string
+	var repoBases map[string]string
 	var tip, separate, adHoc, replaceMissing bool
 	cmd := &cobra.Command{
 		Use:   "add-repo <repo|clone-url|path> [...]",
@@ -28,7 +30,9 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 	cmd.Flags().StringVar(&name, "name", "", "Ad-hoc collection or local project: registry name for a new repository (default: from its remote)")
 	cmd.Flags().StringVar(&target, "target", "", "Ad-hoc collection or local project: development branch and PR target for a new repository (default: ask, or the remote's default)")
 	cmd.Flags().StringVar(&worktree, "worktree", "", "Under OpenClaw: the managed worktree name (default: this session's, or $WTC_COLLECTION)")
-	cmd.Flags().StringVar(&base, "base", "", "Under OpenClaw: base ref for the new worktree (default: the gateway's)")
+	cmd.Flags().StringVar(&base, "base", "", "Base for the new worktrees, recorded as the collection's repository base before checkout, e.g. origin/beta (default: the collection's, else the registry's); under OpenClaw, the gateway's base ref")
+	cmd.Flags().StringToStringVar(&repoBases, "repo-base", nil, "Base for one new worktree: repo=origin/branch (repeatable; wins over --base)")
+	cmd.Flags().StringVar(&baseReason, "base-reason", "", "Why the collection uses --base or --repo-base, recorded with it")
 	cmd.Flags().StringVar(&harness, "project", "", branding.Text("Under OpenClaw: the wtc project (a configured harness) this collection works in, or none for an ad-hoc one (default: the collection's, or the one whose repositories these are; {{command}} projects lists them)"))
 	// The earlier name of --project.
 	cmd.Flags().StringVar(&harness, "harness", "", "Same as --project")
@@ -92,7 +96,7 @@ func addAddRepoCommand(root *cobra.Command, asJSON *bool) {
 		} else if name != "" || target != "" {
 			return fmt.Errorf("--name and --target apply to ad-hoc collections and local projects; edit the harness registry instead")
 		}
-		result, err := c.AddRepositories(taba.AddRepoOptions{Collection: collection, Repos: repos, Branch: branch, Progress: adding.Step})
+		result, err := c.AddRepositories(taba.AddRepoOptions{Collection: collection, Repos: repos, Branch: branch, Base: base, RepoBases: repoBases, BaseReason: baseReason, Progress: adding.Step})
 		adding.Stop()
 		if err != nil {
 			return err

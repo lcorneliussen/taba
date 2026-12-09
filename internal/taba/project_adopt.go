@@ -799,7 +799,8 @@ func applyAdopt(plan InitPlan) error {
 	if err != nil {
 		return err
 	}
-	if err := c.prepareCollection([]string{worktree}); err != nil {
+	var refused *SecretRefusalError
+	if err := c.prepareCollection([]string{worktree}); deferSecretRefusal(err, &refused) != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(staging, adoptJournalFile)); err != nil {
@@ -817,7 +818,7 @@ func applyAdopt(plan InitPlan) error {
 			return fmt.Errorf("%s is adopted into %s, but %w. %s", j.Repo, worktree, err, branding.Text("To retry, run {{command}} init --remote "+a.Attach+" at the project root"))
 		}
 	}
-	return nil
+	return refusalError(refused)
 }
 
 // startAdoption records the checkout's state in a new journal, after

@@ -284,6 +284,7 @@ func (e attachSetupError) Unwrap() error { return e.error }
 // failed install leaves no collection half configured.
 func setupAttached(collections []string) error {
 	var opened []*Context
+	var refused *SecretRefusalError
 	for _, collection := range collections {
 		c, err := OpenCollection(collection)
 		if err != nil {
@@ -298,11 +299,14 @@ func setupAttached(collections []string) error {
 				}
 			}
 		}
-		if err := c.prepareCollection(paths); err != nil {
+		if err := c.prepareCollection(paths); deferSecretRefusal(err, &refused) != nil {
 			return err
 		}
 	}
 	var failed []error
+	if refused != nil {
+		failed = append(failed, refused)
+	}
 	for _, c := range opened {
 		if err := c.InstallMise(); err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", filepath.Base(c.Collection), err))

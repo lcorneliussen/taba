@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"text/tabwriter"
@@ -41,7 +42,8 @@ func addSecretsCommands(root *cobra.Command, asJSON *bool) {
 			}
 		}
 		result, linkErr := c.LinkSecrets(taba.SecretLinkOptions{Repo: repo, DryRun: dryRun, IncludeProd: includeProd})
-		if linkErr == nil && !dryRun {
+		var refusal *taba.SecretRefusalError
+		if (linkErr == nil || errors.As(linkErr, &refusal)) && !dryRun {
 			if err := c.RunHook("secrets.link.post", values); err != nil {
 				return err
 			}
@@ -56,6 +58,10 @@ func addSecretsCommands(root *cobra.Command, asJSON *bool) {
 				fmt.Println(action)
 			}
 			fmt.Println(summary)
+		}
+		if refusal != nil {
+			// The refused paths are already listed above.
+			return fmt.Errorf("%d secret targets are not gitignored", len(refusal.Paths))
 		}
 		return linkErr
 	}

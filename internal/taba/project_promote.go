@@ -744,7 +744,8 @@ func applyPromote(plan InitPlan) error {
 			worktrees = append(worktrees, filepath.Join(collection, r.Worktree))
 		}
 	}
-	if err := c.prepareCollection(worktrees); err != nil {
+	var refused *SecretRefusalError
+	if err := c.prepareCollection(worktrees); deferSecretRefusal(err, &refused) != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(staging, promoteJournalFile)); err != nil {
@@ -753,7 +754,7 @@ func applyPromote(plan InitPlan) error {
 	if err := os.Remove(staging); err != nil {
 		return fmt.Errorf("%s is not empty after the promotion; check what is left in it: %w", staging, err)
 	}
-	return nil
+	return refusalError(refused)
 }
 
 func startPromotion(plan InitPlan) (*promoteJournal, error) {

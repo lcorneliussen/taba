@@ -29,7 +29,17 @@ taba new staging widget --repo-base widget=origin/beta --base-reason 'Staging wo
 Repeat `--repo-base` for multiple selected repositories. Each receives the
 explicit reason. A new collection never inherits the invoking collection's
 local overrides. `add-repo` uses the receiving collection's setting, including
-when invoked from another collection. An explicit existing branch or exact PR
+when invoked from another collection. To add a repository on a base in one
+step, so its worktree, the secret ignore check and its init hook all see that
+branch, pass it to `add-repo`:
+
+```sh
+taba add-repo widget --base origin/beta --base-reason 'Staging work'
+```
+
+`--base` applies to every repository added; `--repo-base repo=ref` sets one
+and wins over `--base`. Without `--base-reason` the reason is `selected with
+add-repo --base`. When the checkout fails, the bases it set are put back. An explicit existing branch or exact PR
 head retains its existing checkout semantics. An existing local or origin branch
 does not need the unused development base to be available, but receiving state
 and identity validation still apply. Detached checkout and a new explicit branch

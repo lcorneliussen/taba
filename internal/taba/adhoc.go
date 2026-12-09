@@ -709,8 +709,9 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 		return result, err
 	}
 	registered = true
+	var refused *SecretRefusalError
 	if len(result.Repositories) > 0 {
-		if _, err := target.AddRepositories(AddRepoOptions{Repos: result.Repositories, Branch: opt.Branch, Progress: c.progress}); err != nil {
+		if _, err := target.AddRepositories(AddRepoOptions{Repos: result.Repositories, Branch: opt.Branch, Progress: c.progress}); deferSecretRefusal(err, &refused) != nil {
 			return result, fmt.Errorf("%w (partial collection at %s)", err, result.Collection)
 		}
 	}
@@ -733,5 +734,5 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 	if err := c.RunHook("new.post", values); err != nil {
 		return result, err
 	}
-	return result, nil
+	return result, refusalError(refused)
 }

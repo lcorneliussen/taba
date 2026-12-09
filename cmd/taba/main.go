@@ -244,7 +244,9 @@ func newRootCommand(jsonFlag *bool) *cobra.Command {
 	doctor := &cobra.Command{Use: "doctor", Short: "Check this collection's configuration and dependencies", Args: cobra.NoArgs,
 		Long: `Check this collection's configuration and dependencies: the registry, git, mise
 and herdr, the harness's compatibility range, the CLI version selection, conventions still in use,
-configuration requirements, Bitbucket access and named tunnels.
+configuration requirements, Bitbucket access, named tunnels, and setup drift: what add-repo,
+new or catch-up would still change here (secrets to link or refused, init hooks that did not
+complete, skills, MCP and toolchain renders). Doctor changes nothing.
 
 Under OpenClaw, or with --openclaw, doctor checks the OpenClaw gateway on this
 host instead, and inside an OpenClaw sandbox the sandbox. --all checks every
@@ -308,6 +310,8 @@ collection in the workspace for conventions still in use.`}
 		checks = append(checks, bitbucketReadChecks(c)...)
 		tunnelsRow, tunnels := namedTunnelsCheck(c)
 		checks = append(checks, tunnelsRow)
+		setupRow, drift := setupCheck(c)
+		checks = append(checks, setupRow)
 		okay := true
 		for _, check := range checks {
 			if check["name"] == "git" || check["name"] == "registry" || check["name"] == "compatibility" || check["name"] == "requirements" || check["name"] == "conventions" && conventionsRequired {
@@ -341,7 +345,7 @@ collection in the workspace for conventions still in use.`}
 				if check["name"] == "named-tunnels" {
 					state = "problem"
 				}
-				if check["name"] == "version" {
+				if check["name"] == "version" || check["name"] == "setup" {
 					state = "drift"
 				}
 			}
@@ -350,6 +354,7 @@ collection in the workspace for conventions still in use.`}
 		printConventionSection(os.Stdout, findings)
 		printRequirementsRows(inventory)
 		printNamedTunnelSection(os.Stdout, tunnels)
+		printSetupSection(os.Stdout, drift)
 		if !okay {
 			return fmt.Errorf("required checks failed")
 		}
