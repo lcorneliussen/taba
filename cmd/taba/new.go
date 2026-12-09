@@ -191,12 +191,12 @@ func newFromAdHoc(source *taba.Context, opt taba.NewOptions, promote bool, name 
 		applied, result, creating, err = taba.PromoteThenNew(plan, opt)
 		return result, err
 	})
-	refusal, err := taba.SplitSecretRefusal(err)
-	if err != nil {
+	refusal, rest := taba.SplitSecretRefusal(err)
+	if rest != nil {
 		return err
 	}
 	if err := openAfterNew(creating, result.Collection, open, noOpen, asJSON); err != nil {
-		return err
+		return taba.JoinSecretRefusal(err, refusal)
 	}
 	data := struct {
 		taba.NewResult
@@ -230,12 +230,12 @@ func emitNewChoices(plan taba.InitPlan, err error, asJSON bool) error {
 // runNew creates a collection from the one c describes, then opens it.
 func runNew(c *taba.Context, opt taba.NewOptions, open, noOpen, asJSON bool) error {
 	result, err := withNewProgress(&opt, asJSON, func() (taba.NewResult, error) { return c.NewCollection(opt) })
-	refusal, err := taba.SplitSecretRefusal(err)
-	if err != nil {
+	refusal, rest := taba.SplitSecretRefusal(err)
+	if rest != nil {
 		return err
 	}
 	if err := openAfterNew(c, result.Collection, open, noOpen, asJSON); err != nil {
-		return err
+		return taba.JoinSecretRefusal(err, refusal)
 	}
 	if refusal != nil {
 		return refusal
@@ -269,12 +269,12 @@ func runNewAtRoot(root string, opt taba.NewOptions, open, noOpen, asJSON bool) e
 		result, creating, err = taba.NewCollectionAtRoot(root, opt)
 		return result, err
 	})
-	refusal, err := taba.SplitSecretRefusal(err)
-	if err != nil {
+	refusal, rest := taba.SplitSecretRefusal(err)
+	if rest != nil {
 		return err
 	}
 	if err := openAfterNew(creating, result.Collection, open, noOpen, asJSON); err != nil {
-		return err
+		return taba.JoinSecretRefusal(err, refusal)
 	}
 	if refusal != nil {
 		return refusal
@@ -290,12 +290,12 @@ func runNewInLocalProject(root string, opt taba.NewOptions, open, noOpen, asJSON
 		result, creating, err = taba.NewCollectionInLocalProject(root, opt)
 		return result, err
 	})
-	refusal, err := taba.SplitSecretRefusal(err)
-	if err != nil {
+	refusal, rest := taba.SplitSecretRefusal(err)
+	if rest != nil {
 		return err
 	}
 	if err := openAfterNew(creating, result.Collection, open, noOpen, asJSON); err != nil {
-		return err
+		return taba.JoinSecretRefusal(err, refusal)
 	}
 	if refusal != nil {
 		return refusal

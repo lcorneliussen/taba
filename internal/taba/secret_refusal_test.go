@@ -267,3 +267,19 @@ func TestDeferSecretRefusalKeepsErrorsJoinedWithARefusal(t *testing.T) {
 		t.Fatalf("wrapped join must stay whole: %v %+v", rest, refused)
 	}
 }
+
+func TestNewCollectionKeepsRefusalWhenALaterStepFails(t *testing.T) {
+	c := newWorkspaceFixture(t)
+	t.Setenv("TABA_CONFIG_ROOT", c.ConfigRoot)
+	addRefusedSecret(t, c)
+	source := filepath.Join(c.Workspace, "source-agent-harness")
+	fixtureFile(t, filepath.Join(source, ".mcp-servers.yml"), "schema_version: 99\n", 0644)
+	fixtureGit(t, "-C", source, "add", "-A")
+	fixtureGit(t, "-C", source, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "invalid MCP registry")
+	fixtureGit(t, "--git-dir="+filepath.Join(c.Workspace, ".bare", "agent-harness.git"), "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*")
+	_, err := c.NewCollection(NewOptions{Slug: "demo", Repos: []string{"widget"}})
+	refused, rest := SplitSecretRefusal(err)
+	if rest == nil || !strings.Contains(err.Error(), "schema_version") || refused == nil || !slices.Equal(refused.Paths, []string{"widget/public.txt"}) {
+		t.Fatalf("want the MCP render failure and the refusal, got %v", err)
+	}
+}

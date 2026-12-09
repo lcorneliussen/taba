@@ -721,18 +721,18 @@ func (c *Context) newAdHoc(opt NewOptions) (NewResult, error) {
 		branchNote, err = prompts.Render(ctx, "launch.branch-explicit", nil)
 	}
 	if err != nil {
-		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+		return result, JoinSecretRefusal(fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection), refused)
 	}
 	handoff, err := prompts.Render(ctx, "launch.handoff-adhoc", map[string]string{"collection": name, "goal": defaultSource(result.Source), "branch_note": branchNote.String()})
 	if err != nil {
-		return result, fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection)
+		return result, JoinSecretRefusal(fmt.Errorf("%w (partial collection at %s without HANDOFF.md)", err, result.Collection), refused)
 	}
 	if err := writeLaunchNote(result.Collection, handoff); err != nil {
-		return result, err
+		return result, JoinSecretRefusal(err, refused)
 	}
 	c.reportProgress("running the new.post hook")
 	if err := c.RunHook("new.post", values); err != nil {
-		return result, err
+		return result, JoinSecretRefusal(err, refused)
 	}
 	return result, refusalError(refused)
 }

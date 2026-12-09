@@ -749,10 +749,10 @@ func applyPromote(plan InitPlan) error {
 		return err
 	}
 	if err := os.Remove(filepath.Join(staging, promoteJournalFile)); err != nil {
-		return err
+		return JoinSecretRefusal(err, refused)
 	}
 	if err := os.Remove(staging); err != nil {
-		return fmt.Errorf("%s is not empty after the promotion; check what is left in it: %w", staging, err)
+		return JoinSecretRefusal(fmt.Errorf("%s is not empty after the promotion; check what is left in it: %w", staging, err), refused)
 	}
 	return refusalError(refused)
 }
@@ -1129,7 +1129,7 @@ func PromoteThenNew(plan InitPlan, opt NewOptions) (InitPlan, NewResult, *Contex
 	defer restore()
 	result, creating, err := NewCollectionInLocalProject(plan.Promote.Root, opt)
 	if deferSecretRefusal(err, &refused) != nil {
-		return applied, result, creating, fmt.Errorf("the collection is promoted into the project at %s, but %s was not created: %w", plan.Promote.Root, name, err)
+		return applied, result, creating, JoinSecretRefusal(fmt.Errorf("the collection is promoted into the project at %s, but %s was not created: %w", plan.Promote.Root, name, err), refused)
 	}
 	return applied, result, creating, refusalError(refused)
 }

@@ -72,6 +72,10 @@ func deferSecretRefusal(err error, refused **SecretRefusalError) error {
 	return err
 }
 
+func JoinSecretRefusal(err error, refused *SecretRefusalError) error {
+	return errors.Join(err, refusalError(refused))
+}
+
 func SplitSecretRefusal(err error) (*SecretRefusalError, error) {
 	var refused *SecretRefusalError
 	rest := deferSecretRefusal(err, &refused)

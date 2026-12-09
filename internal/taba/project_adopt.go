@@ -804,10 +804,10 @@ func applyAdopt(plan InitPlan) error {
 		return err
 	}
 	if err := os.Remove(filepath.Join(staging, adoptJournalFile)); err != nil {
-		return err
+		return JoinSecretRefusal(err, refused)
 	}
 	if err := os.Remove(staging); err != nil {
-		return fmt.Errorf("%s is not empty after the adoption; check what is left in it: %w", staging, err)
+		return JoinSecretRefusal(fmt.Errorf("%s is not empty after the adoption; check what is left in it: %w", staging, err), refused)
 	}
 	if a != nil && a.Attach != "" {
 		if err := deferSecretRefusal(applyAttach(root, a.Attach, []string{collection}), &refused); err != nil {
