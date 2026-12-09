@@ -189,9 +189,13 @@ the same before it creates anything.
 Where the project root goes depends on the collection's parent folder:
 
 - **The parent fits** when it holds only this collection, other ad-hoc
-  collections, version-manager files such as `mise.toml`, or `.DS_Store`. It
-  becomes the project root in place; the collection stays where it is as a
-  member collection, and the other ad-hoc collections stay standalone.
+  collections, version-manager files such as `mise.toml`, `.DS_Store`, or a
+  `.config` folder the collections share as their secrets root. It becomes
+  the project root in place; the collection stays where it is as a member
+  collection, and the other ad-hoc collections stay standalone. A `.config`
+  already there stays and becomes the project's secrets root; promotion
+  refuses when the collection has secrets of its own as well, until they are
+  merged into one.
 - **Otherwise the collection moves one level down.** Its own folder becomes
   the project root and everything in it moves into `main/` by renaming, not
   copying. `--collection <name>` (or the answer on a terminal) names it.

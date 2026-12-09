@@ -341,6 +341,9 @@ func TestPromotionRefusesBeforeMovingAnything(t *testing.T) {
 			fixtureFile(t, filepath.Join(f.workspace, "notes.txt"), "", 0o644)
 			fixtureFile(t, filepath.Join(f.source, promoteStaging, "notes"), "", 0o644)
 		},
+		"secrets in both the parent and the collection": func(t *testing.T, f promoteFixture) {
+			fixtureFile(t, filepath.Join(f.workspace, ".config", "app", ".env"), "TOKEN=other\n", 0o600)
+		},
 		"secrets root set inside the collection": func(t *testing.T, f promoteFixture) {
 			fixtureFile(t, filepath.Join(f.source, ".wtc", "config", "wtc.toml"), "[secrets]\nroot = \""+filepath.Join(f.source, "secrets")+"\"\n", 0o644) // taba:allow-wtc: the legacy config folder of an existing ad-hoc collection
 			if _, err := RepairGeneratedEnvironment(f.source, false); err != nil {
@@ -409,6 +412,45 @@ func TestPromoteThenNew(t *testing.T) {
 		t.Fatalf("the new collection's app hangs off %s", common)
 	}
 	adoptGit(t, filepath.Join(result.Collection, "app"), "rev-parse", "--verify", "feature")
+}
+
+// A parent folder whose .config the ad-hoc collections already share stays
+// the project root in place and keeps that .config as the project's, whether
+// the collection names it as its root or has none of its own yet.
+func TestPromotionKeepsTheParentsSharedConfig(t *testing.T) {
+	for name, pin := range map[string]bool{"named as the root": true, "no own secrets": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newPromoteFixture(t, false)
+			shared := filepath.Join(f.workspace, ".config")
+			if err := os.Rename(filepath.Join(f.source, ".config"), shared); err != nil {
+				t.Fatal(err)
+			}
+			fixtureFile(t, filepath.Join(shared, "gh", "hosts.yml"), "github.com: {}\n", 0o600)
+			if pin {
+				fixtureFile(t, filepath.Join(f.source, ".wtc", "config", "wtc.toml"), "[status]\nreturn_merged = false\n\n[secrets]\nroot = \""+shared+"\"\nallow_external = true\n", 0o644) // taba:allow-wtc: the legacy config folder of an existing ad-hoc collection
+				if _, err := RepairGeneratedEnvironment(f.source, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := adoptTestState(t, filepath.Join(f.source, "app"))
+			webBefore := adoptTestState(t, filepath.Join(f.source, "web"))
+			otherBefore := adoptTestState(t, filepath.Join(f.other, "app"))
+			plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := plan.Promote; p.Layout != PromoteParent || !p.SharedSecrets || len(plan.Blocking) > 0 {
+				t.Fatalf("plan: %+v, blocking %v", p, plan.Blocking)
+			}
+			if _, err := ApplyInit(plan); err != nil {
+				t.Fatal(err)
+			}
+			checkPromoted(t, f, false, before, webBefore, otherBefore)
+			if _, err := os.Stat(filepath.Join(shared, "gh", "hosts.yml")); err != nil {
+				t.Fatalf("the shared .config lost its content: %v", err)
+			}
+		})
+	}
 }
 
 func TestPromotionKeepsAnExternalSecretsRoot(t *testing.T) {
