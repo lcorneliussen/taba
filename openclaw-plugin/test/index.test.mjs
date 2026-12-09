@@ -454,6 +454,8 @@ test("the collection's conversation hears what changed, and is woken for it", as
   const wakes = [];
   let pr = null;
   let readFailure = false;
+  let renderFailure = false;
+  let enqueueFailure = false;
   const warnings = [];
   const entries = [
     { sessionKey: "agent:main:c", entry: {} },
@@ -475,11 +477,15 @@ test("the collection's conversation hears what changed, and is woken for it", as
           }
           if (argv[1] === "prompts") {
             assert.deepEqual(argv.slice(2), ["render", "--requests", "-", "--json", "--openclaw-collection", "9-x"]);
+            if (renderFailure) return { code: 1, stdout: "" };
             return promptRenderReply(options);
           }
           return { code: 0, stdout: "" };
         },
-        enqueueSystemEvent: (text, options) => events.push({ text, ...options }),
+        enqueueSystemEvent: (text, options) => {
+          if (enqueueFailure) throw new Error("event queue unavailable");
+          events.push({ text, ...options });
+        },
         requestHeartbeat: (options) => wakes.push(options),
       },
     },
@@ -531,6 +537,24 @@ test("the collection's conversation hears what changed, and is woken for it", as
   const before = events.length;
   await look();
   assert.equal(events.length, before);
+  register({});
+  pr = { ...pr, state: "merged" };
+  renderFailure = true;
+  await look();
+  assert.equal(events.length, before);
+  assert.match(warnings.at(-1), /prompt renderer failed/);
+  register({});
+  renderFailure = false;
+  enqueueFailure = true;
+  await look();
+  assert.equal(events.length, before);
+  assert.match(warnings.at(-1), /event queue unavailable/);
+  enqueueFailure = false;
+  await Promise.all([look(), look()]);
+  assert.equal(events.length, before + 1);
+  assert.match(events.at(-1).text, /#4 .*was merged/);
+  await look();
+  assert.equal(events.length, before + 1);
 });
 
 test("the collection names its wtc project: its harness, or ad hoc by its folder", async () => {

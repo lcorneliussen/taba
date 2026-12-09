@@ -1,7 +1,7 @@
 ---
 id: openclaw.action-svc-restart
 version: 1
-inputs: []
+inputs: [command]
 audience: private
 ---
-Restart one service of this session's collection (taba svc restart).
+Restart one service of this session's collection ({{command}} svc restart).

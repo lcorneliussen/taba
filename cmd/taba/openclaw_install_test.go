@@ -73,7 +73,6 @@ func TestOpenClawInstallRunsOpenClaw(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The fake records its arguments and that the plugin it is given exists.
 	fake := "#!/bin/sh\nif [ \"$2\" = get ]; then echo '{}'; exit 0; fi\necho \"$*\" >> " + log + "\nif [ \"$2\" = install ]; then test -f \"$3/openclaw.plugin.json\" && echo manifest >> " + log + "; fi\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "openclaw"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)

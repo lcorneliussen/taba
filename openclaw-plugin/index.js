@@ -285,9 +285,9 @@ export function pullRequestWatch(file, now = Date.now) {
       renameSync(`${file}.tmp`, file);
     } catch {}
   };
-  return {
-    // Records a look at a collection's repositories; returns what changed.
-    observe(agentId, sessionKey, repos) {
+  const delivery = new WeakMap();
+  const watch = {
+    observe(agentId, sessionKey, repos, queue = false) {
       const key = `${agentId} ${sessionKey}`;
       const c = (seen[key] ??= { agentId, sessionKey, repos: {} });
       c.at = now();
@@ -348,18 +348,44 @@ export function pullRequestWatch(file, now = Date.now) {
         lines.push(...pullRequestChanges(name, prev, cur));
         c.repos[r.path] = cur;
       }
+      if (queue && lines.length) (c.pending ??= []).push(...lines);
+      if (!queue) delete c.pending;
       save();
       return lines;
     },
-    // The collections with a pull request still open, to look at again.
+    async notify(agentId, sessionKey, repos, send) {
+      watch.observe(agentId, sessionKey, repos, Boolean(send));
+      const key = `${agentId} ${sessionKey}`;
+      const c = seen[key];
+      if (!send || !c?.pending?.length) return 0;
+      const request = (delivery.get(c) ?? Promise.resolve()).catch(() => {}).then(async () => {
+        if (seen[key] !== c || !c.pending?.length) return 0;
+        const pending = c.pending;
+        const batch = pending.slice();
+        await send(batch);
+        if (seen[key] === c && c.pending === pending) {
+          pending.splice(0, batch.length);
+          if (!c.pending.length) delete c.pending;
+          save();
+        }
+        return batch.length;
+      });
+      delivery.set(c, request);
+      try {
+        return await request;
+      } finally {
+        if (delivery.get(c) === request) delivery.delete(c);
+      }
+    },
     open() {
-      return Object.values(seen).filter((c) => Object.values(c.repos).some((pr) => pr?.state === "open"));
+      return Object.values(seen).filter((c) => c.pending?.length || Object.values(c.repos).some((pr) => pr?.state === "open"));
     },
     forget(agentId, sessionKey) {
       delete seen[`${agentId} ${sessionKey}`];
       save();
     },
   };
+  return watch;
 }
 
 // Words that say nothing about where to work.
@@ -399,9 +425,7 @@ export function matchProjects(text, projects) {
 
 // The same through a decision model (the gateway's, or openaiDecisions): one
 // choice among every project's repositories, and "none". Repositories within
-// half of the chosen one's probability, in its project, come along. null when
-// there is no decision model or it is unavailable; { none: true } when it
-// found the message to be about none of them.
+// half of the chosen one's probability, in its project, come along.
 export async function decideProjects(decisions, agentId, text, projects, renderRubric) {
   if (!decisions?.evaluate && !decisions?.evaluateV2) return null;
   const requests = [{ id: "openclaw.classifier-question" }, { id: "openclaw.classifier-none" }];
@@ -518,7 +542,7 @@ export default {
     try {
       descriptions = JSON.parse(readFileSync(new URL("./prompts.json", import.meta.url), "utf8"));
     } catch (error) {
-      api.logger?.warn?.(`wtc: action descriptions are unavailable; reinstall the plugin (${error.code ?? error.name})`);
+      api.logger?.warn?.(`taba: action descriptions are unavailable; reinstall the plugin (${error.code ?? error.name})`);
     }
     const run = async (argv, options = {}) => {
       const r = await api.runtime.system.runCommandWithTimeout(argv, { timeoutMs: 60000, killProcessTree: true, ...options });
@@ -767,22 +791,24 @@ export default {
     // that one changed, as pullRequestEvents says: queued for its next turn
     // and, with wake (the default), a turn now.
     const watch = pullRequestWatch(path.join(stateDir, "plugins", PLUGIN_ID, "pull-requests.json"));
-    const tell = async (agentId, sessionKey, collection, lines) => {
+    const tell = async (agentId, sessionKey, collection, repos) => {
       const mode = api.pluginConfig?.pullRequestEvents ?? "wake";
-      if (lines.length === 0 || mode === "off") return;
       try {
-        const [body] = await renderPrompts([{
-          id: "openclaw.pr-news",
-          inputs: { news: lines.map((line) => "- " + line).join("\n") },
-        }], { collection });
-        const text = "wtc: pull request news for this collection\n" + body;
-        api.runtime.system.enqueueSystemEvent(text, { agentId, sessionKey });
+        const count = await watch.notify(agentId, sessionKey, repos, mode === "off" ? null : async (lines) => {
+          const [body] = await renderPrompts([{
+            id: "openclaw.pr-news",
+            inputs: { news: lines.map((line) => "- " + line).join("\n") },
+          }], { collection });
+          const text = "wtc: pull request news for this collection\n" + body;
+          await api.runtime.system.enqueueSystemEvent(text, { agentId, sessionKey });
+        });
+        if (!count) return;
         // Now, as the gateway's own system event with --mode now does: an
         // "event" wake waits for the agent's next heartbeat to be due. The
         // turn answers in the conversation, not in the operator's direct
         // messages.
         if (mode === "wake") api.runtime.system.requestHeartbeat?.({ source: "other", intent: "immediate", reason: "wtc-pull-request", agentId, sessionKey, heartbeat: { target: "last" } });
-        api.logger?.info?.(`wtc: told ${sessionKey} about ${lines.length} pull request change${lines.length === 1 ? "" : "s"}`);
+        api.logger?.info?.(`wtc: told ${sessionKey} about ${count} pull request change${count === 1 ? "" : "s"}`);
       } catch (err) {
         api.logger?.warn?.(`wtc: cannot tell ${sessionKey} about its pull requests: ${err?.message ?? err}`);
       }
@@ -1087,7 +1113,7 @@ export default {
       }
       result.subSessions = [...subs.values()].sort((a, b) => a.name.localeCompare(b.name));
       // Only a complete read is news: what was known is not looked at again.
-      if (result.statusRead.state === "complete") await tell(agentId, parentKey, task, watch.observe(agentId, parentKey, result.repos));
+      if (result.statusRead.state === "complete") await tell(agentId, parentKey, task, result.repos);
       return result;
     };
 
