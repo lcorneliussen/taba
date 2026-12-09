@@ -32,6 +32,6 @@ func printSetupSection(w io.Writer, drift taba.SetupDrift) {
 		fmt.Fprintln(w, "  not checked: "+part)
 	}
 	if len(drift.Findings) > 0 {
-		fmt.Fprintln(w, branding.Text("  fix: {{command}} secrets link; {{command}} skills render (also refreshes .env.toolchain); {{command}} mcp render; rerun an init hook that did not complete in its worktree (mise run harness:init or .harness/init.sh)"))
+		fmt.Fprintln(w, branding.Text("  fix: {{command}} secrets link; {{command}} skills render (also refreshes .env.toolchain); {{command}} mcp render; {{command}} repo init <repo> for an init hook that did not complete"))
 	}
 }

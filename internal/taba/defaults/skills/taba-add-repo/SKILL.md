@@ -58,7 +58,7 @@ repo's port, so nothing needs re-wiring.
 refused, everything else still runs, and the command ends nonzero listing each
 `REFUSED (not gitignored): <repo>/<path>`. Fix the ignore rule in that repo, or
 re-add it on the branch whose `.gitignore` has it (`--base`), then run
-`taba secrets link`. `taba doctor` shows what is left in its `setup` row.
+`taba secrets link`. `taba doctor` shows what is left in its `setup` row; `taba repo init <repo>` reruns an init hook that failed.
 
 ## 4. Before changing anything in it
 

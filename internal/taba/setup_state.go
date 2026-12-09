@@ -81,7 +81,7 @@ func (c *Context) markInitPending(dirs []string) error {
 	})
 }
 
-func (c *Context) runRepoInit(worktree string) {
+func (c *Context) runRepoInit(worktree string) error {
 	err := c.runRepoLifecycle(worktree, "init")
 	dir := filepath.Base(worktree)
 	if recordErr := c.updateSetupState(func(state *setupState) {
@@ -93,6 +93,25 @@ func (c *Context) runRepoInit(worktree string) {
 	}); recordErr != nil {
 		fmt.Fprintln(os.Stderr, "cannot record init outcome:", recordErr)
 	}
+	return err
+}
+
+func (c *Context) RerunRepoInit(selector string) error {
+	worktree := c.Harness
+	if harnessRepo, _ := c.HarnessRepoName(); selector != "harness" && selector != harnessRepo {
+		repo, err := c.Repository(selector)
+		if err != nil {
+			return err
+		}
+		worktree = c.WorktreeDir(repo.Name)
+	}
+	if info, err := os.Stat(worktree); err != nil || !info.IsDir() {
+		return fmt.Errorf("no worktree for %s in this collection", selector)
+	}
+	if err := c.runRepoInit(worktree); err != nil {
+		return fmt.Errorf("init hook for %s failed: %w", filepath.Base(worktree), err)
+	}
+	return nil
 }
 
 func (c *Context) incompleteInit() ([]string, error) {

@@ -444,7 +444,7 @@ func (c *Context) prepareCollection(paths []string) error {
 	sort.Strings(paths)
 	for _, path := range paths {
 		c.reportProgress("running init in " + filepath.Base(path))
-		c.runRepoInit(path)
+		_ = c.runRepoInit(path)
 	}
 	c.reportProgress("resolving the agent toolchain")
 	_, _ = c.AgentToolchainPath(true) // A bare agent shell can fill this later.

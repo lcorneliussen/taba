@@ -16,5 +16,6 @@
 - **`taba doctor` reports setup drift.** A new `setup` row lists, without
   changing anything, secrets still to link or refused, init hooks that have
   not completed since checkout, and skills, MCP and `.env.toolchain` renders
-  that are out of date
+  that are out of date; `taba repo init <repo>` reruns an init hook that did not
+  complete
   ([#699](https://github.com/lcorneliussen/taba/issues/699)).

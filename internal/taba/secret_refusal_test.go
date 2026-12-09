@@ -172,12 +172,16 @@ func TestSetupDriftReportsIncompleteInit(t *testing.T) {
 		t.Fatalf("pending init not reported: %+v", drift)
 	}
 	fixtureFile(t, filepath.Join(result.Collection, "widget", ".harness", "init.sh"), "#!/bin/sh\nexit 3\n", 0755)
-	target.runRepoInit(filepath.Join(result.Collection, "widget"))
+	if err := target.RerunRepoInit("widget"); err == nil {
+		t.Fatal("failed init hook reported success")
+	}
 	if drift := target.SetupDrift(); !slices.Contains(drift.Findings, "init hook not completed: widget (failed)") {
 		t.Fatalf("failed init not reported: %+v", drift)
 	}
 	fixtureFile(t, filepath.Join(result.Collection, "widget", ".harness", "init.sh"), "#!/bin/sh\nexit 0\n", 0755)
-	target.runRepoInit(filepath.Join(result.Collection, "widget"))
+	if err := target.RerunRepoInit("widget"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(result.Collection, setupStateFile)); !os.IsNotExist(err) {
 		t.Fatalf("successful init left its record: %v", err)
 	}
@@ -200,5 +204,34 @@ func TestDeferSecretRefusalCollectsOnlyRefusals(t *testing.T) {
 	}
 	if refusalError(nil) != nil {
 		t.Fatal("no refusal is an error")
+	}
+}
+
+func TestAddRepositoriesRepoBaseWithAndWithoutReason(t *testing.T) {
+	for _, reason := range []string{"", "develops on beta"} {
+		t.Run("reason="+reason, func(t *testing.T) {
+			c := newWorkspaceFixture(t)
+			t.Setenv("WTC_CONFIG_ROOT", c.ConfigRoot)
+			addRefusedSecret(t, c)
+			base, err := c.NewCollection(NewOptions{Slug: "existing"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := OpenCollection(base.Collection)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := target.AddRepositories(AddRepoOptions{Repos: []string{"widget"}, Base: "origin/missing", RepoBases: map[string]string{"widget": "origin/beta"}, BaseReason: reason}); err != nil {
+				t.Fatalf("--repo-base rejected: %v", err)
+			}
+			recorded, err := target.RepositoryBase("widget")
+			want := reason
+			if want == "" {
+				want = "selected with add-repo --base"
+			}
+			if err != nil || recorded.EffectiveRef != "origin/beta" || recorded.Reason != want {
+				t.Fatalf("per-repository base not recorded: %+v %v", recorded, err)
+			}
+		})
 	}
 }

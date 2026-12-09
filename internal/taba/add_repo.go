@@ -45,22 +45,24 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 		}
 	}
 	if opt.Base != "" || len(opt.RepoBases) > 0 {
+		if opt.BaseReason == "" {
+			opt.BaseReason = "selected with add-repo --base"
+		}
 		if opt.Base != "" {
 			if _, err := normalizeRepoBase(opt.Base); err != nil {
 				return result, err
 			}
 		}
-		if err := validateNewBaseInputs(NewOptions{RepoBases: opt.RepoBases}); err != nil {
-			return result, err
-		}
-		if opt.BaseReason == "" {
-			opt.BaseReason = "selected with add-repo --base"
-		}
 		if err := validateBaseReason(opt.BaseReason); err != nil {
 			return result, err
 		}
+		if len(opt.RepoBases) > 0 {
+			if err := validateNewBaseInputs(NewOptions{RepoBases: opt.RepoBases, BaseReason: opt.BaseReason}); err != nil {
+				return result, err
+			}
+		}
 	} else if opt.BaseReason != "" {
-		return result, fmt.Errorf("--base-reason needs --base")
+		return result, fmt.Errorf("--base-reason needs --base or --repo-base")
 	}
 	path := c.Collection
 	if opt.Collection != "" {
@@ -226,7 +228,7 @@ func (c *Context) AddRepositories(opt AddRepoOptions) (AddRepoResult, error) {
 	}
 	for _, name := range result.Added {
 		target.reportProgress("running init in " + name)
-		target.runRepoInit(filepath.Join(target.Collection, name))
+		_ = target.runRepoInit(filepath.Join(target.Collection, name))
 	}
 	target.reportProgress("resolving the agent toolchain")
 	_, _ = target.AgentToolchainPath(true)

@@ -85,5 +85,20 @@ func addRepoBaseCommands(root *cobra.Command, asJSON *bool) {
 		base.AddCommand(cmd)
 	}
 	repo.AddCommand(base)
+	var initCollection string
+	initCmd := &cobra.Command{Use: "init <repo>", Short: "Rerun a worktree's init hook and record its outcome for doctor", Args: cobra.ExactArgs(1)}
+	initCmd.Flags().StringVar(&initCollection, "collection", "", "Collection directory (default: current)")
+	initCmd.RunE = func(cmd *cobra.Command, args []string) error {
+		collection = initCollection
+		c, err := context()
+		if err != nil {
+			return err
+		}
+		if err := c.RerunRepoInit(args[0]); err != nil {
+			return err
+		}
+		return emit(envelope{OK: true, Summary: "done: init hook for " + args[0]}, *asJSON)
+	}
+	repo.AddCommand(initCmd)
 	root.AddCommand(repo)
 }

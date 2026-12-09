@@ -39,8 +39,10 @@ taba add-repo widget --base origin/beta --base-reason 'Staging work'
 
 `--base` applies to every repository added; `--repo-base repo=ref` sets one
 and wins over `--base`. Without `--base-reason` the reason is `selected with
-add-repo --base`. When the checkout fails, the bases it set are put back. An explicit existing branch or exact PR
-head retains its existing checkout semantics. An existing local or origin branch
+add-repo --base`. When the checkout fails, the bases it set are put back.
+
+An explicit existing branch or exact PR head retains its existing checkout
+semantics. An existing local or origin branch
 does not need the unused development base to be available, but receiving state
 and identity validation still apply. Detached checkout and a new explicit branch
 require the effective development base to be available.
