@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,8 +61,8 @@ func TestNewBootstrapIsTheStartedAgentsFirstPrompt(t *testing.T) {
 	if !out.OK || out.Data.Delivered != "prompt" {
 		t.Fatalf("delivered = %q, want prompt: %+v", out.Data.Delivered, out)
 	}
-	start, text, ok := strings.Cut(prompted, "\n\n")
-	if !ok || !strings.HasPrefix(start, "/") || strings.Contains(start, "\n") || text != bootstrapText {
+	start, text, ok := strings.Cut(prompted, " ")
+	if !ok || !strings.HasPrefix(start, "/") || text != bootstrapText {
 		t.Fatalf("first prompt is not the start skill followed by the text unchanged: %q", prompted)
 	}
 	if _, found := handoffBootstrap(t, sibling); found {
@@ -184,7 +183,7 @@ func TestOpenBootstrapIsNotDeliveredToABusyOrUnconfirmedAgent(t *testing.T) {
 			}
 			t.Setenv("OPEN_TEST_FAIL_AGENT_PROMPT", tc.failPrompt)
 			item := openCollection(c, "sample", openOptions{Session: "test", NoBrowse: true, NoStatus: true, Bootstrap: bootstrapText}, "narrow", true, true)
-			if item.Bootstrapped {
+			if item.Bootstrap != "" {
 				t.Fatalf("bootstrap reported as delivered: %+v", item)
 			}
 			calls, err := os.ReadFile(log)
@@ -198,12 +197,46 @@ func TestOpenBootstrapIsNotDeliveredToABusyOrUnconfirmedAgent(t *testing.T) {
 	}
 }
 
-func TestRexStartPromptKeepsTheBootstrapUnchanged(t *testing.T) {
-	out, err := exec.Command("sh", "-c", "printf %s "+shellQuote(bootstrapText)).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(out) != bootstrapText {
-		t.Fatalf("Rex would start the agent with %q", out)
+func TestRexStartsTheAgentWithATypeableBootstrapOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, want string
+	}{
+		{name: "one line", text: `--fix it's "quoted" & $HOME`, want: "prompt"},
+		{name: "multi-line", text: bootstrapText, want: "handoff"},
+		{name: "tab", text: "fix\tit", want: "handoff"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, bin, _, collection := openTestFixture(t)
+			rexTestSetup(t, bin)
+			if err := os.WriteFile(filepath.Join(collection, "HANDOFF.md"), []byte("# Task\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			opt := openOptions{Session: "test", Multiplexer: "rex", Agent: "claude", NoBrowse: true, NoStatus: true, Bootstrap: tc.text}
+			opened := openCollection(c, "sample", opt, "wide", true, true)
+			if opened.Error != "" || opened.Bootstrap != tc.want {
+				t.Fatalf("delivery %q, want %q: %+v", opened.Bootstrap, tc.want, opened)
+			}
+			var ran string
+			for _, block := range rexTestRead(t).Blocks {
+				if block.Label == "agent" {
+					ran = block.Ran
+				}
+			}
+			start, err := firstAgentPrompt(c.Prompts(), collection, "claude")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantArg := start.String()
+			if tc.want == "prompt" {
+				wantArg += " " + tc.text
+			}
+			if !strings.HasSuffix(ran, " "+shellQuote(wantArg)) {
+				t.Fatalf("agent command %q does not end in %q", ran, shellQuote(wantArg))
+			}
+			text, found := handoffBootstrap(t, collection)
+			if found != (tc.want == "handoff") || found && text != tc.text {
+				t.Fatalf("HANDOFF.md bootstrap %q (found %v), want delivery %s", text, found, tc.want)
+			}
+		})
 	}
 }

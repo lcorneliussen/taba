@@ -97,9 +97,10 @@ the shell; quotes, newlines and a leading `-` reach the agent unchanged.
 - If `taba new` starts the collection's agent, the text is that agent's first
   prompt, after `/taba-start`. It is never typed into a pane already in use.
 - If the text is not delivered (`--no-open`, no running session, the start
-  failed, the agent pane was already in use, or the agent did not confirm the
-  prompt), it is added to `HANDOFF.md` under "First message (not yet
-  delivered)", where `taba-start` picks it up.
+  failed, the agent pane was already in use, the agent did not confirm the
+  prompt, or in Rex the text has line breaks or tabs, which Rex would have to
+  type into a shell), it is added to `HANDOFF.md` under "First message (not
+  yet delivered)", where `taba-start` picks it up.
 
 `taba new --json` says which in `data.delivered`: `prompt` or `handoff`. Tell
 the user about `HANDOFF.md` only when it says `handoff`; with `prompt` the

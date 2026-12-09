@@ -563,7 +563,7 @@ printf '%s\n' '{"result":{}}'
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("OPEN_TEST_CALLS", log)
 	c := &taba.Context{Collection: collection, ConfigRoot: root}
-	if err := openStartAgent(c, openOptions{Session: "test"}, "pane-1"); err != nil {
+	if _, err := openStartAgent(c, openOptions{Session: "test"}, "pane-1"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(log)

@@ -40,12 +40,12 @@ func (opt openOptions) step(step string) {
 }
 
 type openItem struct {
-	Collection   string   `json:"collection"`
-	Workspace    string   `json:"workspace,omitempty"`
-	Layout       string   `json:"layout,omitempty"`
-	Actions      []string `json:"actions"`
-	Error        string   `json:"error,omitempty"`
-	Bootstrapped bool     `json:"-"`
+	Collection string   `json:"collection"`
+	Workspace  string   `json:"workspace,omitempty"`
+	Layout     string   `json:"layout,omitempty"`
+	Actions    []string `json:"actions"`
+	Error      string   `json:"error,omitempty"`
+	Bootstrap  string   `json:"-"`
 }
 
 func addOpenCommand(root *cobra.Command, asJSON *bool) {

@@ -47,8 +47,9 @@ it, repositories are optional and the agent adds what it needs with
 {{command}} add-repo. When new starts that agent, TEXT is its first prompt,
 after the start skill; it is never typed into a pane already in use. When it
 is not delivered (--no-open, no multiplexer, the start failed, the agent pane
-was in use, or the agent did not confirm the prompt), TEXT is added to
-HANDOFF.md, marked as not yet delivered. --json reports which in
+was in use, the agent did not confirm the prompt, or Rex would have to type
+line breaks or tabs into a shell), TEXT is added to HANDOFF.md, marked as not
+yet delivered. --json reports which in
 "delivered": "prompt" or "handoff".`),
 		Example: branding.Text(`  {{command}} new fix-login api web
   {{command}} new --issue api-42 paging
@@ -359,18 +360,34 @@ func openNewCollection(source *taba.Context, result *taba.NewResult, bootstrap s
 	if bootstrap == "" {
 		return err
 	}
-	if delivered {
-		result.Delivered = "prompt"
+	if delivered == "prompt" {
+		result.Delivered = delivered
 		return err
 	}
-	if noteErr := taba.AppendBootstrap(source.Prompts(), result.Collection, bootstrap); noteErr != nil {
-		return errors.Join(err, fmt.Errorf("the --bootstrap message reached no agent and could not be added to HANDOFF.md: %w", noteErr))
+	if delivered == "" {
+		if noteErr := appendNewBootstrap(source, result.Collection, bootstrap); noteErr != nil {
+			return errors.Join(err, fmt.Errorf("the --bootstrap message reached no agent and could not be added to HANDOFF.md: %w", noteErr))
+		}
 	}
 	result.Delivered = "handoff"
 	if !asJSON {
 		fmt.Fprintf(os.Stderr, "note: the --bootstrap message was not delivered to an agent; it is in %s\n", filepath.Join(result.Collection, "HANDOFF.md"))
 	}
 	return err
+}
+
+func appendNewBootstrap(source *taba.Context, collection, bootstrap string) error {
+	generated, err := source.GeneratedEnvironment()
+	if err != nil {
+		return err
+	}
+	restore := withoutEnvironment(generated)
+	target, err := taba.OpenCollection(collection)
+	restore()
+	if err != nil {
+		return err
+	}
+	return taba.AppendBootstrap(target.Prompts(), collection, bootstrap)
 }
 
 func newOpenFailed(data any, result taba.NewResult, err error, asJSON bool) error {
@@ -387,13 +404,13 @@ func openAfterNew(source *taba.Context, collection string, explicitOpen, noOpen,
 	return err
 }
 
-func openNew(source *taba.Context, collection string, explicitOpen, noOpen, asJSON bool, bootstrap string) (bool, error) {
+func openNew(source *taba.Context, collection string, explicitOpen, noOpen, asJSON bool, bootstrap string) (string, error) {
 	if noOpen {
-		return false, nil
+		return "", nil
 	}
 	kind, err := openMultiplexer(source)
 	if err != nil {
-		return false, notOpened(collection, err)
+		return "", notOpened(collection, err)
 	}
 	shouldOpen := explicitOpen
 	if !explicitOpen {
@@ -402,22 +419,22 @@ func openNew(source *taba.Context, collection string, explicitOpen, noOpen, asJS
 		}
 	}
 	if !shouldOpen {
-		return false, nil
+		return "", nil
 	}
 	if host := newTerminalHost(kind, ""); host.Available() != nil {
-		return false, notOpened(collection, fmt.Errorf("%s is unavailable: %w", host.Kind(), host.Available()))
+		return "", notOpened(collection, fmt.Errorf("%s is unavailable: %w", host.Kind(), host.Available()))
 	}
 	// The process still carries the source collection's own generated
 	// environment. It is not the new collection's, and not a foreign
 	// assignment either: drop it while the new collection opens (#644).
 	generated, err := source.GeneratedEnvironment()
 	if err != nil {
-		return false, notOpened(collection, err)
+		return "", notOpened(collection, err)
 	}
 	defer withoutEnvironment(generated)()
 	target, err := taba.OpenCollection(collection)
 	if err != nil {
-		return false, notOpened(collection, fmt.Errorf("cannot read its configuration: %w", err))
+		return "", notOpened(collection, fmt.Errorf("cannot read its configuration: %w", err))
 	}
 	progress, stopProgress := openStartProgress("opening "+filepath.Base(collection), asJSON)
 	defer stopProgress()
@@ -427,7 +444,7 @@ func openNew(source *taba.Context, collection string, explicitOpen, noOpen, asJS
 	if !running {
 		opt.step(fmt.Sprintf("starting the %s session %s", host.Kind(), opt.Session))
 		if err := host.EnsureRunning(); err != nil {
-			return false, notOpened(collection, err)
+			return "", notOpened(collection, err)
 		}
 		running = true
 	}
@@ -437,9 +454,9 @@ func openNew(source *taba.Context, collection string, explicitOpen, noOpen, asJS
 		if strings.Contains(item.Error, "openpty") {
 			item.Error += "; " + openPtyHint(host)
 		}
-		return item.Bootstrapped, notOpened(collection, errors.New(item.Error))
+		return item.Bootstrap, notOpened(collection, errors.New(item.Error))
 	}
-	return item.Bootstrapped, nil
+	return item.Bootstrap, nil
 }
 
 // notOpenedError: new created the collection; opening it failed. It says
