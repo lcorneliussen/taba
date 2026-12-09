@@ -295,9 +295,6 @@ func (c *Context) runManagedTunnel(ctx context.Context, opt TunnelOptions, actio
 	return c.managedTunnelLifecycle(p).Execute(ctx, tunnelLifecycleRequest{ID: id, Action: action, Definition: d, Consent: consent, Evidence: evidence})
 }
 
-// tunnelTargetTask is the service task whose local URL the definition
-// targets, so that starting a tunnel never starts its siblings, such as
-// tasks declared with autostart: false. Without one it is the service group.
 func tunnelTargetTask(d tunnelDefinition, plan *runtimeManifest) string {
 	group := d.Directory + "/" + d.Entry.Key.Service
 	for _, task := range plan.Tasks {

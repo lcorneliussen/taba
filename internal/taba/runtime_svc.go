@@ -89,10 +89,6 @@ func (c *Context) runtimeRepos() ([]runtimeRepo, error) {
 	return out, nil
 }
 
-// runtimeServiceRepo splits repo/name, or finds the repository of a bare
-// name: the only one in the collection, or the only one that has it.
-// runtimeServiceTaskPath refuses a task path, such as repo/web/server, where
-// a service is expected, and names the service that holds the task.
 func runtimeServiceTaskPath(service string) error {
 	dir, rest, _ := strings.Cut(service, "/")
 	group, task, ok := strings.Cut(rest, "/")
@@ -102,6 +98,8 @@ func runtimeServiceTaskPath(service string) error {
 	return fmt.Errorf("%s is a task of service %s/%s; name the service instead", service, dir, group)
 }
 
+// runtimeServiceRepo splits repo/name, or finds the repository of a bare
+// name: the only one in the collection, or the only one that has it.
 func (c *Context) runtimeServiceRepo(service string, existing bool) (runtimeRepo, string, error) {
 	repos, err := c.runtimeRepos()
 	if err != nil {

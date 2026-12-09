@@ -104,9 +104,6 @@ func (c *Context) namedTunnelDiagnostic(e tunnelEffectiveEntry, plan *runtimeMan
 	return d
 }
 
-// namedTunnelSharedOptions warns about provider options a project default
-// fixes although each collection needs its own value: every collection
-// inherits them and collides with the first one to use them.
 func namedTunnelSharedOptions(d *NamedTunnelDiagnostic, e tunnelEffectiveEntry) {
 	if e.Scope != "project" {
 		return

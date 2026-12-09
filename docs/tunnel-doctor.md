@@ -25,7 +25,7 @@ It checks:
   `x-wtc.url` on `widget/web`".
 - **Provider values a project default fixes for every collection.** A project
   default that sets `options.listener_port` for a Tailscale Serve tunnel whose
-  target comes from `x-wtc.port_env` or `x-wtc.url_env`, or
+  target comes from `port_env` or `url_env`, or
   `options.registration` for a persistent devtunnel, gives every collection
   the same listener or registration. Only the first collection can use it.
   Doctor names the option; the fix is to omit it, so each collection derives

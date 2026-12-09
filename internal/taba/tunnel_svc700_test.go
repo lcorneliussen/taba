@@ -43,7 +43,7 @@ func TestTunnelStartStartsOnlyItsTargetTask(t *testing.T) {
 	fixtureFile(t, filepath.Join(c.Collection, "widget/.harness/dekit.tasks.yaml"), `tasks:
  web/server:
   cmd: [echo, synthetic]
-  x-wtc: {url: 'http://127.0.0.1:3000'}
+  x-wtc: {url: 'http://127.0.0.1:3000'} # taba:allow-wtc: task metadata key
  web/devtunnel:
   cmd: [echo, synthetic]
   autostart: false

@@ -165,8 +165,6 @@ type tunnelEffectiveEntry struct {
 	// policy left them out (see tunnel_derived.go). Absent for explicit values,
 	// so definitions without derived options keep their recorded digests.
 	Derived []string `json:"derived,omitempty"`
-	// StoppedHere marks a collection start-off selection, as --stop writes,
-	// that keeps off an entry the project would otherwise start.
 	StoppedHere bool `json:"-"`
 }
 
