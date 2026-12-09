@@ -31,17 +31,18 @@ const (
 )
 
 type PromotePlan struct {
-	Layout      PromoteLayout `json:"layout"`
-	Root        string        `json:"root"`
-	Source      string        `json:"source"`
-	Collection  string        `json:"collection"`
-	Name        string        `json:"name"`
-	Config      string        `json:"config"`
-	Repos       []PromoteRepo `json:"repos"`
-	Siblings    []string      `json:"siblings,omitempty"`
-	Kept        []string      `json:"kept,omitempty"`
-	KeptVersion string        `json:"kept_version,omitempty"`
-	Secrets     bool          `json:"secrets,omitempty"`
+	Layout        PromoteLayout `json:"layout"`
+	Root          string        `json:"root"`
+	Source        string        `json:"source"`
+	Collection    string        `json:"collection"`
+	Name          string        `json:"name"`
+	Config        string        `json:"config"`
+	Repos         []PromoteRepo `json:"repos"`
+	Siblings      []string      `json:"siblings,omitempty"`
+	Kept          []string      `json:"kept,omitempty"`
+	KeptVersion   string        `json:"kept_version,omitempty"`
+	Secrets       bool          `json:"secrets,omitempty"`
+	SharedSecrets bool          `json:"shared_secrets,omitempty"`
 }
 
 type PromoteRepo struct {
@@ -163,7 +164,7 @@ func resumablePromote(plan *InitPlan) bool {
 	return true
 }
 
-func promoteParentFits(parent, collection string) (fits bool, siblings, kept, other []string, err error) {
+func promoteParentFits(parent, collection string, sharedConfig bool) (fits bool, siblings, kept, other []string, err error) {
 	if location, err := DiscoverLocation(parent); err != nil || location.Kind != LocationUninitialized {
 		return false, nil, nil, []string{parent + " (inside a project or collection)"}, nil
 	}
@@ -177,6 +178,7 @@ func promoteParentFits(parent, collection string) (fits bool, siblings, kept, ot
 		switch {
 		case sameCanonicalPath(path, collection):
 		case name == ".DS_Store":
+		case name == ".config" && entry.IsDir() && sharedConfig:
 		case slices.Contains(versionManagerFiles, name) && entry.Type().IsRegular():
 			kept = append(kept, name)
 		case entry.IsDir() && isStandaloneAdHoc(path):
@@ -271,12 +273,20 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 	p := &PromotePlan{Source: c.Collection, Repos: []PromoteRepo{}}
 	var blocking []string
 	parent := filepath.Dir(c.Collection)
-	fits, siblings, kept, _, err := promoteParentFits(parent, c.Collection)
+	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
+	scope, err := ReceivingContext{Collection: c.Collection}.resolveEnvironment(false, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	parentConfig := filepath.Join(parent, ".config")
+	sharesParentConfig := sameCanonicalPath(scope.Root, parentConfig) || c.Config.Secrets.Root == "" && !exists(scope.Root)
+	fits, siblings, kept, _, err := promoteParentFits(parent, c.Collection, sharesParentConfig)
 	if err != nil {
 		return nil, nil, err
 	}
 	if fits {
 		p.Layout, p.Root, p.Name, p.Collection = PromoteParent, parent, filepath.Base(c.Collection), c.Collection
+		p.SharedSecrets = exists(parentConfig)
 		p.Siblings, p.Kept = siblings, kept
 		p.KeptVersion = keptCLIVersion(parent, kept)
 		if name != "" && name != p.Name {
@@ -307,7 +317,6 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 		return nil, nil, fmt.Errorf("unexpected configuration folder %s", config)
 	}
 	p.Config = filepath.ToSlash(rel)
-	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
 	if p.Layout == PromoteMoveDown && exists(filepath.Join(p.Root, ".bare")) {
 		blocking = append(blocking, fmt.Sprintf("%s already exists in the collection; promotion makes the project's owners there", filepath.Join(p.Root, ".bare")))
 	}
@@ -316,10 +325,6 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 	}
 	if exists(filepath.Join(c.Collection, adoptStaging)) {
 		blocking = append(blocking, fmt.Sprintf("%s exists in the collection; move it aside first", adoptStaging))
-	}
-	scope, err := ReceivingContext{Collection: c.Collection}.resolveEnvironment(false, false)
-	if err != nil {
-		return nil, nil, err
 	}
 	newSecrets := filepath.Join(p.Root, ".config")
 	if c.Config.Secrets.Root != "" {
@@ -334,7 +339,7 @@ func inspectPromotion(source, name string) (*PromotePlan, []string, error) {
 		blocking = append(blocking, fmt.Sprintf("its [secrets].root names %s inside the collection, which moves with the promotion; remove the setting to use the default .config, or point it outside the collection first", scope.Root))
 	}
 	if c.Config.Secrets.Root == "" && p.Layout == PromoteParent {
-		if exists(newSecrets) {
+		if exists(newSecrets) && !p.SharedSecrets {
 			blocking = append(blocking, fmt.Sprintf("%s already exists; the collection's secrets would move there", newSecrets))
 		}
 		if data, err := os.ReadFile(filepath.Join(c.Collection, ".env.collection.local")); err == nil {
@@ -521,6 +526,8 @@ func promoteSteps(plan *InitPlan, p *PromotePlan) {
 		steps = append(steps, InitStep{Action: "move", Path: filepath.Join(p.Root, ".config"), Detail: "the collection's secrets root becomes the project's; links in its worktrees follow", Done: exists(filepath.Join(p.Root, ".config"))})
 	} else if p.Secrets {
 		steps = append(steps, InitStep{Action: "keep", Path: filepath.Join(p.Root, ".config"), Detail: "the collection's secrets root stays where it is as the project's"})
+	} else if p.SharedSecrets {
+		steps = append(steps, InitStep{Action: "keep", Path: filepath.Join(p.Root, ".config"), Detail: "the existing folder becomes the project's secrets root; the collection's links follow it"})
 	}
 	if p.KeptVersion == "" && cliVersionPattern.MatchString(CLIVersion) {
 		pin := filepath.Join(config, ".taba-version")
