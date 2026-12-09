@@ -23,6 +23,13 @@ It checks:
   a usable value. When a `port_env` variable is unset, the action instead
   uses the next task of the service that has a target. A service with none of these gets "declare `x-wtc.port_env` or
   `x-wtc.url` on `widget/web`".
+- **Provider values a project default fixes for every collection.** A project
+  default that sets `options.listener_port` for a Tailscale Serve tunnel whose
+  target comes from `port_env` or `url_env`, or
+  `options.registration` for a persistent devtunnel, gives every collection
+  the same listener or registration. Only the first collection can use it.
+  Doctor names the option; the fix is to omit it, so each collection derives
+  its own (see [tunnel project defaults](tunnel-project-defaults.md)).
 - **The repository identity.** The tunnel's repository must be checked out
   once in the collection under its registered name.
 - **The provider inputs that can be checked without provider I/O.** Each mode

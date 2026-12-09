@@ -721,7 +721,7 @@ instead. An agent asked to set Taba up starts with `taba docs setup.md`.
    [release](https://github.com/lcorneliussen/taba/releases)'s
    `taba_<version>_linux_<arch>.tar.gz` (`wtc_…` before the taba releases)
    unpacked into `/usr/local/bin`, or
-   `mise use -g github:lcorneliussen/taba@<version>`.
+   `mise use -g github:lcorneliussen/taba@latest`.
 2. **Git 2.42 or newer and the GitHub CLI.** OpenClaw 2026.10.2 checks Git
    attributes with `git var GIT_ATTR_GLOBAL` before it publishes; its image
    ships Git 2.39 and no `gh`, and publication fails there with "workspace

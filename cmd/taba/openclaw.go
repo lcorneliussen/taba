@@ -20,6 +20,7 @@ import (
 	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/gitref"
 	"taba.sh/taba/internal/openclaw"
+	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/taba"
 )
 
@@ -55,34 +56,50 @@ func readBodyFile(path string) ([]byte, error) {
 // printPlan writes the plan to stdout as the command's whole output, and what
 // to do with it to stderr, where it reaches the agent without getting in the
 // way of whatever parses the JSON.
-func printPlan(plan openclaw.Plan) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(plan); err != nil {
-		return err
-	}
+func printPlan(ctx prompts.Context, plan openclaw.Plan) error {
+	var guidance []prompts.Text
 	for _, in := range plan.Intents {
 		who := map[openclaw.Actor]string{
 			openclaw.ActorParent:      "in the collection's session",
 			openclaw.ActorRepoSession: "in this repository's session",
 			openclaw.ActorCurrent:     "in this session",
 		}[in.Actor]
+		id := "openclaw.plan-skill"
+		inputs := map[string]string{"actor": who, "action": string(in.Action), "forge": string(in.Forge)}
 		if in.Action == openclaw.ActionPublish {
 			how := " with the skill for " + string(in.Forge)
 			if in.Tool != "" {
 				how = " with the " + in.Tool + " tool and its args, unchanged"
 			}
-			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: nothing was done. Publishing is the person's: tell them it is ready to push with ↑ in the collection card. Only if they asked you to publish, carry out this intent %s%s.\n"), who, how)
+			id = "openclaw.plan-publish"
+			inputs = map[string]string{"actor": who, "method": how}
 		} else if in.Tool != "" {
-			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: nothing was done. Call the %s tool %s with this intent's args, unchanged.\n"), in.Tool, who)
-		} else {
-			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: nothing was done. Carry out this %s intent %s with the skill for %s.\n"), in.Action, who, in.Forge)
+			id = "openclaw.plan-tool"
+			inputs = map[string]string{"actor": who, "tool": in.Tool}
 		}
+		text, err := prompts.Render(ctx, id, inputs)
+		if err != nil {
+			plan.Warnings = append(plan.Warnings, promptGuidanceWarning(err))
+			continue
+		}
+		guidance = append(guidance, text)
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(plan); err != nil {
+		return err
+	}
+	for _, text := range guidance {
+		fmt.Fprintln(os.Stderr, text.String())
 	}
 	for _, w := range plan.Warnings {
 		fmt.Fprintln(os.Stderr, branding.Text("{{command}}: warning:"), w)
 	}
 	return nil
+}
+
+func promptGuidanceWarning(err error) string {
+	return fmt.Sprintf("prompt guidance unavailable: %v", err)
 }
 
 func addHostCommands(root *cobra.Command, asJSON *bool) {
@@ -171,8 +188,14 @@ pull request with them. One left out keeps what was recorded before.`,
 		if err != nil {
 			return err
 		}
+		ctx := gatewayPromptContext(checkout.Worktree, nil)
 		if checkout.Private {
-			plan.Warnings = append(plan.Warnings, "A sandbox's copy cannot record the title and description for the collection card: give them to github_publish when the person asks you to publish.")
+			text, err := prompts.Render(ctx, "openclaw.publish-sandbox", nil)
+			if err != nil {
+				plan.Warnings = append(plan.Warnings, promptGuidanceWarning(err))
+			} else {
+				plan.Warnings = append(plan.Warnings, text.String())
+			}
 		} else if proposal, err := checkout.Propose(opt.Title, opt.Body); err != nil {
 			return fmt.Errorf("cannot record the title and description: %w", err)
 		} else if proposal == nil || proposal.Title == "" || proposal.Body == "" {
@@ -183,9 +206,14 @@ pull request with them. One left out keeps what was recorded before.`,
 			case proposal != nil && proposal.Body != "":
 				what = "No title is"
 			}
-			plan.Warnings = append(plan.Warnings, what+" recorded for the pull request yet: pass --title and --body-file (what changed and why, how it was checked, what is left; the repository's pull request template if it has one). Without a title the pull request opens as \"Publish "+checkout.Branch()+"\".")
+			text, err := prompts.Render(ctx, "openclaw.publish-proposal", map[string]string{"missing": what, "branch": checkout.Branch()})
+			if err != nil {
+				plan.Warnings = append(plan.Warnings, promptGuidanceWarning(err))
+			} else {
+				plan.Warnings = append(plan.Warnings, text.String())
+			}
 		}
-		return printPlan(plan)
+		return printPlan(ctx, plan)
 	}
 	root.AddCommand(publish)
 	addProjectsCommand(root, asJSON)
@@ -274,6 +302,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 	if !sandbox {
 		live, _ = openclaw.ManagedCollections(gatewayStateDir())
 	}
+	promptContext := openclaw.Prompts(gatewayStateDir(), task, harness)
 	var intents []openclaw.Intent
 	var projects, present, replaced []string
 	replacedLinks := map[string]bool{}
@@ -303,9 +332,12 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 			}
 			return openclaw.RecordBase(dir, name, base)
 		}
-		instructions := "You own the " + repo + " worktree of collection " + target + branding.Text(". The collection's session works in it; do nothing until it asks you to. When asked to publish, run {{command}} publish in your worktree and carry out its plan.")
+		promptID := "openclaw.owner"
+		promptInputs := map[string]string{"repo": repo, "collection": target}
 		if worker != "" {
-			instructions = workerTask(target, repo, work)
+			promptID = "openclaw.worker"
+			promptInputs["branch"] = openclaw.Branch(target)
+			promptInputs["work"] = strings.TrimSpace(work)
 		}
 		if sandbox && branch != "" && (add.project == "" || add.destination == "" || branch != add.destination) {
 			return fmt.Errorf("%s needs a gateway base record for %s: prepare this add-repo plan in the gateway collection session; the read-only sandbox cannot change its publication destination", repo, branch)
@@ -319,7 +351,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 			} else if openclaw.ParseOrigin(gitURL).Forge != openclaw.ForgeGitHub || worker != "" || !separate {
 				return fmt.Errorf("%s cannot be resolved from this sandbox's allowed project metadata. Use the registered project name or prepare this add-repo plan in the gateway collection session; listing grants no clone permission", repo)
 			} else {
-				instructions = "Work on " + repo + " for " + target + ". Wait for instructions from the collection's session."
+				promptID = "openclaw.separate"
 			}
 		} else if !sandbox && gitURL != "" {
 			origin := openclaw.ParseOrigin(gitURL)
@@ -334,14 +366,18 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 				}
 			} else if origin.Forge != openclaw.ForgeGitHub {
 				// The gateway clones GitHub repositories only.
-				return fmt.Errorf("%s is not on the gateway yet. Ask the person to add %s with Add repository in the Collection panel, then run this again", repo, arg)
+				return openclawPromptError(promptContext, "openclaw.missing-repo", map[string]string{"repo": repo, "source": arg})
 			} else if worker != "" {
-				return fmt.Errorf("%s is not on the gateway yet, and a worker needs it there. Ask the person to add %s with Add repository in the Collection panel, then run this again", repo, arg)
+				return openclawPromptError(promptContext, "openclaw.missing-worker-repo", map[string]string{"repo": repo, "source": arg})
 			} else if separate {
-				instructions = "Work on " + repo + " for " + target + ". Wait for instructions from the collection's session."
+				promptID = "openclaw.separate"
 			} else {
-				return fmt.Errorf("%s is not on the gateway yet. Ask the person to add %s with Add repository in the Collection panel, then run this again. Only if they want %s as a conversation of its own: --separate", repo, arg, repo)
+				return openclawPromptError(promptContext, "openclaw.missing-separate-repo", map[string]string{"repo": repo, "source": arg})
 			}
+		}
+		instructions, err := prompts.Render(promptContext, promptID, promptInputs)
+		if err != nil {
+			return err
 		}
 		if recordsGatewayState && gitURL == "" {
 			if dir := openclaw.GatewayProjectDirByName(gatewayStateDir(), project); dir != "" {
@@ -402,7 +438,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 				replaced = append(replaced, repo+" starts afresh from "+base+": no pushed "+replacing.Branch+" exists, so work that was never pushed is not in it")
 			}
 		}
-		in, err := openclaw.AddRepo(repo, project, gitURL, target, base, instructions)
+		in, err := openclaw.AddRepo(repo, project, gitURL, target, base, instructions.String())
 		if err != nil {
 			return err
 		}
@@ -418,14 +454,14 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 		// Nothing to do: no binding, no records, no spawn.
 		plan := openclaw.NewPlan()
 		plan.Warnings = append(plan.Warnings, strings.Join(present, ", ")+" already in collection "+target+": nothing to add.")
-		return printPlan(plan)
+		return printPlan(promptContext, plan)
 	}
 	if worker == "" && recordsGatewayState {
 		// Only a plan that can be carried out binds the collection: to its
 		// harness, or, when the person chose none, to none, so that a later
 		// add-repo does not bind it to a harness after all.
 		if harness != nil {
-			if err := taba.RecordGatewayHarness(openclaw.NewCollectionFolder(gatewayStateDir(), worktree, harness.Name), harness.Name, harness.Remote); err != nil {
+			if err := taba.RecordGatewayHarnessAt(openclaw.NewCollectionFolder(gatewayStateDir(), worktree, harness.Name), harness.Name, harness.Remote, harness.Ref); err != nil {
 				return err
 			}
 		} else if harnessFlag == openclaw.NoHarness {
@@ -449,7 +485,7 @@ func addRepoIntents(repos []string, worktree, baseRef, harnessFlag string, separ
 	if len(projects) > 0 {
 		plan.Warnings = append(plan.Warnings, "Each of "+strings.Join(projects, ", ")+" must be a project on the gateway under that name. For a GitHub repository that is not, pass owner/name instead: the gateway clones it.")
 	}
-	return printPlan(plan)
+	return printPlan(promptContext, plan)
 }
 
 // plannerCollectionFolder refuses ambiguous local evidence instead of choosing
@@ -540,11 +576,12 @@ func plannerObservationWithin(stateDir, path string) error {
 	return nil
 }
 
-// workerTask is what a worker's session is told: the part of the task it
-// takes, and how it hands its work back.
-func workerTask(worktree, repo, work string) string {
-	return "You are a worker on " + repo + ", in collection " + worktree + ", on branch " + openclaw.Branch(worktree) + ". Your part of the task: " + strings.TrimSpace(work) +
-		branding.Text("\n\nWork, build, test and commit only in your own worktree. Never publish, push or rebase, and do not edit other checkouts. When you are done, or stuck, end with what you did, the commits, and what is left: the task's session merges your branch with {{command}} catch-up --from, and publishes.")
+func openclawPromptError(ctx prompts.Context, id string, inputs map[string]string) error {
+	text, err := prompts.Render(ctx, id, inputs)
+	if err != nil {
+		return err
+	}
+	return errors.New(text.String())
 }
 
 // repoToAdd is one repository add-repo spawns a worktree of: arg as
@@ -728,10 +765,14 @@ func unlistedError(h openclaw.Harness, worktree string, repos, unlisted []string
 	if unrecorded {
 		here += " --project " + h.Name
 	}
-	all := strings.Join(repos, " ")
-	register := fmt.Sprintf(branding.Text("run `{{command}} add-repo %s%s` first, then "), h.Remote, here)
-	if hasWorktree {
-		register = ""
+	ctx := openclaw.Prompts(gatewayStateDir(), worktree, &h)
+	var register string
+	if !hasWorktree {
+		text, err := prompts.Render(ctx, "openclaw.unlisted-register", map[string]string{"remote": h.Remote, "here": here})
+		if err != nil {
+			return err
+		}
+		register = text.String() + " "
 	}
 	var listed []string
 	for _, r := range repos {
@@ -739,26 +780,46 @@ func unlistedError(h openclaw.Harness, worktree string, repos, unlisted []string
 			listed = append(listed, r)
 		}
 	}
-	separate := fmt.Sprintf(branding.Text("{{command}} add-repo %s --worktree <another-name> --project %s"), strings.Join(unlisted, " "), openclaw.NoHarness)
-	if len(listed) > 0 {
-		separate += fmt.Sprintf(branding.Text(", and here {{command}} add-repo %s%s"), strings.Join(listed, " "), here)
+	separate, err := prompts.Render(ctx, "openclaw.unlisted-separate", map[string]string{
+		"unlisted": strings.Join(unlisted, " "), "adhoc": openclaw.NoHarness,
+	})
+	if err != nil {
+		return err
 	}
-	err := fmt.Errorf("wtc project %s does not list %s. Ask the person which they want:\n"+branding.Text("  1. ad hoc beside the project's repositories, in this collection: {{command}} add-repo %s%s --ad-hoc\n")+branding.Text("  2. registered in the project: %sadd it to .harness-repos.yml in the collection's worktree of its harness %s and commit that (it is published like any repository), then {{command}} add-repo %s%s\n")+
-		"  3. a collection of its own, in an ad-hoc wtc project: %s",
-		h.Name, strings.Join(unlisted, ", "), all, here, register, h.Name, all, here, separate)
+	var addListed prompts.Text
+	if len(listed) > 0 {
+		addListed, err = prompts.Render(ctx, "openclaw.unlisted-listed", map[string]string{"listed": strings.Join(listed, " "), "here": here})
+		if err != nil {
+			return err
+		}
+	}
+	var options string
 	if len(elsewhere) > 0 {
 		var projects []string
 		for p := range elsewhere {
 			projects = append(projects, p)
 		}
 		sort.Strings(projects)
-		var in []string
+		var rendered []string
 		for _, p := range projects {
-			in = append(in, fmt.Sprintf(branding.Text("in a new conversation for wtc project %s, which lists %s: the person starts it, and there {{command}} add-repo %s --worktree <name> --project %s"), p, strings.Join(elsewhere[p], ", "), strings.Join(elsewhere[p], " "), p))
+			text, err := prompts.Render(ctx, "openclaw.unlisted-elsewhere", map[string]string{
+				"project": p, "names": strings.Join(elsewhere[p], ", "), "args": strings.Join(elsewhere[p], " "),
+			})
+			if err != nil {
+				return err
+			}
+			rendered = append(rendered, text.String())
 		}
-		err = fmt.Errorf("%w\n  4. usually the right one for work on that project: %s", err, strings.Join(in, "; or "))
+		text, err := prompts.Render(ctx, "openclaw.unlisted-options", map[string]string{"options": strings.Join(rendered, "; or ")})
+		if err != nil {
+			return err
+		}
+		options = "\n" + text.String()
 	}
-	return err
+	return openclawPromptError(ctx, "openclaw.unlisted-repo", map[string]string{
+		"project": h.Name, "unlisted": strings.Join(unlisted, ", "), "all": strings.Join(repos, " "),
+		"here": here, "register": register, "separate": separate.String() + addListed.String(), "elsewhere": options,
+	})
 }
 
 // harnessRegistry is a harness's registry as a collection sees it: from its
@@ -889,7 +950,7 @@ func readHarnessRegistry(h openclaw.Harness, worktree string) harnessRegistry {
 	if r.worktree == "" {
 		dir := openclaw.GatewayProjectDir(gatewayStateDir(), openclaw.ParseOrigin(h.Remote))
 		if dir == "" {
-			r.err = fmt.Errorf("the harness of wtc project %s is not on the gateway yet. Ask the person to add %s with Add repository in the Collection panel, then run this again", h.Name, h.Remote)
+			r.err = openclawPromptError(openclaw.Prompts(gatewayStateDir(), worktree, &h), "openclaw.missing-harness", map[string]string{"name": h.Name, "remote": h.Remote})
 			return r
 		}
 		if data, r.err = openclaw.FileAt(dir, gitref.RemoteBranch("origin", h.Ref).String(), ".harness-repos.yml"); r.err != nil {

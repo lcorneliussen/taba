@@ -426,9 +426,17 @@ elif args[:2] == ["pane", "process-info"]:
     argv = state.get("running", {}).get(args[args.index("--pane")+1], ["-zsh"])
     emit({"process_info":{"foreground_process_group_id":1,"foreground_processes":[{"pid":1,"argv":argv}]}})
 elif args[:2] == ["agent", "start"]:
+    if os.environ.get("OPEN_TEST_FAIL_AGENT_START"):
+        print(json.dumps({"error":{"code":"agent_start_failed","message":"synthetic agent start failure"}}), file=sys.stderr)
+        sys.exit(1)
     state.setdefault("running", {})[args[args.index("--pane")+1]] = ["claude"]
     save(); emit({})
 elif args[:2] == ["agent", "prompt"]:
+    if os.environ.get("OPEN_TEST_FAIL_AGENT_PROMPT"):
+        print(json.dumps({"error":{"code":"agent_prompt_failed","message":"synthetic prompt failure"}}), file=sys.stderr)
+        sys.exit(1)
+    if os.environ.get("OPEN_TEST_PROMPT"):
+        with open(os.environ["OPEN_TEST_PROMPT"], "a") as f: f.write(args[3])
     emit({})
 elif args[:2] == ["agent", "get"]:
     agent = state.get("agents", {}).get(args[2])
@@ -555,7 +563,7 @@ printf '%s\n' '{"result":{}}'
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("OPEN_TEST_CALLS", log)
 	c := &taba.Context{Collection: collection, ConfigRoot: root}
-	if err := openStartAgent(c, openOptions{Session: "test"}, "pane-1"); err != nil {
+	if _, err := openStartAgent(c, openOptions{Session: "test"}, "pane-1"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(log)

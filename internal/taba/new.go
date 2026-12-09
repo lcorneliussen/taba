@@ -26,7 +26,8 @@ type NewOptions struct {
 	Branch     string
 	// Review makes a PR collection review-only: pushing from the PR worktree
 	// is disabled and the author's review steps refuse to run.
-	Review bool
+	Review    bool
+	Bootstrap string `json:"-"`
 	// Progress, when set, receives a short name for each slow step as it
 	// starts, for a terminal's progress line. An empty name means a hook or
 	// a warning may write to the terminal now: hide the line until the next
@@ -42,6 +43,7 @@ type NewResult struct {
 	Repositories   []string `json:"repositories"`
 	Source         string   `json:"source"`
 	Review         bool     `json:"review,omitempty"`
+	Delivered      string   `json:"delivered,omitempty"`
 }
 
 var collectionNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)

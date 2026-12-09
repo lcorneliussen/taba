@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/branding"
+	"taba.sh/taba/internal/openclaw"
+	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/taba"
 	openclawplugin "taba.sh/taba/openclaw-plugin"
 )
@@ -61,7 +64,12 @@ another host or in an image build.`,
 		}
 		defer os.RemoveAll(tmp)
 		target := filepath.Join(tmp, "wtc")
-		if err := writeOpenClawPlugin(target, version); err != nil {
+		cfg, err := gatewayConfig()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "taba: could not read the OpenClaw harness configuration; using embedded action descriptions")
+		}
+		ctx := openclaw.Prompts(gatewayStateDir(), "", cfg.Find(cfg.DefaultHarness))
+		if err := writeOpenClawPluginWithPrompts(target, version, ctx); err != nil {
 			return err
 		}
 		run := func(args ...string) error {
@@ -103,6 +111,11 @@ var manifestVersion = regexp.MustCompile(`("version":\s*)"[^"]*"`)
 // without a release version stamps what it describes itself as (a -dev
 // version, which the plugin does not compare with anything), or 0.0.0-dev.
 func writeOpenClawPlugin(dir, version string) error {
+	ctx := prompts.Context{Defaults: taba.PromptDefaults(), Audience: prompts.Private}
+	return writeOpenClawPluginWithPrompts(dir, version, ctx)
+}
+
+func writeOpenClawPluginWithPrompts(dir, version string, ctx prompts.Context) error {
 	stamp := strings.TrimPrefix(version, "v")
 	if stamp == "dev" {
 		stamp = describeBuild(debug.ReadBuildInfo)
@@ -132,7 +145,31 @@ func writeOpenClawPlugin(dir, version string) error {
 	if err != nil {
 		return err
 	}
+	if err := writeOpenClawPromptDescriptions(dir, ctx); err != nil {
+		return err
+	}
 	return writeOpenClawSkills(filepath.Join(dir, "skills"))
+}
+
+func writeOpenClawPromptDescriptions(dir string, ctx prompts.Context) error {
+	files, err := fs.Glob(ctx.Defaults, "openclaw/action-*.md")
+	if err != nil {
+		return err
+	}
+	descriptions := make(map[string]string, len(files))
+	for _, file := range files {
+		action := strings.TrimSuffix(strings.TrimPrefix(file, "openclaw/action-"), ".md")
+		text, err := prompts.Render(ctx, "openclaw.action-"+action, nil)
+		if err != nil {
+			return err
+		}
+		descriptions[action] = text.String()
+	}
+	data, err := json.MarshalIndent(descriptions, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "prompts.json"), append(data, '\n'), 0o644)
 }
 
 // writeOpenClawSkills adds the wtc skills that have an OpenClaw variant,

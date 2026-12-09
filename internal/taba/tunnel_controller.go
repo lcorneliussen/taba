@@ -26,9 +26,14 @@ func (c *Context) managedTunnelLifecycle(p *tunnelProviderRuntime) tunnelLifecyc
 func (c *Context) Tunnel(opt TunnelOptions) (result RuntimeResult, err error) {
 	defer c.signalServicesChanged()
 	result = RuntimeResult{Root: c.runtimeRoot(), Action: "tunnel", Items: []RuntimeItem{}}
-	defer func() { result.Items = c.recordedTunnelItems(c.runtimeDeclarations()) }()
+	defer func() { result.Items = c.RuntimeStatus() }()
 	if _, err = c.ValidateControlRoot(); err != nil {
 		return result, err
+	}
+	if !opt.Declared {
+		if err = runtimeServiceTaskPath(opt.Service); err != nil {
+			return result, err
+		}
 	}
 	action := opt.Action
 	if action == "" {
@@ -274,7 +279,7 @@ func (c *Context) runManagedTunnel(ctx context.Context, opt TunnelOptions, actio
 		// Start the native application before allocating/hosting an endpoint.
 		// The generated host has no runner dependency that could later restart
 		// it behind the persisted lifecycle and consent checks.
-		if _, err = c.runtimeAction("up", d.Directory+"/"+entry.Key.Service, opt.Wait, nil); err != nil {
+		if _, err = c.runtimeAction("up", tunnelTargetTask(d, plan), opt.Wait, nil); err != nil {
 			return err
 		}
 		if err = c.setTunnelStart(entry.Key, true); err != nil {
@@ -288,6 +293,16 @@ func (c *Context) runManagedTunnel(ctx context.Context, opt TunnelOptions, actio
 		return err
 	}
 	return c.managedTunnelLifecycle(p).Execute(ctx, tunnelLifecycleRequest{ID: id, Action: action, Definition: d, Consent: consent, Evidence: evidence})
+}
+
+func tunnelTargetTask(d tunnelDefinition, plan *runtimeManifest) string {
+	group := d.Directory + "/" + d.Entry.Key.Service
+	for _, task := range plan.Tasks {
+		if task.Repo == d.Entry.Key.Repo && task.Dir == d.Directory && task.Group == group && task.Kind == "service" && task.URL == d.Target {
+			return task.Path
+		}
+	}
+	return group
 }
 
 func (c *Context) executeRetainedTunnel(ctx context.Context, old tunnelEntryState, action string, p *tunnelProviderRuntime) error {

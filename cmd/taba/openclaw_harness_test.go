@@ -491,7 +491,7 @@ func TestAddRepoHarnessEdgeCases(t *testing.T) {
 
 	// A harness that is not on the gateway, or has no registry.
 	withGatewayConfig(t, `{"harnesses": [{"name": "gone", "remote": "https://github.com/example-org/gone-harness"}]}`)
-	if _, err := addRepoPlan(t, "api", "--worktree", "5-x"); err == nil || !strings.Contains(err.Error(), "wtc project gone is not on the gateway yet") {
+	if _, err := addRepoPlan(t, "api", "--worktree", "5-x"); err == nil || !strings.Contains(err.Error(), "taba project gone is not on the gateway yet") {
 		t.Errorf("harness not on the gateway: %v", err)
 	}
 	withGatewayConfig(t, `{"harnesses": [{"name": "web", "remote": "https://github.com/example-org/web"}]}`)
@@ -712,5 +712,37 @@ func TestAddRepoUnlistedChoicesRunAsPrinted(t *testing.T) {
 				t.Errorf("%s choice %d %q: %s %v, want %s", config, i, command, summary(intents), err, want)
 			}
 		}
+	}
+}
+
+func TestAddRepoPlanSurvivesUnavailableGuidance(t *testing.T) {
+	state, git := harnessGateway(t)
+	const remote = "https://github.com/example-org/platform-harness"
+	withGatewayConfig(t, `{"harnesses":[{"name":"platform","remote":"`+remote+`","ref":"develop"}]}`)
+	clone := filepath.Join(state, "repos", "platform-harness")
+	prompt := filepath.Join(clone, "prompts", "openclaw", "plan-tool.md")
+	if err := os.MkdirAll(filepath.Dir(prompt), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(prompt, []byte("{{unknown}}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git(clone, "add", "prompts")
+	git(clone, "commit", "-m", "add invalid plan guidance")
+	git(clone, "update-ref", "refs/remotes/origin/develop", "HEAD")
+	output, err := recoveryOutput(t, func() error {
+		return addRepoIntents([]string{"api"}, "sample", "", "", false, false, "", "", false)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan openclaw.Plan
+	if err := json.Unmarshal(output, &plan); err != nil || len(plan.Intents) != 2 ||
+		!strings.Contains(strings.Join(plan.Warnings, "\n"), "prompt guidance unavailable") {
+		t.Fatalf("add-repo plan: %s (%v)", output, err)
+	}
+	folder := openclaw.CollectionFolder(state, "sample")
+	if name, _, err := taba.GatewayHarness(folder); err != nil || name != "platform" {
+		t.Fatalf("collection binding: %q (%v)", name, err)
 	}
 }

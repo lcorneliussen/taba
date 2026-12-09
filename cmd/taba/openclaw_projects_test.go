@@ -58,7 +58,7 @@ func TestAddRepoSuggestsTheProjectThatListsIt(t *testing.T) {
 	_, _ = harnessGateway(t)
 	withGatewayConfig(t, `{"harnesses": [{"name": "platform", "remote": "https://github.com/example-org/platform-harness"}, {"name": "ops", "remote": "git@github.com:example-org/ops-harness.git"}]}`)
 	_, err := addRepoPlan(t, "api", "infra", "--worktree", "50-x", "--project", "platform")
-	if err == nil || !strings.Contains(err.Error(), "  4. usually the right one for work on that project: in a new conversation for wtc project ops, which lists infra: the person starts it, and there wtc add-repo infra --worktree <name> --project ops") {
+	if err == nil || !strings.Contains(err.Error(), "  4. usually the right one for work on that project: in a new conversation for taba project ops, which lists infra: the person starts it, and there wtc add-repo infra --worktree <name> --project ops") {
 		t.Fatalf("%v", err)
 	}
 	// Listed nowhere else: the three choices only.

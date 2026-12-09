@@ -45,7 +45,8 @@ the owning repo is too. Missing bare owners are cloned from GitHub on demand,
 so naming a repo that has never been used here is fine.
 
 Repos can be added later with the `taba-add-repo` skill, so under-scoping is
-the cheap mistake.
+the cheap mistake. With `--bootstrap` (below) naming none at all is fine: the
+collection starts with `harness/` only and its agent adds what it needs.
 
 ## 3. No branch is created — that is deliberate
 
@@ -77,6 +78,7 @@ taba new --issue api-foh7 paging-clamp
 taba new --tracker PROJ-123 rate-limits api console
 taba new --pr api#41
 taba new readonly-repro api
+taba new fix-login --bootstrap "Login fails after token refresh; reproduce and fix it"
 ```
 
 The tool then, in order: creates the worktrees, writes `.env.collection` +
@@ -86,7 +88,25 @@ the harness skills, runs each repo's init hook, and writes `HANDOFF.md`.
 A failing init hook warns and continues by design — the collection is still
 usable; fix the repo and re-run that hook's tool rather than recreating.
 
-## 5. Write the launch note properly
+## 5. Give its agent the task: `--bootstrap`
+
+When you know what the new collection's agent should do, pass it as
+`--bootstrap "<text>"` (no short flag; `-b` is `--branch`). Quote it once for
+the shell; quotes, newlines and a leading `-` reach the agent unchanged.
+
+- If `taba new` starts the collection's agent, the text is that agent's first
+  prompt, after `/taba-start`. It is never typed into a pane already in use.
+- If the text is not delivered (`--no-open`, no running session, the start
+  failed, the agent pane was already in use, the agent did not confirm the
+  prompt, or in Rex the text has line breaks or tabs, which Rex would have to
+  type into a shell), it is added to `HANDOFF.md` under "First message (not
+  yet delivered)", where `taba-start` picks it up.
+
+`taba new --json` says which in `data.delivered`: `prompt` or `handoff`. Tell
+the user about `HANDOFF.md` only when it says `handoff`; with `prompt` the
+agent already has the task, and you need not edit the note for it.
+
+## 6. Write the launch note properly
 
 `taba new` seeds `HANDOFF.md` with the mechanical facts. Replace the
 goal line with what this wtc is actually for: the problem, the constraint,
@@ -96,7 +116,7 @@ the acceptance condition, links to the issue / tracker ticket / PR.
 in an issue or a commit *before* an agent is launched — the first agent's first
 action is to consume the note and delete it. A dead agent must cost nothing.
 
-## 6. Open it
+## 7. Open it
 
 `taba new` joins a running herdr session automatically. `--open` starts
 one; `--no-open` skips. Otherwise open the **collection root** — not just one
@@ -104,8 +124,9 @@ sibling — in the editor or agent CLI, so cross-repo context is visible.
 
 The workspace agent needs no prompt from you: while `HANDOFF.md` is still
 there, `taba open` hands it `/taba-start` as soon as it is ready and waits to
-see it working on it (`--no-first-prompt` to skip). That is why the note has
-to be right *before* the collection is opened.
+see it working on it (`--no-first-prompt` to skip); an agent that `taba new`
+starts gets any `--bootstrap` text with it. That is why the note has to be
+right *before* the collection is opened.
 
 To launch a separate agent on it, point the prompt at the durable record:
 

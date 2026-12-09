@@ -31,6 +31,12 @@ Select the task scope: use `WTC-SCOPE.md` when present, otherwise existing
 
 ## 2. Consume the launch note — first action, before anything else
 
+`taba new --bootstrap` gives this collection a first message: its task. It
+arrives either after the start command in your first prompt (for a slash
+command, as the skill's arguments) or in `HANDOFF.md` under "First message
+(not yet delivered)". Either way, transcribe it into the scope file's task
+below, and act on it once you have reported in step 6.
+
 If `HANDOFF.md` exists at the collection root:
 
 1. Read it.

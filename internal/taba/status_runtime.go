@@ -162,6 +162,9 @@ func RuntimeText(items []RuntimeItem) string {
 		if item.TunnelRegistration != "" {
 			fmt.Fprintf(&b, " · registration %s (%s)", runtimeTextSafe(item.TunnelRegistration), runtimeTunnelProvenance(item, tunnelDerivedRegistration))
 		}
+		if item.TunnelStoppedHere {
+			b.WriteString(" · start-off (stopped here)")
+		}
 		if item.ExitCode != nil {
 			fmt.Fprintf(&b, " · exit %d", *item.ExitCode)
 		}

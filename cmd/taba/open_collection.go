@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"taba.sh/taba/internal/prompts"
 	"taba.sh/taba/internal/retry"
@@ -386,7 +387,9 @@ func openStartPanes(item *openItem, target *taba.Context, panes []openPaneInfo, 
 				continue
 			}
 			opt.step(filepath.Base(target.Collection) + ": starting the agent")
-			if err := openStartAgent(target, opt, pane.ID); err != nil {
+			delivered, err := openStartAgent(target, opt, pane.ID)
+			item.Bootstrap = delivered
+			if err != nil {
 				failures = append(failures, fmt.Errorf("agent: %w", err))
 				var pending *openAgentStartedError
 				if errors.As(err, &pending) {
@@ -463,7 +466,7 @@ func openWants(opt openOptions, kind string) bool {
 	return false
 }
 
-func openStartAgent(target *taba.Context, opt openOptions, pane string) error {
+func openStartAgent(target *taba.Context, opt openOptions, pane string) (string, error) {
 	kind := opt.Agent
 	if kind == "" {
 		kind = statusSetting(target, "WTC_AGENT_KIND")
@@ -487,13 +490,26 @@ func openStartAgent(target *taba.Context, opt openOptions, pane string) error {
 	name := openAgentName(opt.Session, filepath.Base(target.Collection))
 	argv := strings.Fields(args)
 	startPrompt := host.PromptsAtStart(kind)
+	delivered := ""
 	if startPrompt && !opt.NoFirstPrompt {
-		if _, err := os.Stat(filepath.Join(target.Collection, "HANDOFF.md")); err == nil {
-			prompt, err := firstAgentPrompt(target.Prompts(), target.Collection, kind)
-			if err != nil {
-				return fmt.Errorf("first prompt was not rendered; no agent started: %w", err)
+		prompt, ok, err := openFirstPrompt(target, opt, kind)
+		if err == nil && ok && opt.Bootstrap != "" && !openTypeable(prompt.String()) {
+			if err := taba.AppendBootstrap(target.Prompts(), target.Collection, opt.Bootstrap); err != nil {
+				return "", fmt.Errorf("the --bootstrap message was not added to HANDOFF.md; no agent started: %w", err)
 			}
+			delivered = "handoff"
+			withoutBootstrap := opt
+			withoutBootstrap.Bootstrap = ""
+			prompt, ok, err = openFirstPrompt(target, withoutBootstrap, kind)
+		}
+		if err != nil {
+			return delivered, fmt.Errorf("first prompt was not rendered; no agent started: %w", err)
+		}
+		if ok {
 			argv = append(argv, prompt.String())
+		}
+		if ok && delivered == "" && opt.Bootstrap != "" {
+			delivered = "prompt"
 		}
 	}
 	start := func(context.Context) (retry.Outcome, error) {
@@ -531,23 +547,54 @@ func openStartAgent(target *taba.Context, opt openOptions, pane string) error {
 	err := retry.Intent{Marker: marker, Done: occupied}.Do(context.Background(), retry.Policy{Every: time.Second, Attempts: 15}, start)
 	switch {
 	case errors.Is(err, retry.ErrUnresolved):
-		return fmt.Errorf("an agent start in this collection is in progress or has no confirmed outcome; when no taba open is running, inspect pane %s, then remove %s to allow another start", pane, marker)
+		return openUndelivered(delivered), fmt.Errorf("an agent start in this collection is in progress or has no confirmed outcome; when no taba open is running, inspect pane %s, then remove %s to allow another start", pane, marker)
 	case errors.Is(err, retry.ErrDone):
-		return fmt.Errorf("another open started a process in pane %s meanwhile; no agent start sent", pane)
+		return openUndelivered(delivered), fmt.Errorf("another open started a process in pane %s meanwhile; no agent start sent", pane)
 	case err != nil:
-		return err
+		return openUndelivered(delivered), err
 	}
 	if opt.NoFirstPrompt || startPrompt {
-		return nil
+		return delivered, nil
 	}
-	if _, err := os.Stat(filepath.Join(target.Collection, "HANDOFF.md")); err != nil {
-		return nil
+	prompt, ok, err := openFirstPrompt(target, opt, kind)
+	if err != nil {
+		return "", fmt.Errorf("agent started, but first prompt was not rendered: %w", err)
+	}
+	if !ok {
+		return "", nil
+	}
+	if err := host.SubmitFirstPrompt(pane, prompt); err != nil {
+		return "", err
+	}
+	if opt.Bootstrap == "" {
+		return "", nil
+	}
+	return "prompt", nil
+}
+
+func openUndelivered(delivered string) string {
+	if delivered == "handoff" {
+		return delivered
+	}
+	return ""
+}
+
+func openTypeable(text string) bool {
+	return !strings.ContainsFunc(text, unicode.IsControl)
+}
+
+func openFirstPrompt(target *taba.Context, opt openOptions, kind string) (prompts.Text, bool, error) {
+	if opt.Bootstrap == "" {
+		if _, err := os.Stat(filepath.Join(target.Collection, "HANDOFF.md")); err != nil {
+			return prompts.Text{}, false, nil
+		}
 	}
 	prompt, err := firstAgentPrompt(target.Prompts(), target.Collection, kind)
-	if err != nil {
-		return fmt.Errorf("agent started, but first prompt was not rendered: %w", err)
+	if err != nil || opt.Bootstrap == "" {
+		return prompt, err == nil, err
 	}
-	return host.SubmitFirstPrompt(pane, prompt)
+	prompt, err = prompts.Render(target.Prompts(), "launch.first-agent-bootstrap", map[string]string{"start": prompt.String(), "bootstrap": opt.Bootstrap})
+	return prompt, err == nil, err
 }
 
 // A verified partial launch remains incomplete. Never submit the initial task

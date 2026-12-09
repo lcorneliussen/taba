@@ -1,15 +1,20 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/spf13/cobra"
 	"taba.sh/taba/internal/openclaw"
+	"taba.sh/taba/internal/prompts"
+	"taba.sh/taba/internal/taba"
 )
 
 func TestSandboxChecks(t *testing.T) {
@@ -82,5 +87,37 @@ func TestSandboxChecksFindAGhLogin(t *testing.T) {
 	}
 	if checks := sandboxChecks(gw, func(string) string { return "" }, gh); checks[1].OK || !strings.Contains(checks[1].Detail, "gh login") {
 		t.Fatalf("a gh login in the sandbox: %+v", checks[1])
+	}
+}
+
+func TestSandboxCatchUpReportsResultWhenGuidanceFails(t *testing.T) {
+	ctx := prompts.Context{
+		Defaults: taba.PromptDefaults(),
+		Project: fstest.MapFS{
+			"prompts/openclaw/sandbox-conflicts.md": {Data: []byte("{{unknown}}")},
+			"prompts/openclaw/sandbox-unstashed.md": {Data: []byte("{{unknown}}")},
+		},
+	}
+	for _, result := range []openclaw.SandboxCatchUp{
+		{Branch: "openclaw/sample", Base: "main", Conflicts: []string{"merge.txt"}},
+		{Branch: "openclaw/sample", Base: "main", Merged: true, Unstashed: []string{"local.txt"},
+			Delivered: &openclaw.Delivery{Branch: "openclaw/sample", Head: "abcdef", Commits: 1, Merges: 1}},
+	} {
+		output, err := recoveryOutput(t, func() error { return emitSandboxCatchUp(ctx, result, true) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var response struct {
+			OK      bool
+			Data    openclaw.SandboxCatchUp
+			Summary string
+		}
+		if err := json.Unmarshal(output, &response); err != nil || !response.OK ||
+			!reflect.DeepEqual(response.Data, result) || !strings.Contains(response.Summary, "prompt guidance unavailable") {
+			t.Fatalf("catch-up result: %s (%v)", output, err)
+		}
+		if result.Merged && (!strings.Contains(response.Summary, "into openclaw/sample") || !strings.Contains(response.Summary, "local.txt")) {
+			t.Fatalf("summary hid a completed merge or its restored edits: %s", response.Summary)
+		}
 	}
 }

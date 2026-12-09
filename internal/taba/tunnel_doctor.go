@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // NamedTunnelDiagnostic is how doctor sees one configured named tunnel.
@@ -97,9 +98,22 @@ func (c *Context) namedTunnelDiagnostic(e tunnelEffectiveEntry, plan *runtimeMan
 		d.problem("cannot read service declarations: "+planErr.Error(), "fix the declarations, then run `taba doctor` again")
 	} else {
 		c.namedTunnelTarget(&d, e, plan)
+		namedTunnelSharedOptions(&d, e)
 	}
 	c.namedTunnelInputs(&d, e)
 	return d
+}
+
+func namedTunnelSharedOptions(d *NamedTunnelDiagnostic, e tunnelEffectiveEntry) {
+	if e.Scope != "project" {
+		return
+	}
+	if e.Policy.Provider == "tailscale" && e.Policy.Options.ListenerPort != 0 && strings.Contains(d.Target, "$") {
+		d.problem(fmt.Sprintf("the project default sets options.listener_port = %d, so every collection serves on the same listener and collides", e.Policy.Options.ListenerPort), "omit options.listener_port from "+d.Policy+" so each collection derives its own from its service port")
+	}
+	if e.Policy.Provider == "devtunnel" && e.Policy.Mode == "persistent" && e.Policy.Options.Registration != "" {
+		d.problem("the project default sets options.registration, so every collection uses the same devtunnel and collides", "omit options.registration from "+d.Policy+" so each collection derives its own")
+	}
 }
 
 func (c *Context) namedTunnelPolicyName(e tunnelEffectiveEntry) string {
