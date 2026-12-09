@@ -163,3 +163,36 @@ func TestNewBootstrapFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenBootstrapIsNotDeliveredToABusyOrUnconfirmedAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name, running, failPrompt string
+		starts                    int
+	}{
+		{name: "agent pane already live", running: `"running": {"p1": ["claude"]}, `},
+		{name: "prompt not confirmed", failPrompt: "1", starts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _, log, collection := openTestFixture(t)
+			state := `{"created":true,` + tc.running + `"panes":[{"pane_id":"p1","tab_id":"t1","label":"agent"},{"pane_id":"p2","tab_id":"t1","label":"status","x":0,"y":1}],"tabs":[{"tab_id":"t1","label":"main"}]}`
+			if err := os.WriteFile(os.Getenv("OPEN_TEST_STATE"), []byte(state), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(collection, "HANDOFF.md"), []byte("synthetic task"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("OPEN_TEST_FAIL_AGENT_PROMPT", tc.failPrompt)
+			item := openCollection(c, "sample", openOptions{Session: "test", NoBrowse: true, NoStatus: true, Bootstrap: bootstrapText}, "narrow", true, true)
+			if item.Bootstrapped {
+				t.Fatalf("bootstrap reported as delivered: %+v", item)
+			}
+			calls, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(string(calls), "agent start "); n != tc.starts {
+				t.Fatalf("started %d times, want %d: %s", n, tc.starts, calls)
+			}
+		})
+	}
+}

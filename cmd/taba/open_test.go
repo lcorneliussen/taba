@@ -432,6 +432,9 @@ elif args[:2] == ["agent", "start"]:
     state.setdefault("running", {})[args[args.index("--pane")+1]] = ["claude"]
     save(); emit({})
 elif args[:2] == ["agent", "prompt"]:
+    if os.environ.get("OPEN_TEST_FAIL_AGENT_PROMPT"):
+        print(json.dumps({"error":{"code":"agent_prompt_failed","message":"synthetic prompt failure"}}), file=sys.stderr)
+        sys.exit(1)
     if os.environ.get("OPEN_TEST_PROMPT"):
         with open(os.environ["OPEN_TEST_PROMPT"], "a") as f: f.write(args[3])
     emit({})

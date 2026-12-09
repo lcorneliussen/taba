@@ -45,9 +45,10 @@ sibling ad-hoc collection <slug> beside it, reusing its repositories.
 --bootstrap TEXT is the first message for the new collection's agent; with
 it, repositories are optional and the agent adds what it needs with
 {{command}} add-repo. When new starts that agent, TEXT is its first prompt,
-after the start skill; it is never typed into a pane already in use. When no
-agent starts (--no-open, no multiplexer, or the start failed), TEXT is added
-to HANDOFF.md, marked as not yet delivered. --json reports which in
+after the start skill; it is never typed into a pane already in use. When it
+is not delivered (--no-open, no multiplexer, the start failed, the agent pane
+was in use, or the agent did not confirm the prompt), TEXT is added to
+HANDOFF.md, marked as not yet delivered. --json reports which in
 "delivered": "prompt" or "handoff".`),
 		Example: branding.Text(`  {{command}} new fix-login api web
   {{command}} new --issue api-42 paging
@@ -367,7 +368,7 @@ func openNewCollection(source *taba.Context, result *taba.NewResult, bootstrap s
 	}
 	result.Delivered = "handoff"
 	if !asJSON {
-		fmt.Fprintf(os.Stderr, "note: no agent was started; the --bootstrap message is in %s\n", filepath.Join(result.Collection, "HANDOFF.md"))
+		fmt.Fprintf(os.Stderr, "note: the --bootstrap message was not delivered to an agent; it is in %s\n", filepath.Join(result.Collection, "HANDOFF.md"))
 	}
 	return err
 }

@@ -96,8 +96,9 @@ the shell; quotes, newlines and a leading `-` reach the agent unchanged.
 
 - If `taba new` starts the collection's agent, the text is that agent's first
   prompt, after `/taba-start`. It is never typed into a pane already in use.
-- If no agent starts (`--no-open`, no running session, or the start failed),
-  the text is added to `HANDOFF.md` under "First message (not yet
+- If the text is not delivered (`--no-open`, no running session, the start
+  failed, the agent pane was already in use, or the agent did not confirm the
+  prompt), it is added to `HANDOFF.md` under "First message (not yet
   delivered)", where `taba-start` picks it up.
 
 `taba new --json` says which in `data.delivered`: `prompt` or `handoff`. Tell
@@ -121,10 +122,10 @@ one; `--no-open` skips. Otherwise open the **collection root** — not just one
 sibling — in the editor or agent CLI, so cross-repo context is visible.
 
 The workspace agent needs no prompt from you: while `HANDOFF.md` is still
-there, `taba open` hands it `/taba-start` (plus any `--bootstrap` text) as
-soon as it is ready and waits to
-see it working on it (`--no-first-prompt` to skip). That is why the note has
-to be right *before* the collection is opened.
+there, `taba open` hands it `/taba-start` as soon as it is ready and waits to
+see it working on it (`--no-first-prompt` to skip); an agent that `taba new`
+starts gets any `--bootstrap` text with it. That is why the note has to be
+right *before* the collection is opened.
 
 To launch a separate agent on it, point the prompt at the durable record:
 
