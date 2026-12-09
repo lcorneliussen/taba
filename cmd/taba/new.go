@@ -191,6 +191,7 @@ func newFromAdHoc(source *taba.Context, opt taba.NewOptions, promote bool, name 
 		applied, result, creating, err = taba.PromoteThenNew(plan, opt)
 		return result, err
 	})
+	refusal, err := splitSecretRefusal(err)
 	if err != nil {
 		return err
 	}
@@ -201,6 +202,9 @@ func newFromAdHoc(source *taba.Context, opt taba.NewOptions, promote bool, name 
 		taba.NewResult
 		Promotion *taba.PromotePlan `json:"promotion"`
 	}{result, applied.Promote}
+	if refusal != nil {
+		return refusal
+	}
 	summary := fmt.Sprintf("done: promoted the ad-hoc collection to the project at %s; it is now %s\ndone: %s", applied.Promote.Root, applied.Promote.Collection, result.Collection)
 	return emit(envelope{OK: true, Data: data, Summary: summary}, asJSON)
 }
@@ -226,11 +230,15 @@ func emitNewChoices(plan taba.InitPlan, err error, asJSON bool) error {
 // runNew creates a collection from the one c describes, then opens it.
 func runNew(c *taba.Context, opt taba.NewOptions, open, noOpen, asJSON bool) error {
 	result, err := withNewProgress(&opt, asJSON, func() (taba.NewResult, error) { return c.NewCollection(opt) })
+	refusal, err := splitSecretRefusal(err)
 	if err != nil {
 		return err
 	}
 	if err := openAfterNew(c, result.Collection, open, noOpen, asJSON); err != nil {
 		return err
+	}
+	if refusal != nil {
+		return refusal
 	}
 	return emit(envelope{OK: true, Data: result, Summary: "done: " + result.Collection}, asJSON)
 }
@@ -261,11 +269,15 @@ func runNewAtRoot(root string, opt taba.NewOptions, open, noOpen, asJSON bool) e
 		result, creating, err = taba.NewCollectionAtRoot(root, opt)
 		return result, err
 	})
+	refusal, err := splitSecretRefusal(err)
 	if err != nil {
 		return err
 	}
 	if err := openAfterNew(creating, result.Collection, open, noOpen, asJSON); err != nil {
 		return err
+	}
+	if refusal != nil {
+		return refusal
 	}
 	return emit(envelope{OK: true, Data: result, Summary: "done: " + result.Collection}, asJSON)
 }
@@ -278,11 +290,15 @@ func runNewInLocalProject(root string, opt taba.NewOptions, open, noOpen, asJSON
 		result, creating, err = taba.NewCollectionInLocalProject(root, opt)
 		return result, err
 	})
+	refusal, err := splitSecretRefusal(err)
 	if err != nil {
 		return err
 	}
 	if err := openAfterNew(creating, result.Collection, open, noOpen, asJSON); err != nil {
 		return err
+	}
+	if refusal != nil {
+		return refusal
 	}
 	return emit(envelope{OK: true, Data: result, Summary: "done: " + result.Collection}, asJSON)
 }
@@ -440,4 +456,12 @@ func openProjectRunning(host terminalHost) bool {
 	}
 	workspaces, err := host.Workspaces()
 	return err == nil && len(workspaces) > 0
+}
+
+func splitSecretRefusal(err error) (*taba.SecretRefusalError, error) {
+	var refusal *taba.SecretRefusalError
+	if errors.As(err, &refusal) {
+		return refusal, nil
+	}
+	return nil, err
 }

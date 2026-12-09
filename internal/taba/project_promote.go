@@ -1120,15 +1120,16 @@ func PromoteThenNew(plan InitPlan, opt NewOptions) (InitPlan, NewResult, *Contex
 			return plan, NewResult{}, nil, fmt.Errorf("%s already exists; choose another name for the new collection. Nothing was changed", target)
 		}
 	}
+	var refused *SecretRefusalError
 	applied, err := ApplyInit(plan)
-	if err != nil {
+	if deferSecretRefusal(err, &refused) != nil {
 		return applied, NewResult{}, nil, err
 	}
 	restore := withoutStaleRoot(filepath.Join(plan.Promote.Source, ".config"))
 	defer restore()
 	result, creating, err := NewCollectionInLocalProject(plan.Promote.Root, opt)
-	if err != nil {
+	if deferSecretRefusal(err, &refused) != nil {
 		return applied, result, creating, fmt.Errorf("the collection is promoted into the project at %s, but %s was not created: %w", plan.Promote.Root, name, err)
 	}
-	return applied, result, creating, nil
+	return applied, result, creating, refusalError(refused)
 }

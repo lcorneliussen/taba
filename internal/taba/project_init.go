@@ -666,49 +666,48 @@ func applyRemote(plan InitPlan) (*Context, error) {
 		opt.RepoBases = map[string]string{"harness": plan.Ref}
 		opt.BaseReason = "selected with init --ref"
 	}
-	if _, _, err := NewCollectionAtRoot(root, opt); err != nil {
+	var refused *SecretRefusalError
+	if _, _, err := NewCollectionAtRoot(root, opt); deferSecretRefusal(err, &refused) != nil {
 		return nil, err
 	}
 	c, err := OpenCollection(plan.Target)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.InstallMise(); err != nil {
-		return c, err
-	}
-	return c, nil
+	return c, errors.Join(c.InstallMise(), refusalError(refused))
 }
 
 func ApplyInit(plan InitPlan) (InitPlan, error) {
 	if plan.DryRun {
 		return plan, nil
 	}
+	var refused *SecretRefusalError
 	switch plan.Choice {
 	case InitLocal:
-		if err := applyLocal(plan); err != nil {
+		if err := applyLocal(plan); deferSecretRefusal(err, &refused) != nil {
 			return plan, err
 		}
 	case InitRemote:
 		if plan.Place == InitProjectRoot && plan.Project != nil && plan.Project.Mode == "local" {
-			if err := applyAttach(plan.Directory, plan.Remote, nil); err != nil {
+			if err := applyAttach(plan.Directory, plan.Remote, nil); deferSecretRefusal(err, &refused) != nil {
 				return plan, err
 			}
 			break
 		}
-		if _, err := applyRemote(plan); err != nil {
+		if _, err := applyRemote(plan); deferSecretRefusal(err, &refused) != nil {
 			return plan, err
 		}
 	case InitAdopt:
-		if err := applyAdopt(plan); err != nil {
+		if err := applyAdopt(plan); deferSecretRefusal(err, &refused) != nil {
 			return plan, err
 		}
 	case InitPromote:
-		if err := applyPromote(plan); err != nil {
+		if err := applyPromote(plan); deferSecretRefusal(err, &refused) != nil {
 			return plan, err
 		}
 	default:
 		return plan, errors.New("no choice to apply")
 	}
 	plan.Applied = true
-	return plan, nil
+	return plan, refusalError(refused)
 }
