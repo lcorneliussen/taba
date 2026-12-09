@@ -201,6 +201,7 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 			if *e.Selected {
 				item.TunnelIntent = "on"
 			}
+			item.TunnelStoppedHere = e.StoppedHere
 		}
 		if exists {
 			item.Registered = old.Registered

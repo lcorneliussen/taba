@@ -26,6 +26,15 @@ taba svc tunnel widget/web --name tailnet                                       
 taba svc tunnel widget/web --name tailnet --stop
 ```
 
+A tunnel command names the service, `widget/web`, not one of its tasks such as
+`widget/web/server`. Starting a tunnel starts only the task it targets, never
+the service's other tasks, such as one declared with `autostart: false`.
+
+`--stop` also records, in the collection's `.config/tunnels.toml`, that the
+tunnel stays off in this collection, even when the project default starts it
+with the service. `taba svc` shows such a tunnel as `start-off (stopped here)`;
+starting it again records that it starts here.
+
 `taba svc tunnel … --action configure --project`, the earlier way to write a
 project default, still works and prints a deprecation notice. `--json` returns
 the written policy file, the entry and the collection's named tunnels.
@@ -72,7 +81,9 @@ The port is the one the service's local target uses: the value of its
 or `x-wtc.url_env`. Collections get their own port ranges and keep them, so with
 `port_env` two collections never share a listener. A literal `x-wtc.url` port
 is the same in every collection; give such a service a collection override with
-its own `listener_port`. A target without an explicit port cannot derive one.
+its own `listener_port`. When two collections ask for the same Tailscale
+listener and path, the second is refused with the entry that holds it, for
+example `held by alpha/widget/web/tailnet`. A target without an explicit port cannot derive one.
 Set `options.listener_port` instead.
 
 ## Derived registration name

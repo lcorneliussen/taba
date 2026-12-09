@@ -168,7 +168,7 @@ func TestTunnelReservation482ConflictingSiblingStillRefuses(t *testing.T) {
 			sibling := reservation482Sibling(t, c, "sibling")
 			reservation482Journal(t, sibling, path)
 			err := reservation482Register(c, p, context.Background())
-			if err == nil || !strings.Contains(err.Error(), "Tailscale listener/path is reserved by another named entry") {
+			if err == nil || !strings.Contains(err.Error(), "Tailscale listener/path is reserved by another named entry: held by sibling/widget/web/other") {
 				t.Fatal("conflicting sibling reservation was not refused:", err)
 			}
 			if reservation482Reserved(t, c) {

@@ -89,6 +89,15 @@ func (c *Context) runtimeRepos() ([]runtimeRepo, error) {
 	return out, nil
 }
 
+func runtimeServiceTaskPath(service string) error {
+	dir, rest, _ := strings.Cut(service, "/")
+	group, task, ok := strings.Cut(rest, "/")
+	if !ok || dir == "" || task == "" || !runtimeResourceName.MatchString(group) {
+		return nil
+	}
+	return fmt.Errorf("%s is a task of service %s/%s; name the service instead", service, dir, group)
+}
+
 // runtimeServiceRepo splits repo/name, or finds the repository of a bare
 // name: the only one in the collection, or the only one that has it.
 func (c *Context) runtimeServiceRepo(service string, existing bool) (runtimeRepo, string, error) {
@@ -116,6 +125,9 @@ func (c *Context) runtimeServiceRepo(service string, existing bool) (runtimeRepo
 			}
 			return runtimeRepo{}, "", fmt.Errorf("name the repository: <repo>/%s, one of %s", name, strings.Join(names, ", "))
 		}
+	}
+	if err := runtimeServiceTaskPath(service); err != nil {
+		return runtimeRepo{}, "", err
 	}
 	if !runtimeResourceName.MatchString(name) {
 		return runtimeRepo{}, "", fmt.Errorf("service name %q: use lower-case letters, digits, - or _", name)
