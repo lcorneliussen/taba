@@ -260,16 +260,17 @@ func applyAttach(root, remote string, collections []string) error {
 		return err
 	}
 	_ = os.Remove(filepath.Join(root, ".taba"))
-	if err := setupAttached(collections); err != nil {
+	refused, err := SplitSecretRefusal(setupAttached(collections))
+	if err != nil {
 		// The root is now a project of the project repository, whose rerun
 		// completes one named collection (main unless --collection says).
 		retry := make([]string, 0, len(collections))
 		for _, collection := range collections {
 			retry = append(retry, branding.Text("{{command}} init --remote "+remote+" --collection "+filepath.Base(collection)))
 		}
-		return attachSetupError{fmt.Errorf("the project repository is attached, but setting its collections up failed: %w. Complete it from %s with: %s", err, root, strings.Join(retry, "; "))}
+		return errors.Join(attachSetupError{fmt.Errorf("the project repository is attached, but setting its collections up failed: %w. Complete it from %s with: %s", err, root, strings.Join(retry, "; "))}, refusalError(refused))
 	}
-	return nil
+	return refusalError(refused)
 }
 
 // attachSetupError is a failure after the project repository took over:
