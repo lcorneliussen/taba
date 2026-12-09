@@ -29,7 +29,7 @@ func adHocChecks(c *taba.Context) []map[string]any {
 		for _, s := range apart {
 			details = append(details, fmt.Sprintf("%s uses %s", s.Name, s.Secrets))
 		}
-		checks = append(checks, map[string]any{"name": "secrets-root", "ok": false, "detail": fmt.Sprintf("not the shared %s: %s; without it a collection misses the credentials kept there, so name it as [secrets].root or promote the collections together", n.Shared, strings.Join(details, "; "))})
+		checks = append(checks, map[string]any{"name": "secrets-root", "ok": false, "detail": fmt.Sprintf("not the shared %s: %s; a collection that does not use the shared folder misses the credentials kept there, so name the shared folder as its [secrets].root or promote the collections together", n.Shared, strings.Join(details, "; "))})
 	}
 	return checks
 }

@@ -1,6 +1,7 @@
 package taba
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -419,6 +420,41 @@ func TestPromotionTakesASiblingsOwnerAlong(t *testing.T) {
 	for _, dir := range []string{f.source, f.other} {
 		if location, err := DiscoverLocation(dir); err != nil || location.Kind != LocationCollection {
 			t.Fatalf("%s is not a member: %v %+v", dir, err, location)
+		}
+	}
+}
+
+func TestStatusSnapshotSaysAdHocUntilPromoted(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	snapshotOf := func(dir string) (StatusSnapshot, string) {
+		t.Helper()
+		c, err := OpenCollection(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := c.StatusLocalSnapshot(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot, string(data)
+	}
+	if snapshot, data := snapshotOf(f.source); !snapshot.AdHoc || !strings.Contains(data, `"ad_hoc":true`) {
+		t.Fatalf("an ad-hoc collection is not reported ad-hoc: %s", data)
+	}
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{f.source, f.other} {
+		if c, err := OpenCollection(dir); err != nil || c.AdHoc {
+			t.Fatalf("%s still opens as ad-hoc after promotion: %v", dir, err)
 		}
 	}
 }
