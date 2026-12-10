@@ -171,3 +171,19 @@ func TestStatusHeaderSaysAdHoc(t *testing.T) {
 		t.Fatalf("a member collection is labelled ad-hoc:\n%s", table)
 	}
 }
+
+func TestInitTextListsEveryBlocker(t *testing.T) {
+	text := initText(taba.InitPlan{Choice: taba.InitPromote, Blocking: []string{".bare/stray.git: not the owner of a repository of these collections; move it out", "other: its setting status.return_merged = true conflicts with status.return_merged = false from source"}})
+	if !strings.Contains(text, "In the way:\n  .bare/stray.git: not the owner") || !strings.Contains(text, "\n  other: its setting status.return_merged") {
+		t.Fatalf("the blockers are not listed one per line:\n%s", text)
+	}
+	text = initText(taba.InitPlan{Choice: taba.InitPromote, Promote: &taba.PromotePlan{
+		Layout:        taba.PromoteMoveDown,
+		Source:        "/example/ws/source",
+		InTheWay:      []taba.PromoteEntry{{Entry: "notes.txt", Detail: "not a collection, move it out"}},
+		GroupBlocking: []string{"other: its setting status.return_merged = true conflicts with status.return_merged = false from source"},
+	}})
+	if !strings.Contains(text, "because of:\n  notes.txt: not a collection, move it out\n  other: its setting status.return_merged") {
+		t.Fatalf("what keeps the group from promoting in place is not listed together:\n%s", text)
+	}
+}

@@ -99,10 +99,11 @@ offers the same promotion before it creates <slug>.
 Joining an ad-hoc collection to a local project re-points its worktrees at the
 project's owners, after copying in every branch, tag and stash the project's
 owners lack, merges its registry and secrets into the project's, and makes it
-a member collection where it is. Two collections that register one name for
-different remotes, a secret that differs at the same path, a setting that
-differs from the project's or a branch that moved apart are refused, named,
-before anything changes.
+a member collection where it is. A setting only one collection has is merged
+into the project's settings. Two collections that register one name for
+different remotes, a secret that differs at the same path, a setting two of
+them give different values or a branch that moved apart are refused, named
+together in one plan, before anything changes.
 
 A folder holding only a version-manager file such as the mise.toml that
 mise use writes, or Finder's .DS_Store, counts as empty. The file is kept, and the {{command}} release
@@ -380,13 +381,23 @@ func initText(plan taba.InitPlan) string {
 	if plan.Reason != "" && (plan.Choice == "" || plan.Resumed) {
 		fmt.Fprintf(&b, "%s%s\n", strings.ToUpper(plan.Reason[:1]), plan.Reason[1:])
 	}
-	if len(plan.Blocking) > 0 {
-		fmt.Fprintf(&b, "In the way: %s\n", strings.Join(plan.Blocking, ", "))
+	switch len(plan.Blocking) {
+	case 0:
+	case 1:
+		fmt.Fprintf(&b, "In the way: %s\n", plan.Blocking[0])
+	default:
+		b.WriteString("In the way:\n")
+		for _, blocker := range plan.Blocking {
+			fmt.Fprintf(&b, "  %s\n", blocker)
+		}
 	}
-	if plan.Promote != nil && len(plan.Promote.InTheWay) > 0 {
+	if plan.Promote != nil && plan.Promote.Layout == taba.PromoteMoveDown && len(plan.Promote.InTheWay) > 0 {
 		fmt.Fprintf(&b, "Not in place: %s cannot become the project root, because of:\n", filepath.Dir(plan.Promote.Source))
 		for _, e := range plan.Promote.InTheWay {
 			fmt.Fprintf(&b, "  %s: %s\n", e.Entry, e.Detail)
+		}
+		for _, blocker := range plan.Promote.GroupBlocking {
+			fmt.Fprintf(&b, "  %s\n", blocker)
 		}
 	}
 	if plan.Choice == "" && len(plan.Options) > 0 {

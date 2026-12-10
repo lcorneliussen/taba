@@ -303,9 +303,9 @@ func TestGroupPromotionRefusesConflictsBeforeChangingAnything(t *testing.T) {
 		"a secret that differs at one path": {func(t *testing.T, f promoteFixture) {
 			fixtureFile(t, filepath.Join(f.other, ".config", "app", ".env"), "TOKEN=other\n", 0o600)
 		}, "differs from"},
-		"a setting the project does not share": {func(t *testing.T, f promoteFixture) {
+		"a setting two members set differently": {func(t *testing.T, f promoteFixture) {
 			fixtureFile(t, mustConfigInput(filepath.Join(f.other, AdHocConfigDir)), "[status]\nreturn_merged = true\n", 0o644)
-		}, "its setting status.return_merged is not the project's"},
+		}, "other: its setting status.return_merged = true conflicts with status.return_merged = false from source"},
 		"a branch that moved apart": {func(t *testing.T, f promoteFixture) {
 			web2 := joinTestSecondWeb(t, f)
 			joinTestCommit(t, f.webCheckout, "topic", "a.txt")
@@ -495,5 +495,161 @@ func TestPromotionMovesTheLinksOfASiblingSharingItsSecretsRoot(t *testing.T) {
 	}
 	if data, err := os.ReadFile(link); err != nil || string(data) != "TOKEN=fixture\n" {
 		t.Fatalf("other's app/.env does not resolve: %q %v", data, err)
+	}
+}
+
+func joinTestDropOwner(t *testing.T, collection, repo string) {
+	t.Helper()
+	registry := filepath.Join(collection, AdHocConfigDir, adHocRegistryFile)
+	var kept []string
+	entry := ""
+	for _, line := range strings.SplitAfter(string(mustRead(t, registry)), "\n") {
+		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "- name: ") || strings.HasPrefix(trimmed, "name: ") {
+			entry = strings.TrimSpace(strings.SplitN(trimmed, "name: ", 2)[1])
+		}
+		if entry == repo && strings.HasPrefix(strings.TrimSpace(line), "owner:") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	fixtureFile(t, registry, strings.Join(kept, ""), 0o644)
+	c, err := OpenCollection(collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := c.Repository(repo); err != nil || r.Owner != "" {
+		t.Fatalf("the fixture still records an owner for %s: %v %+v", repo, err, r)
+	}
+}
+
+func TestPromotionTakesAlongAnOwnerOnlyTheCheckoutNames(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	libOwner := filepath.Join(f.workspace, ".bare", "lib.git")
+	adoptGit(t, f.base, "clone", "-q", "--mirror", joinTestRemote(t, f.base, "lib"), libOwner)
+	joinTestAdd(t, f.source, libOwner)
+	joinTestAdd(t, f.other, libOwner)
+	joinTestDropOwner(t, f.source, "lib")
+	joinTestDropOwner(t, f.other, "lib")
+	sourceLib, otherLib := filepath.Join(f.source, "lib"), filepath.Join(f.other, "lib")
+	joinTestCommit(t, otherLib, "other-lib-work", "lib.txt")
+	before := joinTestHead(t, otherLib)
+
+	plan, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote, DryRun: true})
+	if err != nil {
+		t.Fatalf("an owner the checkouts use is refused: %v %+v", err, plan.Blocking)
+	}
+	p := plan.Promote
+	if !slices.ContainsFunc(p.Along, func(e PromoteEntry) bool {
+		return e.Entry == filepath.Join(".bare", "lib.git") && strings.Contains(e.Detail, "takes it along") && strings.Contains(e.Detail, "source") && strings.Contains(e.Detail, "other")
+	}) {
+		t.Fatalf("the owner is not listed as taken along: %+v", p.Along)
+	}
+	for _, worktree := range []string{sourceLib, otherLib} {
+		if !slices.ContainsFunc(plan.Steps, func(s InitStep) bool {
+			return s.Action == "note" && s.Path == worktree && strings.Contains(s.Detail, libOwner) && strings.Contains(s.Detail, "does not record")
+		}) {
+			t.Fatalf("the plan does not say %s's registry and checkout disagree: %+v", worktree, plan.Steps)
+		}
+	}
+
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, worktree := range []string{sourceLib, otherLib} {
+		if common := joinTestCommonDir(t, worktree); common != libOwner {
+			t.Fatalf("%s hangs off %s, not the owner taken along", worktree, common)
+		}
+	}
+	if after := joinTestHead(t, otherLib); after != before {
+		t.Fatalf("other's lib changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	adoptGit(t, f.workspace, "--git-dir="+libOwner, "rev-parse", "--verify", "other-lib-work")
+	inspection, err := InspectProject(f.workspace, true)
+	if err != nil || !slices.ContainsFunc(inspection.Repos, func(r ProjectRepository) bool { return r.Name == "lib" }) {
+		t.Fatalf("the project registry does not list lib: %v %+v", err, inspection.Repos)
+	}
+}
+
+func TestPromotionMergesSettingsOnlyOneMemberSets(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	pin := `github:example/tool[asset_pattern=tool-*.tar.gz]`
+	fixtureFile(t, mustConfigInput(filepath.Join(f.other, AdHocConfigDir)), "[status]\nreturn_merged = false\n\n[mise.tools]\n\""+pin+"\" = \"1.2.3\"\n", 0o644)
+	key := `mise.tools."` + pin + `"`
+
+	plan, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote, DryRun: true})
+	if err != nil {
+		t.Fatalf("an additive setting is refused: %v %+v", err, plan.Blocking)
+	}
+	if len(plan.Joins) != 1 || !slices.Equal(plan.Joins[0].Settings, []Setting{{Key: key, Value: `"1.2.3"`}}) {
+		t.Fatalf("the pin is not planned as merged: %+v", plan.Joins)
+	}
+	if !slices.ContainsFunc(plan.Steps, func(s InitStep) bool {
+		return s.Action == "merge" && strings.HasPrefix(s.Detail, key+` = "1.2.3" (from other)`)
+	}) {
+		t.Fatalf("the plan does not list the merged pin: %+v", plan.Steps)
+	}
+	if !slices.ContainsFunc(plan.Steps, func(s InitStep) bool {
+		return s.Action == "move" && strings.HasPrefix(s.Detail, "source's registry, settings and hooks") && strings.Contains(s.Detail, "because it has the most configuration files (1), which the others must share, and then the most settings (1) of the 2 collections here")
+	}) {
+		t.Fatalf("the plan does not say whose configuration becomes the project's, and why: %+v", plan.Steps)
+	}
+
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := collectionSettings(filepath.Join(f.workspace, ".taba", "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, _ := settings["mise"].(map[string]any)["tools"].(map[string]any)
+	status, _ := settings["status"].(map[string]any)
+	if tools[pin] != "1.2.3" || status["return_merged"] != false {
+		t.Fatalf("the project's settings are not source's with other's pin merged in: %+v", settings)
+	}
+	for _, dir := range []string{f.source, f.other} {
+		if data, err := os.ReadFile(filepath.Join(dir, "mise.toml")); err != nil || !strings.Contains(string(data), pin) {
+			t.Fatalf("%s is set up without the merged pin: %v\n%s", dir, err, data)
+		}
+	}
+}
+
+func TestPromotionNamesEveryBlockerInOnePass(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	adoptGit(t, f.base, "clone", "-q", "--bare", filepath.Join(f.base, "remotes", "web.git"), filepath.Join(f.workspace, ".bare", "stray.git"))
+	fixtureFile(t, mustConfigInput(filepath.Join(f.other, AdHocConfigDir)), "[status]\nreturn_merged = true\n", 0o644)
+	fixtureFile(t, filepath.Join(f.other, ".config", "app", ".env"), "TOKEN=other\n", 0o600)
+	before := joinTestSnapshot(t, f.workspace)
+
+	plan, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote, DryRun: true})
+	if err == nil {
+		t.Fatal("promoted with a stray owner, a conflicting setting and a differing secret")
+	}
+	for _, want := range []string{
+		filepath.Join(".bare", "stray.git") + ": not the owner of a repository of these collections; move it out",
+		"other: its setting status.return_merged = true conflicts with status.return_merged = false from source",
+		filepath.Join(f.other, ".config", "app", ".env") + " differs from",
+	} {
+		if !slices.ContainsFunc(plan.Blocking, func(b string) bool { return strings.Contains(b, want) }) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%q is not named in the same pass: %v %+v", want, err, plan.Blocking)
+		}
+	}
+	if after := joinTestSnapshot(t, f.workspace); after != before {
+		t.Fatal("a refused plan changed files")
+	}
+
+	inside, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inside.Promote.Layout != PromoteMoveDown || !slices.ContainsFunc(inside.Promote.GroupBlocking, func(b string) bool { return strings.Contains(b, "status.return_merged") }) {
+		t.Fatalf("from inside a collection, what keeps the group from promoting in place is not named: %+v", inside.Promote)
 	}
 }
