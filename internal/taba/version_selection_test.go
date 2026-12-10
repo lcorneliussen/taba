@@ -327,3 +327,32 @@ func TestLoadReportsRangeExclusionFromProjectSnapshot(t *testing.T) {
 		t.Fatalf("an admitted binary must keep the plain error: %v", err)
 	}
 }
+
+func TestVersionSelectionNearestAncestorConfigWins(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "parent")
+	collection := filepath.Join(parent, "task")
+	edge := "0.2.12-edge.20261210091853.gabc1234"
+	tools := func(version string) string { return "[tools]\n\"" + cliMiseTool + "\" = \"" + version + "\"\n" }
+	in := versionSelectionInputs{collection: collection, running: edge, globalFile: filepath.Join(root, "global.toml")}
+	fixtureFile(t, in.globalFile, tools("0.2.12-rc.7"), 0644)
+	fixtureFile(t, filepath.Join(parent, "mise.toml"), tools(edge), 0644)
+	if err := os.MkdirAll(collection, 0755); err != nil {
+		t.Fatal(err)
+	}
+	s := observeVersionSelection(in)
+	if drift := s.Drift(); len(drift) != 0 || s.Selected != edge || s.SelectedBy != filepath.Join(parent, "mise.toml") || s.Inherited == nil {
+		t.Fatalf("an ancestor pin matching the running binary: %+v", s)
+	}
+
+	in.running = "0.2.11"
+	s = observeVersionSelection(in)
+	if got := notice(t, s, VersionRunningDiffers); !strings.Contains(got.Text, filepath.Join(parent, "mise.toml")+" selects "+edge) {
+		t.Fatalf("drift does not name the selecting ancestor: %+v", got)
+	}
+
+	fixtureFile(t, filepath.Join(collection, ".tool-versions"), cliMiseTool+" 0.2.11\n", 0644)
+	if s = observeVersionSelection(in); len(s.Drift()) != 0 || s.SelectedBy != filepath.Join(collection, ".tool-versions") {
+		t.Fatalf("the nearer config did not win: %+v", s)
+	}
+}

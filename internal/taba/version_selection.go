@@ -47,6 +47,7 @@ type VersionSelection struct {
 	Requires    string          `json:"requires,omitempty"`
 	Generated   VersionSource   `json:"generated"`
 	Overrides   []VersionSource `json:"overrides,omitempty"`
+	Inherited   *VersionSource  `json:"inherited,omitempty"`
 	Global      *VersionSource  `json:"global,omitempty"`
 	Selected    string          `json:"selected,omitempty"`
 	SelectedBy  string          `json:"selected_by,omitempty"`
@@ -127,6 +128,28 @@ func cliToolSelection(path string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+var miseConfigNames = []string{
+	".mise.local.toml", "mise.local.toml", filepath.Join(".config", "mise.local.toml"),
+	".mise.toml", "mise.toml", filepath.Join(".mise", "config.toml"), filepath.Join("mise", "config.toml"),
+	filepath.Join(".config", "mise.toml"), filepath.Join(".config", "mise", "config.toml"), ".tool-versions",
+}
+
+func nearestCLISelection(dir, global string) (VersionSource, bool) {
+	for {
+		for _, name := range miseConfigNames {
+			path := filepath.Join(dir, name)
+			if version, ok := cliToolSelection(path); ok && !sameCanonicalPath(path, global) {
+				return VersionSource{File: path, Version: version, State: "inherited"}, true
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return VersionSource{}, false
+		}
+		dir = parent
+	}
 }
 
 func miseGlobalConfig() string {
@@ -290,6 +313,12 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 			s.Overrides = append(s.Overrides, VersionSource{File: name, Version: version, State: "override"})
 			s.Selected, s.SelectedBy = version, name
 			notice(VersionLocalOverride, fmt.Sprintf("%s selects %s for this collection only", name, version), "remove the entry from "+name+" to return to the pin")
+		}
+	}
+	if s.Selected == "" && in.collection != "" {
+		if source, ok := nearestCLISelection(in.collection, in.globalFile); ok {
+			s.Inherited = &source
+			s.Selected, s.SelectedBy = source.Version, source.File
 		}
 	}
 	if in.globalFile != "" {

@@ -155,7 +155,8 @@ or check one.
 
 `taba doctor` in a collection shows a `bitbucket-client` row with the
 selected client and where it came from (environment, `taba.env`/`wtc.env` or
-default). When TWG is selected it also runs `twg --version` once and reports
+default). When no repository in the collection's or project's registry has a
+Bitbucket remote, the row reads `not checked` and checks nothing. When TWG is selected it also runs `twg --version` once and reports
 whether that version is supported. When status would read through a TWG
 profile login, it also runs `twg auth profile list` once, as status does, and
 flags a login status would refuse with the reason, instead of `ok` (#610); an

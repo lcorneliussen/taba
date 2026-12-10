@@ -19,7 +19,7 @@ func TestDoctorReportsBitbucketClientAsAdvisory(t *testing.T) {
 	workspace := filepath.Join(root, "workspace")
 	collection := filepath.Join(workspace, "sample")
 	for path, body := range map[string]string{
-		filepath.Join(collection, "harness", ".harness-repos.yml"): "repos:\n  - name: harness\n    remote: https://example.invalid/harness.git\n    default_ref: origin/main\n",
+		filepath.Join(collection, "harness", ".harness-repos.yml"): "repos:\n  - name: harness\n    remote: https://example.invalid/harness.git\n    default_ref: origin/main\n  - name: api\n    remote: git@bitbucket.org:example/api.git\n    default_ref: origin/main\n",
 		filepath.Join(collection, "harness", "taba.toml"):          "",
 		filepath.Join(collection, "SCOPE.md"):                      "task\n",
 		filepath.Join(workspace, ".config", "taba.env"):            "TABA_BITBUCKET_TRANSPORT=secret-value\n",
@@ -80,5 +80,17 @@ func TestDoctorReportsBitbucketClientAsAdvisory(t *testing.T) {
 	text, _ := run("doctor")
 	if !strings.Contains(text, "bitbucket-client") || strings.Contains(text, "secret-value") {
 		t.Fatalf("text doctor row: %s", text)
+	}
+	if err := os.WriteFile(filepath.Join(collection, "harness", ".harness-repos.yml"), []byte("repos:\n  - name: harness\n    remote: https://example.invalid/harness.git\n    default_ref: origin/main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = run("doctor", "--json")
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatalf("doctor --json without Bitbucket: %v\n%s", err, out)
+	}
+	for _, check := range result.Data {
+		if check["name"] == "bitbucket-client" && (check["ok"] != true || check["detail"] != "not checked: no Bitbucket repository") {
+			t.Fatalf("advisory without a Bitbucket repository: %v", check)
+		}
 	}
 }

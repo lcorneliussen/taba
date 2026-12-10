@@ -32,6 +32,7 @@ with the pin, and a pin outside its own range is reported as
 | installed releases | applied state | `mise install` | no |
 | collection `mise.local.toml` | intentional override for this collection | you | no |
 | one-shot or followed dev build | intentional override | `taba dev install`, `taba dev mode` ([details](development.md)) | no |
+| `mise.toml` or other mise configuration in an enclosing folder | inherited when the collection selects nothing itself, as mise resolves it | you | no |
 | global mise configuration | fallback outside any collection | you | no |
 | running CLI | observed | starting a shell or pane | no |
 
@@ -85,8 +86,11 @@ stable `kind` and a next action:
 | `running_outside_range` | the running CLI is outside the harness's `requires` range | `mise install`, then restart |
 
 The report also lists the pin, the range, the collection `mise.toml`, local
-overrides, the global default, installed releases, a dev build and the running
-binary's path. For example, a collection whose harness moved to 0.1.61 while its
+overrides, a selection inherited from an enclosing folder, the global default, installed releases, a dev build and the running
+binary's path. Where the collection selects nothing itself, as in an ad-hoc
+collection, the nearest mise configuration in it or an enclosing folder
+selects the release, as `mise ls --current` reports it, and notices name that
+file; the global default applies only when none does. For example, a collection whose harness moved to 0.1.61 while its
 environment and pane still use 0.1.54 shows `pin 0.1.61`, `collection mise.toml
 0.1.54 (stale)` and `running 0.1.54`, with `taba env setup` and then a restart
 as the next actions.

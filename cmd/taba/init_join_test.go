@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,9 +106,12 @@ func TestDoctorNamesTheAdHocSiblingsAndASecretsRootApart(t *testing.T) {
 	workspace, source := newPromoteFixture(t, false)
 	leaveCollectionEnv(t, source)
 	shared := filepath.Join(workspace, ".config")
-	for _, name := range []string{"one", "two"} {
+	for _, name := range []string{"one", "two", "three"} {
 		if _, _, err := initCLI(t, workspace, "new", "--standalone", name, "api", "--json"); err != nil {
 			t.Fatal(err)
+		}
+		if name == "three" {
+			continue
 		}
 		dir := filepath.Join(workspace, name)
 		config, err := os.ReadDir(filepath.Join(dir, taba.AdHocConfigDir))
@@ -130,23 +132,33 @@ func TestDoctorNamesTheAdHocSiblingsAndASecretsRootApart(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(source, ".config"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	c, err := taba.OpenCollection(source)
-	if err != nil {
-		t.Fatal(err)
+	doctor := func(name string) []map[string]any {
+		t.Helper()
+		c, err := taba.OpenCollection(filepath.Join(workspace, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return adHocChecks(c)
 	}
-	checks := adHocChecks(c)
-	if len(checks) != 2 {
-		t.Fatalf("checks: %+v", checks)
+	group := "one of 4 ad-hoc collections in " + workspace + " that promotion takes together (one, source, three, two)"
+	for _, name := range []string{"one", "source", "three"} {
+		if checks := doctor(name); checks[0]["ok"] != false || !strings.Contains(checks[0]["detail"].(string), group) || !strings.Contains(checks[0]["detail"].(string), "init --promote --dry-run") {
+			t.Fatalf("%s ad-hoc row: %+v", name, checks[0])
+		}
 	}
-	if detail := checks[0]["detail"].(string); checks[0]["ok"] != false || !strings.Contains(detail, "with 2 ad-hoc siblings sharing repositories or a secrets root (one, two)") || !strings.Contains(detail, "init --promote --dry-run") {
-		t.Fatalf("ad-hoc row: %+v", checks[0])
+	checks := doctor("source")
+	if len(checks) != 2 || checks[1]["name"] != "secrets-root" || !strings.Contains(checks[1]["detail"].(string), "source uses "+filepath.Join(source, ".config")+", not the shared "+shared) {
+		t.Fatalf("source secrets-root row: %+v", checks)
 	}
-	if detail := checks[1]["detail"].(string); checks[1]["name"] != "secrets-root" || !strings.Contains(detail, "not the shared "+shared) || !strings.Contains(detail, "source uses "+filepath.Join(source, ".config")) {
-		t.Fatalf("secrets-root row: %+v", checks[1])
+	missing := filepath.Join(workspace, "three", ".config")
+	checks = doctor("three")
+	if len(checks) != 2 || checks[1]["detail"] != "three has no secrets root (default "+missing+" does not exist): it gets none of the credentials in the shared folder "+shared+"; name the shared folder as its [secrets].root or promote the collections together" {
+		t.Fatalf("three secrets-root row: %+v", checks)
 	}
-	data, err := json.Marshal(checks)
-	if err != nil || strings.Contains(string(data), "two uses") {
-		t.Fatalf("a sibling on the shared root was named apart: %s", data)
+	for _, name := range []string{"one", "two"} {
+		if checks := doctor(name); len(checks) != 1 {
+			t.Fatalf("%s uses the shared folder but got: %+v", name, checks)
+		}
 	}
 }
 
