@@ -224,9 +224,9 @@ group from promoting in place.
 
 The collection with the most configuration files, such as hooks, and then
 the most settings provides the project's configuration, and the plan names
-it and why; promotion run inside any of them makes the same choice. The
-others' configuration files must be the same as its, but their settings are
-merged: a setting that no other collection sets to a different value, such
+it and why; promotion run inside any of them makes the same choice. Each
+configuration file another collection has must be in it, the same, but
+settings are merged: a setting that no other collection sets to a different value, such
 as an extra `[mise.tools]` pin, joins the project's settings, and the plan
 lists it as `merge  mise.tools.<tool> = "x.y.z" (from <collection>)`. Only a
 setting two collections give different values is refused; the refusal names

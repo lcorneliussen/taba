@@ -276,11 +276,11 @@ func groupSource(root string, members []string) (source, reason string) {
 	case len(same) > 0:
 		return best, fmt.Sprintf("%s it has as many configuration files (%d) and settings (%d) as %s, and comes first by name", of, most.files, most.settings, strings.Join(same, ", "))
 	case len(sameFiles) == 0:
-		return best, fmt.Sprintf("%s it has the most configuration files, such as hooks (%d), which the others must share", of, most.files)
+		return best, fmt.Sprintf("%s it has the most configuration files, such as hooks (%d), which must include every such file the others have", of, most.files)
 	case most.files == 0:
 		return best, fmt.Sprintf("none %s has configuration files such as hooks, and it has the most settings (%d)", of, most.settings)
 	}
-	return best, fmt.Sprintf("%s it has as many configuration files as %s (%d), which the others must share, and more settings (%d)", of, strings.Join(sameFiles, ", "), most.files, most.settings)
+	return best, fmt.Sprintf("%s it has as many configuration files as %s (%d), which must include every such file the others have, and more settings (%d)", of, strings.Join(sameFiles, ", "), most.files, most.settings)
 }
 
 func isCollectionFolder(dir string) bool {

@@ -594,7 +594,7 @@ func TestPromotionMergesSettingsOnlyOneMemberSets(t *testing.T) {
 		t.Fatalf("the plan does not list the merged pin: %+v", plan.Steps)
 	}
 	if !slices.ContainsFunc(plan.Steps, func(s InitStep) bool {
-		return s.Action == "move" && strings.HasPrefix(s.Detail, "source's registry, settings and hooks") && strings.Contains(s.Detail, "because of the 2 collections here it has the most configuration files, such as hooks (1), which the others must share")
+		return s.Action == "move" && strings.HasPrefix(s.Detail, "source's registry, settings and hooks") && strings.Contains(s.Detail, "because of the 2 collections here it has the most configuration files, such as hooks (1), which must include every such file the others have")
 	}) {
 		t.Fatalf("the plan does not say whose configuration becomes the project's, and why: %+v", plan.Steps)
 	}
@@ -670,11 +670,11 @@ func TestGroupSourceSaysWhatDecided(t *testing.T) {
 		"files decide": {func(t *testing.T, root string) {
 			member(t, root, "a", "x = 1\ny = 2\n", 0)
 			member(t, root, "b", "", 1)
-		}, "b", "of the 2 collections here it has the most configuration files, such as hooks (1), which the others must share"},
+		}, "b", "of the 2 collections here it has the most configuration files, such as hooks (1), which must include every such file the others have"},
 		"settings break a tie in files": {func(t *testing.T, root string) {
 			member(t, root, "a", "x = 1\n", 1)
 			member(t, root, "b", "x = 1\ny = 2\n", 1)
-		}, "b", "of the 2 collections here it has as many configuration files as a (1), which the others must share, and more settings (2)"},
+		}, "b", "of the 2 collections here it has as many configuration files as a (1), which must include every such file the others have, and more settings (2)"},
 		"no files": {func(t *testing.T, root string) {
 			member(t, root, "a", "x = 1\n", 0)
 			member(t, root, "b", "x = 1\ny = 2\n", 0)
@@ -731,5 +731,50 @@ func TestPromotionFollowsACheckoutAwayFromTheOwnerItsRegistryRecords(t *testing.
 	adoptGit(t, f.workspace, "--git-dir="+owner, "rev-parse", "--verify", "lib-work")
 	if _, err := gitOutput("--git-dir="+recorded, "rev-parse", "--verify", "refs/heads/lib-work"); err == nil {
 		t.Fatal("the owner the registry recorded was written to")
+	}
+}
+
+func TestJoinSettingsRefusesAConflictAtApplyTime(t *testing.T) {
+	project, member := filepath.Join(t.TempDir(), "project"), filepath.Join(t.TempDir(), "member")
+	fixtureFile(t, filepath.Join(project, "taba.toml"), "[status]\nreturn_merged = false\n", 0o644)
+	fixtureFile(t, filepath.Join(member, "taba.toml"), "[status]\nreturn_merged = true\n", 0o644)
+	err := joinSettings(project, member)
+	for _, want := range []string{"status.return_merged in " + filepath.Join(project, "taba.toml") + " is false", filepath.Join(member, "taba.toml") + " sets status.return_merged = true", "nothing was overwritten", "run init again"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal does not say %q: %v", want, err)
+		}
+	}
+	if got := string(mustRead(t, filepath.Join(project, "taba.toml"))); got != "[status]\nreturn_merged = false\n" {
+		t.Fatalf("the project's settings changed:\n%s", got)
+	}
+}
+
+func TestARefusedJoinSaysItsSettingsWereMerged(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	late, _ := joinTestLate(t, f)
+	fixtureFile(t, mustConfigInput(filepath.Join(late, AdHocConfigDir)), "[mise.tools]\nexample-tool = \"1.2.3\"\n", 0o644)
+	plan, err = PlanInit(InitOptions{Dir: late, Choice: InitJoin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(late, adoptStaging), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err == nil || !strings.Contains(err.Error(), "its settings mise.tools.example-tool are already merged into the project's") {
+		t.Fatalf("the refusal does not name the settings already merged: %v", err)
+	}
+	settings, err := collectionSettings(filepath.Join(f.workspace, ".taba", "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools, _ := settings["mise"].(map[string]any)["tools"].(map[string]any); tools["example-tool"] != "1.2.3" {
+		t.Fatalf("the merged setting is not in the project's settings: %+v", settings)
 	}
 }
