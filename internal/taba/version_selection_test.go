@@ -386,3 +386,20 @@ func TestRolloutRowReportsAnInheritedSelection(t *testing.T) {
 		t.Fatalf("inherited selection row: %s %s", outcome, reason)
 	}
 }
+
+func TestVersionSelectionReadsMiseToolForms(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "parent")
+	collection := filepath.Join(parent, "task")
+	in := versionSelectionInputs{collection: collection, running: "0.2.12", globalFile: filepath.Join(root, "global.toml")}
+	fixtureFile(t, in.globalFile, "[tools]\n\""+cliMiseTool+"\" = \"0.2.11\"\n", 0644)
+	fixtureFile(t, filepath.Join(parent, "mise.toml"), "[tools]\n\""+cliMiseTool+"\" = { version = \"0.2.12\", os = [\"macos\"] }\n", 0644)
+	fixtureFile(t, filepath.Join(collection, "mise.toml"), "[tools]\n\""+cliMiseTool+"\" = \"\"\n", 0644)
+	if s := observeVersionSelection(in); len(s.Drift()) != 0 || s.Selected != "0.2.12" || s.SelectedBy != filepath.Join(parent, "mise.toml") {
+		t.Fatalf("an empty nearer entry or a table value: %+v", s)
+	}
+	fixtureFile(t, filepath.Join(collection, "mise.toml"), "[tools]\n\""+cliMiseTool+"\" = [\"0.2.12\", \"0.2.11\"]\n", 0644)
+	if s := observeVersionSelection(in); len(s.Drift()) != 0 || s.SelectedBy != filepath.Join(collection, "mise.toml") {
+		t.Fatalf("an array value: %+v", s)
+	}
+}

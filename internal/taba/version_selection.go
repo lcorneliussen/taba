@@ -107,8 +107,8 @@ func cliToolSelection(path string) (string, bool) {
 	if filepath.Base(path) == ".tool-versions" {
 		for _, line := range strings.Split(string(data), "\n") {
 			fields := strings.Fields(line)
-			if len(fields) > 0 && (fields[0] == cliMiseTool || fields[0] == legacyCLIMiseTool) {
-				return strings.Join(fields[1:], " "), true
+			if len(fields) > 1 && (fields[0] == cliMiseTool || fields[0] == legacyCLIMiseTool) {
+				return fields[1], true
 			}
 		}
 		return "", false
@@ -120,11 +120,8 @@ func cliToolSelection(path string) (string, bool) {
 		return "", false
 	}
 	for _, tool := range []string{cliMiseTool, legacyCLIMiseTool} {
-		if value, ok := doc.Tools[tool]; ok {
-			if s, ok := value.(string); ok {
-				return s, true
-			}
-			return fmt.Sprint(value), true
+		if version := toolVersion(doc.Tools[tool]); version != "" {
+			return version, true
 		}
 	}
 	return "", false
@@ -150,6 +147,20 @@ func nearestCLISelection(dir, global string) (VersionSource, bool) {
 		}
 		dir = parent
 	}
+}
+
+func toolVersion(value any) string {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case []any:
+		if len(v) > 0 {
+			return toolVersion(v[0])
+		}
+	case map[string]any:
+		return toolVersion(v["version"])
+	}
+	return ""
 }
 
 func miseGlobalConfig() string {
