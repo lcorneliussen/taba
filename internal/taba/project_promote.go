@@ -271,16 +271,16 @@ func groupSource(root string, members []string) (source, reason string) {
 			sameFiles = append(sameFiles, name)
 		}
 	}
-	of := fmt.Sprintf("of the %d collections here", len(members))
+	n := len(members)
 	switch {
 	case len(same) > 0:
-		return best, fmt.Sprintf("%s it has as many configuration files (%d) and settings (%d) as %s, and comes first by name", of, most.files, most.settings, strings.Join(same, ", "))
+		return best, fmt.Sprintf("it has as many configuration files (%d) and settings (%d) as %s, the most of the %d collections here, and comes first by name", most.files, most.settings, strings.Join(same, ", "), n)
 	case len(sameFiles) == 0:
-		return best, fmt.Sprintf("%s it has the most configuration files, such as hooks (%d), which must include every such file the others have", of, most.files)
+		return best, fmt.Sprintf("it has the most configuration files, such as hooks, of the %d collections here (%d), and they must include every such file the others have", n, most.files)
 	case most.files == 0:
-		return best, fmt.Sprintf("none %s has configuration files such as hooks, and it has the most settings (%d)", of, most.settings)
+		return best, fmt.Sprintf("none of the %d collections here has configuration files such as hooks, and it has the most settings (%d)", n, most.settings)
 	}
-	return best, fmt.Sprintf("%s it has as many configuration files as %s (%d), which must include every such file the others have, and more settings (%d)", of, strings.Join(sameFiles, ", "), most.files, most.settings)
+	return best, fmt.Sprintf("it has as many configuration files as %s (%d), the most of the %d collections here, and more settings (%d); its files must include every such file the others have", strings.Join(sameFiles, ", "), most.files, n, most.settings)
 }
 
 func isCollectionFolder(dir string) bool {

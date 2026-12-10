@@ -594,7 +594,7 @@ func TestPromotionMergesSettingsOnlyOneMemberSets(t *testing.T) {
 		t.Fatalf("the plan does not list the merged pin: %+v", plan.Steps)
 	}
 	if !slices.ContainsFunc(plan.Steps, func(s InitStep) bool {
-		return s.Action == "move" && strings.HasPrefix(s.Detail, "source's registry, settings and hooks") && strings.Contains(s.Detail, "because of the 2 collections here it has the most configuration files, such as hooks (1), which must include every such file the others have")
+		return s.Action == "move" && strings.HasPrefix(s.Detail, "source's registry, settings and hooks") && strings.Contains(s.Detail, "because it has the most configuration files, such as hooks, of the 2 collections here (1), and they must include every such file the others have")
 	}) {
 		t.Fatalf("the plan does not say whose configuration becomes the project's, and why: %+v", plan.Steps)
 	}
@@ -670,11 +670,11 @@ func TestGroupSourceSaysWhatDecided(t *testing.T) {
 		"files decide": {func(t *testing.T, root string) {
 			member(t, root, "a", "x = 1\ny = 2\n", 0)
 			member(t, root, "b", "", 1)
-		}, "b", "of the 2 collections here it has the most configuration files, such as hooks (1), which must include every such file the others have"},
+		}, "b", "it has the most configuration files, such as hooks, of the 2 collections here (1), and they must include every such file the others have"},
 		"settings break a tie in files": {func(t *testing.T, root string) {
 			member(t, root, "a", "x = 1\n", 1)
 			member(t, root, "b", "x = 1\ny = 2\n", 1)
-		}, "b", "of the 2 collections here it has as many configuration files as a (1), which must include every such file the others have, and more settings (2)"},
+		}, "b", "it has as many configuration files as a (1), the most of the 2 collections here, and more settings (2); its files must include every such file the others have"},
 		"no files": {func(t *testing.T, root string) {
 			member(t, root, "a", "x = 1\n", 0)
 			member(t, root, "b", "x = 1\ny = 2\n", 0)
@@ -682,7 +682,7 @@ func TestGroupSourceSaysWhatDecided(t *testing.T) {
 		"a full tie": {func(t *testing.T, root string) {
 			member(t, root, "a", "x = 1\n", 1)
 			member(t, root, "b", "y = 1\n", 1)
-		}, "a", "of the 2 collections here it has as many configuration files (1) and settings (1) as b, and comes first by name"},
+		}, "a", "it has as many configuration files (1) and settings (1) as b, the most of the 2 collections here, and comes first by name"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -892,5 +892,42 @@ func TestMergeSettingsNamesTheCollectionThatAddedAConflictingTable(t *testing.T)
 	}
 	if got := string(mustRead(t, filepath.Join(project, "taba.toml"))); got != "[status]\nreturn_merged = false\n" {
 		t.Fatalf("the project's settings changed:\n%s", got)
+	}
+}
+
+func TestJoinRendersSettingsAnEarlierRunMerged(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	late, _ := joinTestLate(t, f)
+	lateConfig := filepath.Join(late, AdHocConfigDir)
+	fixtureFile(t, mustConfigInput(lateConfig), "[mise.tools]\nexample-tool = \"1.2.3\"\n", 0o644)
+	project := mustConfigInput(filepath.Join(f.workspace, ".taba", "config"))
+	if err := joinSettings(filepath.Dir(project), lateConfig); err != nil {
+		t.Fatal(err)
+	}
+	merged := string(mustRead(t, project))
+	if data, _ := os.ReadFile(filepath.Join(f.source, "mise.toml")); strings.Contains(string(data), "example-tool") {
+		t.Fatal("fixture: source already renders the setting an earlier run merged")
+	}
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitJoin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	if after := string(mustRead(t, project)); after != merged {
+		t.Fatalf("the rerun wrote the project's settings again:\n%s", after)
+	}
+	for _, dir := range []string{f.source, f.other} {
+		if data, err := os.ReadFile(filepath.Join(dir, "mise.toml")); err != nil || !strings.Contains(string(data), "example-tool") {
+			t.Fatalf("%s does not render the setting an earlier run merged: %v\n%s", dir, err, data)
+		}
 	}
 }
