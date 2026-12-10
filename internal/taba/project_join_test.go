@@ -803,3 +803,36 @@ func TestJoinRendersMergedSettingsForTheMembersAlreadyThere(t *testing.T) {
 		}
 	}
 }
+
+func TestJoinCompletesWhenAMemberCannotRenderMergedSettings(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	late, _ := joinTestLate(t, f)
+	fixtureFile(t, mustConfigInput(filepath.Join(late, AdHocConfigDir)), "[mise.tools]\nexample-tool = \"1.2.3\"\n", 0o644)
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitJoin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stuck := filepath.Join(f.other, "mise.toml")
+	if err := os.Remove(stuck); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(stuck, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err == nil || !strings.Contains(err.Error(), "but other (") || !strings.Contains(err.Error(), "catch-up there") {
+		t.Fatalf("the member that could not render the merged settings is not named: %v", err)
+	}
+	if location, err := DiscoverLocation(late); err != nil || location.Kind != LocationCollection {
+		t.Fatalf("late did not join: %v %+v", err, location)
+	}
+	if data, err := os.ReadFile(filepath.Join(f.source, "mise.toml")); err != nil || !strings.Contains(string(data), "example-tool") {
+		t.Fatalf("source does not render the merged setting: %v\n%s", err, data)
+	}
+}

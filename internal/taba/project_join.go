@@ -579,7 +579,7 @@ func refreshMembers(root string, joins []*JoinPlan) error {
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("settings merged into the project's could not be rendered for its members %s; nothing else was changed, run %s catch-up there and %s init --join again", strings.Join(failed, ", "), branding.Name(), branding.Name())
+		return fmt.Errorf("the project's settings now hold what the join merged, but %s, already a member, could not render them; run %s catch-up there to render them", strings.Join(failed, ", "), branding.Name())
 	}
 	return nil
 }
@@ -1029,15 +1029,14 @@ func startJoin(plan *JoinPlan) (*joinJournal, error) {
 }
 
 func applyJoins(joins []*JoinPlan) error {
+	var stale error
 	if len(joins) > 0 {
 		changed, err := joinAllSettings(joins[0].Root, joins)
 		if err != nil {
 			return err
 		}
 		if changed {
-			if err := refreshMembers(joins[0].Root, joins); err != nil {
-				return err
-			}
+			stale = refreshMembers(joins[0].Root, joins)
 		}
 	}
 	var refused *SecretRefusalError
@@ -1053,8 +1052,11 @@ func applyJoins(joins []*JoinPlan) error {
 			if i > 0 {
 				err = fmt.Errorf("%w; %s joined the project before it, and %s init --join at %s continues with the rest", err, joinedNames(joins[:i]), branding.Name(), jp.Root)
 			}
-			return JoinSecretRefusal(err, refused)
+			return JoinSecretRefusal(errors.Join(err, stale), refused)
 		}
+	}
+	if stale != nil {
+		return JoinSecretRefusal(stale, refused)
 	}
 	return refusalError(refused)
 }
