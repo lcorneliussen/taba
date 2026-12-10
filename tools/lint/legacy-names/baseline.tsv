@@ -21,7 +21,7 @@
 10	cmd/taba/env_repair_test.go
 7	cmd/taba/env_sweep_test.go
 1	cmd/taba/harness.go
-3	cmd/taba/harness_test.go
+2	cmd/taba/harness_test.go
 1	cmd/taba/inventory_tui_test.go
 1	cmd/taba/main.go
 9	cmd/taba/main_test.go
@@ -93,9 +93,8 @@
 4	cmd/taba/status_startup.go
 3	cmd/taba/status_stderr543_test.go
 1	cmd/taba/status_tui.go
-13	cmd/taba/status_tui_test.go
+12	cmd/taba/status_tui_test.go
 4	cmd/taba/status_twg_profile_test.go
-5	cmd/taba/status_version_test.go
 3	cmd/taba/terminal_host.go
 23	cmd/taba/terminal_panes_test.go
 51	cmd/taba/terminal_rex_test.go
@@ -151,7 +150,6 @@
 1	docs/squash-status.md
 1	docs/status-discovered-prs.md
 1	docs/status-mergeability.md
-1	docs/status-version.md
 8	docs/status.md
 5	docs/tunnel-doctor.md
 4	docs/tunnel-project-defaults.md
@@ -162,7 +160,7 @@
 2	examples/runtime/.harness/runtime-teardown.sh
 12	examples/runtime/README.md
 1	examples/runtime/scripts/server.py
-4	internal/branding/branding.go
+1	internal/branding/branding.go
 10	internal/branding/branding_test.go
 8	internal/envcompat/env.go
 14	internal/envcompat/env_test.go
@@ -346,9 +344,8 @@
 1	internal/taba/release-notes/unreleased/562-recorded-declines.md
 1	internal/taba/release-notes/unreleased/575-local-project-inspection.md
 2	internal/taba/release-notes/unreleased/602-openclaw-status-timeout.md
-2	internal/taba/release-notes/unreleased/README.md
 2	internal/taba/releases.go
-11	internal/taba/releases_test.go
+6	internal/taba/releases_test.go
 3	internal/taba/repo_base.go
 2	internal/taba/repo_base_behavior_test.go
 17	internal/taba/repo_base_test.go
@@ -461,7 +458,7 @@
 4	internal/taba/status_standalone570_test.go
 8	internal/taba/status_sweep_partial_test.go
 1	internal/taba/status_test.go
-5	internal/taba/status_version_test.go
+2	internal/taba/status_version_test.go
 3	internal/taba/status_watcher.go
 33	internal/taba/status_watcher_test.go
 3	internal/taba/testdata/runtime/runtime-provision.sh
