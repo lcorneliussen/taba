@@ -79,7 +79,8 @@ const MAX_BUNDLE = 512 * 1024 * 1024;
 // startSandboxGit listens on host:port. run is the plugin's command runner;
 // openclaw is the argv that runs the openclaw CLI; collectionOf and
 // worktreeOf are the plugin's.
-export function startSandboxGit({ host, port, run, openclaw, listSessionEntries, collectionOf, worktreeOf, projectsByAgent, logger }) {
+// cli names the command to run: taba, or wtc on a gateway without taba.
+export function startSandboxGit({ host, port, run, cli = async () => "taba", openclaw, listSessionEntries, collectionOf, worktreeOf, projectsByAgent, logger }) {
   let containers = { at: 0, byAddress: new Map() };
   // Running sandbox containers by their addresses, asked again at most every
   // ten seconds, or when an address is not known. An address shared by
@@ -207,7 +208,7 @@ export function startSandboxGit({ host, port, run, openclaw, listSessionEntries,
         out.on("error", reject);
         req.on("error", reject);
       });
-      const argv = ["wtc", "openclaw", "sandbox-deliver", "--commit", commit, ...(size > 0 ? ["--bundle", file] : [])];
+      const argv = [await cli(), "openclaw", "sandbox-deliver", "--commit", commit, ...(size > 0 ? ["--bundle", file] : [])];
       const r = await run(argv, { cwd: self.dir, timeoutMs: 120000 });
       if (r.code !== 0) return send(res, 409, { error: failure(r) });
       return send(res, 200, JSON.parse(r.stdout));
@@ -240,7 +241,7 @@ export function startSandboxGit({ host, port, run, openclaw, listSessionEntries,
         // Without a worktree, an empty directory: projects, but no collection.
         const neutral = who.self.dir ? null : mkdtempSync(path.join(os.tmpdir(), "wtc-projects-"));
         try {
-          const r = await run(["wtc", "openclaw", "sandbox-projects", ...[...new Set(allowed)].flatMap((p) => ["--project", p])], { cwd: who.self.dir || neutral, timeoutMs: 30000, env: { WTC_GATEWAY_GIT: "" } });
+          const r = await run([await cli(), "openclaw", "sandbox-projects", ...[...new Set(allowed)].flatMap((p) => ["--project", p])], { cwd: who.self.dir || neutral, timeoutMs: 30000, env: { WTC_GATEWAY_GIT: "" } });
           if (r.code !== 0) return send(res, 503, { error: "gateway project metadata unavailable" });
           const result = JSON.parse(r.stdout);
           if (!Array.isArray(result.projects) || result.projects.some((p) => !allowed.includes(p.name))) throw new Error("invalid project metadata");
@@ -254,7 +255,7 @@ export function startSandboxGit({ host, port, run, openclaw, listSessionEntries,
       }
       if (parts[0] === "wtc" && parts[1] === "session" && req.method === "GET") {
         if (!who.self.dir) return send(res, 404, { error: "this session owns no repository" });
-        const r = await run(["wtc", "openclaw", "sandbox-session"], { cwd: who.self.dir, timeoutMs: 60000 });
+        const r = await run([await cli(), "openclaw", "sandbox-session"], { cwd: who.self.dir, timeoutMs: 60000 });
         if (r.code !== 0) return send(res, 500, { error: failure(r) });
         return send(res, 200, { ...JSON.parse(r.stdout), repo: who.self.name, repos: [...who.repos.keys()].sort() });
       }

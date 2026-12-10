@@ -684,7 +684,7 @@ export default {
     const checkoutRestore = registerCheckoutRestore(api, { collectionOf, collectionIdentity, getSessionEntry, worktreeOf, worktreeRecovery, run, onSettled: () => { recoveryCache = null; statusChanged(); } });
 
     const stateDir = api.runtime.state.resolveStateDir(process.env);
-    const publications = registerPublicationBridge(api,{run,getSessionEntry,stateDir,onChange:statusChanged});
+    const publications = registerPublicationBridge(api,{run,cli,getSessionEntry,stateDir,onChange:statusChanged});
 
     // Repositories from the accounts the person connected that the gateway
     // has no search for itself. GitHub's is the gateway's projects.searchRemote.
@@ -1287,6 +1287,7 @@ export default {
             port: sandboxGit.port,
             projectsByAgent: sandboxGit.projectsByAgent,
             run,
+            cli,
             openclaw: onPath("openclaw") ? ["openclaw"] : [process.execPath, path.resolve(process.argv[1] ?? "")],
             listSessionEntries,
             collectionOf,

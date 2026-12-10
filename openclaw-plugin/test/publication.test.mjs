@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import {publicationFolder,registerPublicationBridge} from "../publication.js";
 
-function fixture({beforeEnlist=async()=>{}}={}){
+function fixture({beforeEnlist=async()=>{},cli}={}){
  const stateDir=mkdtempSync(path.join(os.tmpdir(),"taba-publication-")),worktree=path.join(stateDir,"worktrees","widget","task");
  mkdirSync(path.join(worktree,".git"),{recursive:true});
  const folder=path.join(stateDir,"wtc","ad-hoc","task");mkdirSync(folder,{recursive:true});symlinkSync(worktree,path.join(folder,"widget"));
  const entry={workspaceDir:worktree,worktree:{branch:"openclaw/task"}},handlers=new Map(),calls=[];
  let code=0,result={requestId:"request",status:"published",url:"https://github.com/example/widget/pull/7",repository:"example/widget",branch:"feature",headCommit:"1".repeat(40)};
- const bridge=registerPublicationBridge({registerGatewayMethod:(name,handler,options)=>handlers.set(name,{handler,options})},{stateDir,getSessionEntry:async()=>entry,run:async argv=>{calls.push(argv);await beforeEnlist(argv);return {code};},dispatch:async(method,params)=>{calls.push({method,params});return {ok:true,payload:method==="plugins.sessionAction"?{ok:true,result}:result};}});
+ const bridge=registerPublicationBridge({registerGatewayMethod:(name,handler,options)=>handlers.set(name,{handler,options})},{stateDir,cli,getSessionEntry:async()=>entry,run:async argv=>{calls.push(argv);await beforeEnlist(argv);return {code};},dispatch:async(method,params)=>{calls.push({method,params});return {ok:true,payload:method==="plugins.sessionAction"?{ok:true,result}:result};}});
  const invoke=async(route,params)=>{let response;await handlers.get("wtc."+route).handler({params,respond:(ok,payload,error)=>response={ok,payload,error}});return response;};
  return {stateDir,worktree,folder,entry,handlers,calls,bridge,invoke,setCode:n=>code=n,setResult:r=>result=r,dispose:()=>rmSync(stateDir,{recursive:true,force:true})};
 }
@@ -21,7 +21,7 @@ test("only fixed native publishers run under session write admission, then enlis
   const params={sessionKey:"owner:widget",agentId:"main",requestId:"request",generation:"generation",account:{login:"person"},requestDigest:"digest"};
   const out=await f.invoke("github.confirm",params);
   assert.equal(out.payload.tracking.state,"enlisted");assert.deepEqual(f.calls[0],{method:"sessions.github.confirm",params});
-  assert.deepEqual(f.calls[1],["wtc","openclaw","enlist-publication","--collection",f.folder,"--worktree",f.worktree,"--url","https://github.com/example/widget/pull/7","--branch","feature"]);
+  assert.deepEqual(f.calls[1],["taba","openclaw","enlist-publication","--collection",f.folder,"--worktree",f.worktree,"--url","https://github.com/example/widget/pull/7","--branch","feature"]);
   assert.equal(readdirSync(path.join(f.stateDir,"plugins/wtc/publication-receipts")).length,0);
  }finally{f.dispose();}
 });
@@ -122,5 +122,13 @@ test("corrupt queued receipts cannot break a collection refresh",async()=>{
   const queue=path.join(f.stateDir,"plugins/wtc/publication-receipts");mkdirSync(queue,{recursive:true});
   for(const [i,value]of ["null","{}","not-json"].entries())writeFileSync(path.join(queue,String(i).repeat(64)+".json"),value);
   await f.bridge.flush([{sessionKey:"owner:widget",entry:f.entry}]);assert.equal(f.calls.length,0);
+ }finally{f.dispose();}
+});
+
+test("tracking runs the command the plugin resolved, wtc on a gateway without taba",async()=>{
+ const f=fixture({cli:async()=>"wtc"});try{ // taba:allow-wtc: the fallback to the old command name
+  const params={sessionKey:"owner:widget",agentId:"main",requestId:"request",generation:"generation",account:{login:"person"},requestDigest:"digest"};
+  await f.invoke("github.confirm",params);
+  assert.equal(f.calls[1][0],"wtc"); // taba:allow-wtc: the fallback to the old command name
  }finally{f.dispose();}
 });
