@@ -86,6 +86,7 @@ test("a sandbox container is served its session, cannot push, and delivers its b
       if (argv[2] === "sandbox-deliver") return { code: 0, stdout: JSON.stringify({ branch: "openclaw/x", head: "c", commits: 1, merges: 0 }), stderr: "" };
       return { code: 1, stdout: "", stderr: "unexpected" };
     },
+    cli: async () => "wtc", // taba:allow-wtc: the fallback to the old command name
     openclaw: ["openclaw"],
     listSessionEntries: async ({ agentId }) => (agentId === "dev" ? [
       { sessionKey: "s1", entry: { worktree: { id: "w1", branch: "openclaw/x" }, projectId: "api", workspaceDir: "/wt/api" } },
@@ -100,6 +101,7 @@ test("a sandbox container is served its session, cannot push, and delivers its b
     const session = await (await fetch(`${base}/wtc/session`)).json();
     assert.deepEqual([session.repo, session.branch, session.repos], ["api", "openclaw/x", ["api"]]);
     assert.equal(asked.find((a) => a.argv.includes("sandbox-session")).cwd, "/wt/api");
+    assert.match(asked.find((a) => a.argv.includes("sandbox-session")).argv, /^wtc openclaw sandbox-session$/); // taba:allow-wtc: the fallback to the old command name
 
     const push = await fetch(`${base}/api/info/refs?service=git-receive-pack`);
     assert.equal(push.status, 403);
@@ -112,6 +114,7 @@ test("a sandbox container is served its session, cannot push, and delivers its b
     const deliver = asked.find((a) => a.argv.includes("sandbox-deliver"));
     assert.match(deliver.argv, new RegExp(`--commit ${"a".repeat(40)} --bundle \\S+branch\\.bundle$`));
     assert.equal(deliver.cwd, "/wt/api");
+    assert.match(deliver.argv, /^wtc openclaw sandbox-deliver /); // taba:allow-wtc: the fallback to the old command name
     assert.ok(inspected > before, "a delivery did not ask Docker again who the address is");
   } finally {
     server.close();
@@ -192,7 +195,7 @@ test("project discovery is closed by default and invalid policies fail closed", 
       const response = await fetch(`${await fixture.url()}/wtc/projects?agentId=other&project=platform`, { headers: { "x-agent-id": "other" } });
       assert.equal(response.status, 403);
       assert.deepEqual(await response.json(), { error: "project discovery is not enabled for this agent" });
-      assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "wtc").length, 0);
+      assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "taba").length, 0);
     });
   }
 });
@@ -204,15 +207,15 @@ test("discovery uses only authenticated agent policy, stays read-only, and refre
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual((await response.json()).projects.map((p) => p.name), ["platform"]);
-  const load = fixture.commands.find(({ argv }) => argv[0] === "wtc");
-  assert.deepEqual(load.argv, ["wtc", "openclaw", "sandbox-projects", "--project", "platform"]);
+  const load = fixture.commands.find(({ argv }) => argv[0] === "taba");
+  assert.deepEqual(load.argv, ["taba", "openclaw", "sandbox-projects", "--project", "platform"]);
   assert.equal(load.opts.cwd, "/fixture/api");
   assert.deepEqual(load.opts.env, { WTC_GATEWAY_GIT: "" });
   assert.equal((await fetch(`${base}/web/info/refs?service=git-upload-pack`)).status, 404, "metadata granted Git access outside the collection");
   assert.equal((await fetch(`${base}/wtc/projects`, { method: "POST" })).status, 404);
   fixture.setAgent("unlisted");
   assert.equal((await fetch(`${base}/wtc/projects`)).status, 403, "discovery reused the previous container identity");
-  assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "wtc").length, 1);
+  assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "taba").length, 1);
 });
 
 // A conversation looks for its project before it has a collection.
@@ -235,8 +238,8 @@ test("discovery without a worktree cannot borrow session authority", async (t) =
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), result, "discovery changed the response protocol");
-  const load = fixture.commands.find(({ argv }) => argv[0] === "wtc");
-  assert.deepEqual(load.argv, ["wtc", "openclaw", "sandbox-projects", "--project", "platform"]);
+  const load = fixture.commands.find(({ argv }) => argv[0] === "taba");
+  assert.deepEqual(load.argv, ["taba", "openclaw", "sandbox-projects", "--project", "platform"]);
   assert.deepEqual(load.opts.env, { WTC_GATEWAY_GIT: "" });
   assert.match(path.basename(load.opts.cwd), /^wtc-projects-/);
   assert.equal(existsSync(load.opts.cwd), false, "the neutral directory outlived the request");
@@ -262,10 +265,10 @@ test("discovery without a worktree cannot borrow session authority", async (t) =
   const denied = await fetch(`${base}/wtc/projects?${spoof}`);
   assert.equal(denied.status, 403);
   assert.deepEqual(await denied.json(), { error: "project discovery is not enabled for this agent" });
-  assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "wtc").length, 1);
+  assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "taba").length, 1);
   fixture.setAgent("dev");
   assert.equal((await fetch(`${base}/wtc/projects`)).status, 200);
-  const loads = fixture.commands.filter(({ argv }) => argv[0] === "wtc");
+  const loads = fixture.commands.filter(({ argv }) => argv[0] === "taba");
   assert.equal(loads.length, 2);
   assert.notEqual(loads[0].opts.cwd, loads[1].opts.cwd, "requests shared a neutral directory");
   assert.ok(loads.every(({ opts }) => !existsSync(opts.cwd)));
@@ -278,7 +281,7 @@ test("discovery without a worktree is denied by default", async (t) => {
       const response = await fetch(`${await fixture.url()}/wtc/projects?agentId=other`, { headers: { "x-agent-id": "other" } });
       assert.equal(response.status, 403);
       assert.deepEqual(await response.json(), { error: "project discovery is not enabled for this agent" });
-      assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "wtc").length, 0);
+      assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "taba").length, 0);
     });
   }
 });
@@ -297,7 +300,7 @@ test("discovery removes its neutral directory on every metadata failure", async 
       assert.equal(response.status, 503);
       assert.equal(response.headers.get("cache-control"), "no-store");
       assert.deepEqual(await response.json(), { error: "gateway project metadata unavailable" });
-      const loads = fixture.commands.filter(({ argv }) => argv[0] === "wtc");
+      const loads = fixture.commands.filter(({ argv }) => argv[0] === "taba");
       assert.equal(loads.length, 1);
       assert.match(path.basename(loads[0].opts.cwd), /^wtc-projects-/);
       assert.equal(existsSync(loads[0].opts.cwd), false, "failure left a neutral directory behind");
@@ -330,7 +333,7 @@ test("discovery refuses missing or malformed authenticated agent identities with
         const response = await fetch(`${await fixture.url()}/wtc/projects?agentId=dev&sessionKey=agent:dev:session:x`, { headers: { "x-agent-id": "dev" } });
         assert.equal(response.status, 403);
         assert.deepEqual(await response.json(), { error: "this sandbox works on no managed worktree" });
-        assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "wtc").length, 0);
+        assert.equal(fixture.commands.filter(({ argv }) => argv[0] === "taba").length, 0);
       });
     }
   }
@@ -360,5 +363,34 @@ test("failed or ambiguous container lookup cannot authorize discovery", async (t
         assert.deepEqual(await response.json(), { error: "this address is no sandbox container of the gateway's" });
       }
     });
+  }
+});
+
+test("a failed delivery returns the error without the command prefix", async () => {
+  for (const cli of ["taba", "wtc"]) { // taba:allow-wtc: errors from the old command
+    const server = startSandboxGit({
+      host: "127.0.0.1",
+      port: 0,
+      cli: async () => cli,
+      run: async (argv) => {
+        if (argv[1] === "sandbox") return { code: 0, stdout: JSON.stringify({ containers: [{ containerName: "sbx-1", backendId: "docker", running: true, sessionKey: "agent:dev:required-session:x", workspaceDir: "/state/worktree-projections/w1/workspace" }] }), stderr: "" };
+        if (argv[0] === "docker") return { code: 0, stdout: "/sbx-1 127.0.0.1\n", stderr: "" };
+        if (argv[2] === "sandbox-deliver") return { code: 1, stdout: "", stderr: `${cli}: branch moved on\n` };
+        return { code: 1, stdout: "", stderr: "unexpected" };
+      },
+      openclaw: ["openclaw"],
+      listSessionEntries: async ({ agentId }) => (agentId === "dev" ? [{ sessionKey: "s1", entry: { worktree: { id: "w1", branch: "openclaw/x" }, projectId: "api", workspaceDir: "/wt/api" } }] : []),
+      collectionOf: async () => ({ children: [] }),
+      worktreeOf: (entry) => entry?.workspaceDir ?? null,
+    });
+    try {
+      await new Promise((resolve) => server.once("listening", resolve));
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const r = await fetch(`${base}/wtc/deliver?commit=${"a".repeat(40)}`, { method: "POST", body: Buffer.from("bundle") }); // taba:allow-wtc: the sandbox bridge's route
+      assert.equal(r.status, 409);
+      assert.equal((await r.json()).error, "branch moved on", cli);
+    } finally {
+      server.close();
+    }
   }
 });
