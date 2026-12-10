@@ -574,7 +574,7 @@ func joinSettings(project, member string) error {
 	for _, leaf := range leaves {
 		at, have, added := insertSetting(doc, leaf.path, leaf.value)
 		if at != nil {
-			return fmt.Errorf("the project's setting %s is %s, not %s; nothing was overwritten", settingKey(at), describeSetting(have), settingValue(leaf.value))
+			return fmt.Errorf("the project's setting %s in %s is %s, while %s sets %s = %s; nothing was overwritten. Make them the same in both files, or remove it from one of them, and run init again", settingKey(at), path, describeSetting(have), mustConfigInput(member), settingKey(leaf.path), settingValue(leaf.value))
 		}
 		changed = changed || added
 	}
@@ -1006,6 +1006,13 @@ func applyJoins(joins []*JoinPlan) error {
 	var refused *SecretRefusalError
 	for i, jp := range joins {
 		if err := deferSecretRefusal(applyJoin(jp), &refused); err != nil {
+			if len(jp.Settings) > 0 {
+				keys := make([]string, 0, len(jp.Settings))
+				for _, s := range jp.Settings {
+					keys = append(keys, s.Key)
+				}
+				err = fmt.Errorf("%w; its settings %s are already merged into the project's, as the plan listed, and stay there", err, strings.Join(keys, ", "))
+			}
 			if i > 0 {
 				err = fmt.Errorf("%w; %s joined the project before it, and %s init --join at %s continues with the rest", err, joinedNames(joins[:i]), branding.Name(), jp.Root)
 			}

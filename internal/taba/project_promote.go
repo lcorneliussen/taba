@@ -260,17 +260,27 @@ func groupSource(root string, members []string) (source, reason string) {
 	if len(members) < 2 {
 		return best, ""
 	}
-	reason = fmt.Sprintf("it has the most configuration files (%d), which the others must share, and then the most settings (%d) of the %d collections here", most.files, most.settings, len(members))
-	var tied []string
+	var sameFiles, same []string
 	for _, name := range slices.Sorted(maps.Keys(weights)) {
-		if name != best && weights[name] == most {
-			tied = append(tied, name)
+		switch {
+		case name == best || weights[name].files != most.files:
+		case weights[name] == most:
+			same = append(same, name)
+			sameFiles = append(sameFiles, name)
+		default:
+			sameFiles = append(sameFiles, name)
 		}
 	}
-	if len(tied) > 0 {
-		reason += fmt.Sprintf(", as many as %s, and comes first by name", strings.Join(tied, ", "))
+	of := fmt.Sprintf("of the %d collections here", len(members))
+	switch {
+	case len(same) > 0:
+		return best, fmt.Sprintf("%s it has as many configuration files (%d) and settings (%d) as %s, and comes first by name", of, most.files, most.settings, strings.Join(same, ", "))
+	case len(sameFiles) == 0:
+		return best, fmt.Sprintf("%s it has the most configuration files, such as hooks (%d), which the others must share", of, most.files)
+	case most.files == 0:
+		return best, fmt.Sprintf("none %s has configuration files such as hooks, and it has the most settings (%d)", of, most.settings)
 	}
-	return best, reason
+	return best, fmt.Sprintf("%s it has as many configuration files as %s (%d), which the others must share, and more settings (%d)", of, strings.Join(sameFiles, ", "), most.files, most.settings)
 }
 
 func isCollectionFolder(dir string) bool {

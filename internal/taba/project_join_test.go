@@ -3,6 +3,7 @@ package taba
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -593,7 +594,7 @@ func TestPromotionMergesSettingsOnlyOneMemberSets(t *testing.T) {
 		t.Fatalf("the plan does not list the merged pin: %+v", plan.Steps)
 	}
 	if !slices.ContainsFunc(plan.Steps, func(s InitStep) bool {
-		return s.Action == "move" && strings.HasPrefix(s.Detail, "source's registry, settings and hooks") && strings.Contains(s.Detail, "because it has the most configuration files (1), which the others must share, and then the most settings (1) of the 2 collections here")
+		return s.Action == "move" && strings.HasPrefix(s.Detail, "source's registry, settings and hooks") && strings.Contains(s.Detail, "because of the 2 collections here it has the most configuration files, such as hooks (1), which the others must share")
 	}) {
 		t.Fatalf("the plan does not say whose configuration becomes the project's, and why: %+v", plan.Steps)
 	}
@@ -651,5 +652,84 @@ func TestPromotionNamesEveryBlockerInOnePass(t *testing.T) {
 	}
 	if inside.Promote.Layout != PromoteMoveDown || !slices.ContainsFunc(inside.Promote.GroupBlocking, func(b string) bool { return strings.Contains(b, "status.return_merged") }) {
 		t.Fatalf("from inside a collection, what keeps the group from promoting in place is not named: %+v", inside.Promote)
+	}
+}
+
+func TestGroupSourceSaysWhatDecided(t *testing.T) {
+	member := func(t *testing.T, root, name, settings string, hooks int) {
+		t.Helper()
+		fixtureFile(t, filepath.Join(root, name, AdHocConfigDir, "taba.toml"), settings, 0o644)
+		for i := range hooks {
+			fixtureFile(t, filepath.Join(root, name, AdHocConfigDir, "hooks", fmt.Sprintf("hook-%d", i)), "#!/bin/sh\n", 0o755)
+		}
+	}
+	cases := map[string]struct {
+		setup        func(t *testing.T, root string)
+		source, want string
+	}{
+		"files decide": {func(t *testing.T, root string) {
+			member(t, root, "a", "x = 1\ny = 2\n", 0)
+			member(t, root, "b", "", 1)
+		}, "b", "of the 2 collections here it has the most configuration files, such as hooks (1), which the others must share"},
+		"settings break a tie in files": {func(t *testing.T, root string) {
+			member(t, root, "a", "x = 1\n", 1)
+			member(t, root, "b", "x = 1\ny = 2\n", 1)
+		}, "b", "of the 2 collections here it has as many configuration files as a (1), which the others must share, and more settings (2)"},
+		"no files": {func(t *testing.T, root string) {
+			member(t, root, "a", "x = 1\n", 0)
+			member(t, root, "b", "x = 1\ny = 2\n", 0)
+		}, "b", "none of the 2 collections here has configuration files such as hooks, and it has the most settings (2)"},
+		"a full tie": {func(t *testing.T, root string) {
+			member(t, root, "a", "x = 1\n", 1)
+			member(t, root, "b", "y = 1\n", 1)
+		}, "a", "of the 2 collections here it has as many configuration files (1) and settings (1) as b, and comes first by name"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			c.setup(t, root)
+			if source, reason := groupSource(root, []string{"b", "a"}); source != c.source || reason != c.want {
+				t.Fatalf("got %s, %q", source, reason)
+			}
+		})
+	}
+}
+
+func TestPromotionFollowsACheckoutAwayFromTheOwnerItsRegistryRecords(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	remote := joinTestRemote(t, f.base, "lib")
+	used := filepath.Join(f.base, "owners", "lib.git")
+	recorded := filepath.Join(f.base, "elsewhere", "lib.git")
+	adoptGit(t, f.base, "clone", "-q", "--mirror", remote, used)
+	adoptGit(t, f.base, "clone", "-q", "--mirror", remote, recorded)
+	joinTestAdd(t, f.source, used)
+	registry := filepath.Join(f.source, AdHocConfigDir, adHocRegistryFile)
+	fixtureFile(t, registry, strings.ReplaceAll(string(mustRead(t, registry)), used, recorded), 0o644)
+	lib := filepath.Join(f.source, "lib")
+	joinTestCommit(t, lib, "lib-work", "lib.txt")
+	before := joinTestHead(t, lib)
+
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatalf("a checkout off another owner than the recorded one is refused: %v %+v", err, plan.Blocking)
+	}
+	if !slices.ContainsFunc(plan.Steps, func(s InitStep) bool {
+		return s.Action == "note" && s.Path == lib && strings.Contains(s.Detail, "uses the owner "+used+", not "+recorded+" that its registry entry records")
+	}) {
+		t.Fatalf("the plan does not say the checkout and its registry entry disagree: %+v", plan.Steps)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	owner := filepath.Join(f.workspace, ".bare", "lib.git")
+	if common := joinTestCommonDir(t, lib); common != owner {
+		t.Fatalf("lib hangs off %s, not the project's owner", common)
+	}
+	if after := joinTestHead(t, lib); after != before {
+		t.Fatalf("lib changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	adoptGit(t, f.workspace, "--git-dir="+owner, "rev-parse", "--verify", "lib-work")
+	if _, err := gitOutput("--git-dir="+recorded, "rev-parse", "--verify", "refs/heads/lib-work"); err == nil {
+		t.Fatal("the owner the registry recorded was written to")
 	}
 }
