@@ -402,4 +402,15 @@ func TestVersionSelectionReadsMiseToolForms(t *testing.T) {
 	if s := observeVersionSelection(in); len(s.Drift()) != 0 || s.SelectedBy != filepath.Join(collection, "mise.toml") {
 		t.Fatalf("an array value: %+v", s)
 	}
+	if err := os.Remove(filepath.Join(collection, "mise.toml")); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, filepath.Join(collection, ".tool-versions"), cliMiseTool+"\n", 0644)
+	if s := observeVersionSelection(in); s.SelectedBy != filepath.Join(parent, "mise.toml") {
+		t.Fatalf("a bare .tool-versions entry stopped the walk: %+v", s)
+	}
+	fixtureFile(t, filepath.Join(collection, ".tool-versions"), cliMiseTool+" 0.2.12 0.2.11\n", 0644)
+	if s := observeVersionSelection(in); len(s.Drift()) != 0 || s.Selected != "0.2.12" || s.SelectedBy != filepath.Join(collection, ".tool-versions") {
+		t.Fatalf("a .tool-versions entry with several versions: %+v", s)
+	}
 }

@@ -5,7 +5,9 @@
   rollout's `version` row now resolve the nearest mise configuration in it or
   an enclosing folder, as `mise ls --current` does, before the global default.
   Drift is reported only when that selection differs from the running binary,
-  and names the file that selects it
+  and names the file that selects it. Tool entries are read as mise reads
+  them: the version of a table, the first of an array or of several versions
+  in `.tool-versions`, and an empty entry selects nothing
   ([#715](https://github.com/lcorneliussen/taba/issues/715)).
 - **`secrets-root` says when a collection has no secrets root.** An ad-hoc
   collection whose default secrets root does not exist is reported as getting
