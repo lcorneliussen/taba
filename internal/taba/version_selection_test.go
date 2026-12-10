@@ -356,3 +356,33 @@ func TestVersionSelectionNearestAncestorConfigWins(t *testing.T) {
 		t.Fatalf("the nearer config did not win: %+v", s)
 	}
 }
+
+func TestVersionSelectionAncestorWalkSkipsTheGlobalConfig(t *testing.T) {
+	home := t.TempDir()
+	collection := filepath.Join(home, "work", "task")
+	tools := func(version string) string { return "[tools]\n\"" + cliMiseTool + "\" = \"" + version + "\"\n" }
+	in := versionSelectionInputs{collection: collection, running: "0.2.11", globalFile: filepath.Join(home, ".config", "mise", "config.toml")}
+	fixtureFile(t, in.globalFile, tools("0.2.11"), 0644)
+	if err := os.MkdirAll(collection, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if s := observeVersionSelection(in); s.Inherited != nil || s.Global == nil || s.SelectedBy != in.globalFile {
+		t.Fatalf("the global config was taken as an inherited selection: %+v", s)
+	}
+}
+
+func TestRolloutRowReportsAnInheritedSelection(t *testing.T) {
+	root := t.TempDir()
+	collection := filepath.Join(root, "parent", "task")
+	tools := func(version string) string { return "[tools]\n\"" + cliMiseTool + "\" = \"" + version + "\"\n" }
+	in := versionSelectionInputs{collection: collection, globalFile: filepath.Join(root, "global.toml")}
+	fixtureFile(t, in.globalFile, tools("0.2.11"), 0644)
+	fixtureFile(t, filepath.Join(root, "parent", "mise.toml"), tools("0.2.12"), 0644)
+	if err := os.MkdirAll(collection, 0755); err != nil {
+		t.Fatal(err)
+	}
+	outcome, reason, _ := resolvedCLIRow(observeVersionSelection(in), nil, false)
+	if outcome != "current" || !strings.Contains(reason, "selects 0.2.12 via "+filepath.Join(root, "parent", "mise.toml")) {
+		t.Fatalf("inherited selection row: %s %s", outcome, reason)
+	}
+}
