@@ -215,13 +215,13 @@ func (t *joinTarget) readSettings(label string) error {
 	return nil
 }
 
-func (t *joinTarget) setter(key string) string {
-	if from, ok := t.settingFrom[key]; ok {
-		return from
+func settingSource(from map[string]string, key string) string {
+	if source, ok := from[key]; ok {
+		return source
 	}
-	for _, leaf := range slices.Sorted(maps.Keys(t.settingFrom)) {
+	for _, leaf := range slices.Sorted(maps.Keys(from)) {
 		if strings.HasPrefix(leaf, key+".") {
-			return t.settingFrom[leaf]
+			return from[leaf]
 		}
 	}
 	return ""
@@ -241,7 +241,7 @@ func (t *joinTarget) addSettings(member, config string) (merged []Setting, block
 			t.settingFrom[key] = member
 			merged = append(merged, Setting{Key: key, Value: value})
 		case at != nil:
-			other := t.setter(settingKey(at))
+			other := settingSource(t.settingFrom, settingKey(at))
 			blocking = append(blocking, fmt.Sprintf("%s: its setting %s = %s conflicts with %s = %s from %s; make them the same in %s and %s, or remove it from one of them", member, key, value, settingKey(at), describeSetting(have), other, t.settingFiles[member], t.settingFiles[other]))
 		}
 	}
@@ -575,7 +575,7 @@ func refreshMembers(root string, joins []*JoinPlan) error {
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("the project's settings now hold what the join merged, but %s, already a member, could not render them; run %s catch-up there to render them", strings.Join(failed, ", "), branding.Name())
+		return fmt.Errorf("%s, already a member, could not render the project's settings again; run %s catch-up there", strings.Join(failed, ", "), branding.Name())
 	}
 	return nil
 }
@@ -623,7 +623,7 @@ func mergeSettings(project string, members []string) (carried bool, err error) {
 			key := settingKey(leaf.path)
 			at, have, added := insertSetting(doc, leaf.path, leaf.value)
 			if at != nil {
-				holder := from[settingKey(at)]
+				holder := settingSource(from, settingKey(at))
 				if holder == "" {
 					holder = path
 				}

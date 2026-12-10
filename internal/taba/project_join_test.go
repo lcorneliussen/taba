@@ -826,7 +826,7 @@ func TestJoinCompletesWhenAMemberCannotRenderMergedSettings(t *testing.T) {
 	if err := os.Mkdir(stuck, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ApplyInit(plan); err == nil || !strings.Contains(err.Error(), "but other (") || !strings.Contains(err.Error(), "catch-up there") {
+	if _, err := ApplyInit(plan); err == nil || !strings.Contains(err.Error(), "other (") || !strings.Contains(err.Error(), "already a member, could not render the project's settings again") || !strings.Contains(err.Error(), "catch-up there") {
 		t.Fatalf("the member that could not render the merged settings is not named: %v", err)
 	}
 	if location, err := DiscoverLocation(late); err != nil || location.Kind != LocationCollection {
@@ -878,5 +878,19 @@ func TestJoinWritesNoSettingWhenAnotherConflictsAtApply(t *testing.T) {
 		if data, err := os.ReadFile(filepath.Join(dir, "mise.toml")); err != nil || !strings.Contains(string(data), "example-tool") {
 			t.Fatalf("%s does not render the merged setting after the rerun: %v\n%s", dir, err, data)
 		}
+	}
+}
+
+func TestMergeSettingsNamesTheCollectionThatAddedAConflictingTable(t *testing.T) {
+	project, a, b := filepath.Join(t.TempDir(), "project"), filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	fixtureFile(t, filepath.Join(project, "taba.toml"), "[status]\nreturn_merged = false\n", 0o644)
+	fixtureFile(t, filepath.Join(a, "taba.toml"), "[mise.tools]\nexample-tool = \"1.2.3\"\n", 0o644)
+	fixtureFile(t, filepath.Join(b, "taba.toml"), "[mise]\ntools = \"none\"\n", 0o644)
+	_, err := mergeSettings(project, []string{a, b})
+	if err == nil || !strings.Contains(err.Error(), "the setting mise.tools is a table in "+filepath.Join(a, "taba.toml")+", while "+filepath.Join(b, "taba.toml")+" sets mise.tools = \"none\"") {
+		t.Fatalf("the refusal does not name the collection that added the table: %v", err)
+	}
+	if got := string(mustRead(t, filepath.Join(project, "taba.toml"))); got != "[status]\nreturn_merged = false\n" {
+		t.Fatalf("the project's settings changed:\n%s", got)
 	}
 }
