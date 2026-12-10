@@ -504,9 +504,9 @@
 52	openclaw-plugin/index.js
 7	openclaw-plugin/openclaw.plugin.json
 1	openclaw-plugin/package.json
-7	openclaw-plugin/publication.js
+6	openclaw-plugin/publication.js
 1	openclaw-plugin/restore.js
-17	openclaw-plugin/sandbox-git.js
+14	openclaw-plugin/sandbox-git.js
 6	openclaw-plugin/skills/taba/SKILL.md
 8	openclaw-plugin/skills/wtc/SKILL.md
 353	openclaw-plugin/test/control-ui.test.mjs
@@ -518,7 +518,7 @@
 3	openclaw-plugin/test/provider-capability.test.mjs
 11	openclaw-plugin/test/publication.test.mjs
 1	openclaw-plugin/test/restore.test.mjs
-39	openclaw-plugin/test/sandbox-git.test.mjs
+28	openclaw-plugin/test/sandbox-git.test.mjs
 35	openclaw-plugin/test/status-refresh.test.mjs
 5	openclaw-plugin/tools/check-control-stability.mjs
 25	openclaw-plugin/tools/check-fact-cells.mjs

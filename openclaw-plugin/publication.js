@@ -22,7 +22,7 @@ export function publicationFolder(stateDir, name, worktree) {
 
 // onChange is told whenever an enlisting settles: collection tracking, which
 // wtc status reads, may have changed.
-export function registerPublicationBridge(api, {run,getSessionEntry,stateDir,dispatch=nativeDispatch,onChange=()=>{}}) {
+export function registerPublicationBridge(api, {run,cli=async()=>"taba",getSessionEntry,stateDir,dispatch=nativeDispatch,onChange=()=>{}}) {
   const queue=path.join(stateDir,"plugins","wtc","publication-receipts");
   const running=new Map(), retried=new Map();
   const store=receipt=>{
@@ -38,7 +38,7 @@ export function registerPublicationBridge(api, {run,getSessionEntry,stateDir,dis
     const result=(async()=>{
       const folder=publicationFolder(stateDir,receipt.collection,receipt.worktree);
       if(!folder)throw Error("The published checkout is not linked to one collection. Refresh Collection and retry tracking; do not publish again.");
-      const r=await run(["wtc","openclaw","enlist-publication","--collection",folder,"--worktree",receipt.worktree,"--url",receipt.url,"--branch",receipt.branch],{timeoutMs:10000});
+      const r=await run([await cli(),"openclaw","enlist-publication","--collection",folder,"--worktree",receipt.worktree,"--url",receipt.url,"--branch",receipt.branch],{timeoutMs:10000});
       if(r.code!==0)throw Error("The PR was published, but collection tracking is awaiting repair. Refresh Collection or ask the conversation to inspect tracking; do not publish again.");
       unlinkSync(file);
       retried.delete(file);
