@@ -21,9 +21,9 @@ A fragment holds one or more topic sections, each with at least one entry:
   [#374](https://github.com/lcorneliussen/taba/pull/374)).
 ```
 
-Use `## <topic>` headings only; `# taba/wtc <version>` is added when the notes are
+Use `## <topic>` headings only; `# taba <version>` is added when the notes are
 assembled. Start entries at the left margin and use inline links: reference
-definitions are document-wide and would collide with other fragments' labels. `wtc release-notes unreleased` shows the fragments assembled:
+definitions are document-wide and would collide with other fragments' labels. `taba release-notes unreleased` shows the fragments assembled:
 sections with the same heading are merged, in issue order. Cutting a prerelease writes numbered notes and keeps the fragments open. A stable
 cut assembles those fragments into one numbered note and removes them; see `docs/release-notes.md`.
 

@@ -21,12 +21,9 @@ func TestEmbeddedReleaseNotes(t *testing.T) {
 		t.Fatalf("missing historical or upcoming notes: %d documents", len(notes))
 	}
 	for i, note := range notes {
-		// 0.1.x notes keep their original "# wtc" heading; from 0.2.0-0 on,
-		// pre-releases included, notes are headed with branding.Product or,
-		// as the tag workflow also accepts, plain "# taba".
 		headers := []string{
 			"# " + branding.Product + " " + note.Version + "\n",
-			"# taba " + note.Version + "\n",
+			"# taba/wtc " + note.Version + "\n", // taba:allow-wtc: the label of notes released before 0.2.12
 		}
 		if v, err := releaseVersion(note.Version); err == nil && v.LessThan(semver.MustParse("0.2.0-0")) {
 			headers = []string{"# wtc " + note.Version + "\n"}
@@ -244,7 +241,7 @@ func TestAssembleReleaseNotesMergesSectionsInIssueOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := AssembleReleaseNotes("1.2.3", fragments)
-	want := "# taba/wtc 1.2.3\n\n## Review\n\n- first review\n\n- middle review\n\n- later review\n\n## Retire\n\n- retire\n\n## Docs\n\n- unnumbered\n"
+	want := "# taba 1.2.3\n\n## Review\n\n- first review\n\n- middle review\n\n- later review\n\n## Retire\n\n- retire\n\n## Docs\n\n- unnumbered\n"
 	if got != want {
 		t.Fatalf("assembled notes:\n%s\nwant:\n%s", got, want)
 	}
@@ -256,7 +253,7 @@ func TestAssembleReleaseNotesKeepsEachChangeABlock(t *testing.T) {
 		{Name: "2.md", Sections: []ReleaseSection{{Heading: "Steps", Body: "2. second"}}},
 		{Name: "3.md", Sections: []ReleaseSection{{Heading: "Steps", Body: "Prose."}}},
 	}
-	want := "# taba/wtc 1.0.0\n\n## Steps\n\n- first\n  continued\n\n2. second\n\nProse.\n"
+	want := "# taba 1.0.0\n\n## Steps\n\n- first\n  continued\n\n2. second\n\nProse.\n"
 	if got := AssembleReleaseNotes("1.0.0", fragments); got != want {
 		t.Fatalf("got:\n%q\nwant:\n%q", got, want)
 	}
@@ -270,7 +267,7 @@ func TestReleaseNotesWithoutFragments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(notes) != 2 || notes[1].Version != "unreleased" || notes[1].Content != "# taba/wtc unreleased\n\nNo unreleased changes.\n" {
+	if len(notes) != 2 || notes[1].Version != "unreleased" || notes[1].Content != "# taba unreleased\n\nNo unreleased changes.\n" {
 		t.Fatalf("got %#v", notes)
 	}
 }
@@ -330,7 +327,7 @@ func TestCutReleaseNotes(t *testing.T) {
 		t.Fatalf("wrote %s", path)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || string(data) != "# taba/wtc 1.2.3\n\n## Status\n\n- first\n\n- second\n" {
+	if err != nil || string(data) != "# taba 1.2.3\n\n## Status\n\n- first\n\n- second\n" {
 		t.Fatalf("release file %q: %v", data, err)
 	}
 	left, _ := os.ReadDir(filepath.Join(dir, UnreleasedDir))
