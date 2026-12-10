@@ -11,10 +11,9 @@ import (
 )
 
 // Product names the project in release-note headings, status headers and the
-// status snapshot's CLI line.
-// The 0.2 releases carry both names while the wtc command remains; 0.3.0
-// drops "/wtc" (#203).
-const Product = "taba/wtc"
+// status snapshot's CLI line. It is taba from 0.2.12, while the wtc command
+// still works (#375).
+const Product = "taba"
 
 // Name follows argv[0], including symlinks and dev-build handovers. Unknown
 // executable names retain the released command's spelling.

@@ -80,8 +80,8 @@ embedded directly; they are also passed to GoReleaser as the release body.
    go run ./tools/release-notes cut <version>
    ```
 
-   This writes `<version>.md`, headed `# taba/wtc <version>` (without `v`;
-   `# taba <version>` from 0.3.0), from the fragments. Prerelease cuts retain the
+   This writes `<version>.md`, headed `# taba <version>` (without `v`;
+   releases before 0.2.12 used `# taba/wtc <version>`), from the fragments. Prerelease cuts retain the
    fragments for the final release. The stable cut assembles them into one
    set of notes and removes them.
 3. Edit `<version>.md` into the release notes: order and merge the topics,
