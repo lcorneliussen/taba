@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -17,21 +20,35 @@ func adHocChecks(c *taba.Context) []map[string]any {
 	if err != nil {
 		return []map[string]any{{"name": "ad-hoc", "ok": false, "detail": fmt.Sprintf("ad-hoc; the collections beside it cannot be read: %v", err)}}
 	}
-	row := map[string]any{"name": "ad-hoc", "ok": true, "detail": "ad-hoc, with no ad-hoc siblings sharing repositories or a secrets root"}
-	if related := n.Related(); n.Project != "" {
+	parent := filepath.Dir(c.Collection)
+	row := map[string]any{"name": "ad-hoc", "ok": true, "detail": "ad-hoc, with no ad-hoc siblings"}
+	if group := taba.AdHocCollectionsIn(parent); n.Project != "" {
 		row["ok"], row["detail"] = false, fmt.Sprintf("ad-hoc inside the local project at %s → %s", n.Project, branding.Text("{{command}} init --join --dry-run"))
-	} else if len(related) > 0 {
-		row["ok"], row["detail"] = false, fmt.Sprintf("ad-hoc, with %d ad-hoc siblings sharing repositories or a secrets root (%s) → %s", len(related), strings.Join(related, ", "), branding.Text("{{command}} init --promote --dry-run"))
+	} else if len(group) > 1 {
+		row["ok"], row["detail"] = false, fmt.Sprintf("ad-hoc, one of %d ad-hoc collections in %s that promotion takes together (%s) → %s", len(group), parent, strings.Join(group, ", "), branding.Text("{{command}} init --promote --dry-run"))
 	}
 	checks := []map[string]any{row}
-	if apart := n.Apart(filepath.Base(c.Collection)); len(apart) > 0 {
-		var details []string
-		for _, s := range apart {
-			details = append(details, fmt.Sprintf("%s uses %s", s.Name, s.Secrets))
-		}
-		checks = append(checks, map[string]any{"name": "secrets-root", "ok": false, "detail": fmt.Sprintf("not the shared %s: %s; a collection that does not use the shared folder misses the credentials kept there, so name the shared folder as its [secrets].root or promote the collections together", n.Shared, strings.Join(details, "; "))})
+	if row := secretsRootCheck(c, n); row != nil {
+		checks = append(checks, row)
 	}
 	return checks
+}
+
+func secretsRootCheck(c *taba.Context, n taba.AdHocNeighbourhood) map[string]any {
+	if n.Shared == "" || n.Secrets == n.Shared {
+		return nil
+	}
+	self := filepath.Base(c.Collection)
+	next := "name the shared folder as its [secrets].root or promote the collections together"
+	detail := fmt.Sprintf("%s uses %s, not the shared %s: it misses the credentials kept there; %s", self, n.Secrets, n.Shared, next)
+	if _, err := os.Stat(n.Secrets); errors.Is(err, fs.ErrNotExist) {
+		root := n.Secrets
+		if c.Config.Secrets.Root == "" {
+			root = "default " + root
+		}
+		detail = fmt.Sprintf("%s has no secrets root (%s does not exist): it gets none of the credentials in the shared folder %s; %s", self, root, n.Shared, next)
+	}
+	return map[string]any{"name": "secrets-root", "ok": false, "detail": detail}
 }
 
 func adHocFolderChecks(dir string) []doctorCheck {

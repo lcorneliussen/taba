@@ -327,3 +327,90 @@ func TestLoadReportsRangeExclusionFromProjectSnapshot(t *testing.T) {
 		t.Fatalf("an admitted binary must keep the plain error: %v", err)
 	}
 }
+
+func TestVersionSelectionNearestAncestorConfigWins(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "parent")
+	collection := filepath.Join(parent, "task")
+	edge := "0.2.12-edge.20261210091853.gabc1234"
+	tools := func(version string) string { return "[tools]\n\"" + cliMiseTool + "\" = \"" + version + "\"\n" }
+	in := versionSelectionInputs{collection: collection, running: edge, globalFile: filepath.Join(root, "global.toml")}
+	fixtureFile(t, in.globalFile, tools("0.2.12-rc.7"), 0644)
+	fixtureFile(t, filepath.Join(parent, "mise.toml"), tools(edge), 0644)
+	if err := os.MkdirAll(collection, 0755); err != nil {
+		t.Fatal(err)
+	}
+	s := observeVersionSelection(in)
+	if drift := s.Drift(); len(drift) != 0 || s.Selected != edge || s.SelectedBy != filepath.Join(parent, "mise.toml") || s.Inherited == nil {
+		t.Fatalf("an ancestor pin matching the running binary: %+v", s)
+	}
+
+	in.running = "0.2.11"
+	s = observeVersionSelection(in)
+	if got := notice(t, s, VersionRunningDiffers); !strings.Contains(got.Text, filepath.Join(parent, "mise.toml")+" selects "+edge) {
+		t.Fatalf("drift does not name the selecting ancestor: %+v", got)
+	}
+
+	fixtureFile(t, filepath.Join(collection, ".tool-versions"), cliMiseTool+" 0.2.11\n", 0644)
+	if s = observeVersionSelection(in); len(s.Drift()) != 0 || s.SelectedBy != filepath.Join(collection, ".tool-versions") {
+		t.Fatalf("the nearer config did not win: %+v", s)
+	}
+}
+
+func TestVersionSelectionAncestorWalkSkipsTheGlobalConfig(t *testing.T) {
+	home := t.TempDir()
+	collection := filepath.Join(home, "work", "task")
+	tools := func(version string) string { return "[tools]\n\"" + cliMiseTool + "\" = \"" + version + "\"\n" }
+	in := versionSelectionInputs{collection: collection, running: "0.2.11", globalFile: filepath.Join(home, ".config", "mise", "config.toml")}
+	fixtureFile(t, in.globalFile, tools("0.2.11"), 0644)
+	if err := os.MkdirAll(collection, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if s := observeVersionSelection(in); s.Inherited != nil || s.Global == nil || s.SelectedBy != in.globalFile {
+		t.Fatalf("the global config was taken as an inherited selection: %+v", s)
+	}
+}
+
+func TestRolloutRowReportsAnInheritedSelection(t *testing.T) {
+	root := t.TempDir()
+	collection := filepath.Join(root, "parent", "task")
+	tools := func(version string) string { return "[tools]\n\"" + cliMiseTool + "\" = \"" + version + "\"\n" }
+	in := versionSelectionInputs{collection: collection, globalFile: filepath.Join(root, "global.toml")}
+	fixtureFile(t, in.globalFile, tools("0.2.11"), 0644)
+	fixtureFile(t, filepath.Join(root, "parent", "mise.toml"), tools("0.2.12"), 0644)
+	if err := os.MkdirAll(collection, 0755); err != nil {
+		t.Fatal(err)
+	}
+	outcome, reason, _ := resolvedCLIRow(observeVersionSelection(in), nil, false)
+	if outcome != "current" || !strings.Contains(reason, "selects 0.2.12 via "+filepath.Join(root, "parent", "mise.toml")) {
+		t.Fatalf("inherited selection row: %s %s", outcome, reason)
+	}
+}
+
+func TestVersionSelectionReadsMiseToolForms(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "parent")
+	collection := filepath.Join(parent, "task")
+	in := versionSelectionInputs{collection: collection, running: "0.2.12", globalFile: filepath.Join(root, "global.toml")}
+	fixtureFile(t, in.globalFile, "[tools]\n\""+cliMiseTool+"\" = \"0.2.11\"\n", 0644)
+	fixtureFile(t, filepath.Join(parent, "mise.toml"), "[tools]\n\""+cliMiseTool+"\" = { version = \"0.2.12\", os = [\"macos\"] }\n", 0644)
+	fixtureFile(t, filepath.Join(collection, "mise.toml"), "[tools]\n\""+cliMiseTool+"\" = \"\"\n", 0644)
+	if s := observeVersionSelection(in); len(s.Drift()) != 0 || s.Selected != "0.2.12" || s.SelectedBy != filepath.Join(parent, "mise.toml") {
+		t.Fatalf("an empty nearer entry or a table value: %+v", s)
+	}
+	fixtureFile(t, filepath.Join(collection, "mise.toml"), "[tools]\n\""+cliMiseTool+"\" = [\"0.2.12\", \"0.2.11\"]\n", 0644)
+	if s := observeVersionSelection(in); len(s.Drift()) != 0 || s.SelectedBy != filepath.Join(collection, "mise.toml") {
+		t.Fatalf("an array value: %+v", s)
+	}
+	if err := os.Remove(filepath.Join(collection, "mise.toml")); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, filepath.Join(collection, ".tool-versions"), cliMiseTool+"\n", 0644)
+	if s := observeVersionSelection(in); s.SelectedBy != filepath.Join(parent, "mise.toml") {
+		t.Fatalf("a bare .tool-versions entry stopped the walk: %+v", s)
+	}
+	fixtureFile(t, filepath.Join(collection, ".tool-versions"), cliMiseTool+" 0.2.12 0.2.11\n", 0644)
+	if s := observeVersionSelection(in); len(s.Drift()) != 0 || s.Selected != "0.2.12" || s.SelectedBy != filepath.Join(collection, ".tool-versions") {
+		t.Fatalf("a .tool-versions entry with several versions: %+v", s)
+	}
+}

@@ -1582,29 +1582,3 @@ func (c *Context) AdHocNeighbourhood() (AdHocNeighbourhood, error) {
 	}
 	return n, nil
 }
-
-func (n AdHocNeighbourhood) Related() []string {
-	var names []string
-	for _, s := range n.Siblings {
-		if len(s.Repos) > 0 || s.Secrets == n.Secrets {
-			names = append(names, s.Name)
-		}
-	}
-	return names
-}
-
-func (n AdHocNeighbourhood) Apart(self string) []AdHocSibling {
-	if n.Shared == "" {
-		return nil
-	}
-	var apart []AdHocSibling
-	if n.Secrets != n.Shared {
-		apart = append(apart, AdHocSibling{Name: self, Secrets: n.Secrets})
-	}
-	for _, s := range n.Siblings {
-		if s.Secrets != n.Shared {
-			apart = append(apart, s)
-		}
-	}
-	return apart
-}
