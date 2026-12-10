@@ -1025,7 +1025,7 @@ func applyPromote(plan InitPlan) error {
 	if err := promoteCheckpoint("verified"); err != nil {
 		return err
 	}
-	if err := joinAllSettings(root, plan.Joins); err != nil {
+	if _, err := joinAllSettings(root, plan.Joins); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(collection, ".env.collection")); err != nil && !os.IsNotExist(err) {

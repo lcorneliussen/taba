@@ -738,7 +738,7 @@ func TestJoinSettingsRefusesAConflictAtApplyTime(t *testing.T) {
 	project, member := filepath.Join(t.TempDir(), "project"), filepath.Join(t.TempDir(), "member")
 	fixtureFile(t, filepath.Join(project, "taba.toml"), "[status]\nreturn_merged = false\n", 0o644)
 	fixtureFile(t, filepath.Join(member, "taba.toml"), "[status]\nreturn_merged = true\n", 0o644)
-	err := joinSettings(project, member)
+	_, err := joinSettings(project, member)
 	for _, want := range []string{"status.return_merged in " + filepath.Join(project, "taba.toml") + " is false", filepath.Join(member, "taba.toml") + " sets status.return_merged = true", "nothing was overwritten", "run init again"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("the refusal does not say %q: %v", want, err)
@@ -776,5 +776,30 @@ func TestARefusedJoinSaysItsSettingsWereMerged(t *testing.T) {
 	}
 	if tools, _ := settings["mise"].(map[string]any)["tools"].(map[string]any); tools["example-tool"] != "1.2.3" {
 		t.Fatalf("the merged setting is not in the project's settings: %+v", settings)
+	}
+}
+
+func TestJoinRendersMergedSettingsForTheMembersAlreadyThere(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	late, _ := joinTestLate(t, f)
+	fixtureFile(t, mustConfigInput(filepath.Join(late, AdHocConfigDir)), "[mise.tools]\nexample-tool = \"1.2.3\"\n", 0o644)
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitJoin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{f.source, f.other, late} {
+		if data, err := os.ReadFile(filepath.Join(dir, "mise.toml")); err != nil || !strings.Contains(string(data), "example-tool") {
+			t.Fatalf("%s does not render the setting merged by the join: %v\n%s", dir, err, data)
+		}
 	}
 }

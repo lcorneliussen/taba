@@ -536,56 +536,87 @@ func insertSetting(doc map[string]any, path []string, value any) (at []string, h
 	}
 }
 
-func joinAllSettings(root string, joins []*JoinPlan) error {
+func joinAllSettings(root string, joins []*JoinPlan) (changed bool, err error) {
 	project, err := OpenProject(root)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, jp := range joins {
 		config, err := collectionDirectoryInput(jp.Collection, "config")
 		if err != nil || !fileExists(filepath.Join(config, adHocRegistryFile)) {
 			continue
 		}
-		if err := joinSettings(project.ConfigDir, config); err != nil {
-			return fmt.Errorf("%s: %w", jp.Name, err)
+		added, err := joinSettings(project.ConfigDir, config)
+		if err != nil {
+			return changed, fmt.Errorf("%s: %w", jp.Name, err)
 		}
+		changed = changed || added
+	}
+	return changed, nil
+}
+
+func refreshMembers(root string, joins []*JoinPlan) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, entry := range entries {
+		dir := filepath.Join(root, entry.Name())
+		if !entry.IsDir() || slices.ContainsFunc(joins, func(jp *JoinPlan) bool { return sameCanonicalPath(jp.Collection, dir) }) {
+			continue
+		}
+		location, err := DiscoverLocation(dir)
+		if err != nil || location.Kind != LocationCollection || location.Project == nil || !sameCanonicalPath(location.Project.Root, root) || !sameCanonicalPath(location.Collection, dir) {
+			continue
+		}
+		c, err := OpenCollection(dir)
+		if err == nil {
+			err = c.refreshEnv()
+		}
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%v)", entry.Name(), err))
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("settings merged into the project's could not be rendered for its members %s; nothing else was changed, run %s catch-up there and %s init --join again", strings.Join(failed, ", "), branding.Name(), branding.Name())
 	}
 	return nil
 }
 
-func joinSettings(project, member string) error {
+func joinSettings(project, member string) (bool, error) {
 	own, err := collectionSettings(member)
 	if err != nil {
-		return err
+		return false, err
 	}
 	leaves := settingLeaves(own)
 	if len(leaves) == 0 {
-		return nil
+		return false, nil
 	}
 	path, err := configInput(project)
 	if err != nil {
-		return err
+		return false, err
 	}
 	doc := map[string]any{}
 	if _, err := toml.DecodeFile(path, &doc); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s: %w", path, err)
+		return false, fmt.Errorf("%s: %w", path, err)
 	}
 	changed := false
 	for _, leaf := range leaves {
 		at, have, added := insertSetting(doc, leaf.path, leaf.value)
 		if at != nil {
-			return fmt.Errorf("the project's setting %s in %s is %s, while %s sets %s = %s; nothing was overwritten. Make them the same in both files, or remove it from one of them, and run init again", settingKey(at), path, describeSetting(have), mustConfigInput(member), settingKey(leaf.path), settingValue(leaf.value))
+			return false, fmt.Errorf("the project's setting %s in %s is %s, while %s sets %s = %s; nothing was overwritten. Make them the same in both files, or remove it from one of them, and run init again", settingKey(at), path, describeSetting(have), mustConfigInput(member), settingKey(leaf.path), settingValue(leaf.value))
 		}
 		changed = changed || added
 	}
 	if !changed {
-		return nil
+		return false, nil
 	}
 	var b bytes.Buffer
 	if err := toml.NewEncoder(&b).Encode(doc); err != nil {
-		return err
+		return false, err
 	}
-	return writeFileAtomic(path, b.String())
+	return true, writeFileAtomic(path, b.String())
 }
 
 func configFiles(own string) []string {
@@ -999,8 +1030,14 @@ func startJoin(plan *JoinPlan) (*joinJournal, error) {
 
 func applyJoins(joins []*JoinPlan) error {
 	if len(joins) > 0 {
-		if err := joinAllSettings(joins[0].Root, joins); err != nil {
+		changed, err := joinAllSettings(joins[0].Root, joins)
+		if err != nil {
 			return err
+		}
+		if changed {
+			if err := refreshMembers(joins[0].Root, joins); err != nil {
+				return err
+			}
 		}
 	}
 	var refused *SecretRefusalError
@@ -1051,7 +1088,7 @@ func applyJoin(plan *JoinPlan) error {
 		if err != nil {
 			return err
 		}
-		if err := joinSettings(project.ConfigDir, filepath.Join(collection, filepath.FromSlash(j.Config))); err != nil {
+		if _, err := joinSettings(project.ConfigDir, filepath.Join(collection, filepath.FromSlash(j.Config))); err != nil {
 			return err
 		}
 		j.Registered = true
