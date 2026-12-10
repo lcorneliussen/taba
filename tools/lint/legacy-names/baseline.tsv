@@ -507,9 +507,9 @@
 52	openclaw-plugin/index.js
 7	openclaw-plugin/openclaw.plugin.json
 1	openclaw-plugin/package.json
-7	openclaw-plugin/publication.js
+6	openclaw-plugin/publication.js
 1	openclaw-plugin/restore.js
-15	openclaw-plugin/sandbox-git.js
+14	openclaw-plugin/sandbox-git.js
 6	openclaw-plugin/skills/taba/SKILL.md
 8	openclaw-plugin/skills/wtc/SKILL.md
 353	openclaw-plugin/test/control-ui.test.mjs
