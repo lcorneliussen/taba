@@ -3,9 +3,10 @@
 - **No false `version` drift from an enclosing folder's pin.** When the
   collection selects no release itself, doctor, `taba env version` and the
   rollout's `version` row now resolve the nearest mise configuration in it or
-  an enclosing folder, as `mise ls --current` does, before the global default. Drift is reported only
-  when that selection differs from the running binary, and names the file that
-  selects it ([#715](https://github.com/lcorneliussen/taba/issues/715)).
+  an enclosing folder, as `mise ls --current` does, before the global default.
+  Drift is reported only when that selection differs from the running binary,
+  and names the file that selects it
+  ([#715](https://github.com/lcorneliussen/taba/issues/715)).
 - **`secrets-root` says when a collection has no secrets root.** An ad-hoc
   collection whose default secrets root does not exist is reported as getting
   none of the shared credentials, instead of as using a folder that is not
