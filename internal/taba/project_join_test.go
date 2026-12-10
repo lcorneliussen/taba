@@ -738,8 +738,8 @@ func TestJoinSettingsRefusesAConflictAtApplyTime(t *testing.T) {
 	project, member := filepath.Join(t.TempDir(), "project"), filepath.Join(t.TempDir(), "member")
 	fixtureFile(t, filepath.Join(project, "taba.toml"), "[status]\nreturn_merged = false\n", 0o644)
 	fixtureFile(t, filepath.Join(member, "taba.toml"), "[status]\nreturn_merged = true\n", 0o644)
-	_, err := joinSettings(project, member)
-	for _, want := range []string{"status.return_merged in " + filepath.Join(project, "taba.toml") + " is false", filepath.Join(member, "taba.toml") + " sets status.return_merged = true", "nothing was overwritten", "run init again"} {
+	err := joinSettings(project, member)
+	for _, want := range []string{"status.return_merged is false in " + filepath.Join(project, "taba.toml"), filepath.Join(member, "taba.toml") + " sets status.return_merged = true", "nothing was written to " + filepath.Join(project, "taba.toml"), "run init again"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("the refusal does not say %q: %v", want, err)
 		}
@@ -834,5 +834,49 @@ func TestJoinCompletesWhenAMemberCannotRenderMergedSettings(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(f.source, "mise.toml")); err != nil || !strings.Contains(string(data), "example-tool") {
 		t.Fatalf("source does not render the merged setting: %v\n%s", err, data)
+	}
+}
+
+func TestJoinWritesNoSettingWhenAnotherConflictsAtApply(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	late, _ := joinTestLate(t, f)
+	fixtureFile(t, mustConfigInput(filepath.Join(late, AdHocConfigDir)), "[mise.tools]\nexample-tool = \"1.2.3\"\n", 0o644)
+	later := filepath.Join(f.workspace, "later")
+	if _, err := InitAdHoc(later); err != nil {
+		t.Fatal(err)
+	}
+	laterConfig := mustConfigInput(filepath.Join(later, AdHocConfigDir))
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitJoin})
+	if err != nil || len(plan.Joins) != 2 {
+		t.Fatalf("plan: %v %+v", err, plan.Joins)
+	}
+	project := mustConfigInput(filepath.Join(f.workspace, ".taba", "config"))
+	before := string(mustRead(t, project))
+	fixtureFile(t, laterConfig, "[status]\nreturn_merged = true\n", 0o644)
+	if _, err := ApplyInit(plan); err == nil || !strings.Contains(err.Error(), "nothing was written to "+project) {
+		t.Fatalf("a conflict found at apply time is not refused before writing: %v", err)
+	}
+	if after := string(mustRead(t, project)); after != before {
+		t.Fatalf("the project's settings changed although the join was refused:\n%s", after)
+	}
+	fixtureFile(t, laterConfig, "", 0o644)
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitJoin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{f.source, f.other, late, later} {
+		if data, err := os.ReadFile(filepath.Join(dir, "mise.toml")); err != nil || !strings.Contains(string(data), "example-tool") {
+			t.Fatalf("%s does not render the merged setting after the rerun: %v\n%s", dir, err, data)
+		}
 	}
 }

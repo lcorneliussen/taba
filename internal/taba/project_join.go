@@ -536,23 +536,19 @@ func insertSetting(doc map[string]any, path []string, value any) (at []string, h
 	}
 }
 
-func joinAllSettings(root string, joins []*JoinPlan) (changed bool, err error) {
+func joinAllSettings(root string, joins []*JoinPlan) (carried bool, err error) {
 	project, err := OpenProject(root)
 	if err != nil {
 		return false, err
 	}
+	var members []string
 	for _, jp := range joins {
 		config, err := collectionDirectoryInput(jp.Collection, "config")
-		if err != nil || !fileExists(filepath.Join(config, adHocRegistryFile)) {
-			continue
+		if err == nil && fileExists(filepath.Join(config, adHocRegistryFile)) {
+			members = append(members, config)
 		}
-		added, err := joinSettings(project.ConfigDir, config)
-		if err != nil {
-			return changed, fmt.Errorf("%s: %w", jp.Name, err)
-		}
-		changed = changed || added
 	}
-	return changed, nil
+	return mergeSettings(project.ConfigDir, members)
 }
 
 func refreshMembers(root string, joins []*JoinPlan) error {
@@ -571,7 +567,7 @@ func refreshMembers(root string, joins []*JoinPlan) error {
 			continue
 		}
 		c, err := OpenCollection(dir)
-		if err == nil {
+		if err == nil && c.renderedStale() {
 			err = c.refreshEnv()
 		}
 		if err != nil {
@@ -584,15 +580,26 @@ func refreshMembers(root string, joins []*JoinPlan) error {
 	return nil
 }
 
-func joinSettings(project, member string) (bool, error) {
-	own, err := collectionSettings(member)
+func (c *Context) renderedStale() bool {
+	env, err := c.RenderEnv()
 	if err != nil {
-		return false, err
+		return true
 	}
-	leaves := settingLeaves(own)
-	if len(leaves) == 0 {
-		return false, nil
+	mise, err := c.RenderMise()
+	if err != nil {
+		return true
 	}
+	oldEnv, _ := os.ReadFile(filepath.Join(c.Collection, ".env.collection"))
+	oldMise, _ := os.ReadFile(filepath.Join(c.Collection, "mise.toml"))
+	return !bytes.Equal(oldEnv, env) || !bytes.Equal(oldMise, mise)
+}
+
+func joinSettings(project, member string) error {
+	_, err := mergeSettings(project, []string{member})
+	return err
+}
+
+func mergeSettings(project string, members []string) (carried bool, err error) {
 	path, err := configInput(project)
 	if err != nil {
 		return false, err
@@ -601,22 +608,41 @@ func joinSettings(project, member string) (bool, error) {
 	if _, err := toml.DecodeFile(path, &doc); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, fmt.Errorf("%s: %w", path, err)
 	}
+	from := map[string]string{}
+	for _, leaf := range settingLeaves(doc) {
+		from[settingKey(leaf.path)] = path
+	}
 	changed := false
-	for _, leaf := range leaves {
-		at, have, added := insertSetting(doc, leaf.path, leaf.value)
-		if at != nil {
-			return false, fmt.Errorf("the project's setting %s in %s is %s, while %s sets %s = %s; nothing was overwritten. Make them the same in both files, or remove it from one of them, and run init again", settingKey(at), path, describeSetting(have), mustConfigInput(member), settingKey(leaf.path), settingValue(leaf.value))
+	for _, member := range members {
+		own, err := collectionSettings(member)
+		if err != nil {
+			return false, err
 		}
-		changed = changed || added
+		for _, leaf := range settingLeaves(own) {
+			carried = true
+			key := settingKey(leaf.path)
+			at, have, added := insertSetting(doc, leaf.path, leaf.value)
+			if at != nil {
+				holder := from[settingKey(at)]
+				if holder == "" {
+					holder = path
+				}
+				return false, fmt.Errorf("the setting %s is %s in %s, while %s sets %s = %s; nothing was written to %s. Make them the same in both files, or remove it from one of them, and run init again", settingKey(at), describeSetting(have), holder, mustConfigInput(member), key, settingValue(leaf.value), path)
+			}
+			if added {
+				from[key] = mustConfigInput(member)
+				changed = true
+			}
+		}
 	}
 	if !changed {
-		return false, nil
+		return carried, nil
 	}
 	var b bytes.Buffer
 	if err := toml.NewEncoder(&b).Encode(doc); err != nil {
 		return false, err
 	}
-	return true, writeFileAtomic(path, b.String())
+	return carried, writeFileAtomic(path, b.String())
 }
 
 func configFiles(own string) []string {
@@ -1031,11 +1057,11 @@ func startJoin(plan *JoinPlan) (*joinJournal, error) {
 func applyJoins(joins []*JoinPlan) error {
 	var stale error
 	if len(joins) > 0 {
-		changed, err := joinAllSettings(joins[0].Root, joins)
+		carried, err := joinAllSettings(joins[0].Root, joins)
 		if err != nil {
 			return err
 		}
-		if changed {
+		if carried {
 			stale = refreshMembers(joins[0].Root, joins)
 		}
 	}
@@ -1090,7 +1116,7 @@ func applyJoin(plan *JoinPlan) error {
 		if err != nil {
 			return err
 		}
-		if _, err := joinSettings(project.ConfigDir, filepath.Join(collection, filepath.FromSlash(j.Config))); err != nil {
+		if err := joinSettings(project.ConfigDir, filepath.Join(collection, filepath.FromSlash(j.Config))); err != nil {
 			return err
 		}
 		j.Registered = true
