@@ -146,7 +146,7 @@ export function startSandboxGit({ host, port, run, cli = async () => "taba", ope
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
   };
-  const failure = (r) => (r.stderr || r.stdout).trim().replace(/^wtc: /, "").slice(-600) || `exit ${r.code}`;
+  const failure = (r) => (r.stderr || r.stdout).trim().replace(/^(?:taba|wtc): /, "").slice(-600) || `exit ${r.code}`;
 
   const uploadPack = async (req, res, repo, pathInfo, query) => {
     const common = await run(["git", "-C", repo.dir, "rev-parse", "--path-format=absolute", "--git-common-dir"]);

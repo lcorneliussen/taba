@@ -365,3 +365,32 @@ test("failed or ambiguous container lookup cannot authorize discovery", async (t
     });
   }
 });
+
+test("a failed delivery returns the error without the command prefix", async () => {
+  for (const cli of ["taba", "wtc"]) { // taba:allow-wtc: errors from the old command
+    const server = startSandboxGit({
+      host: "127.0.0.1",
+      port: 0,
+      cli: async () => cli,
+      run: async (argv) => {
+        if (argv[1] === "sandbox") return { code: 0, stdout: JSON.stringify({ containers: [{ containerName: "sbx-1", backendId: "docker", running: true, sessionKey: "agent:dev:required-session:x", workspaceDir: "/state/worktree-projections/w1/workspace" }] }), stderr: "" };
+        if (argv[0] === "docker") return { code: 0, stdout: "/sbx-1 127.0.0.1\n", stderr: "" };
+        if (argv[2] === "sandbox-deliver") return { code: 1, stdout: "", stderr: `${cli}: branch moved on\n` };
+        return { code: 1, stdout: "", stderr: "unexpected" };
+      },
+      openclaw: ["openclaw"],
+      listSessionEntries: async ({ agentId }) => (agentId === "dev" ? [{ sessionKey: "s1", entry: { worktree: { id: "w1", branch: "openclaw/x" }, projectId: "api", workspaceDir: "/wt/api" } }] : []),
+      collectionOf: async () => ({ children: [] }),
+      worktreeOf: (entry) => entry?.workspaceDir ?? null,
+    });
+    try {
+      await new Promise((resolve) => server.once("listening", resolve));
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const r = await fetch(`${base}/wtc/deliver?commit=${"a".repeat(40)}`, { method: "POST", body: Buffer.from("bundle") }); // taba:allow-wtc: the sandbox bridge's route
+      assert.equal(r.status, 409);
+      assert.equal((await r.json()).error, "branch moved on", cli);
+    } finally {
+      server.close();
+    }
+  }
+});
