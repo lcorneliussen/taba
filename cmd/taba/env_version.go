@@ -70,6 +70,9 @@ func printVersionSelection(w io.Writer, s taba.VersionSelection) {
 	for _, o := range s.Overrides {
 		fmt.Fprintf(w, "override:   %s %s\n", o.File, o.Version)
 	}
+	if s.Inherited != nil {
+		fmt.Fprintf(w, "inherited:  %s %s\n", s.Inherited.File, s.Inherited.Version)
+	}
 	if s.Global != nil {
 		fmt.Fprintf(w, "global:     %s %s\n", s.Global.File, s.Global.Version)
 	}
