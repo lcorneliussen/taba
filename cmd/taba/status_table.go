@@ -16,6 +16,8 @@ func statusTable(snapshot taba.StatusSnapshot, reposOnly bool, width int) string
 	}
 	if snapshot.Standalone {
 		name += " · " + taba.StatusStandaloneLabel
+	} else if snapshot.AdHoc {
+		name += " · " + taba.StatusAdHocLabel
 	}
 	header := fmt.Sprintf("%s status · %s · %s", branding.Product, name, snapshot.GeneratedAt)
 	if remaining := width - runewidth.StringWidth(header); remaining > 0 {

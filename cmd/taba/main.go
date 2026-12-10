@@ -281,9 +281,15 @@ collection in the workspace for conventions still in use.`}
 		}
 		c, err := cwd()
 		if err != nil {
+			if dir, wdErr := os.Getwd(); wdErr == nil {
+				if checks := adHocFolderChecks(dir); checks != nil {
+					return printDoctor(checks, "ad-hoc collections in this folder", *jsonFlag)
+				}
+			}
 			return err
 		}
 		checks := []map[string]any{{"name": "registry", "ok": len(c.Registry.Repos) > 0, "detail": fmt.Sprintf("%d repositories", len(c.Registry.Repos))}}
+		checks = append(checks, adHocChecks(c)...)
 		multiplexer, tools := doctorToolChecks(c)
 		checks = append(checks, tools...)
 		if budget, low := openPtyReport(multiplexer); budget != "" {
@@ -347,6 +353,9 @@ collection in the workspace for conventions still in use.`}
 				}
 				if check["name"] == "named-tunnels" {
 					state = "problem"
+				}
+				if check["name"] == "ad-hoc" || check["name"] == "secrets-root" {
+					state = "advice"
 				}
 				if check["name"] == "version" || check["name"] == "setup" {
 					state = "drift"

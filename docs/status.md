@@ -23,6 +23,9 @@ The repository table answers “what is checked out here?” The separate PR tab
 also tracks enlisted work no longer checked out. Services, next actions and
 retirement observations have their own sections when available.
 
+In an ad-hoc collection the header adds `ad-hoc`, the Markdown says so under
+the title, and the JSON carries `"ad_hoc": true`.
+
 ## Outside a collection
 
 In an ordinary Git checkout that belongs to no collection, `taba status` shows

@@ -1,0 +1,499 @@
+package taba
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func joinTestRemote(t *testing.T, base, name string) string {
+	t.Helper()
+	remote := filepath.Join(base, "remotes", name+".git")
+	if err := os.MkdirAll(remote, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	adoptGit(t, remote, "init", "-q", "--bare", "-b", "main")
+	seed := filepath.Join(base, "seed-"+name)
+	adoptGit(t, base, "clone", "-q", remote, seed)
+	fixtureFile(t, filepath.Join(seed, ".gitignore"), ".env\n", 0o644)
+	adoptGit(t, seed, "add", "-A")
+	adoptGit(t, seed, "commit", "-q", "-m", "initial")
+	adoptGit(t, seed, "push", "-q", "origin", "main")
+	return remote
+}
+
+func joinTestCommit(t *testing.T, worktree, branch, file string) {
+	t.Helper()
+	adoptGit(t, worktree, "switch", "-q", "-c", branch)
+	fixtureFile(t, filepath.Join(worktree, file), branch+"\n", 0o644)
+	adoptGit(t, worktree, "add", file)
+	adoptGit(t, worktree, "commit", "-q", "-m", branch)
+}
+
+func joinTestAdd(t *testing.T, collection, spec string) {
+	t.Helper()
+	c, err := OpenCollection(collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := c.RegisterAdHocRepo(AdHocRepoOptions{Spec: spec, Target: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AddRepositories(AddRepoOptions{Repos: []string{repo.Name}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func joinTestLink(t *testing.T, collection string) {
+	t.Helper()
+	c, err := OpenCollection(collection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.LinkSecrets(SecretLinkOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func joinTestHead(t *testing.T, dir string) string {
+	t.Helper()
+	return adoptGit(t, dir, "rev-parse", "HEAD") + " " + adoptGit(t, dir, "branch", "--show-current") + "\n" + adoptGit(t, dir, "status", "--porcelain=v1", "--untracked-files=all")
+}
+
+func joinTestCommonDir(t *testing.T, worktree string) string {
+	t.Helper()
+	return adoptGit(t, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+}
+
+func joinTestSnapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var paths []string
+	_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err == nil && !strings.Contains(path, string(filepath.Separator)+".git") {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	return strings.Join(paths, "\n")
+}
+
+func TestPromotionJoinsTheSiblingsWithTheirWork(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	lib := joinTestRemote(t, f.base, "lib")
+	joinTestAdd(t, f.other, "file://"+lib)
+	joinTestCommit(t, filepath.Join(f.other, "app"), "other-work", "other.txt")
+	fixtureFile(t, filepath.Join(f.other, "app", "scratch.txt"), "uncommitted\n", 0o644)
+	fixtureFile(t, filepath.Join(f.other, ".config", "app", ".env"), "TOKEN=fixture\n", 0o600)
+	fixtureFile(t, filepath.Join(f.other, ".config", "lib", ".env"), "LIB=1\n", 0o600)
+	fixtureFile(t, filepath.Join(f.other, ".config", "gh", "hosts.yml"), "github.com: {}\n", 0o600)
+	joinTestLink(t, f.other)
+	appBefore := adoptTestState(t, filepath.Join(f.other, "app"))
+	libBefore := joinTestHead(t, filepath.Join(f.other, "lib"))
+
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Joins) != 1 || plan.Joins[0].Name != "other" || !plan.Joins[0].OwnSecrets {
+		t.Fatalf("joins: %+v", plan.Joins)
+	}
+	if i := slices.IndexFunc(plan.Joins[0].Repos, func(r JoinRepo) bool { return r.Name == "lib" }); i < 0 || !plan.Joins[0].Repos[i].Added || !plan.Joins[0].Repos[i].Mirror {
+		t.Fatalf("lib is not planned as a new repository with its own mirror: %+v", plan.Joins[0].Repos)
+	}
+	if !slices.ContainsFunc(plan.Steps, func(s InitStep) bool { return s.Action == "join" && s.Path == f.other }) {
+		t.Fatalf("the plan does not show other joining: %+v", plan.Steps)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	root := f.workspace
+	if location, err := DiscoverLocation(f.other); err != nil || location.Kind != LocationCollection || location.Project.Root != root {
+		t.Fatalf("other is not a member: %v %+v", err, location)
+	}
+	if after := adoptTestState(t, filepath.Join(f.other, "app")); after != appBefore {
+		t.Fatalf("other's app changed:\nbefore:\n%s\nafter:\n%s", appBefore, after)
+	}
+	if after := joinTestHead(t, filepath.Join(f.other, "lib")); after != libBefore {
+		t.Fatalf("other's lib changed:\nbefore:\n%s\nafter:\n%s", libBefore, after)
+	}
+	for _, repo := range []string{"app", "lib"} {
+		if common := joinTestCommonDir(t, filepath.Join(f.other, repo)); common != filepath.Join(root, ".bare", repo+".git") {
+			t.Fatalf("other's %s hangs off %s", repo, common)
+		}
+	}
+	inspection, err := InspectProject(root, true)
+	if err != nil || len(inspection.Repos) != 3 {
+		t.Fatalf("the project registry does not list app, web and lib: %v %+v", err, inspection.Repos)
+	}
+	for _, rel := range []string{"app/.env", "lib/.env", "gh/hosts.yml"} {
+		if _, err := os.Stat(filepath.Join(root, ".config", rel)); err != nil {
+			t.Fatalf("%s did not join the project's secrets root: %v", rel, err)
+		}
+	}
+	for _, repo := range []string{"app", "lib"} {
+		if target, err := os.Readlink(filepath.Join(f.other, repo, ".env")); err != nil || target != filepath.Join(root, ".config", repo, ".env") {
+			t.Fatalf("other's %s/.env links to %q: %v", repo, target, err)
+		}
+	}
+	for _, gone := range []string{filepath.Join(f.other, ".config"), filepath.Join(f.other, AdHocConfigDir), filepath.Join(f.other, joinStaging)} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Fatalf("%s is left over: %v", gone, err)
+		}
+	}
+	if c, err := OpenCollection(f.other); err != nil || !c.LocalProject() || !sameCanonicalPath(c.ConfigRoot, filepath.Join(root, ".config")) {
+		t.Fatalf("other does not open as a member with the project's secrets root: %v", err)
+	}
+}
+
+func TestJoinAddsALaterAdHocCollection(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	late, lateApp := joinTestLate(t, f)
+	before := joinTestHead(t, lateApp)
+	stash := adoptGit(t, lateApp, "rev-parse", "refs/stash")
+
+	detected, err := DetectInit(late)
+	if err != nil || detected.Place != InitAdHocCollection || !detected.Offers(InitJoin) || detected.Offers(InitPromote) {
+		t.Fatalf("inside a project root an ad-hoc collection should offer --join only: %v %+v", err, detected)
+	}
+	if detected, err := DetectInit(f.workspace); err != nil || detected.Place != InitProjectRoot || !detected.Offers(InitJoin) {
+		t.Fatalf("the project root should offer --join: %v %+v", err, detected)
+	}
+	dry, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitJoin, DryRun: true})
+	if err != nil || len(dry.Joins) != 1 || dry.Joins[0].Collection != late {
+		t.Fatalf("dry run from the root: %v %+v", err, dry.Joins)
+	}
+	if _, err := ApplyInit(dry); err != nil {
+		t.Fatal(err)
+	}
+	if location, _ := DiscoverLocation(late); location.Kind != LocationAdHoc {
+		t.Fatal("a dry run joined")
+	}
+	plan, err = PlanInit(InitOptions{Dir: late, Choice: InitJoin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	checkLateJoined(t, f, late, lateApp, before, stash)
+}
+
+func joinTestLate(t *testing.T, f promoteFixture) (string, string) {
+	t.Helper()
+	late := filepath.Join(f.workspace, "late")
+	if _, err := InitAdHoc(late); err != nil {
+		t.Fatal(err)
+	}
+	joinTestAdd(t, late, "file://"+filepath.Join(f.base, "remotes", "app.git"))
+	app := filepath.Join(late, "app")
+	if common := joinTestCommonDir(t, app); common != f.appOwner {
+		t.Fatalf("late's app hangs off %s, not the per-user owner", common)
+	}
+	joinTestCommit(t, app, "late-work", "late.txt")
+	fixtureFile(t, filepath.Join(app, "stashed.txt"), "stashed\n", 0o644)
+	adoptGit(t, app, "add", "stashed.txt")
+	adoptGit(t, app, "stash", "push", "-q", "-m", "late stash")
+	fixtureFile(t, filepath.Join(app, "staged.txt"), "staged\n", 0o644)
+	adoptGit(t, app, "add", "staged.txt")
+	return late, app
+}
+
+func checkLateJoined(t *testing.T, f promoteFixture, late, app, before, stash string) {
+	t.Helper()
+	owner := filepath.Join(f.workspace, ".bare", "app.git")
+	if location, err := DiscoverLocation(late); err != nil || location.Kind != LocationCollection {
+		t.Fatalf("late is not a member: %v %+v", err, location)
+	}
+	if common := joinTestCommonDir(t, app); common != owner {
+		t.Fatalf("late's app hangs off %s", common)
+	}
+	if after := joinTestHead(t, app); after != before {
+		t.Fatalf("late's app changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if got := adoptGit(t, f.workspace, "--git-dir="+owner, "log", "-g", "--format=%H", "refs/stash"); !strings.Contains(got, stash) {
+		t.Fatalf("late's stash %s is not in the project's owner:\n%s", stash, got)
+	}
+	adoptGit(t, f.workspace, "--git-dir="+owner, "rev-parse", "--verify", "late-work")
+	adoptGit(t, f.workspace, "--git-dir="+owner, "rev-parse", "--verify", "feature")
+	if entries, _ := os.ReadDir(filepath.Join(f.appOwner, "worktrees")); len(entries) != 0 {
+		t.Fatalf("the per-user owner still has worktrees: %v", entries)
+	}
+	for _, gone := range []string{filepath.Join(late, AdHocConfigDir), filepath.Join(late, joinStaging)} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Fatalf("%s is left over: %v", gone, err)
+		}
+	}
+	if again, err := DetectInit(f.workspace); err != nil || again.Offers(InitJoin) {
+		t.Fatalf("nothing should be left to join: %v %+v", err, again.Options)
+	}
+}
+
+func TestJoinResumesAfterEveryStep(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays a whole join once per interruption point")
+	}
+	for _, step := range []string{"registry", "owner", "relink", "linked", "secrets", "verified", "member", "cleaned"} {
+		t.Run(step, func(t *testing.T) {
+			f := newPromoteFixture(t, false)
+			plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ApplyInit(plan); err != nil {
+				t.Fatal(err)
+			}
+			late, app := joinTestLate(t, f)
+			before := joinTestHead(t, app)
+			stash := adoptGit(t, app, "rev-parse", "refs/stash")
+			plan, err = PlanInit(InitOptions{Dir: late, Choice: InitJoin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stop := errors.New("interrupted")
+			joinCheckpoint = func(at string) error {
+				if at == step {
+					return stop
+				}
+				return nil
+			}
+			t.Cleanup(func() { joinCheckpoint = func(string) error { return nil } })
+			if _, err := ApplyInit(plan); !errors.Is(err, stop) {
+				t.Fatalf("not interrupted at %s: %v", step, err)
+			}
+			joinCheckpoint = func(string) error { return nil }
+			for _, dir := range []string{late, app} {
+				detected, err := DetectInit(dir)
+				if err != nil || !detected.Resumed || !detected.Offers(InitJoin) {
+					t.Fatalf("interrupted join not recognized from %s: %v %+v", dir, err, detected)
+				}
+			}
+			if plan, err = PlanInit(InitOptions{Dir: app, Choice: InitJoin}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ApplyInit(plan); err != nil {
+				t.Fatalf("rerun: %v", err)
+			}
+			checkLateJoined(t, f, late, app, before, stash)
+		})
+	}
+}
+
+func TestGroupPromotionRefusesConflictsBeforeChangingAnything(t *testing.T) {
+	cases := map[string]struct {
+		setup func(t *testing.T, f promoteFixture)
+		want  string
+	}{
+		"one name for two remotes": {func(t *testing.T, f promoteFixture) {
+			registry := filepath.Join(f.other, AdHocConfigDir, adHocRegistryFile)
+			data := strings.Replace(string(mustRead(t, registry)), "remotes/app.git", "remotes/elsewhere/app.git", 1)
+			fixtureFile(t, registry, data, 0o644)
+		}, "it registers app as"},
+		"a secret that differs at one path": {func(t *testing.T, f promoteFixture) {
+			fixtureFile(t, filepath.Join(f.other, ".config", "app", ".env"), "TOKEN=other\n", 0o600)
+		}, "differs from"},
+		"a setting the project does not share": {func(t *testing.T, f promoteFixture) {
+			fixtureFile(t, mustConfigInput(filepath.Join(f.other, AdHocConfigDir)), "[status]\nreturn_merged = true\n", 0o644)
+		}, "its setting status.return_merged is not the project's"},
+		"a branch that moved apart": {func(t *testing.T, f promoteFixture) {
+			web2 := joinTestSecondWeb(t, f)
+			joinTestCommit(t, f.webCheckout, "topic", "a.txt")
+			adoptGit(t, f.webCheckout, "switch", "-q", "main")
+			joinTestCommit(t, web2, "topic", "b.txt")
+			adoptGit(t, web2, "switch", "-q", "main")
+			joinTestAdd(t, f.other, web2)
+		}, "neither contains the other"},
+		"one branch checked out twice": {func(t *testing.T, f promoteFixture) {
+			web2 := joinTestSecondWeb(t, f)
+			joinTestAdd(t, f.other, web2)
+			adoptGit(t, filepath.Join(f.source, "web"), "switch", "-q", "-c", "topic")
+			adoptGit(t, filepath.Join(f.other, "web"), "switch", "-q", "-c", "topic")
+		}, "is checked out both in"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newPromoteFixture(t, false)
+			c.setup(t, f)
+			before := joinTestSnapshot(t, f.workspace)
+			plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "Nothing was changed") {
+				t.Fatalf("not refused with %q: %v %+v", c.want, err, plan.Blocking)
+			}
+			if after := joinTestSnapshot(t, f.workspace); after != before {
+				t.Fatal("a refused plan changed files")
+			}
+		})
+	}
+}
+
+func joinTestSecondWeb(t *testing.T, f promoteFixture) string {
+	t.Helper()
+	web2 := filepath.Join(f.base, "code", "web2")
+	adoptGit(t, f.base, "clone", "-q", filepath.Join(f.base, "remotes", "web.git"), web2)
+	return web2
+}
+
+func TestPromotionNamesWhatIsInTheWay(t *testing.T) {
+	f := newPromoteFixture(t, true)
+	adoptGit(t, f.base, "clone", "-q", "--bare", filepath.Join(f.base, "remotes", "web.git"), filepath.Join(f.workspace, ".bare", "stray.git"))
+	fixtureFile(t, filepath.Join(f.workspace, ".config", "unrelated"), "x\n", 0o600)
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan.Promote
+	if p.Layout != PromoteMoveDown {
+		t.Fatalf("layout %s", p.Layout)
+	}
+	want := map[string]string{
+		"notes.txt":                         "not a collection, move it out",
+		filepath.Join(".bare", "stray.git"): "not the owner of a repository of these collections; move it out",
+		".config":                           "a secrets root none of the collections here uses",
+	}
+	for entry, detail := range want {
+		if !slices.ContainsFunc(p.InTheWay, func(e PromoteEntry) bool { return e.Entry == entry && strings.HasPrefix(e.Detail, detail) }) {
+			t.Fatalf("%s is not named with %q: %+v", entry, detail, p.InTheWay)
+		}
+	}
+	folder, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
+	if folder.Place != InitAdHocFolder || err == nil || !strings.Contains(err.Error(), "notes.txt: not a collection, move it out") {
+		t.Fatalf("from the folder: %v %+v", err, folder.Blocking)
+	}
+}
+
+func TestPromotionTakesASiblingsOwnerAlong(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	along := filepath.Join(f.workspace, ".bare", "web.git")
+	adoptGit(t, f.base, "clone", "-q", "--bare", filepath.Join(f.base, "remotes", "web.git"), along)
+	joinTestAdd(t, f.other, along)
+	libOwner := filepath.Join(f.workspace, ".bare", "lib.git")
+	adoptGit(t, f.base, "clone", "-q", "--mirror", joinTestRemote(t, f.base, "lib"), libOwner)
+	joinTestAdd(t, f.other, libOwner)
+	joinTestCommit(t, filepath.Join(f.other, "web"), "along-work", "along.txt")
+	sourceWeb, otherWeb := filepath.Join(f.source, "web"), filepath.Join(f.other, "web")
+	sourceBefore, otherBefore := joinTestHead(t, sourceWeb), adoptTestState(t, otherWeb)
+
+	folder, err := DetectInit(f.workspace)
+	if err != nil || folder.Place != InitAdHocFolder || !folder.Offers(InitPromote) {
+		t.Fatalf("the folder of ad-hoc collections: %v %+v", err, folder)
+	}
+	plan, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan.Promote
+	if p.Layout != PromoteParent || p.Root != f.workspace || len(plan.Joins) != 1 {
+		t.Fatalf("plan from the folder: %+v, joins %+v", p, plan.Joins)
+	}
+	if len(p.Along) != 2 || !slices.ContainsFunc(p.Along, func(e PromoteEntry) bool {
+		return e.Entry == filepath.Join(".bare", "web.git") && strings.Contains(e.Detail, "takes it along")
+	}) {
+		t.Fatalf("the sibling's owner is not taken along: %+v", p.Along)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	if got := adoptGit(t, f.workspace, "--git-dir="+libOwner, "config", "--get-all", "remote.origin.fetch"); got != "+refs/heads/*:refs/remotes/origin/*" {
+		t.Fatalf("the mirror taken along for a repository only other has fetches %q", got)
+	}
+	if _, err := gitOutput("--git-dir="+libOwner, "config", "--get", "remote.origin.mirror"); err == nil {
+		t.Fatal("the owner taken along is still a mirror")
+	}
+	for _, worktree := range []string{sourceWeb, otherWeb} {
+		if common := joinTestCommonDir(t, worktree); common != along {
+			t.Fatalf("%s hangs off %s, not the owner taken along", worktree, common)
+		}
+	}
+	if after := joinTestHead(t, sourceWeb); after != sourceBefore {
+		t.Fatalf("source's web changed:\nbefore:\n%s\nafter:\n%s", sourceBefore, after)
+	}
+	if after := adoptTestState(t, otherWeb); strings.Split(after, "\n--\n")[1] != strings.Split(otherBefore, "\n--\n")[1] {
+		t.Fatalf("other's web changed:\nbefore:\n%s\nafter:\n%s", otherBefore, after)
+	}
+	adoptGit(t, f.workspace, "--git-dir="+along, "rev-parse", "--verify", "along-work")
+	if got := adoptGit(t, f.workspace, "--git-dir="+along, "config", "--get-all", "remote.origin.fetch"); got != "+refs/heads/*:refs/remotes/origin/*" {
+		t.Fatalf("the owner taken along fetches %q", got)
+	}
+	if got := adoptGit(t, f.webCheckout, "worktree", "list", "--porcelain"); strings.Count(got, "worktree ") != 1 {
+		t.Fatalf("the user's checkout still lists source's worktree:\n%s", got)
+	}
+	for _, dir := range []string{f.source, f.other} {
+		if location, err := DiscoverLocation(dir); err != nil || location.Kind != LocationCollection {
+			t.Fatalf("%s is not a member: %v %+v", dir, err, location)
+		}
+	}
+}
+
+func TestStatusSnapshotSaysAdHocUntilPromoted(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	snapshotOf := func(dir string) (StatusSnapshot, string) {
+		t.Helper()
+		c, err := OpenCollection(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := c.StatusLocalSnapshot(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot, string(data)
+	}
+	if snapshot, data := snapshotOf(f.source); !snapshot.AdHoc || !strings.Contains(data, `"ad_hoc":true`) {
+		t.Fatalf("an ad-hoc collection is not reported ad-hoc: %s", data)
+	}
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{f.source, f.other} {
+		if c, err := OpenCollection(dir); err != nil || c.AdHoc {
+			t.Fatalf("%s still opens as ad-hoc after promotion: %v", dir, err)
+		}
+	}
+}
+
+func TestPromotionMovesTheLinksOfASiblingSharingItsSecretsRoot(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	shared := filepath.Join(f.source, ".config")
+	fixtureFile(t, mustConfigInput(filepath.Join(f.other, AdHocConfigDir)), "[secrets]\nroot = \""+shared+"\"\nallow_external = true\n", 0o644)
+	if _, err := RepairGeneratedEnvironment(f.other, false); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, filepath.Join(shared, "app", ".env"), "TOKEN=fixture\n", 0o600)
+	joinTestLink(t, f.other)
+	link := filepath.Join(f.other, "app", ".env")
+	if target, err := os.Readlink(link); err != nil || target != filepath.Join(shared, "app", ".env") {
+		t.Fatalf("fixture: other's app/.env links to %q: %v", target, err)
+	}
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(link); err != nil || target != filepath.Join(f.workspace, ".config", "app", ".env") {
+		t.Fatalf("other's app/.env links to %q after promotion: %v", target, err)
+	}
+	if data, err := os.ReadFile(link); err != nil || string(data) != "TOKEN=fixture\n" {
+		t.Fatalf("other's app/.env does not resolve: %q %v", data, err)
+	}
+}

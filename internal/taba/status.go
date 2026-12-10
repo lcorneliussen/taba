@@ -32,6 +32,7 @@ type StatusSnapshot struct {
 	// Standalone marks the status of one Git checkout outside every
 	// collection: Collection names the checkout's folder.
 	Standalone bool           `json:"standalone,omitempty"`
+	AdHoc      bool           `json:"ad_hoc,omitempty"`
 	StaleCount int            `json:"stale_count"`
 	Repos      []StatusRepo   `json:"repos"`
 	PRs        []StatusPRRow  `json:"prs"`
@@ -394,6 +395,7 @@ func (c *Context) statusLocalSnapshot(all, includeChoices bool) (StatusSnapshot,
 		snapshot.Collection = filepath.Base(c.Collection)
 	}
 	snapshot.Standalone = c.Standalone
+	snapshot.AdHoc = c.AdHoc && !c.Standalone && !all
 	report, targets, err := c.CatchUpInventory(CatchUpOptions{All: all, DryRun: true})
 	if err != nil {
 		return snapshot, err

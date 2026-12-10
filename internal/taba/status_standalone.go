@@ -32,6 +32,8 @@ import (
 const (
 	StatusStandaloneLabel = "standalone repository"
 	StatusStandaloneNote  = StatusStandaloneLabel + ", not a worktree collection"
+	StatusAdHocLabel      = "ad-hoc"
+	StatusAdHocNote       = "ad-hoc collection, not a member of a project"
 )
 
 // StatusOutsideCollection reports whether discovery from start would end

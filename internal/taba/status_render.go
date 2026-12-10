@@ -207,6 +207,8 @@ func (s StatusSnapshot) markdown(includePRs bool) string {
 	b.WriteString("\n")
 	if s.Standalone {
 		b.WriteString("_" + StatusStandaloneNote + "._\n\n")
+	} else if s.AdHoc {
+		b.WriteString("_" + StatusAdHocNote + "._\n\n")
 	}
 	b.WriteString("## Repos\n\n")
 	if len(s.Repos) == 0 {
