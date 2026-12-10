@@ -200,6 +200,7 @@ type joinTarget struct {
 	settingFiles          map[string]string
 	repos                 map[string]Repo
 	owners                map[string]*plannedOwner
+	stray                 map[string]bool
 	files                 map[string]string
 }
 
@@ -385,7 +386,7 @@ func (t *joinTarget) land(member string, r *JoinRepo) []string {
 	o := t.owners[r.Name]
 	if o == nil {
 		var err error
-		if exists(r.Owner) {
+		if exists(r.Owner) && !t.stray[r.Name] {
 			o, err = readPlannedOwner(r.Owner, true)
 		} else {
 			o, err = readPlannedOwner(r.From, false)

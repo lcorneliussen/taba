@@ -931,3 +931,20 @@ func TestJoinRendersSettingsAnEarlierRunMerged(t *testing.T) {
 		}
 	}
 }
+
+func TestPromotionComparesNothingWithAnOwnerInTheWay(t *testing.T) {
+	f := newPromoteFixture(t, false)
+	stray := filepath.Join(f.workspace, ".bare", "app.git")
+	adoptGit(t, f.base, "clone", "-q", "--bare", filepath.Join(f.base, "remotes", "app.git"), stray)
+	tree := adoptGit(t, f.base, "--git-dir="+stray, "rev-parse", "main^{tree}")
+	apart := adoptGit(t, f.base, "--git-dir="+stray, "commit-tree", tree, "-m", "apart")
+	adoptGit(t, f.base, "--git-dir="+stray, "update-ref", "refs/heads/feature", apart)
+
+	plan, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote, DryRun: true})
+	if err == nil || !slices.Contains(plan.Blocking, filepath.Join(".bare", "app.git")+": not the owner of a repository of these collections; move it out") {
+		t.Fatalf("the unused owner is not named as in the way: %v %+v", err, plan.Blocking)
+	}
+	if slices.ContainsFunc(plan.Blocking, func(b string) bool { return strings.Contains(b, "neither contains the other") }) {
+		t.Fatalf("branches are compared with an owner that is in the way: %+v", plan.Blocking)
+	}
+}

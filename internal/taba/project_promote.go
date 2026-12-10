@@ -49,6 +49,7 @@ type PromotePlan struct {
 	GroupBlocking []string       `json:"group_blocking,omitempty"`
 	ConfigReason  string         `json:"config_reason,omitempty"`
 	joins         []*JoinPlan
+	stray         map[string]bool
 }
 
 type PromoteEntry struct {
@@ -434,6 +435,12 @@ func inspectPromotion(source, name string, inPlace bool) (*PromotePlan, []string
 		p.Layout, p.Root, p.Name, p.Collection = PromoteParent, parent, filepath.Base(c.Collection), c.Collection
 		p.SharedSecrets = exists(parentConfig)
 		p.Siblings, p.Kept, p.Along, p.InTheWay = siblings, kept, along, inTheWay
+		p.stray = map[string]bool{}
+		for _, e := range inTheWay {
+			if owner, ok := strings.CutSuffix(e.Entry, ".git"); ok && filepath.Dir(owner) == ".bare" {
+				p.stray[filepath.Base(owner)] = true
+			}
+		}
 		p.KeptVersion = keptCLIVersion(parent, kept)
 		if name != "" && name != p.Name {
 			return nil, nil, fmt.Errorf("the collection keeps its folder %s when its parent becomes the project root; --collection applies only when it moves one level down", p.Name)
@@ -505,7 +512,7 @@ func inspectPromotion(source, name string, inPlace bool) (*PromotePlan, []string
 				repo.From = from
 			}
 		}
-		repo.Along = p.Layout == PromoteParent && exists(repo.Owner)
+		repo.Along = p.Layout == PromoteParent && exists(repo.Owner) && !p.stray[r.Name]
 		dir := c.WorktreeDir(r.Name)
 		if exists(filepath.Join(dir, ".git")) {
 			if !withinPath(c.Collection, dir) || filepath.Dir(dir) != c.Collection {
@@ -578,7 +585,7 @@ func inspectPromotion(source, name string, inPlace bool) (*PromotePlan, []string
 }
 
 func promotedJoinTarget(p *PromotePlan, c *Context, scope ResolvedScope) (*joinTarget, []string, error) {
-	t := &joinTarget{root: p.Root, config: c.Harness, repos: map[string]Repo{}, owners: map[string]*plannedOwner{}}
+	t := &joinTarget{root: p.Root, config: c.Harness, repos: map[string]Repo{}, owners: map[string]*plannedOwner{}, stray: p.stray}
 	if err := t.readSettings(p.Name); err != nil {
 		return nil, nil, err
 	}
