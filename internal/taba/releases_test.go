@@ -21,10 +21,6 @@ func TestEmbeddedReleaseNotes(t *testing.T) {
 		t.Fatalf("missing historical or upcoming notes: %d documents", len(notes))
 	}
 	for i, note := range notes {
-		// 0.1.x notes keep their original "# wtc" heading; from 0.2.0-0 on,
-		// pre-releases included, notes are headed with branding.Product or,
-		// as the tag workflow also accepts, the "taba/wtc" label. Only notes released
-		// before 0.2.12 use that label; the check accepts it for any 0.2 note.
 		headers := []string{
 			"# " + branding.Product + " " + note.Version + "\n",
 			"# taba/wtc " + note.Version + "\n", // taba:allow-wtc: the label of notes released before 0.2.12

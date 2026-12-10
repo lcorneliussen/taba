@@ -11,8 +11,7 @@ import (
 )
 
 // Product names the project in release-note headings, status headers and the
-// status snapshot's CLI line. It is taba from 0.2.12, while the wtc command
-// still works (#375).
+// status snapshot's CLI line.
 const Product = "taba"
 
 // Name follows argv[0], including symlinks and dev-build handovers. Unknown
