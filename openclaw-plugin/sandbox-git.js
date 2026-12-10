@@ -79,7 +79,6 @@ const MAX_BUNDLE = 512 * 1024 * 1024;
 // startSandboxGit listens on host:port. run is the plugin's command runner;
 // openclaw is the argv that runs the openclaw CLI; collectionOf and
 // worktreeOf are the plugin's.
-// cli names the command to run: taba, or wtc on a gateway without taba.
 export function startSandboxGit({ host, port, run, cli = async () => "taba", openclaw, listSessionEntries, collectionOf, worktreeOf, projectsByAgent, logger }) {
   let containers = { at: 0, byAddress: new Map() };
   // Running sandbox containers by their addresses, asked again at most every

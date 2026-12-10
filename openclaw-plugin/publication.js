@@ -22,7 +22,6 @@ export function publicationFolder(stateDir, name, worktree) {
 
 // onChange is told whenever an enlisting settles: collection tracking, which
 // wtc status reads, may have changed.
-// cli names the command to run: taba, or wtc on a gateway without taba.
 export function registerPublicationBridge(api, {run,cli=async()=>"taba",getSessionEntry,stateDir,dispatch=nativeDispatch,onChange=()=>{}}) {
   const queue=path.join(stateDir,"plugins","wtc","publication-receipts");
   const running=new Map(), retried=new Map();

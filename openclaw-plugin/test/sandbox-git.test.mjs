@@ -86,6 +86,7 @@ test("a sandbox container is served its session, cannot push, and delivers its b
       if (argv[2] === "sandbox-deliver") return { code: 0, stdout: JSON.stringify({ branch: "openclaw/x", head: "c", commits: 1, merges: 0 }), stderr: "" };
       return { code: 1, stdout: "", stderr: "unexpected" };
     },
+    cli: async () => "wtc", // taba:allow-wtc: the fallback to the old command name
     openclaw: ["openclaw"],
     listSessionEntries: async ({ agentId }) => (agentId === "dev" ? [
       { sessionKey: "s1", entry: { worktree: { id: "w1", branch: "openclaw/x" }, projectId: "api", workspaceDir: "/wt/api" } },
@@ -100,6 +101,7 @@ test("a sandbox container is served its session, cannot push, and delivers its b
     const session = await (await fetch(`${base}/wtc/session`)).json();
     assert.deepEqual([session.repo, session.branch, session.repos], ["api", "openclaw/x", ["api"]]);
     assert.equal(asked.find((a) => a.argv.includes("sandbox-session")).cwd, "/wt/api");
+    assert.match(asked.find((a) => a.argv.includes("sandbox-session")).argv, /^wtc openclaw sandbox-session$/); // taba:allow-wtc: the fallback to the old command name
 
     const push = await fetch(`${base}/api/info/refs?service=git-receive-pack`);
     assert.equal(push.status, 403);
@@ -112,6 +114,7 @@ test("a sandbox container is served its session, cannot push, and delivers its b
     const deliver = asked.find((a) => a.argv.includes("sandbox-deliver"));
     assert.match(deliver.argv, new RegExp(`--commit ${"a".repeat(40)} --bundle \\S+branch\\.bundle$`));
     assert.equal(deliver.cwd, "/wt/api");
+    assert.match(deliver.argv, /^wtc openclaw sandbox-deliver /); // taba:allow-wtc: the fallback to the old command name
     assert.ok(inspected > before, "a delivery did not ask Docker again who the address is");
   } finally {
     server.close();
