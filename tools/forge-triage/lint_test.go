@@ -318,8 +318,12 @@ func TestReleaseGateWarnsForAnRC(t *testing.T) {
 	}
 	w.release = "v1.1.0-rc.1"
 	w.notes = []NoteRef{{Issue: 1, File: "1.1.0-rc.2.md", Release: "1.1.0-rc.2", Version: "1.1.0"}}
-	if _, err := LintRelease(w.s, &ReleaseMap{}, w.notes, w.release, &LintConfig{}); err == nil {
-		t.Error("a later rc's notes do not belong to an earlier tag")
+	r, err := LintRelease(w.s, &ReleaseMap{}, w.notes, w.release, &LintConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := has(r, "release-milestone"); f == nil || f.Issue != 0 || f.Severity != Warning {
+		t.Errorf("a later rc's notes do not belong to an earlier tag: %+v", r.Findings)
 	}
 }
 
@@ -441,6 +445,21 @@ func TestOneVersionChecksOnlyTouchedIssues(t *testing.T) {
 	}
 }
 
+func TestReleaseGateWithoutIssueLinksWarnsForAnRC(t *testing.T) {
+	w := newWorld()
+	w.issue(2, "closed", "1.1.0")
+	for tag, errors := range map[string]int{"v1.1.0-rc.1": 0, "v1.1.0": 2} {
+		w.release = tag
+		r := w.lint(t)
+		if r.Errors() != errors || has(r, "release-milestone") == nil {
+			t.Errorf("%s: %d errors, findings %+v", tag, r.Errors(), r.Findings)
+		}
+		if tag == "v1.1.0" && has(r, "release-unaccounted") == nil {
+			t.Errorf("%s: the delivered #2 is not reported", tag)
+		}
+	}
+}
+
 func TestReleaseGateIgnoresOtherTags(t *testing.T) {
 	w := newWorld()
 	w.release = "v1.1.0-beta.1"
@@ -470,14 +489,14 @@ func TestLintCommandStagedHook(t *testing.T) {
 	}
 	run := func(args ...string) (string, error) {
 		var out strings.Builder
-		err := runEnv(append([]string{"lint", "-offline", "-staged", "-git", repo}, args...), &out, env{api: refuseNetwork{t}, now: fixedNow})
+		err := runEnv(append([]string{"lint", "-offline", "-staged", "-git", repo, "-repo", "example/widget"}, args...), &out, env{api: refuseNetwork{t}, now: fixedNow})
 		return out.String(), err
 	}
 	write("589-x.md", string(fragment("589", "pull").Data))
 	if out, err := run(); err != nil || out != "" {
 		t.Fatalf("nothing staged: out %q, err %v", out, err)
 	}
-	write("7-ok.md", "## Status\n\n- **x** ([#7](https://github.com/lcorneliussen/taba/issues/7)).\n")
+	write("7-ok.md", string(fragment("7", "issues").Data))
 	git("add", filepath.Join(notesDir, "unreleased", "7-ok.md"))
 	if out, err := run(); err != nil || !strings.Contains(out, "0 error(s)") {
 		t.Fatalf("a good staged fragment beside an unstaged bad one: out %q, err %v", out, err)
@@ -487,7 +506,21 @@ func TestLintCommandStagedHook(t *testing.T) {
 	if err == nil || !strings.Contains(out, "589-x.md") || !strings.Contains(out, "fragment-issue") {
 		t.Fatalf("a bad staged fragment: out %q, err %v", out, err)
 	}
-	if _, err := run("-config", filepath.Join(repo, "missing.json")); err == nil || !strings.Contains(err.Error(), "missing.json") {
-		t.Fatalf("an explicit missing -config must fail, got %v", err)
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	if _, err := run("-config", missing); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("an explicit missing -config must fail naming %s, got %v", missing, err)
+	}
+	config := filepath.Join(t.TempDir(), "lint.json")
+	if err := os.WriteFile(config, []byte(`{"exclusions":[{"issue":0,"milestone":"x","date":"2026-01-01","reason":"r"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("-config", config); err == nil {
+		t.Fatal("want the fragment still failing")
+	}
+	if err := os.WriteFile(config, []byte(`{"exclusions":[{"milestone":"x","date":"bad","reason":"r"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("-config", config); err == nil || !strings.Contains(err.Error(), config) {
+		t.Fatalf("an absolute -config must be read from its own path, got %v", err)
 	}
 }

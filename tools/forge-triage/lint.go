@@ -476,7 +476,7 @@ func LintRelease(s *Snapshot, m *ReleaseMap, notes []NoteRef, tag string, cfg *L
 		}
 	}
 	if len(named) == 0 {
-		return nil, fmt.Errorf("no release notes for %s name an issue; is internal/taba/release-notes/%s.md committed?", tag, strings.TrimPrefix(tag, "v"))
+		l.add(Finding{Check: "release-milestone", Severity: severity, Milestone: rel.Version, Message: fmt.Sprintf("no %s release note links an issue", rel.Version), Fix: "link the issue each entry delivers, next to its PR"})
 	}
 	for n, file := range named {
 		issue := s.Issue(n)

@@ -128,7 +128,7 @@ or the release aftermath.
 ```sh
 go run ./tools/forge-triage lint -snapshot "$now"                       # the whole contract
 go run ./tools/forge-triage lint -snapshot "$now" -release v0.2.12      # the release gate
-go run ./tools/forge-triage lint -offline                               # what the checkout proves
+go run ./tools/forge-triage lint -offline                               # release-note files only, no network
 ```
 
 It runs in three places:
