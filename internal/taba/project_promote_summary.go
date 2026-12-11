@@ -120,7 +120,7 @@ func summarizePromotion(p *PromotePlan) *PromoteSummary {
 		members = append(members, m)
 	}
 	for _, m := range members {
-		if root := roots[m]; root != "" && !sameCanonicalPath(root, projectSecrets) {
+		if root := roots[m]; root != "" {
 			owned[m.Name] = gather(root)
 			if m.SecretsChange != "" {
 				for rel := range owned[m.Name] {
@@ -208,6 +208,7 @@ func summarizeOwners(p *PromotePlan) []PromoteOwner {
 			case sameCanonicalPath(r.From, r.Owner):
 				o.Here = true
 			default:
+				o.Here = o.Here || !r.Mirror && o.Copied == "" && exists(r.Owner)
 				take(o, r.From, r.Mirror)
 			}
 		}
