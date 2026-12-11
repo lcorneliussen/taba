@@ -686,10 +686,30 @@ func TestAttachReusesRegisteredProjectRepository(t *testing.T) {
 		!strings.Contains(err.Error(), "mise.toml, which overrides .mise/config.toml") {
 		t.Fatalf("expected both attach conflicts, got %v", err)
 	}
-	writeFile(t, registry, string(saved))
-	if err := os.Remove(override); err != nil {
-		t.Fatal(err)
+	config := filepath.Join(root, ".taba", "config", "taba.toml")
+	writeFile(t, config, "[secrets]\n")
+	if _, _, err := initCLI(t, root, "init", "--remote", project, "--dry-run", "--json"); err == nil ||
+		!strings.Contains(err.Error(), "local registry lists example-project with remote") ||
+		!strings.Contains(err.Error(), "has its own configuration") {
+		t.Fatalf("expected both registry and configuration conflicts, got %v", err)
 	}
+	for _, path := range []string{config, override} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ownerEntry := "    remote: " + project
+	explicitOwner := ownerEntry + "\n    owner: "
+	if !strings.Contains(string(saved), ownerEntry) {
+		t.Fatalf("could not find the project entry in %s", registry)
+	}
+	wrongOwner := filepath.Join(root, ".bare", "app.git")
+	writeFile(t, registry, strings.Replace(string(saved), ownerEntry, explicitOwner+wrongOwner, 1))
+	if _, _, err := initCLI(t, root, "init", "--remote", project, "--dry-run", "--json"); err == nil ||
+		!strings.Contains(err.Error(), "local registry lists example-project with owner") {
+		t.Fatalf("expected owner conflict, got %v", err)
+	}
+	writeFile(t, registry, strings.Replace(string(saved), ownerEntry, explicitOwner+owner, 1))
 
 	out, _, err := initCLI(t, root, "init", "--remote", project, "--dry-run", "--json")
 	if err != nil {

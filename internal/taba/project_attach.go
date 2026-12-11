@@ -80,10 +80,10 @@ func localProjectRepos(root string) ([]Repo, error) {
 
 func checkAttachRepository(repo Repo, remote, owner string) error {
 	if !sameRemote(repo.Remote, remote) {
-		return fmt.Errorf("the local registry lists %s with remote %s, not %s", repo.Name, repo.Remote, remote)
+		return fmt.Errorf("the local registry lists %s with remote %s, not %s; check .taba/config/repos.yml and the requested remote before attaching", repo.Name, repo.Remote, remote)
 	}
 	if repo.Owner != "" && !sameCanonicalPath(repo.Owner, owner) {
-		return fmt.Errorf("the local registry lists %s with owner %s, not %s", repo.Name, repo.Owner, owner)
+		return fmt.Errorf("the local registry lists %s with owner %s, not %s; resolve the owner in .taba/config/repos.yml before attaching", repo.Name, repo.Owner, owner)
 	}
 	return nil
 }
