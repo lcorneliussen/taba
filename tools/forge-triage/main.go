@@ -99,6 +99,7 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 		offline := fs.Bool("offline", false, "check only the release-note files in the checkout, without the forge (-snapshot optional)")
 		staged := fs.Bool("staged", false, "with -offline: check only the release-note files staged for commit (their working-tree content), in the default notes directory")
 		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
+		repo := fs.String("repo", defaultRepo, "with -offline and no -snapshot: the repository whose issue links count")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -111,7 +112,7 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 		if err != nil {
 			return err
 		}
-		r, err := lint(*snapshot, *gitDir, *notes, *release, *offline, *staged, cfg)
+		r, err := lint(*snapshot, *gitDir, *notes, *release, *repo, *offline, *staged, cfg)
 		if err != nil || r == nil {
 			return err
 		}
@@ -144,7 +145,7 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 	return errors.New(usage)
 }
 
-func lint(snapshot, gitDir, notes, release string, offline, staged bool, cfg *LintConfig) (*LintResult, error) {
+func lint(snapshot, gitDir, notes, release, repo string, offline, staged bool, cfg *LintConfig) (*LintResult, error) {
 	if notes == "" {
 		notes = filepath.Join(gitDir, notesDir)
 	}
@@ -167,7 +168,6 @@ func lint(snapshot, gitDir, notes, release string, offline, staged bool, cfg *Li
 				return nil, err
 			}
 		}
-		repo := defaultRepo
 		if s != nil {
 			repo = s.Repo
 		}
