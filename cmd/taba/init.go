@@ -30,7 +30,7 @@ type initFlags struct {
 	remote                string
 	collection, ref       string
 	config                []string
-	yes, dryRun           bool
+	yes, dryRun, verbose  bool
 }
 
 func addInitCommand(root *cobra.Command, asJSON *bool) {
@@ -111,9 +111,12 @@ it selects is reused rather than pinned a second time. Any other file is
 named in the refusal.
 
 Every choice shows its plan, what gets created, moved or cloned, and asks
-before writing. Without a terminal, give the choice as a flag and --yes to
-apply, or --dry-run to only show the plan; with no choice flag init lists
-the options and exits non-zero. It never prompts or picks for you there.
+before writing. A promotion's plan is a summary first: whose settings become
+the project's, the secrets root and which members' secrets change, each
+owner once and the members' worktrees; --verbose lists every step. Without a
+terminal, give the choice as a flag and --yes to apply, or --dry-run to only
+show the plan; with no choice flag init lists the options and exits
+non-zero. It never prompts or picks for you there.
 
 {{command}} init and {{command}} project init are the same command. One
 standalone collection, what {{command}} init used to make, is
@@ -137,6 +140,7 @@ standalone collection, what {{command}} init used to make, is
 	cmd.Flags().StringVar(&f.ref, "ref", "", "With --remote: start the first collection's project repository at this ref, such as origin/main (default: the ref its registry declares); with --adopt: the repository's development base (default: what origin/HEAD names, else origin/main or origin/master)")
 	cmd.Flags().BoolVarP(&f.yes, "yes", "y", false, "Apply the plan without asking")
 	cmd.Flags().BoolVar(&f.dryRun, "dry-run", false, "Show the plan and change nothing")
+	cmd.Flags().BoolVar(&f.verbose, "verbose", false, "List every step of the plan; a promotion otherwise shows its summary")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := refuseUnderGateway("init"); err != nil {
 			return err
@@ -202,35 +206,35 @@ func runInit(dir string, f initFlags, asJSON bool) error {
 	in := bufio.NewReader(initInput)
 	plan, err := taba.PlanInit(opt)
 	if err != nil {
-		return emitInit(plan, err, asJSON)
+		return emitInit(plan, err, asJSON, f.verbose)
 	}
 	if choice == "" {
 		switch {
 		case plan.Initialized():
-			return emitInit(plan, nil, asJSON)
+			return emitInit(plan, nil, asJSON, f.verbose)
 		case plan.Refused():
-			return emitInit(plan, errors.New(refusal(plan)), asJSON)
+			return emitInit(plan, errors.New(refusal(plan)), asJSON, f.verbose)
 		case !interactive:
-			return emitInit(plan, fmt.Errorf("no choice given and no terminal to ask on: rerun with one of %s", optionFlags(plan)), asJSON)
+			return emitInit(plan, fmt.Errorf("no choice given and no terminal to ask on: rerun with one of %s", optionFlags(plan)), asJSON, f.verbose)
 		}
-		fmt.Fprint(os.Stderr, initText(plan))
+		fmt.Fprint(os.Stderr, initTextAs(plan, initViewFor(os.Stderr, f.verbose)))
 		opt.Choice, opt.Remote, err = askInitChoice(plan, in)
 		if err != nil {
 			return err
 		}
 		if plan, err = taba.PlanInit(opt); err != nil {
-			return emitInit(plan, err, asJSON)
+			return emitInit(plan, err, asJSON, f.verbose)
 		}
 	}
 	// On a terminal, adoption asks which configuration candidates move and
 	// whether to attach a project repository. Either flag, --config or
 	// --remote, means the choices were made: then nothing is asked.
 	if interactive && !f.dryRun && !f.yes && plan.Choice == taba.InitAdopt && !plan.Resumed && plan.Adopt != nil && len(f.config) == 0 && f.remote == "" {
-		fmt.Fprint(os.Stderr, initText(plan))
+		fmt.Fprint(os.Stderr, initTextAs(plan, initViewFor(os.Stderr, f.verbose)))
 		opt.Config, opt.Remote = askAdoptDetails(plan, in)
 		if len(opt.Config) > 0 || opt.Remote != "" {
 			if plan, err = taba.PlanInit(opt); err != nil {
-				return emitInit(plan, err, asJSON)
+				return emitInit(plan, err, asJSON, f.verbose)
 			}
 		}
 	}
@@ -238,28 +242,32 @@ func runInit(dir string, f initFlags, asJSON bool) error {
 		if name := askPromoteName(plan, in); name != "" {
 			opt.Collection = name
 			if plan, err = taba.PlanInit(opt); err != nil {
-				return emitInit(plan, err, asJSON)
+				return emitInit(plan, err, asJSON, f.verbose)
 			}
 		}
 	}
 	if f.dryRun {
-		return emitInit(plan, nil, asJSON)
+		return emitInit(plan, nil, asJSON, f.verbose)
 	}
 	if !f.yes {
 		if !interactive {
-			return emitInit(plan, errors.New("nothing was changed: add --yes to apply this plan, or --dry-run to only show it"), asJSON)
+			return emitInit(plan, errors.New("nothing was changed: add --yes to apply this plan, or --dry-run to only show it"), asJSON, f.verbose)
 		}
-		fmt.Fprint(os.Stderr, initText(plan))
+		fmt.Fprint(os.Stderr, initTextAs(plan, initViewFor(os.Stderr, f.verbose)))
 		if !askYes(in, "Apply this plan?") {
 			return errors.New("nothing was changed")
 		}
 	}
 	plan, err = taba.ApplyInit(plan)
-	return emitInit(plan, err, asJSON)
+	return emitInit(plan, err, asJSON, f.verbose)
 }
 
-func emitInit(plan taba.InitPlan, err error, asJSON bool) error {
-	summary := initText(plan)
+func emitInit(plan taba.InitPlan, err error, asJSON, verbose bool) error {
+	view := initView{verbose: verbose}
+	if !asJSON {
+		view = initViewFor(os.Stdout, verbose)
+	}
+	summary := initTextAs(plan, view)
 	if plan.Applied {
 		summary = appliedText(plan)
 	}
@@ -362,6 +370,10 @@ func askYes(in *bufio.Reader, question string) bool {
 // initText explains what init found, what it offers and, once chosen, the
 // plan. Paths inside the folder are shown relative to it.
 func initText(plan taba.InitPlan) string {
+	return initTextAs(plan, initView{})
+}
+
+func initTextAs(plan taba.InitPlan, v initView) string {
 	var b strings.Builder
 	where := plan.Directory
 	if plan.Collection != "" {
@@ -384,15 +396,15 @@ func initText(plan taba.InitPlan) string {
 	switch len(plan.Blocking) {
 	case 0:
 	case 1:
-		fmt.Fprintf(&b, "In the way: %s\n", plan.Blocking[0])
+		fmt.Fprintf(&b, "%s %s\n", v.paint(initToneBlocker, "In the way:"), plan.Blocking[0])
 	default:
-		b.WriteString("In the way:\n")
+		b.WriteString(v.paint(initToneBlocker, "In the way:") + "\n")
 		for _, blocker := range plan.Blocking {
 			fmt.Fprintf(&b, "  %s\n", blocker)
 		}
 	}
 	if plan.Promote != nil && plan.Promote.Layout == taba.PromoteMoveDown && len(plan.Promote.InTheWay) > 0 {
-		fmt.Fprintf(&b, "Not in place: %s cannot become the project root, because of:\n", filepath.Dir(plan.Promote.Source))
+		fmt.Fprintf(&b, "%s %s cannot become the project root, because of:\n", v.paint(initToneWarning, "Not in place:"), filepath.Dir(plan.Promote.Source))
 		for _, e := range plan.Promote.InTheWay {
 			fmt.Fprintf(&b, "  %s: %s\n", e.Entry, e.Detail)
 		}
@@ -410,18 +422,22 @@ func initText(plan taba.InitPlan) string {
 			fmt.Fprintf(&b, "  %d. %-15s %s%s\n", i+1, o.Flag, o.Label, note)
 		}
 	}
-	if plan.Choice != "" {
+	if plan.Choice != "" && (len(plan.Steps) > 0 || promoteSummaryShown(plan, v)) {
 		mode := "Plan"
 		if plan.DryRun {
 			mode = "Plan (dry run, nothing is changed)"
 		}
 		fmt.Fprintf(&b, "%s for --%s:\n", mode, plan.Choice)
-		for _, s := range plan.Steps {
-			done := ""
-			if s.Done {
-				done = " (already done)"
+		if promoteSummaryShown(plan, v) {
+			writePromoteSummary(&b, plan, v)
+		} else {
+			for _, s := range plan.Steps {
+				done := ""
+				if s.Done {
+					done = " (already done)"
+				}
+				fmt.Fprintf(&b, "  %s %s — %s%s\n", v.paint(actionTone(s.Action), fmt.Sprintf("%-8s", s.Action)), displayPath(plan.Directory, s.Path), s.Detail, done)
 			}
-			fmt.Fprintf(&b, "  %-8s %s — %s%s\n", s.Action, displayPath(plan.Directory, s.Path), s.Detail, done)
 		}
 	}
 	if len(plan.Next) > 0 && (plan.Choice == "" || plan.DryRun) {
