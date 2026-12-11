@@ -444,7 +444,7 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 // The initiating shell's WTC_HARNESS_REPO may name a different collection.
 // Resolve identity from each target's own Git owner or origin first.
 func (c *Context) catchUpHarnessRepo() (string, error) {
-	if c.AdHoc {
+	if c.AdHoc || c.LocalProject() {
 		return "", nil
 	}
 	owner, err := gitOutputContext(c.resourceContext(), "-C", c.Harness, "rev-parse", "--path-format=absolute", "--git-common-dir")
