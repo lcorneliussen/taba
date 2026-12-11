@@ -249,6 +249,18 @@
       "labels": [],
       "milestone": "0.2.0",
       "comments": []
+    },
+    {
+      "number": 25,
+      "title": "A slice in a release candidate",
+      "state": "open",
+      "author": "maintainer",
+      "created_at": "2026-01-06T00:00:00Z",
+      "updated_at": "2026-01-12T00:00:00Z",
+      "labels": [
+        "status:in-progress"
+      ],
+      "comments": []
     }
   ],
   "pulls": [
@@ -446,6 +458,18 @@
       "closing_issues": [
         24
       ]
+    },
+    {
+      "number": 15,
+      "title": "Twenty-five, part one",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-12T00:00:00Z",
+      "merged_at": "2026-01-12T00:00:00Z",
+      "head_ref": "25-slice",
+      "base_ref": "main",
+      "merge_commit": "@c7"
     }
   ],
   "milestones": [
@@ -469,6 +493,12 @@
       "title": "0.3.0",
       "state": "open",
       "open_issues": 1
+    },
+    {
+      "number": 4,
+      "title": "0.4.0",
+      "state": "open",
+      "open_issues": 0
     }
   ],
   "labels": [
