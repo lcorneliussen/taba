@@ -507,7 +507,7 @@ func TestLintCommandStagedHook(t *testing.T) {
 		t.Fatalf("a bad staged fragment: out %q, err %v", out, err)
 	}
 	missing := filepath.Join(t.TempDir(), "missing.json")
-	if _, err := run("-config", missing); err == nil || !strings.Contains(err.Error(), missing) {
+	if _, err := run("-config", missing); err == nil || !strings.Contains(err.Error(), "open "+missing+":") {
 		t.Fatalf("an explicit missing -config must fail naming %s, got %v", missing, err)
 	}
 	config := filepath.Join(t.TempDir(), "lint.json")
@@ -520,7 +520,7 @@ func TestLintCommandStagedHook(t *testing.T) {
 	if err := os.WriteFile(config, []byte(`{"exclusions":[{"milestone":"x","date":"bad","reason":"r"}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run("-config", config); err == nil || !strings.Contains(err.Error(), config) {
+	if _, err := run("-config", config); err == nil || !strings.HasPrefix(err.Error(), config+": ") {
 		t.Fatalf("an absolute -config must be read from its own path, got %v", err)
 	}
 }
