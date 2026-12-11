@@ -30,12 +30,17 @@ Release 0.2.0.
 | #21 | Closed before its stable release | closed | – | unreleased | closed-unreleased | #12 | – |
 | #22 | In a release candidate | open | status:prereleased | 0.3.0 (v0.3.0-rc.1) | prereleased | #13 | – |
 
+## 0.4.0 (open)
+
+No issues.
+
 ## No milestone (open issues)
 
 | Issue | Title | State | Labels | Version | Delivery | Slices | Last delivery note |
 |---|---|---|---|---|---|---|---|
 | #16 | Sixteen, in progress | open | status:in-progress | – | none | – | – |
 | #20 | Filed by execution | open | bug | – | none | – | – |
+| #25 | A slice in a release candidate | open | status:in-progress | 0.3.0 (v0.3.0-rc.1) | partial; branch-only | #15 | – |
 
 ## Not in the snapshot
 

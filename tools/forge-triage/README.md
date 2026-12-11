@@ -1,6 +1,6 @@
 # forge-triage
 
-Read-only scripts that give triage the same view of the forge every time
+Scripts that give triage the same view of the forge every time
 ([#710](https://github.com/lcorneliussen/taba/issues/710), part of the
 issue-state contract in [#709](https://github.com/lcorneliussen/taba/issues/709)).
 Run them from the repository root with a checkout whose tags are fetched:
@@ -15,10 +15,11 @@ go run ./tools/forge-triage delta -snapshot "$now" -since "$last"
 go run ./tools/forge-triage report -snapshot "$now" -milestone 0.2.12
 ```
 
-Only `snapshot` reads the forge, through `gh api graphql`. Every other
-command works from a snapshot file, the release notes and the checkout's Git
-history, so it gives the same answer for the same inputs. None of them write
-to the forge.
+`snapshot` reads the forge through `gh api graphql`. Every other command
+works from a snapshot file, the release notes and the checkout's Git history,
+so it gives the same answer for the same inputs. The one exception is
+`aftermath -apply`: it takes its own snapshot, and it is the only command
+that writes to the forge.
 
 ## Commands
 
@@ -78,6 +79,43 @@ labels, first containing version, delivery, merged slices and its last
 delivery note (a delivery checkpoint, a released claim or a comment with a
 `Remaining:` list). Open issues without a milestone come last.
 `-milestone X.Y.Z` limits it to one milestone.
+
+## aftermath
+
+`aftermath <X.Y.Z>` lists what follows a published stable tag
+([#712](https://github.com/lcorneliussen/taba/issues/712)). It is a dry run
+unless `-apply` is given, and `-apply` is only for someone with release
+authorization:
+
+```sh
+go run ./tools/forge-triage aftermath -snapshot "$now" 0.2.12   # dry run
+go run ./tools/forge-triage aftermath -apply 0.2.12              # writes; takes a fresh snapshot
+```
+
+- **Close**: open issues labelled `status:awaiting-release` or
+  `status:prereleased` whose work the stable release contains (every slice is
+  first in this version or earlier). `-apply` posts a delivery comment naming
+  the version, closes the issue as completed, then removes the label. A closed
+  issue that still carries the label is unlabelled on the next run.
+- **Still open in the milestone**: each with a proposal, the next open version
+  milestone or none. Nothing is moved; an issue labelled `planning:human`
+  needs a human decision.
+- **Partial**: open issues outside the milestone with slices in this release;
+  they stay open and state what remains.
+- **Milestone**: closed with its due date set to the release date once it
+  holds no open issue; otherwise it stays open and the report says why.
+- **Planning views**: which milestone and rc the pinned planning views
+  ([#722](https://github.com/lcorneliussen/taba/issues/722)) should point at.
+  This is a reminder until those views exist.
+- **Docs drift**: `README.md` and `docs/` lines that pin an older install
+  version (`taba@X.Y.Z`, `--cli-version X.Y.Z`, `"github:lcorneliussen/taba" =
+  "X.Y.Z"`). File them as issues; the aftermath edits no docs.
+
+`-apply` always plans from a fresh snapshot and rereads each issue and the
+milestone before it writes. The delivery comment carries a marker, so running
+it twice is safe: the second run finds nothing to do. If a write fails, the
+milestone stays open. The release workflow runs the dry run after a stable
+tag is published and adds it to the run summary; it never applies.
 
 ## lint
 

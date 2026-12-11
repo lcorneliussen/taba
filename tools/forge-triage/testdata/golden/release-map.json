@@ -420,6 +420,37 @@
       "flags": [
         "missing-commit"
       ]
+    },
+    {
+      "issue": 25,
+      "title": "A slice in a release candidate",
+      "state": "open",
+      "labels": [
+        "status:in-progress"
+      ],
+      "version": "0.3.0",
+      "release": "v0.3.0-rc.1",
+      "delivery": "partial",
+      "forge": {
+        "version": "0.3.0",
+        "release": "v0.3.0-rc.1",
+        "pulls": [
+          15
+        ]
+      },
+      "slices": [
+        {
+          "pull": 15,
+          "link": "branch",
+          "branch": "25-slice",
+          "commit": "1ce43f599770556ad6d4a8a3034625d7949a854c",
+          "merged_at": "2026-01-12T00:00:00Z",
+          "release": "v0.3.0-rc.1"
+        }
+      ],
+      "flags": [
+        "branch-only"
+      ]
     }
   ],
   "unknown": [
