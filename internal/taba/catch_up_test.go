@@ -891,3 +891,24 @@ func TestCatchUpForgeLookupIsBounded(t *testing.T) {
 		t.Fatalf("lookup was not bounded: %s", elapsed)
 	}
 }
+
+func TestLocalProjectMemberStatusAndCatchUpInventory(t *testing.T) {
+	project := localProject(t)
+	fixtureFile(t, project.RegistryPath, localProjectRegistryHeader, 0644)
+	member := filepath.Join(project.Root, "task")
+	fixtureFile(t, filepath.Join(member, CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n", 0644)
+	c, err := OpenCollection(member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := adHocSource(t, t.TempDir(), "widget")
+	addAdHoc(t, c, AdHocRepoOptions{Spec: "file://" + source})
+
+	report, targets, err := c.CatchUpInventory(CatchUpOptions{DryRun: true})
+	if err != nil || report.ExitStatus != 0 || len(targets) != 1 || targets[0].repo != "widget" {
+		t.Fatalf("catch-up inventory: %+v, targets: %+v, error: %v", report, targets, err)
+	}
+	if _, err := c.StatusRefreshRefs(false); err != nil {
+		t.Fatalf("status refresh: %v", err)
+	}
+}
