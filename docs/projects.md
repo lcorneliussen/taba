@@ -200,8 +200,12 @@ Where the project root goes depends on the collection's parent folder:
   stays and becomes the project's secrets root. It counts when one of the
   collections names it as its secrets root, or when none of them has
   secrets of its own. An owner in `.bare/<repo>.git` that a collection
-  records for `<repo>` is taken along as the project's owner of it rather
-  than mirrored again.
+  records for `<repo>`, or that one of its checkouts uses, is taken along as
+  the project's owner of it rather than mirrored again. Each checkout's
+  `.git` file says which owner it uses; when that is not the one its
+  registry entry records, or the entry records none, the plan says so and
+  promotion follows the checkout. An owner no collection records or uses is
+  in the way.
 - **Otherwise the collection moves one level down.** Its own folder becomes
   the project root and everything in it moves into `main/` by renaming, not
   copying. `--collection <name>` (or the answer on a terminal) names it.
@@ -213,9 +217,21 @@ Where the project root goes depends on the collection's parent folder:
 
 `taba init` run in the folder itself finds the ad-hoc collections in it and
 offers `--promote` for all of them. From there every collection must stay
-where it is, so anything in the way is refused, named. The collection whose
-settings and hooks are the fullest provides the project's configuration;
-promotion run inside one of them makes the same choice.
+where it is, so anything in the way is refused, named, together with every
+conflict between the collections in the same plan. Run inside one of them,
+the plan that moves it down names those conflicts too, as what keeps the
+group from promoting in place.
+
+The collection with the most configuration files, such as hooks, and then
+the most settings provides the project's configuration, and the plan names
+it and why; promotion run inside any of them makes the same choice. Each
+configuration file another collection has must be in it, the same, but
+settings are merged: a setting that no other collection sets to a different value, such
+as an extra `[mise.tools]` pin, joins the project's settings, and the plan
+lists it as `merge  mise.tools.<tool> = "x.y.z" (from <collection>)`. Only a
+setting two collections give different values is refused; the refusal names
+both collections, both values and both files, so that one of them is changed
+or the setting removed from one.
 
 ```text
 Parent fits:                     Moves down:
@@ -269,7 +285,8 @@ it already under the same remote. The project's owner of each repository
 gets every branch, tag and stash of the collection's owner that it lacks,
 with the objects behind them, hard-linked where possible and without
 fetching; a branch only moves forward. A repository the project has no
-owner for yet gets a mirror, as promotion makes one. The collection's
+owner for yet gets a mirror, as promotion makes one. The owner a worktree
+uses is read from its `.git` file, as promotion reads it. The collection's
 worktrees are then re-pointed at the project's owners, still on their branch
 or detached HEAD with their index and uncommitted work. Its secrets join the
 project's secrets root, identical files skipped, and links in its worktrees
@@ -280,9 +297,10 @@ Before anything changes, joining refuses, naming the conflict:
 
 - two collections registering one name for different remotes;
 - a secret that differs from the project's at the same path;
-- a setting the project does not set the same way, or a file of the
-  collection's configuration folder, such as a hook, that the project's
-  lacks;
+- a setting the project or another joining collection gives a different
+  value, or a file of the collection's configuration folder, such as a hook,
+  that the project's lacks; a setting only the collection has is merged into
+  the project's settings instead;
 - a branch or tag that moved apart between the owners, a branch checked out
   in two worktrees, or an owner hook that differs;
 - what promotion refuses, such as an operation in progress or a lock file.

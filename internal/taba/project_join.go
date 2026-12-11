@@ -9,7 +9,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -30,8 +32,14 @@ type JoinPlan struct {
 	Secrets    string     `json:"secrets,omitempty"`
 	OwnSecrets bool       `json:"own_secrets,omitempty"`
 	Repos      []JoinRepo `json:"repos"`
+	Settings   []Setting  `json:"settings,omitempty"`
 	Resumed    bool       `json:"resumed,omitempty"`
 	Pending    bool       `json:"pending,omitempty"`
+}
+
+type Setting struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 type JoinRepo struct {
@@ -47,6 +55,7 @@ type JoinRepo struct {
 	Branch   string `json:"branch,omitempty"`
 	Head     string `json:"head,omitempty"`
 	Changes  int    `json:"changes,omitempty"`
+	Note     string `json:"note,omitempty"`
 }
 
 type joinJournal struct {
@@ -186,10 +195,58 @@ type plannedOwner struct {
 
 type joinTarget struct {
 	root, config, secrets string
-	settings              map[string]string
+	settings              map[string]any
+	settingFrom           map[string]string
+	settingFiles          map[string]string
 	repos                 map[string]Repo
 	owners                map[string]*plannedOwner
+	stray                 map[string]bool
 	files                 map[string]string
+}
+
+func (t *joinTarget) readSettings(label string) error {
+	settings, err := collectionSettings(t.config)
+	if err != nil {
+		return err
+	}
+	t.settings, t.settingFrom, t.settingFiles = settings, map[string]string{}, map[string]string{label: mustConfigInput(t.config)}
+	for _, leaf := range settingLeaves(settings) {
+		t.settingFrom[settingKey(leaf.path)] = label
+	}
+	return nil
+}
+
+func settingSource(from map[string]string, key string) string {
+	if source, ok := from[key]; ok {
+		return source
+	}
+	for _, leaf := range slices.Sorted(maps.Keys(from)) {
+		if strings.HasPrefix(leaf, key+".") {
+			return from[leaf]
+		}
+	}
+	return ""
+}
+
+func (t *joinTarget) addSettings(member, config string) (merged []Setting, blocking []string, err error) {
+	own, err := collectionSettings(config)
+	if err != nil {
+		return nil, nil, err
+	}
+	t.settingFiles[member] = mustConfigInput(config)
+	for _, leaf := range settingLeaves(own) {
+		key, value := settingKey(leaf.path), settingValue(leaf.value)
+		at, have, added := insertSetting(t.settings, leaf.path, leaf.value)
+		switch {
+		case added:
+			t.settingFrom[key] = member
+			merged = append(merged, Setting{Key: key, Value: value})
+		case at != nil:
+			other := settingSource(t.settingFrom, settingKey(at))
+			blocking = append(blocking, fmt.Sprintf("%s: its setting %s = %s conflicts with %s = %s from %s; make them the same in %s and %s, or remove it from one of them", member, key, value, settingKey(at), describeSetting(have), other, t.settingFiles[member], t.settingFiles[other]))
+		}
+	}
+	return merged, blocking, nil
 }
 
 func ownerRefs(owner string) (map[string]string, error) {
@@ -329,7 +386,7 @@ func (t *joinTarget) land(member string, r *JoinRepo) []string {
 	o := t.owners[r.Name]
 	if o == nil {
 		var err error
-		if exists(r.Owner) {
+		if exists(r.Owner) && !t.stray[r.Name] {
 			o, err = readPlannedOwner(r.Owner, true)
 		} else {
 			o, err = readPlannedOwner(r.From, false)
@@ -388,29 +445,205 @@ func (t *joinTarget) land(member string, r *JoinRepo) []string {
 	return blocking
 }
 
-func collectionSettings(config string) (map[string]string, error) {
+func collectionSettings(config string) (map[string]any, error) {
 	path, err := configInput(config)
 	if err != nil {
 		return nil, err
 	}
-	var doc map[string]any
+	doc := map[string]any{}
 	if _, err := toml.DecodeFile(path, &doc); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	delete(doc, "secrets")
-	flat := map[string]string{}
-	var walk func(prefix string, value any)
-	walk = func(prefix string, value any) {
+	return doc, nil
+}
+
+type settingLeaf struct {
+	path  []string
+	value any
+}
+
+func settingLeaves(doc map[string]any) []settingLeaf {
+	var leaves []settingLeaf
+	var walk func(path []string, value any)
+	walk = func(path []string, value any) {
 		if table, ok := value.(map[string]any); ok {
-			for key, v := range table {
-				walk(prefix+key+".", v)
+			for _, key := range slices.Sorted(maps.Keys(table)) {
+				walk(append(slices.Clip(path), key), table[key])
 			}
 			return
 		}
-		flat[strings.TrimSuffix(prefix, ".")] = fmt.Sprintf("%#v", value)
+		leaves = append(leaves, settingLeaf{path, value})
 	}
-	walk("", doc)
-	return flat, nil
+	walk(nil, doc)
+	return leaves
+}
+
+var bareSettingKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func settingKey(path []string) string {
+	parts := make([]string, len(path))
+	for i, part := range path {
+		parts[i] = part
+		if !bareSettingKey.MatchString(part) {
+			parts[i] = strconv.Quote(part)
+		}
+	}
+	return strings.Join(parts, ".")
+}
+
+func settingValue(value any) string {
+	var b strings.Builder
+	if err := toml.NewEncoder(&b).Encode(map[string]any{"v": value}); err == nil {
+		if encoded, ok := strings.CutPrefix(strings.TrimSpace(b.String()), "v = "); ok && !strings.Contains(encoded, "\n") {
+			return encoded
+		}
+	}
+	return fmt.Sprintf("%#v", value)
+}
+
+func describeSetting(value any) string {
+	if _, ok := value.(map[string]any); ok {
+		return "a table"
+	}
+	return settingValue(value)
+}
+
+func insertSetting(doc map[string]any, path []string, value any) (at []string, have any, added bool) {
+	node := doc
+	for i, key := range path[:len(path)-1] {
+		next, ok := node[key]
+		if !ok {
+			child := map[string]any{}
+			node[key] = child
+			node = child
+			continue
+		}
+		table, ok := next.(map[string]any)
+		if !ok {
+			return path[:i+1], next, false
+		}
+		node = table
+	}
+	last := path[len(path)-1]
+	switch existing, ok := node[last]; {
+	case !ok:
+		node[last] = value
+		return nil, nil, true
+	case describeSetting(existing) == describeSetting(value):
+		return nil, nil, false
+	default:
+		return path, existing, false
+	}
+}
+
+func joinAllSettings(root string, joins []*JoinPlan) (carried bool, err error) {
+	project, err := OpenProject(root)
+	if err != nil {
+		return false, err
+	}
+	var members []string
+	for _, jp := range joins {
+		config, err := collectionDirectoryInput(jp.Collection, "config")
+		if err == nil && fileExists(filepath.Join(config, adHocRegistryFile)) {
+			members = append(members, config)
+		}
+	}
+	return mergeSettings(project.ConfigDir, members)
+}
+
+func refreshMembers(root string, joins []*JoinPlan) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, entry := range entries {
+		dir := filepath.Join(root, entry.Name())
+		if !entry.IsDir() || slices.ContainsFunc(joins, func(jp *JoinPlan) bool { return sameCanonicalPath(jp.Collection, dir) }) {
+			continue
+		}
+		location, err := DiscoverLocation(dir)
+		if err != nil || location.Kind != LocationCollection || location.Project == nil || !sameCanonicalPath(location.Project.Root, root) || !sameCanonicalPath(location.Collection, dir) {
+			continue
+		}
+		c, err := OpenCollection(dir)
+		if err == nil && c.renderedStale() {
+			err = c.refreshEnv()
+		}
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%v)", entry.Name(), err))
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%s, already a member, could not render the project's settings again; run %s catch-up there", strings.Join(failed, ", "), branding.Name())
+	}
+	return nil
+}
+
+func (c *Context) renderedStale() bool {
+	env, err := c.RenderEnv()
+	if err != nil {
+		return true
+	}
+	mise, err := c.RenderMise()
+	if err != nil {
+		return true
+	}
+	oldEnv, _ := os.ReadFile(filepath.Join(c.Collection, ".env.collection"))
+	oldMise, _ := os.ReadFile(filepath.Join(c.Collection, "mise.toml"))
+	return !bytes.Equal(oldEnv, env) || !bytes.Equal(oldMise, mise)
+}
+
+func joinSettings(project, member string) error {
+	_, err := mergeSettings(project, []string{member})
+	return err
+}
+
+func mergeSettings(project string, members []string) (carried bool, err error) {
+	path, err := configInput(project)
+	if err != nil {
+		return false, err
+	}
+	doc := map[string]any{}
+	if _, err := toml.DecodeFile(path, &doc); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("%s: %w", path, err)
+	}
+	from := map[string]string{}
+	for _, leaf := range settingLeaves(doc) {
+		from[settingKey(leaf.path)] = path
+	}
+	changed := false
+	for _, member := range members {
+		own, err := collectionSettings(member)
+		if err != nil {
+			return false, err
+		}
+		for _, leaf := range settingLeaves(own) {
+			carried = true
+			key := settingKey(leaf.path)
+			at, have, added := insertSetting(doc, leaf.path, leaf.value)
+			if at != nil {
+				holder := settingSource(from, settingKey(at))
+				if holder == "" {
+					holder = path
+				}
+				return false, fmt.Errorf("the setting %s is %s in %s, while %s sets %s = %s; nothing was written to %s. Make them the same in both files, or remove it from one of them, and run init again", settingKey(at), describeSetting(have), holder, mustConfigInput(member), key, settingValue(leaf.value), path)
+			}
+			if added {
+				from[key] = mustConfigInput(member)
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return carried, nil
+	}
+	var b bytes.Buffer
+	if err := toml.NewEncoder(&b).Encode(doc); err != nil {
+		return false, err
+	}
+	return carried, writeFileAtomic(path, b.String())
 }
 
 func configFiles(own string) []string {
@@ -543,15 +776,12 @@ func inspectJoin(collection string, t *joinTarget) (*JoinPlan, []string, error) 
 			block("%s exists in the collection; move it aside first", staging)
 		}
 	}
-	own, err := collectionSettings(c.Harness)
+	merged, conflicts, err := t.addSettings(name, c.Harness)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, key := range slices.Sorted(maps.Keys(own)) {
-		if t.settings[key] != own[key] {
-			block("its setting %s is not the project's; set it the same in %s or remove it first", key, t.config)
-		}
-	}
+	jp.Settings = merged
+	blocking = append(blocking, conflicts...)
 	for _, rel := range configFilesDiffer(c.Harness, t.config) {
 		block("%s in its configuration is not in the project's %s; move it there or remove it first", rel, t.config)
 	}
@@ -597,13 +827,15 @@ func inspectJoin(collection string, t *joinTarget) (*JoinPlan, []string, error) 
 				block("%s: %v", r.Name, err)
 				continue
 			}
-			switch {
-			case sameCanonicalPath(filepath.Dir(record), filepath.Join(repo.Owner, "worktrees")):
-				repo.Linked = true
-			case repo.From == "" || !sameCanonicalPath(filepath.Dir(record), filepath.Join(repo.From, "worktrees")):
-				block("%s: its worktree hangs off %s, neither the owner the collection records (%s) nor the project's", r.Name, filepath.Dir(filepath.Dir(record)), repo.From)
+			owner, err := recordOwner(record)
+			if err != nil {
+				block("%s: %v", r.Name, err)
 				continue
 			}
+			if repo.From == "" || !sameCanonicalPath(owner, repo.From) {
+				repo.From, repo.Note = owner, ownerNote(c, r.Name, owner)
+			}
+			repo.Linked = sameCanonicalPath(owner, repo.Owner)
 			repo.Record, repo.Worktree = filepath.Base(record), dir
 			if repo.Head, err = adoptHead(dir); err != nil {
 				block("%s: cannot read HEAD: %v", r.Name, err)
@@ -641,7 +873,7 @@ func projectJoinTarget(root string) (*joinTarget, error) {
 		return nil, fmt.Errorf("the project at %s has a project repository; joining needs a local project", p.Root)
 	}
 	t := &joinTarget{root: p.Root, config: p.ConfigDir, repos: map[string]Repo{}, owners: map[string]*plannedOwner{}}
-	if t.settings, err = collectionSettings(p.ConfigDir); err != nil {
+	if err := t.readSettings("the project"); err != nil {
 		return nil, err
 	}
 	data, err := os.ReadFile(p.RegistryPath)
@@ -727,7 +959,13 @@ func joinSteps(joins []*JoinPlan) []InitStep {
 			continue
 		}
 		steps = append(steps, InitStep{Action: "join", Path: jp.Collection, Detail: "an ad-hoc collection here becomes a member collection of the project; it stays where it is"})
+		for _, s := range jp.Settings {
+			steps = append(steps, InitStep{Action: "merge", Path: filepath.Join(jp.Root, ".taba", "config"), Detail: fmt.Sprintf("%s = %s (from %s), which no other collection sets differently, joins the project's settings", s.Key, s.Value, jp.Name)})
+		}
 		for _, r := range jp.Repos {
+			if r.Note != "" {
+				steps = append(steps, InitStep{Action: "note", Path: r.Worktree, Detail: r.Note})
+			}
 			if r.Added {
 				steps = append(steps, InitStep{Action: "register", Path: r.Owner, Detail: fmt.Sprintf("%s (%s) joins the project's registry", r.Name, r.Remote)})
 			}
@@ -818,14 +1056,34 @@ func startJoin(plan *JoinPlan) (*joinJournal, error) {
 }
 
 func applyJoins(joins []*JoinPlan) error {
+	var stale error
+	if len(joins) > 0 {
+		carried, err := joinAllSettings(joins[0].Root, joins)
+		if err != nil {
+			return err
+		}
+		if carried {
+			stale = refreshMembers(joins[0].Root, joins)
+		}
+	}
 	var refused *SecretRefusalError
 	for i, jp := range joins {
 		if err := deferSecretRefusal(applyJoin(jp), &refused); err != nil {
+			if len(jp.Settings) > 0 {
+				keys := make([]string, 0, len(jp.Settings))
+				for _, s := range jp.Settings {
+					keys = append(keys, s.Key)
+				}
+				err = fmt.Errorf("%w; its settings %s are already merged into the project's, as the plan listed, and stay there", err, strings.Join(keys, ", "))
+			}
 			if i > 0 {
 				err = fmt.Errorf("%w; %s joined the project before it, and %s init --join at %s continues with the rest", err, joinedNames(joins[:i]), branding.Name(), jp.Root)
 			}
-			return JoinSecretRefusal(err, refused)
+			return JoinSecretRefusal(errors.Join(err, stale), refused)
 		}
+	}
+	if stale != nil {
+		return JoinSecretRefusal(stale, refused)
 	}
 	return refusalError(refused)
 }
@@ -853,6 +1111,13 @@ func applyJoin(plan *JoinPlan) error {
 	owner := func(r joinJournalRepo) string { return filepath.Join(root, ".bare", r.Name+".git") }
 	if !j.Registered {
 		if err := joinRegistry(root, filepath.Join(collection, filepath.FromSlash(j.Config), adHocRegistryFile)); err != nil {
+			return err
+		}
+		project, err := OpenProject(root)
+		if err != nil {
+			return err
+		}
+		if err := joinSettings(project.ConfigDir, filepath.Join(collection, filepath.FromSlash(j.Config))); err != nil {
 			return err
 		}
 		j.Registered = true
