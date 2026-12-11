@@ -441,7 +441,6 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 	return report, targets, nil
 }
 
-// Ad-hoc and local project collections have no harness repository.
 // The initiating shell's WTC_HARNESS_REPO may name a different collection.
 // Resolve identity from each target's own Git owner or origin first.
 func (c *Context) catchUpHarnessRepo() (string, error) {
