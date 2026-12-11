@@ -269,6 +269,9 @@ requires that the stable cut has consumed them. See [release notes](release-note
 same facts each time: a forge snapshot, which release first contains each
 issue's work, what changed since the last triage, and a per-milestone report.
 It reads the forge only when taking a snapshot and never writes to it.
+Its `lint` checks the issue-state contract daily, at release and, offline, in
+a pre-commit hook for release notes; install the hook once per clone with
+`git config core.hooksPath .githooks`.
 
 [Public demos](demos/README.md) record actual collection and bootstrap commands
 against synthetic local repositories. They need no forge account or agent.

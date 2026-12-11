@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -35,7 +36,7 @@ func run(args []string, stdout io.Writer, now func() time.Time) error {
 	return runEnv(args, stdout, env{api: ghGraphQL{}, now: now})
 }
 
-const usage = "usage: forge-triage snapshot|release-map|delta|report [flags]; -h after a command lists its flags"
+const usage = "usage: forge-triage snapshot|release-map|delta|report|lint [flags]; -h after a command lists its flags"
 
 func runEnv(args []string, stdout io.Writer, e env) error {
 	if len(args) == 0 {
@@ -92,6 +93,34 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 		}
 		WriteDelta(stdout, d)
 		return nil
+	case "lint":
+		config := fs.String("config", filepath.Join("tools", "forge-triage", "lint.json"), "exclusions file")
+		release := fs.String("release", "", "gate one release tag (vX.Y.Z or vX.Y.Z-rc.N)")
+		offline := fs.Bool("offline", false, "check only what the checkout proves, without the forge (-snapshot optional)")
+		staged := fs.Bool("staged", false, "with -offline: check only the release notes staged for commit")
+		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		cfg, err := ReadLintConfig(filepath.Join(*gitDir, *config))
+		if err != nil {
+			return err
+		}
+		r, err := lint(*snapshot, *gitDir, *notes, *release, *offline, *staged, cfg)
+		if err != nil || r == nil {
+			return err
+		}
+		if *asJSON {
+			if err := writeJSON(stdout, "", r); err != nil {
+				return err
+			}
+		} else {
+			WriteLint(stdout, r)
+		}
+		if n := r.Errors(); n > 0 {
+			return fmt.Errorf("%d error(s)", n)
+		}
+		return nil
 	case "report":
 		milestone := fs.String("milestone", "", "only this milestone")
 		if err := fs.Parse(args); err != nil {
@@ -108,6 +137,61 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 		return nil
 	}
 	return errors.New(usage)
+}
+
+func lint(snapshot, gitDir, notes, release string, offline, staged bool, cfg *LintConfig) (*LintResult, error) {
+	if notes == "" {
+		notes = filepath.Join(gitDir, notesDir)
+	}
+	if offline {
+		var only []string
+		if staged {
+			files, err := stagedNotes(gitDir)
+			if err != nil {
+				return nil, err
+			}
+			if len(files) == 0 {
+				return nil, nil
+			}
+			only = files
+		}
+		var s *Snapshot
+		if snapshot != "" {
+			var err error
+			if s, err = ReadSnapshot(snapshot); err != nil {
+				return nil, err
+			}
+		}
+		repo := defaultRepo
+		if s != nil {
+			repo = s.Repo
+		}
+		return LintOffline(os.DirFS(notes), repo, only, s, cfg)
+	}
+	s, m, err := load(snapshot, gitDir, notes)
+	if err != nil {
+		return nil, err
+	}
+	if release == "" {
+		return Lint(s, m, cfg), nil
+	}
+	refs, err := ReadNotes(os.DirFS(notes), s.Repo)
+	if err != nil {
+		return nil, err
+	}
+	return LintRelease(s, m, refs, release, cfg)
+}
+
+func stagedNotes(gitDir string) ([]string, error) {
+	out, err := Git{Dir: gitDir}.run("diff", "--cached", "--name-only", "--diff-filter=ACMR", "--", notesDir)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, f := range strings.Fields(out) {
+		files = append(files, strings.TrimPrefix(f, notesDir+"/"))
+	}
+	return files, nil
 }
 
 func readSnapshot(path string) (*Snapshot, error) {

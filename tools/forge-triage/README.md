@@ -79,6 +79,95 @@ delivery note (a delivery checkpoint, a released claim or a comment with a
 `Remaining:` list). Open issues without a milestone come last.
 `-milestone X.Y.Z` limits it to one milestone.
 
+## lint
+
+`lint` checks the issue, milestone and label states that
+[#709](https://github.com/lcorneliussen/taba/issues/709) expects, and reports
+each violation with its rule, the issue or milestone, and a suggested fix
+([#711](https://github.com/lcorneliussen/taba/issues/711)). Errors fail the
+run; warnings do not. Lint never writes to the forge: fixes go through triage
+or the release aftermath.
+
+```sh
+go run ./tools/forge-triage lint -snapshot "$now"                       # the whole contract
+go run ./tools/forge-triage lint -snapshot "$now" -release v0.2.12      # the release gate
+go run ./tools/forge-triage lint -offline                               # what the checkout proves
+```
+
+It runs in three places:
+
+- **Daily CI** (`.github/workflows/forge-lint.yml`, also on demand): takes a
+  snapshot and checks the whole contract. Errors fail the job; the report is
+  the job summary.
+- **Release workflow**: before a tag is published, `-release <tag>` checks that
+  every issue that version's release notes name has the version's milestone,
+  and that every delivered issue in the milestone (closed as completed, or
+  labelled `status:awaiting-release` or `status:prereleased`) is named by them.
+  A stable tag fails on errors; for an rc every finding is a warning.
+- **Pre-commit, offline**: `-offline -staged` checks only the release-note
+  files staged for the commit, with no network, so another change's notes or
+  someone else's forge state never block a commit. Install the hook once per
+  clone with `git config core.hooksPath .githooks`; it returns at once when no
+  release notes are staged.
+
+| Check | Rule | Severity | Expectation |
+|---|---|---|---|
+| `milestone-title` | 1 | error | A milestone names a release version X.Y.Z; no rc milestones. |
+| `milestone-version` | 2 | error | An issue whose completed work is in a published tag has that version's milestone. |
+| `closed-before-stable` | 3 | error | An issue closes as completed only when a stable release contains its work. |
+| `closed-unlinked` | 3 | warning | An issue closed as completed has a merged PR or a release note. |
+| `one-delivery-label` | 3 | error | An open issue carries at most one delivery label. |
+| `awaiting-release-tagged` | 3 | error | status:awaiting-release means the work is in no published tag. |
+| `delivery-label-open` | 4 | error | status:awaiting-release and status:prereleased only on open issues with a milestone. |
+| `prereleased-rc` | 4 | error | status:prereleased needs a published rc of the milestone's version that contains the work. |
+| `released-milestone` | 5 | error | A released milestone is closed and holds no open issues. |
+| `remaining-stated` | 6 | warning | An open issue with merged slices states what remains, or carries a delivery label. |
+| `delivery-note-remaining` | 6 | warning | A delivery note that keeps an issue open contains a Remaining: list. |
+| `looks-finished` | 6 | warning | An open issue whose merged slices are all released, with no claim and nothing remaining, looks finished. |
+| `planning-milestone` | 7 | warning | planning:* labels need a milestone. |
+| `planning-comment` | 7 | warning | An issue has at most one planning comment. |
+| `in-progress-label` | 8 | warning | An issue with a claim or merged slices carries status:in-progress until its acceptance is merged. |
+| `claim-expired` | 8 | warning | A work claim is not expired. |
+| `milestone-state` | 9 | error | A version's milestone is open until its stable tag is published. |
+| `milestone-description` | 9 | error | A prereleased milestone's description names its latest prerelease. |
+| `release-milestone` | 2 | error | Every issue the tag's release notes name has the tag's version as milestone (an rc warns). |
+| `release-unaccounted` | 5 | error | Every delivered issue in the tag's milestone is named by its release notes (an rc warns). |
+| `fragment-issue` | offline | error | An unreleased fragment is named <issue>-<slug>.md and links that issue. |
+| `fragment-unknown` | offline | error | An unreleased fragment names an existing issue (only with -snapshot). |
+| `notes-one-version` | offline | error | Release notes and fragments do not name the same issue for two versions. |
+
+Rules are the numbered expectations in #709. Rules 1–5 and 9 are errors and
+6–8 warnings, as #711 proposed, with two exceptions: `closed-unlinked` (rule 3)
+is a warning, because an issue closed without code (documentation, process)
+cannot be proven delivered or not; and the offline checks are errors, because
+they only look at the files being committed.
+
+Rule 2 compares the milestone with the release that *completed* the issue: the
+latest of its slices' first releases. An issue whose first slice shipped in an
+earlier release and whose last slice completes it in this one belongs to this
+release's milestone.
+
+A fragment belongs to the version being prepared: the newest version with rc
+notes and no stable notes, so a fragment kept after an rc cut and that rc's
+notes name the same version.
+
+### Exclusions
+
+`tools/forge-triage/lint.json` holds the only exclusions, each explicit and
+dated, and every run reports how many findings each one skipped:
+
+```json
+{
+  "history_cutoff": {"date": "2026-12-01", "version": "0.2.12", "reason": "states before the #709 contract"},
+  "exclusions": [{"issue": 92, "checks": ["looks-finished"], "date": "2026-12-11", "reason": "verified at release"}]
+}
+```
+
+`history_cutoff` skips findings about issues and milestones closed before its
+date, and offline, release notes of versions before its version. An
+exclusion names one issue or one milestone, optionally the checks it skips
+(all when empty), a date and a reason.
+
 ## Tests
 
 `go test ./tools/forge-triage` runs against synthetic fixtures only: a fake

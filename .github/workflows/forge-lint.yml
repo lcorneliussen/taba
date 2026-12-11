@@ -1,0 +1,36 @@
+name: forge-lint
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  lint:
+    name: 'Issue states (#709)'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Snapshot the forge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./tools/forge-triage snapshot -repo "$GITHUB_REPOSITORY" -o "$RUNNER_TEMP/snapshot.json"
+      - name: Lint issue, milestone and label states
+        run: |
+          set -o pipefail
+          go run ./tools/forge-triage lint -snapshot "$RUNNER_TEMP/snapshot.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the snapshot for triage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge-snapshot
+          path: ${{ runner.temp }}/snapshot.json
+          retention-days: 14
