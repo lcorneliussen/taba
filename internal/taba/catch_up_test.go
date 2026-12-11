@@ -911,4 +911,20 @@ func TestLocalProjectMemberStatusAndCatchUpInventory(t *testing.T) {
 	if _, err := c.StatusRefreshRefs(false); err != nil {
 		t.Fatalf("status refresh: %v", err)
 	}
+
+	t.Setenv("TABA_STATUS_RETURN_MERGED", "")
+	t.Setenv("WTC_STATUS_RETURN_MERGED", "")
+	worktree := filepath.Join(member, "widget")
+	fixtureGit(t, "-C", worktree, "switch", "-c", "topic")
+	tip := fixtureGit(t, "-C", worktree, "rev-parse", "origin/main")
+	snapshot, err := c.StatusLocalSnapshot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := []PRRecord{{Repo: "widget", Number: "1", Branch: "topic"}}
+	details := []statusPRDetail{{Number: "1", State: "MERGED", MergeCommit: tip}}
+	c.statusReturnMerged(&snapshot, records, details)
+	if got := fixtureGit(t, "-C", worktree, "rev-parse", "HEAD"); got != tip || catchUpGitOK(worktree, "symbolic-ref", "-q", "HEAD") {
+		t.Fatalf("merged worktree not detached at the tip: %s", got)
+	}
 }
