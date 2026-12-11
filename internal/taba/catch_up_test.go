@@ -912,8 +912,7 @@ func TestLocalProjectMemberStatusAndCatchUpInventory(t *testing.T) {
 		t.Fatalf("status refresh: %v", err)
 	}
 
-	t.Setenv("TABA_STATUS_RETURN_MERGED", "")
-	t.Setenv("WTC_STATUS_RETURN_MERGED", "")
+	t.Setenv("TABA_STATUS_RETURN_MERGED", "on")
 	worktree := filepath.Join(member, "widget")
 	fixtureGit(t, "-C", worktree, "switch", "-c", "topic")
 	tip := fixtureGit(t, "-C", worktree, "rev-parse", "origin/main")
