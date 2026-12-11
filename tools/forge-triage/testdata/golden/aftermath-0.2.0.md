@@ -10,7 +10,7 @@ None.
 
 | Issue | Title | Delivery | Proposal |
 |---|---|---|---|
-| #12 | Larger change in parts | partial | needs a human decision (planning:human); proposal: 0.3.0 |
+| #12 | Larger change in parts | partial | needs a human decision (planning:human); proposal: move to milestone 0.3.0 |
 
 ## Partial: slices in 0.2.0, issue stays open (0)
 

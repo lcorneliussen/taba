@@ -1,6 +1,6 @@
 # forge-triage
 
-Read-only scripts that give triage the same view of the forge every time
+Scripts that give triage the same view of the forge every time
 ([#710](https://github.com/lcorneliussen/taba/issues/710), part of the
 issue-state contract in [#709](https://github.com/lcorneliussen/taba/issues/709)).
 Run them from the repository root with a checkout whose tags are fetched:
@@ -95,7 +95,8 @@ go run ./tools/forge-triage aftermath -apply 0.2.12              # writes; takes
 - **Close**: open issues labelled `status:awaiting-release` or
   `status:prereleased` whose work the stable release contains (every slice is
   first in this version or earlier). `-apply` posts a delivery comment naming
-  the version, removes the label and closes the issue as completed.
+  the version, closes the issue as completed, then removes the label. A closed
+  issue that still carries the label is unlabelled on the next run.
 - **Still open in the milestone**: each with a proposal, the next open version
   milestone or none. Nothing is moved; an issue labelled `planning:human`
   needs a human decision.

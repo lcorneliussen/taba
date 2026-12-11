@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/url"
+	"os/exec"
 	"path"
 	"regexp"
 	"sort"
@@ -35,6 +37,7 @@ type AftermathClose struct {
 	Title   string `json:"title"`
 	Label   string `json:"label"`
 	Release string `json:"release"`
+	Closed  bool   `json:"already_closed,omitempty"`
 	Comment string `json:"comment"`
 }
 
@@ -78,7 +81,7 @@ func PlanAftermath(s *Snapshot, m *ReleaseMap, version string, docs fs.FS) (*Aft
 	closing := map[int]bool{}
 	for i := range s.Issues {
 		issue := &s.Issues[i]
-		if !issue.Open() {
+		if !issue.Open() && issue.StateReason != "completed" {
 			continue
 		}
 		label := ""
@@ -96,7 +99,7 @@ func PlanAftermath(s *Snapshot, m *ReleaseMap, version string, docs fs.FS) (*Aft
 		}
 		closing[issue.Number] = true
 		a.Close = append(a.Close, AftermathClose{
-			Issue: issue.Number, Title: issue.Title, Label: label, Release: done.Name,
+			Issue: issue.Number, Title: issue.Title, Label: label, Release: done.Name, Closed: !issue.Open(),
 			Comment: fmt.Sprintf(aftermathMarker+"\nDelivered in [%s](https://github.com/%s/releases/tag/%s): the stable release contains this issue's work (first complete in %s). Closed by the release aftermath.", tag, tag, s.Repo, tag, done.Name),
 		})
 	}
@@ -110,11 +113,13 @@ func PlanAftermath(s *Snapshot, m *ReleaseMap, version string, docs fs.FS) (*Aft
 		e := m.Entry(issue.Number)
 		human := issue.HasLabel("planning:human")
 		move := AftermathMove{Issue: issue.Number, Title: issue.Title, Delivery: e.Delivery, Human: human}
-		switch {
-		case human:
-			move.Propose = "needs a human decision (planning:human); proposal: " + orNone(next)
-		default:
-			move.Propose = orNone(next)
+		proposal := "move to milestone " + next
+		if next == "" {
+			proposal = "remove the milestone (no later version milestone is open)"
+		}
+		move.Propose = proposal
+		if human {
+			move.Propose = "needs a human decision (planning:human); proposal: " + proposal
 		}
 		if issue.Milestone == version {
 			a.Remaining = append(a.Remaining, move)
@@ -122,7 +127,10 @@ func PlanAftermath(s *Snapshot, m *ReleaseMap, version string, docs fs.FS) (*Aft
 		}
 		for _, sl := range e.Slices {
 			if r, ok := ParseReleaseTag(sl.Release); ok && r.Version == version {
-				move.Propose = "state what remains; milestone stays " + orNone(issue.Milestone)
+				move.Propose = "state what remains"
+				if issue.Milestone != "" {
+					move.Propose += "; it stays in milestone " + issue.Milestone
+				}
 				a.Partial = append(a.Partial, move)
 				break
 			}
@@ -134,7 +142,10 @@ func PlanAftermath(s *Snapshot, m *ReleaseMap, version string, docs fs.FS) (*Aft
 		a.Milestone.Close = ms.State == "open" && len(a.Remaining) == 0
 	}
 
-	a.Views = "planning views (#722): point them at milestone " + orNone(next)
+	a.Views = "planning views (#722): point them at milestone " + next
+	if next == "" {
+		a.Views = "planning views (#722): no later version milestone is open; create the next one first"
+	}
 	if rc := latestRC(m, next); rc != "" {
 		a.Views += " and its latest rc " + rc
 	}
@@ -230,7 +241,11 @@ func WriteAftermath(w io.Writer, a *Aftermath, applied bool) {
 		fmt.Fprintln(w, "None.")
 	}
 	for _, c := range a.Close {
-		fmt.Fprintf(w, "- #%d %s: complete in %s; remove `%s`, comment, close as completed\n", c.Issue, c.Title, c.Release, c.Label)
+		if c.Closed {
+			fmt.Fprintf(w, "- #%d %s: complete in %s, already closed; remove `%s`\n", c.Issue, c.Title, c.Release, c.Label)
+			continue
+		}
+		fmt.Fprintf(w, "- #%d %s: complete in %s; comment, close as completed, remove `%s`\n", c.Issue, c.Title, c.Release, c.Label)
 	}
 
 	moves := func(title string, ms []AftermathMove) {
@@ -305,16 +320,16 @@ func ApplyAftermath(a *Aftermath, w ForgeWriter) (int, error) {
 			}
 			writes++
 		}
-		if containsString(labels, c.Label) {
-			if err := w.RemoveLabel(c.Issue, c.Label); err != nil {
-				errs = append(errs, fmt.Errorf("#%d label: %w", c.Issue, err))
+		if open {
+			if err := w.CloseIssue(c.Issue); err != nil {
+				errs = append(errs, fmt.Errorf("#%d close: %w", c.Issue, err))
 				continue
 			}
 			writes++
 		}
-		if open {
-			if err := w.CloseIssue(c.Issue); err != nil {
-				errs = append(errs, fmt.Errorf("#%d close: %w", c.Issue, err))
+		if containsString(labels, c.Label) {
+			if err := w.RemoveLabel(c.Issue, c.Label); err != nil {
+				errs = append(errs, fmt.Errorf("#%d label: %w", c.Issue, err))
 				continue
 			}
 			writes++
@@ -338,22 +353,27 @@ func ApplyAftermath(a *Aftermath, w ForgeWriter) (int, error) {
 
 type ghWriter struct{ repo string }
 
-func (g ghWriter) api(args ...string) ([]byte, error) {
-	out, err := forgecli.Command("gh", append([]string{"api"}, args...)...).Output()
+func (g ghWriter) api(method, endpoint string, extra ...string) ([]byte, error) {
+	args := append([]string{"api", "-X", method, endpoint}, extra...)
+	out, err := forgecli.Command("gh", args...).Output()
 	if err != nil {
-		return nil, fmt.Errorf("gh api %s: %w", args[len(args)-1], err)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 {
+			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(exit.Stderr))
+		}
+		return nil, fmt.Errorf("gh api %s %s: %w (check `gh auth status`; rerunning aftermath -apply resumes where this stopped)", method, endpoint, err)
 	}
 	return out, nil
 }
 
 func (g ghWriter) IssueState(n int) (bool, []string, []string, error) {
 	issue := fmt.Sprintf("repos/%s/issues/%d", g.repo, n)
-	out, err := g.api(issue, "--jq", `.state + "\n" + ([.labels[].name] | join("\n"))`)
+	out, err := g.api("GET", issue, "--jq", `.state + "\n" + ([.labels[].name] | join("\n"))`)
 	if err != nil {
 		return false, nil, nil, err
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	comments, err := g.api("--paginate", issue+"/comments?per_page=100", "--jq", ".[].body")
+	comments, err := g.api("GET", issue+"/comments?per_page=100", "--paginate", "--jq", ".[].body")
 	if err != nil {
 		return false, nil, nil, err
 	}
@@ -361,22 +381,22 @@ func (g ghWriter) IssueState(n int) (bool, []string, []string, error) {
 }
 
 func (g ghWriter) Comment(n int, body string) error {
-	_, err := g.api("-X", "POST", fmt.Sprintf("repos/%s/issues/%d/comments", g.repo, n), "-f", "body="+body)
+	_, err := g.api("POST", fmt.Sprintf("repos/%s/issues/%d/comments", g.repo, n), "-f", "body="+body)
 	return err
 }
 
 func (g ghWriter) RemoveLabel(n int, label string) error {
-	_, err := g.api("-X", "DELETE", fmt.Sprintf("repos/%s/issues/%d/labels/%s", g.repo, n, url.PathEscape(label)))
+	_, err := g.api("DELETE", fmt.Sprintf("repos/%s/issues/%d/labels/%s", g.repo, n, url.PathEscape(label)))
 	return err
 }
 
 func (g ghWriter) CloseIssue(n int) error {
-	_, err := g.api("-X", "PATCH", fmt.Sprintf("repos/%s/issues/%d", g.repo, n), "-f", "state=closed", "-f", "state_reason=completed")
+	_, err := g.api("PATCH", fmt.Sprintf("repos/%s/issues/%d", g.repo, n), "-f", "state=closed", "-f", "state_reason=completed")
 	return err
 }
 
 func (g ghWriter) MilestoneOpen(number int) (bool, error) {
-	out, err := g.api("repos/"+g.repo+"/milestones/"+strconv.Itoa(number), "--jq", ".state")
+	out, err := g.api("GET", "repos/"+g.repo+"/milestones/"+strconv.Itoa(number), "--jq", ".state")
 	if err != nil {
 		return false, err
 	}
@@ -384,6 +404,6 @@ func (g ghWriter) MilestoneOpen(number int) (bool, error) {
 }
 
 func (g ghWriter) CloseMilestone(number int, due time.Time) error {
-	_, err := g.api("-X", "PATCH", "repos/"+g.repo+"/milestones/"+strconv.Itoa(number), "-f", "state=closed", "-f", "due_on="+due.UTC().Format(time.RFC3339))
+	_, err := g.api("PATCH", "repos/"+g.repo+"/milestones/"+strconv.Itoa(number), "-f", "state=closed", "-f", "due_on="+due.UTC().Format(time.RFC3339))
 	return err
 }

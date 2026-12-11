@@ -4,8 +4,8 @@ Released 2026-01-16.
 
 ## Close (2)
 
-- #15 Fifteen: complete in v0.3.0-rc.1; remove `status:awaiting-release`, comment, close as completed
-- #22 In a release candidate: complete in v0.3.0-rc.1; remove `status:prereleased`, comment, close as completed
+- #15 Fifteen: complete in v0.3.0-rc.1; comment, close as completed, remove `status:awaiting-release`
+- #22 In a release candidate: complete in v0.3.0-rc.1; comment, close as completed, remove `status:prereleased`
 
 ## Still open in milestone 0.3.0 (proposals only; nothing is moved) (0)
 
@@ -15,7 +15,7 @@ None.
 
 | Issue | Title | Delivery | Proposal |
 |---|---|---|---|
-| #25 | A slice in a release candidate | partial | state what remains; milestone stays none |
+| #25 | A slice in a release candidate | partial | state what remains |
 
 ## Milestone
 

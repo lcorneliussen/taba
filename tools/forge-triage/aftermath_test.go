@@ -61,9 +61,10 @@ func TestAftermathCommandWritesNothingByDefault(t *testing.T) {
 	if err := runEnv([]string{"aftermath", "-snapshot", path, "-apply", "0.3.0"}, &out, env{api: refuseNetwork{t}, now: fixedNow, writer: w}); err == nil {
 		t.Error("-apply with a stale -snapshot must be refused")
 	}
-	for _, v := range []string{"0.3.0-rc.1", "0.9.0"} {
-		if err := runEnv([]string{"aftermath", "-snapshot", path, "-git", repo, v}, &out, env{api: refuseNetwork{t}, now: fixedNow}); err == nil {
-			t.Errorf("aftermath %s must be refused", v)
+	for v, want := range map[string]string{"0.3.0-rc.1": "stable version", "0.9.0": "not a published tag"} {
+		err := runEnv([]string{"aftermath", "-snapshot", path, "-git", repo, "-notes", filepath.Join("testdata", "notes"), v}, &out, env{api: refuseNetwork{t}, now: fixedNow})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("aftermath %s: err %v, want %q", v, err, want)
 		}
 	}
 }
@@ -77,8 +78,8 @@ func TestAftermathApplyTwiceIsSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"comment #15", "unlabel #15 status:awaiting-release", "close #15",
-		"comment #22", "unlabel #22 status:prereleased", "close #22",
+		"comment #15", "close #15", "unlabel #15 status:awaiting-release",
+		"comment #22", "close #22", "unlabel #22 status:prereleased",
 		"close milestone 3 due 2026-01-16",
 	}
 	if n != len(want) || strings.Join(w.calls, "\n") != strings.Join(want, "\n") {
@@ -104,6 +105,84 @@ func TestAftermathKeepsTheMilestoneOpenAfterAFailedWrite(t *testing.T) {
 	for _, c := range w.calls {
 		if strings.HasPrefix(c, "close milestone") {
 			t.Errorf("milestone closed although #22 is still open: %v", w.calls)
+		}
+	}
+}
+
+func TestAftermathResumesAfterAFailedWrite(t *testing.T) {
+	for _, failing := range []string{"close #15", "unlabel #15 status:awaiting-release"} {
+		t.Run(failing, func(t *testing.T) {
+			s, _, repo := aftermathFixture(t)
+			w := &fakeForge{s: s, fail: failing}
+			if _, err := ApplyAftermath(planFixture(t, s, repo, "0.3.0"), w); err == nil {
+				t.Fatal("want the failure reported")
+			}
+			w.fail = ""
+			if _, err := ApplyAftermath(planFixture(t, s, repo, "0.3.0"), w); err != nil {
+				t.Fatal(err)
+			}
+			i := s.Issue(15)
+			comments := 0
+			for _, c := range i.Comments {
+				if strings.Contains(c.Body, "release-aftermath:v0.3.0") {
+					comments++
+				}
+			}
+			if i.Open() || i.HasLabel(labelAwaitingRelease) || comments != 1 {
+				t.Errorf("after the retry: state %s, labels %v, %d delivery comments", i.State, i.Labels, comments)
+			}
+			if s.Milestone("0.3.0").State != "closed" {
+				t.Error("the milestone is not closed after the retry")
+			}
+		})
+	}
+}
+
+func TestGhWriterCalls(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\ncase \"$*\" in\n" +
+		"*'issues/15 --jq'*) printf 'open\\nstatus:awaiting-release\\nbug\\n' ;;\n" +
+		"*comments?per_page=100*) printf 'first\\nsecond\\n' ;;\n" +
+		"*'milestones/3 --jq'*) printf 'open\\n' ;;\n" +
+		"*DELETE*) echo 'HTTP 404: Label does not exist' >&2; exit 1 ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	w := ghWriter{repo: "example/widget"}
+	open, labels, comments, err := w.IssueState(15)
+	if err != nil || !open || strings.Join(labels, ",") != "status:awaiting-release,bug" || !strings.Contains(comments[0], "second") {
+		t.Fatalf("IssueState = %v %v %q %v", open, labels, comments, err)
+	}
+	if open, err := w.MilestoneOpen(3); err != nil || !open {
+		t.Fatalf("MilestoneOpen = %v %v", open, err)
+	}
+	for _, call := range []func() error{
+		func() error { return w.Comment(15, "done") },
+		func() error { return w.CloseIssue(15) },
+		func() error { return w.CloseMilestone(3, time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC)) },
+	} {
+		if err := call(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = w.RemoveLabel(15, "status:awaiting-release")
+	if err == nil || !strings.Contains(err.Error(), "DELETE repos/example/widget/issues/15/labels/status:awaiting-release") || !strings.Contains(err.Error(), "Label does not exist") {
+		t.Errorf("RemoveLabel error = %v, want the method, endpoint and gh's stderr", err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"api -X POST repos/example/widget/issues/15/comments -f body=done",
+		"api -X PATCH repos/example/widget/issues/15 -f state=closed -f state_reason=completed",
+		"api -X PATCH repos/example/widget/milestones/3 -f state=closed -f due_on=2026-01-16T00:00:00Z",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("gh was not called with %q:\n%s", want, data)
 		}
 	}
 }
