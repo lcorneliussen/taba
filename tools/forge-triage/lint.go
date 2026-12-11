@@ -113,9 +113,9 @@ func (e Exclusion) label() string {
 	return fmt.Sprintf("%s (%s): %s", subject, e.Date, e.Reason)
 }
 
-func ReadLintConfig(path string) (*LintConfig, error) {
+func ReadLintConfig(path string, required bool) (*LintConfig, error) {
 	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && !required {
 		return &LintConfig{}, nil
 	}
 	if err != nil {
@@ -318,7 +318,7 @@ func Lint(s *Snapshot, m *ReleaseMap, cfg *LintConfig) *LintResult {
 		}
 		switch {
 		case stable(ms.Title) && ms.State == "open":
-			l.add(Finding{Check: "released-milestone", Milestone: ms.Title, Message: fmt.Sprintf("v%s is published but its milestone is open", ms.Title), Fix: "run the release aftermath (forge-triage aftermath " + ms.Title + ") and close the milestone"})
+			l.add(Finding{Check: "released-milestone", Milestone: ms.Title, Message: fmt.Sprintf("v%s is published but its milestone is open", ms.Title), Fix: "close the open issues it still holds or move them out (the release aftermath, #712), then close the milestone"})
 		case !stable(ms.Title) && ms.State == "closed":
 			if _, rc := latestRC[ms.Title]; rc || ms.OpenIssues > 0 {
 				l.add(Finding{Check: "milestone-state", Milestone: ms.Title, Message: fmt.Sprintf("milestone is closed but v%s is not published", ms.Title), Fix: "reopen it until the stable tag is published"})
@@ -458,7 +458,7 @@ func lastMerged(e *Entry) time.Time {
 func LintRelease(s *Snapshot, m *ReleaseMap, notes []NoteRef, tag string, cfg *LintConfig) (*LintResult, error) {
 	rel, ok := ParseReleaseTag(tag)
 	if !ok {
-		return nil, fmt.Errorf("%q is not a release tag vX.Y.Z or vX.Y.Z-rc.N", tag)
+		return &LintResult{Mode: "release " + tag + ": not a vX.Y.Z or vX.Y.Z-rc.N release tag, nothing to gate", Findings: []Finding{}}, nil
 	}
 	l := newLinter("release "+tag, cfg, nil)
 	severity := Error
@@ -612,7 +612,7 @@ func LintOffline(root fs.FS, repo string, only []string, s *Snapshot, cfg *LintC
 		}
 		sort.Slice(vs, func(i, j int) bool { return VersionLess(vs[i], vs[j]) })
 		sort.Strings(files)
-		l.add(Finding{Check: "notes-one-version", Issue: n, Message: fmt.Sprintf("named for %s (%s)", strings.Join(vs, " and "), strings.Join(files, ", ")), Fix: "link the issue the change belongs to; split remaining scope into its own issue"})
+		l.add(Finding{Check: "notes-one-version", Issue: n, Message: fmt.Sprintf("the release notes list it under two versions, %s (%s)", strings.Join(vs, " and "), strings.Join(files, ", ")), Fix: "link the issue the change belongs to; split remaining scope into its own issue"})
 	}
 	return l.result(), nil
 }

@@ -108,7 +108,8 @@ It runs in three places:
   files staged for the commit, with no network, so another change's notes or
   someone else's forge state never block a commit. Install the hook once per
   clone with `git config core.hooksPath .githooks`; it returns at once when no
-  release notes are staged.
+  release notes are staged. It reads the working-tree content of the staged
+  files, so stage the whole file.
 
 | Check | Rule | Severity | Expectation |
 |---|---|---|---|
@@ -154,7 +155,8 @@ notes name the same version.
 ### Exclusions
 
 `tools/forge-triage/lint.json` holds the only exclusions, each explicit and
-dated, and every run reports how many findings each one skipped:
+dated, and every run reports how many findings each one skipped. An
+illustrative file (the committed one may differ):
 
 ```json
 {

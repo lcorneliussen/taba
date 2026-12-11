@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -357,11 +358,11 @@ func TestLintConfigValidates(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadLintConfig(path); err == nil {
+		if _, err := ReadLintConfig(path, true); err == nil {
 			t.Errorf("%s: accepted %s", name, body)
 		}
 	}
-	if _, err := ReadLintConfig("lint.json"); err != nil {
+	if _, err := ReadLintConfig("lint.json", true); err != nil {
 		t.Errorf("the committed lint.json: %v", err)
 	}
 }
@@ -390,5 +391,103 @@ func TestChecksTableInReadme(t *testing.T) {
 		if !strings.Contains(string(readme), row) {
 			t.Errorf("README.md lacks the row\n%s", row)
 		}
+	}
+}
+
+func TestMoreFailingBranches(t *testing.T) {
+	for name, c := range map[string]struct {
+		check string
+		fail  func(*world)
+	}{
+		"open released milestone": {"released-milestone", func(w *world) { w.s.Milestones[0].State, w.s.Milestones[0].ClosedAt = "open", nil }},
+		"closed with a release-wait label": {"delivery-label-open", func(w *world) {
+			w.issue(1, "closed", "1.0.0", labelAwaitingRelease)
+			w.pr(1, 1, "v1.0.0", 4)
+		}},
+		"prereleased but complete only in a later version's rc": {"prereleased-rc", func(w *world) {
+			w.issue(1, "open", "1.0.0", labelPrereleased)
+			w.pr(1, 1, "v1.1.0-rc.1", 9)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			c.fail(w)
+			if has(w.lint(t), c.check) == nil {
+				t.Errorf("no %s finding", c.check)
+			}
+		})
+	}
+}
+
+func TestOneVersionChecksOnlyTouchedIssues(t *testing.T) {
+	fsys := fstest.MapFS{
+		"1.0.0.md":          note("1.0.0", "5"),
+		"1.1.0.md":          note("1.1.0", "5"),
+		"unreleased/6-y.md": fragment("6", "issues"),
+	}
+	r, err := LintOffline(fsys, "example/widget", []string{"unreleased/6-y.md"}, nil, &LintConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(r, "notes-one-version") != nil {
+		t.Errorf("an issue the commit does not touch blocked it: %+v", r.Findings)
+	}
+	r, err = LintOffline(fsys, "example/widget", []string{"1.1.0.md"}, nil, &LintConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(r, "notes-one-version") == nil {
+		t.Error("the touched notes file's issue is not checked")
+	}
+}
+
+func TestReleaseGateIgnoresOtherTags(t *testing.T) {
+	w := newWorld()
+	w.release = "v1.1.0-beta.1"
+	if r := w.lint(t); len(r.Findings) != 0 || !strings.Contains(r.Mode, "nothing to gate") {
+		t.Errorf("result = %+v", r)
+	}
+}
+
+func TestLintCommandStagedHook(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		if _, err := (Git{Dir: repo}).run(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	unreleased := filepath.Join(repo, notesDir, "unreleased")
+	if err := os.MkdirAll(unreleased, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(unreleased, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) (string, error) {
+		var out strings.Builder
+		err := runEnv(append([]string{"lint", "-offline", "-staged", "-git", repo}, args...), &out, env{api: refuseNetwork{t}, now: fixedNow})
+		return out.String(), err
+	}
+	write("589-x.md", string(fragment("589", "pull").Data))
+	if out, err := run(); err != nil || out != "" {
+		t.Fatalf("nothing staged: out %q, err %v", out, err)
+	}
+	write("7-ok.md", "## Status\n\n- **x** ([#7](https://github.com/lcorneliussen/taba/issues/7)).\n")
+	git("add", filepath.Join(notesDir, "unreleased", "7-ok.md"))
+	if out, err := run(); err != nil || !strings.Contains(out, "0 error(s)") {
+		t.Fatalf("a good staged fragment beside an unstaged bad one: out %q, err %v", out, err)
+	}
+	git("add", filepath.Join(notesDir, "unreleased", "589-x.md"))
+	out, err := run()
+	if err == nil || !strings.Contains(out, "589-x.md") || !strings.Contains(out, "fragment-issue") {
+		t.Fatalf("a bad staged fragment: out %q, err %v", out, err)
+	}
+	if _, err := run("-config", filepath.Join(repo, "missing.json")); err == nil || !strings.Contains(err.Error(), "missing.json") {
+		t.Fatalf("an explicit missing -config must fail, got %v", err)
 	}
 }

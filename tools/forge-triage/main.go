@@ -96,13 +96,18 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 	case "lint":
 		config := fs.String("config", filepath.Join("tools", "forge-triage", "lint.json"), "exclusions file")
 		release := fs.String("release", "", "gate one release tag (vX.Y.Z or vX.Y.Z-rc.N)")
-		offline := fs.Bool("offline", false, "check only what the checkout proves, without the forge (-snapshot optional)")
-		staged := fs.Bool("staged", false, "with -offline: check only the release notes staged for commit")
+		offline := fs.Bool("offline", false, "check only the release-note files in the checkout, without the forge (-snapshot optional)")
+		staged := fs.Bool("staged", false, "with -offline: check only the release-note files staged for commit (their working-tree content), in the default notes directory")
 		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		cfg, err := ReadLintConfig(filepath.Join(*gitDir, *config))
+		path, required := *config, false
+		fs.Visit(func(f *flag.Flag) { required = required || f.Name == "config" })
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(*gitDir, path)
+		}
+		cfg, err := ReadLintConfig(path, required)
 		if err != nil {
 			return err
 		}
