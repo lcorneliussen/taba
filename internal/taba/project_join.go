@@ -35,6 +35,7 @@ type JoinPlan struct {
 	Settings   []Setting  `json:"settings,omitempty"`
 	Resumed    bool       `json:"resumed,omitempty"`
 	Pending    bool       `json:"pending,omitempty"`
+	secretsWas string
 }
 
 type Setting struct {
@@ -789,6 +790,7 @@ func inspectJoin(collection string, t *joinTarget) (*JoinPlan, []string, error) 
 	if err != nil {
 		return nil, nil, err
 	}
+	jp.secretsWas = scope.Root
 	if !sameCanonicalPath(scope.Root, t.secrets) {
 		if exists(scope.Root) {
 			jp.Secrets, jp.OwnSecrets = scope.Root, withinPath(c.Collection, scope.Root)
@@ -938,7 +940,7 @@ func planJoin(plan *InitPlan, opt InitOptions) error {
 		plan.Blocking = blocking
 		return fmt.Errorf("cannot join the project: %s. Nothing was changed", strings.Join(blocking, "; "))
 	}
-	plan.Steps = joinSteps(plan.Joins)
+	plan.Steps = joinSteps(plan.Joins, map[string]bool{})
 	plan.Next = []string{
 		branding.Text("{{command}} project show — this project and its repositories"),
 		branding.Text("{{command}} new <name> [repo ...] — another collection of the project"),
@@ -946,7 +948,7 @@ func planJoin(plan *InitPlan, opt InitOptions) error {
 	return nil
 }
 
-func joinSteps(joins []*JoinPlan) []InitStep {
+func joinSteps(joins []*JoinPlan, taken map[string]bool) []InitStep {
 	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
 	var steps []InitStep
 	for _, jp := range joins {
@@ -971,10 +973,14 @@ func joinSteps(joins []*JoinPlan) []InitStep {
 			}
 			switch {
 			case r.From == "" || sameCanonicalPath(r.From, r.Owner):
+			case taken[ownerSourceKey(r.Owner, r.From)]:
 			case r.Mirror:
 				steps = append(steps, InitStep{Action: "clone", Path: r.Owner, Detail: fmt.Sprintf("a local mirror of %s: every branch, tag, stash and reflog, its Git configuration and hooks, without fetching; %s stays as it is", r.From, r.From)})
 			default:
 				steps = append(steps, InitStep{Action: "merge", Path: r.Owner, Detail: fmt.Sprintf("the branches, tags, stashes and objects of %s that the project's owner lacks, without fetching; a branch only moves forward, and %s stays as it is", r.From, r.From)})
+			}
+			if r.From != "" {
+				taken[ownerSourceKey(r.Owner, r.From)] = true
 			}
 			if r.Worktree == "" || r.Linked || sameCanonicalPath(r.From, r.Owner) {
 				continue

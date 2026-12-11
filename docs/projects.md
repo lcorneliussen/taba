@@ -228,10 +228,40 @@ it and why; promotion run inside any of them makes the same choice. Each
 configuration file another collection has must be in it, the same, but
 settings are merged: a setting that no other collection sets to a different value, such
 as an extra `[mise.tools]` pin, joins the project's settings, and the plan
-lists it as `merge  mise.tools.<tool> = "x.y.z" (from <collection>)`. Only a
+lists it as `merge  mise.tools.<tool> = "x.y.z" (from <collection>)` with
+`--verbose`. Only a
 setting two collections give different values is refused; the refusal names
 both collections, both values and both files, so that one of them is changed
 or the setting removed from one.
+
+The plan starts with a summary that fits on one screen for a folder of six
+collections:
+
+```text
+Promote 6 ad-hoc collections into a project at ~/Code/ws
+  settings  from alpha (tied for the most settings, first by name); merged in: review.max_rounds from beta
+  secrets   .config for all 6, holding 2 secrets; delta's ~/vault is copied in; gamma's own .config merges in
+            all 6 get secrets from it that they lack now
+            GH_CONFIG_DIR is then set for alpha, beta, delta, epsilon and zeta
+            delta/.config is left over and no longer used
+  owners    2 repositories into .bare/ (2 copied from ~/.local/share/taba/bare/example.com/org)
+  members   alpha, beta, delta, epsilon, gamma and zeta, each staying in place; 12 worktrees re-pointed
+            1 with uncommitted work, which stays as it is: epsilon/api (1 path)
+Guarantees: nothing is re-cloned or reset; branches only move forward; uncommitted work stays as it is; if interrupted, the same command completes it.
+Details: --verbose lists every step.
+```
+
+`settings` names the collection whose configuration becomes the project's,
+why, and the settings merged in from the others. `secrets` names the
+project's secrets root, the members whose secrets move, merge or are copied
+into it, the members that get secrets from it they do not have now and those
+for which `GH_CONFIG_DIR` is then set because the root holds `gh/`, and a
+`.config` inside a member that it no longer uses. `owners` counts each owner
+in the project's `.bare/` once, however many members share it. On a terminal
+labels, warnings and anything in the way are colored, unless `NO_COLOR` is
+set or `TERM` is `dumb`; lines wrap at the terminal's width, or at `COLUMNS`
+when it is set. `--verbose` lists every step instead, each owner copied or merged once,
+and `--json` carries both the steps and the summary.
 
 ```text
 Parent fits:                     Moves down:
