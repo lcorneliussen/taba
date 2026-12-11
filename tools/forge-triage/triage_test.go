@@ -77,6 +77,7 @@ func TestReleaseMapCases(t *testing.T) {
 		{22, "0.3.0", "v0.3.0-rc.1", DeliveryPrereleased, nil},
 
 		{23, "0.1.0", "v0.1.0", DeliveryShipped, []string{FlagClosedWithoutPR}},
+		{24, "", "", DeliveryClosedEarly, []string{FlagMissingCommit}},
 	}
 	for _, c := range cases {
 		e := m.Entry(c.issue)

@@ -236,6 +236,19 @@
       "labels": [],
       "milestone": "0.1.0",
       "comments": []
+    },
+    {
+      "number": 24,
+      "title": "Merged from a commit the checkout lacks",
+      "state": "closed",
+      "state_reason": "completed",
+      "author": "maintainer",
+      "created_at": "2026-01-06T00:00:00Z",
+      "updated_at": "2026-01-09T00:00:00Z",
+      "closed_at": "2026-01-09T00:00:00Z",
+      "labels": [],
+      "milestone": "0.2.0",
+      "comments": []
     }
   ],
   "pulls": [
@@ -417,6 +430,21 @@
       "merge_commit": "@c7",
       "closing_issues": [
         22
+      ]
+    },
+    {
+      "number": 14,
+      "title": "Twenty-four",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-09T00:00:00Z",
+      "updated_at": "2026-01-09T00:00:00Z",
+      "merged_at": "2026-01-09T00:00:00Z",
+      "head_ref": "24-elsewhere",
+      "base_ref": "main",
+      "merge_commit": "0000000000000000000000000000000000000002",
+      "closing_issues": [
+        24
       ]
     }
   ],

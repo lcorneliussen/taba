@@ -398,6 +398,28 @@
       "flags": [
         "closed-without-pr"
       ]
+    },
+    {
+      "issue": 24,
+      "title": "Merged from a commit the checkout lacks",
+      "state": "closed",
+      "state_reason": "completed",
+      "milestone": "0.2.0",
+      "labels": [],
+      "delivery": "closed-unreleased",
+      "slices": [
+        {
+          "pull": 14,
+          "link": "closes",
+          "branch": "24-elsewhere",
+          "commit": "0000000000000000000000000000000000000002",
+          "merged_at": "2026-01-09T00:00:00Z",
+          "release": ""
+        }
+      ],
+      "flags": [
+        "missing-commit"
+      ]
     }
   ],
   "unknown": [

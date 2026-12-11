@@ -12,6 +12,7 @@
 | #21 | closed | 0.3.0 | unreleased | unreleased | closed-unreleased | – | unreleased #12 | – |
 | #22 | open | 0.3.0 | 0.3.0 | v0.3.0-rc.1 | prereleased | 0.3.0-rc.1 | v0.3.0-rc.1 #13 | – |
 | #23 | closed | 0.1.0 | 0.1.0 | v0.1.0 | shipped | 0.1.0 | – | closed-without-pr |
+| #24 | closed | 0.2.0 | – | – | closed-unreleased | – | – | missing-commit |
 
 ## Disagreements (1)
 

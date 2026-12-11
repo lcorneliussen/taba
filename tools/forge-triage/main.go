@@ -16,7 +16,11 @@ const defaultRepo = "lcorneliussen/taba"
 const notesDir = "internal/taba/release-notes"
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, time.Now); err != nil {
+	err := run(os.Args[1:], os.Stdout, time.Now)
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "forge-triage:", err)
 		os.Exit(1)
 	}

@@ -205,7 +205,6 @@ func notesSource(refs []NoteRef) *Source {
 }
 
 func (m *ReleaseMap) resolve(e *Entry, issue *Issue) {
-
 	switch {
 	case e.Forge != nil:
 		e.Version, e.Release = e.Forge.Version, e.Forge.Release
@@ -262,7 +261,6 @@ func (m *ReleaseMap) resolve(e *Entry, issue *Issue) {
 	case issue.HasLabel(labelAwaitingRelease):
 		e.Delivery = DeliveryAwaitingRelease
 	default:
-
 		e.Delivery = DeliveryPartial
 	}
 }

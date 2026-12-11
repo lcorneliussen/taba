@@ -12,6 +12,7 @@ Release 0.2.0.
 | #12 | Larger change in parts | open | planning:human, status:in-progress | 0.2.0 (v0.2.0-rc.1) | partial | #3 | 2026-01-07: Delivery checkpoint: #3 is merged. |
 | #13 | Thirteen | closed | – | 0.2.0 (v0.2.0-rc.2) | shipped; missing-commit | #4 #10 | – |
 | #14 | Fourteen | closed | – | 0.2.0 | shipped; ⚠ release notes say 0.1.0, merged PRs are first in v0.2.0 | #5 | – |
+| #24 | Merged from a commit the checkout lacks | closed | – | – | closed-unreleased; missing-commit | #14 | – |
 
 ## Not in the snapshot
 
