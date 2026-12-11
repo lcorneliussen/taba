@@ -649,3 +649,66 @@ func TestAdoptAndAttachNamesTheCollectionToComplete(t *testing.T) {
 		t.Fatalf("work after completing: %v\n%s", err, out)
 	}
 }
+
+func TestAttachReusesRegisteredProjectRepository(t *testing.T) {
+	base := initEnv(t)
+	root, appRemote := adoptFixture(t, base)
+	if _, _, err := initCLI(t, root, "init", "--adopt", "--yes", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	project := adoptProjectRepository(t, base, "example-project", appRemote)
+	source := filepath.Join(base, "project-checkout")
+	git(t, base, "clone", "-q", project, source)
+	member := filepath.Join(root, "main")
+	if _, _, err := initCLI(t, member, "add-repo", "--target", "main", source, "--json"); err != nil {
+		t.Fatal(err)
+	}
+
+	owner := filepath.Join(root, ".bare", "example-project.git")
+	checkout := filepath.Join(member, "example-project")
+	git(t, root, "--git-dir="+owner, "branch", "owner-marker", "HEAD")
+	git(t, checkout, "config", "adopt.marker", "preserve")
+	before := gitState(t, checkout)
+
+	registry := filepath.Join(root, ".taba", "config", "repos.yml")
+	saved, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), project) {
+		t.Fatalf("registry did not record %s", project)
+	}
+	writeFile(t, registry, strings.Replace(string(saved), project, "https://example.invalid/other/example-project.git", 1))
+	override := filepath.Join(root, "mise.toml")
+	writeFile(t, override, "[tools]\n\"github:lcorneliussen/taba\" = \"0.2.11\"\n")
+	if _, _, err := initCLI(t, root, "init", "--remote", project, "--dry-run", "--json"); err == nil ||
+		!strings.Contains(err.Error(), "local registry lists example-project with remote") ||
+		!strings.Contains(err.Error(), "mise.toml, which overrides .mise/config.toml") {
+		t.Fatalf("expected both attach conflicts, got %v", err)
+	}
+	writeFile(t, registry, string(saved))
+	if err := os.Remove(override); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := initCLI(t, root, "init", "--remote", project, "--dry-run", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range decodeInit(t, out).Data.Steps {
+		if step.Action == "clone" && !step.Done {
+			t.Fatal("attach would clone the project owner again")
+		}
+	}
+	if _, _, err := initCLI(t, root, "init", "--remote", project, "--yes", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	harness := filepath.Join(member, "harness")
+	if common := git(t, harness, "rev-parse", "--path-format=absolute", "--git-common-dir"); !sameFile(common, owner) {
+		t.Fatalf("harness did not reuse the project owner: %s", common)
+	}
+	git(t, root, "--git-dir="+owner, "rev-parse", "--verify", "owner-marker")
+	if after := gitState(t, checkout); after != before {
+		t.Fatalf("existing project checkout changed: before %q, after %q", before, after)
+	}
+}
