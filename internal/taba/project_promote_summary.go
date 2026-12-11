@@ -130,15 +130,23 @@ func summarizePromotion(p *PromotePlan) *PromoteSummary {
 		}
 	}
 	s.SecretsFiles = len(files)
+	hasGitHub := func(set map[string]bool) bool {
+		for rel := range set {
+			if strings.HasPrefix(rel, "gh"+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, m := range members {
 		own, changes := owned[m.Name]
 		if changes {
 			for rel := range files {
 				if !own[rel] {
 					m.Gains++
-					m.GitHub = m.GitHub || strings.HasPrefix(rel, "gh"+string(filepath.Separator))
 				}
 			}
+			m.GitHub = hasGitHub(files) && !hasGitHub(own)
 		}
 		leftover := filepath.Join(collections[m], ".config")
 		if exists(leftover) && !sameCanonicalPath(leftover, roots[m]) && !sameCanonicalPath(leftover, projectSecrets) {

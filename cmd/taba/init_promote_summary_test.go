@@ -93,8 +93,8 @@ func TestPromotionPlanSummaryFitsOnOneScreen(t *testing.T) {
 		"  settings  from alpha (",
 		"merged in: review.max_rounds from beta",
 		"  secrets   .config for all 6, holding 2 secrets; delta's " + filepath.Join(filepath.Dir(workspace), "vault") + " is copied in; gamma's own .config merges in\n",
-		"all 6 gain credentials they lack now\n",
-		"GH_CONFIG_DIR is set for alpha, beta, delta, epsilon and zeta\n",
+		"all 6 get secrets from it that they lack now\n",
+		"GH_CONFIG_DIR is then set for alpha, beta, delta, epsilon and zeta\n",
 		"delta/.config is left over and no longer used\n",
 		"  owners    2 repositories into .bare/ (2 copied from ",
 		"  members   alpha, beta, delta, epsilon, gamma and zeta, each staying in place; 12 worktrees re-pointed\n",
@@ -160,7 +160,7 @@ func TestPromotionSummaryColorAndWidth(t *testing.T) {
 		},
 	}}
 	plain := initTextAs(plan, initView{})
-	if strings.Contains(plain, "\x1b[") || !strings.Contains(plain, "  owners    1 repository into .bare/ (1 cloned when first used)\n") || !strings.Contains(plain, "alpha gains credentials it lacks now") {
+	if strings.Contains(plain, "\x1b[") || !strings.Contains(plain, "  owners    1 repository into .bare/ (1 cloned when first used)\n") || !strings.Contains(plain, "alpha gets secrets from it that it lacks now") {
 		t.Fatalf("plain summary:\n%s", plain)
 	}
 	colored := initTextAs(plan, initView{color: true})
@@ -191,6 +191,33 @@ func TestPromotionSummaryWhenTheCollectionMovesDown(t *testing.T) {
 	for _, want := range []string{"Not in place: ", "; it moves down into main/\n", "  settings  source's registry, settings and hooks become the project's\n", "  members   source moves down into main/, by renaming; 1 worktree re-pointed\n", "main/api (1 path)"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the summary lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestInitViewColorsOnlyATerminal(t *testing.T) {
+	terminal := initTerminal
+	t.Cleanup(func() { initTerminal = terminal })
+	for _, c := range []struct {
+		terminal      bool
+		noColor, dumb string
+		columns       string
+		color         bool
+		width         int
+	}{
+		{terminal: true, color: true, width: 120},
+		{terminal: true, noColor: "1", width: 120},
+		{terminal: true, dumb: "dumb", width: 120},
+		{terminal: true, columns: "70", color: true, width: 120},
+		{columns: "70", width: 70},
+		{},
+	} {
+		initTerminal = func(*os.File) (bool, int) { return c.terminal, map[bool]int{true: 120}[c.terminal] }
+		t.Setenv("NO_COLOR", c.noColor)
+		t.Setenv("TERM", c.dumb)
+		t.Setenv("COLUMNS", c.columns)
+		if v := initViewFor(os.Stdout, false); v.color != c.color || v.width != c.width {
+			t.Fatalf("%+v: color %v width %d", c, v.color, v.width)
 		}
 	}
 }

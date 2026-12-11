@@ -228,18 +228,20 @@ func writePromoteSummary(b *strings.Builder, plan taba.InitPlan, v initView) {
 	switch len(gaining) {
 	case 0:
 	case 1:
-		warnings = append(warnings, gaining[0]+" gains credentials it lacks now")
+		warnings = append(warnings, gaining[0]+" gets secrets from it that it lacks now")
 	case n:
-		warnings = append(warnings, fmt.Sprintf("all %d gain credentials they lack now", n))
+		warnings = append(warnings, fmt.Sprintf("all %d get secrets from it that they lack now", n))
 	default:
-		warnings = append(warnings, names(gaining)+" gain credentials they lack now")
+		warnings = append(warnings, names(gaining)+" get secrets from it that they lack now")
 	}
 	switch len(github) {
 	case 0:
+	case 1:
+		warnings = append(warnings, "GH_CONFIG_DIR is then set for "+github[0])
 	case n:
-		warnings = append(warnings, "GH_CONFIG_DIR is set for all of them")
+		warnings = append(warnings, "GH_CONFIG_DIR is then set for all of them")
 	default:
-		warnings = append(warnings, "GH_CONFIG_DIR is set for "+names(github))
+		warnings = append(warnings, "GH_CONFIG_DIR is then set for "+names(github))
 	}
 	switch len(leftover) {
 	case 0:
@@ -282,7 +284,7 @@ func writePromoteSummary(b *strings.Builder, plan taba.InitPlan, v initView) {
 		owners += " (" + strings.Join(parts, ", ") + ")"
 	}
 	if more > 0 {
-		owners += fmt.Sprintf("; %s merged in, each once", plural(more, "more owner", "more owners"))
+		owners += fmt.Sprintf("; the branches of %s merged in, each once", plural(more, "other copy", "other copies"))
 	}
 	v.row(b, "owners", owners, nil)
 
@@ -321,6 +323,6 @@ func writePromoteSummary(b *strings.Builder, plan taba.InitPlan, v initView) {
 		}
 		v.row(b, "kept", kept, nil)
 	}
-	v.hanging(b, "Guarantees:", "nothing is re-cloned or reset; branches only move forward; uncommitted work stays as it is; a rerun completes from the journal.", initToneLabel)
+	v.hanging(b, "Guarantees:", "nothing is re-cloned or reset; branches only move forward; uncommitted work stays as it is; if interrupted, the same command completes it.", initToneLabel)
 	v.hanging(b, "Details:", "--verbose lists every step.", initToneDim)
 }

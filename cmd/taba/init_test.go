@@ -31,6 +31,8 @@ func initEnv(t *testing.T) string {
 	t.Setenv("HOME", filepath.Join(work, "home"))
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(work, "gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("COLUMNS", "")
+	t.Setenv("NO_COLOR", "")
 	for _, name := range []string{"HERDR_ENV", "TABA_COLLECTION", "TABA_MULTIPLEXER", "TABA_HARNESS_REPO",
 		"WTC_COLLECTION", "WTC_MULTIPLEXER", "WTC_HARNESS_REPO", "WTC_DATA_HOME"} { // taba:allow-wtc: both spellings are read, so both are cleared
 		t.Setenv(name, "")

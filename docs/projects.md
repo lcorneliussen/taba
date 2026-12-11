@@ -239,27 +239,28 @@ collections:
 
 ```text
 Promote 6 ad-hoc collections into a project at ~/Code/ws
-  settings  from alpha (the most configuration files); merged in: review.max_rounds from beta
-  secrets   .config for all 6, holding 2 secrets; gamma's own .config merges in
-            alpha, beta, delta, epsilon and zeta gain credentials they lack now
-            GH_CONFIG_DIR is set for alpha, beta, delta, epsilon and zeta
+  settings  from alpha (tied for the most settings, first by name); merged in: review.max_rounds from beta
+  secrets   .config for all 6, holding 2 secrets; delta's ~/vault is copied in; gamma's own .config merges in
+            all 6 get secrets from it that they lack now
+            GH_CONFIG_DIR is then set for alpha, beta, delta, epsilon and zeta
             delta/.config is left over and no longer used
   owners    2 repositories into .bare/ (2 copied from ~/.local/share/taba/bare/example.com/org)
   members   alpha, beta, delta, epsilon, gamma and zeta, each staying in place; 12 worktrees re-pointed
-            1 with uncommitted work, which stays as it is: epsilon/api (3 paths)
-Guarantees: nothing is re-cloned or reset; branches only move forward; uncommitted work stays as it is; a rerun completes from the journal.
+            1 with uncommitted work, which stays as it is: epsilon/api (1 path)
+Guarantees: nothing is re-cloned or reset; branches only move forward; uncommitted work stays as it is; if interrupted, the same command completes it.
 Details: --verbose lists every step.
 ```
 
 `settings` names the collection whose configuration becomes the project's,
 why, and the settings merged in from the others. `secrets` names the
 project's secrets root, the members whose secrets move, merge or are copied
-into it, the members that gain credentials they do not have now and those
-for which `GH_CONFIG_DIR` is set because the root holds `gh/`, and a
+into it, the members that get secrets from it they do not have now and those
+for which `GH_CONFIG_DIR` is then set because the root holds `gh/`, and a
 `.config` inside a member that it no longer uses. `owners` counts each owner
 in the project's `.bare/` once, however many members share it. On a terminal
 labels, warnings and anything in the way are colored, unless `NO_COLOR` is
-set. `--verbose` lists every step instead, each owner copied or merged once,
+set or `TERM` is `dumb`; lines wrap at the terminal's width, or at `COLUMNS`
+when it is set. `--verbose` lists every step instead, each owner copied or merged once,
 and `--json` carries both the steps and the summary.
 
 ```text
