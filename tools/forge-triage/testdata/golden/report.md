@@ -1,6 +1,6 @@
 # Triage report for example/widget
 
-Observed 2026-01-25T00:00:00Z. Releases: v0.2.0-rc.1, v0.2.0-rc.2, v0.2.0.
+Observed 2026-01-25T00:00:00Z. Releases: v0.2.0-rc.2, v0.2.0, v0.3.0-rc.1.
 
 ## 0.1.0 (closed, due 2026-01-03)
 
@@ -8,6 +8,7 @@ Observed 2026-01-25T00:00:00Z. Releases: v0.2.0-rc.1, v0.2.0-rc.2, v0.2.0.
 |---|---|---|---|---|---|---|---|
 | #10 | First thing | closed | – | 0.1.0 | shipped | #1 | – |
 | #18 | Reopened after its release | open | – | 0.1.0 | partial; reopened, reopened-after-release | #9 | – |
+| #23 | Known only from the release notes | closed | – | 0.1.0 | shipped; closed-without-pr | – | – |
 
 ## 0.2.0 (open)
 
@@ -24,7 +25,9 @@ Release 0.2.0.
 
 | Issue | Title | State | Labels | Version | Delivery | Slices | Last delivery note |
 |---|---|---|---|---|---|---|---|
-| #15 | Fifteen | open | status:awaiting-release | unreleased | awaiting-release | #6 | – |
+| #15 | Fifteen | open | status:awaiting-release | 0.3.0 (v0.3.0-rc.1) | awaiting-release | #6 | – |
+| #21 | Closed before its stable release | closed | – | unreleased | closed-unreleased | #12 | – |
+| #22 | In a release candidate | open | status:prereleased | 0.3.0 (v0.3.0-rc.1) | prereleased | #13 | – |
 
 ## No milestone (open issues)
 

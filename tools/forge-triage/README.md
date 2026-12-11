@@ -7,10 +7,12 @@ Run them from the repository root with a checkout whose tags are fetched:
 
 ```sh
 git fetch --tags origin
-go run ./tools/forge-triage snapshot -o /tmp/triage-$(date +%F).json
-go run ./tools/forge-triage release-map -snapshot /tmp/triage-2026-12-11.json
-go run ./tools/forge-triage delta -snapshot /tmp/triage-2026-12-11.json -since /tmp/triage-2026-12-04.json
-go run ./tools/forge-triage report -snapshot /tmp/triage-2026-12-11.json -milestone 0.2.12
+now=/tmp/triage-$(date +%F).json
+last=/tmp/triage-2026-12-04.json   # the previous triage's snapshot
+go run ./tools/forge-triage snapshot -o "$now"
+go run ./tools/forge-triage release-map -snapshot "$now"
+go run ./tools/forge-triage delta -snapshot "$now" -since "$last"
+go run ./tools/forge-triage report -snapshot "$now" -milestone 0.2.12
 ```
 
 Only `snapshot` reads the forge, through `gh api graphql`. Every other

@@ -1,6 +1,6 @@
 # Triage report for example/widget
 
-Observed 2026-01-25T00:00:00Z. Releases: v0.2.0-rc.1, v0.2.0-rc.2, v0.2.0.
+Observed 2026-01-25T00:00:00Z. Releases: v0.2.0-rc.2, v0.2.0, v0.3.0-rc.1.
 
 ## 0.2.0 (open)
 

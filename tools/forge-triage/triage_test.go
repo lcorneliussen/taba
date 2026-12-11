@@ -26,7 +26,7 @@ func TestReleaseMapGolden(t *testing.T) {
 	notes := filepath.Join("testdata", "notes")
 	golden(t, "release-map.json", runFixture(t, "release-map", "-snapshot", path, "-git", repo, "-notes", notes, "-json"))
 	golden(t, "release-map.md", runFixture(t, "release-map", "-snapshot", path, "-git", repo, "-notes", notes))
-	// The same inputs give the same output.
+
 	if a, b := runFixture(t, "release-map", "-snapshot", path, "-git", repo, "-notes", notes), runFixture(t, "release-map", "-snapshot", path, "-git", repo, "-notes", notes); a != b {
 		t.Fatal("release-map output is not deterministic")
 	}
@@ -46,7 +46,6 @@ func TestDeltaGolden(t *testing.T) {
 	golden(t, "delta-baseline.md", runFixture(t, "delta", "-snapshot", path, "-since", before))
 }
 
-// The cases triage found by hand, one by one.
 func TestReleaseMapCases(t *testing.T) {
 	_, m, _, _ := fixtureMap(t)
 	cases := []struct {
@@ -57,22 +56,27 @@ func TestReleaseMapCases(t *testing.T) {
 		flags    []string
 	}{
 		{10, "0.1.0", "v0.1.0", DeliveryShipped, nil},
-		// A PR without closing references, linked by its issue-named branch.
+
 		{11, "0.2.0", "v0.2.0-rc.1", DeliveryShipped, []string{FlagBranchOnly}},
-		// A merged slice and a fragment on an open issue: partial, not shipped.
+
 		{12, "0.2.0", "v0.2.0-rc.1", DeliveryPartial, nil},
-		// The rc tag maps to its version; a merge commit the checkout lacks is flagged.
+
 		{13, "0.2.0", "v0.2.0-rc.2", DeliveryShipped, []string{FlagMissingCommit}},
 		{14, "0.2.0", "v0.2.0", DeliveryShipped, nil},
-		// Merged, in no tag: unreleased, complete by its label.
-		{15, Unreleased, Unreleased, DeliveryAwaitingRelease, nil},
-		// An open PR is not work.
+
+		{15, "0.3.0", "v0.3.0-rc.1", DeliveryAwaitingRelease, nil},
+
 		{16, "", "", DeliveryNone, nil},
-		// Closed without a linked PR.
+
 		{17, "", "", DeliveryClosedUnlinked, []string{FlagClosedWithoutPR}},
-		// Reopened after the release that contained its fix.
+
 		{18, "0.1.0", "v0.1.0", DeliveryPartial, []string{FlagReopened, FlagReopenedAfterRelease}},
 		{19, "", "", DeliveryNotPlanned, []string{FlagClosedWithoutPR}},
+
+		{21, Unreleased, Unreleased, DeliveryClosedEarly, nil},
+		{22, "0.3.0", "v0.3.0-rc.1", DeliveryPrereleased, nil},
+
+		{23, "0.1.0", "v0.1.0", DeliveryShipped, []string{FlagClosedWithoutPR}},
 	}
 	for _, c := range cases {
 		e := m.Entry(c.issue)
@@ -86,7 +90,7 @@ func TestReleaseMapCases(t *testing.T) {
 	if e := m.Entry(14); !strings.Contains(e.Disagreement, "0.1.0") {
 		t.Errorf("#14 disagreement = %q, want the notes' 0.1.0 reported", e.Disagreement)
 	}
-	for _, n := range []int{10, 11, 12, 13, 15} {
+	for _, n := range []int{10, 11, 12, 13, 15, 22, 23} {
 		if d := m.Entry(n).Disagreement; d != "" {
 			t.Errorf("#%d: unexpected disagreement %q", n, d)
 		}
@@ -94,8 +98,8 @@ func TestReleaseMapCases(t *testing.T) {
 	if !reflect.DeepEqual(m.Unknown, []int{99}) {
 		t.Errorf("unknown = %v, want [99]", m.Unknown)
 	}
-	// Edge and other tags are not releases.
-	if want := []string{"v0.1.0", "v0.2.0-rc.1", "v0.2.0-rc.2", "v0.2.0"}; !reflect.DeepEqual(m.Releases, want) {
+
+	if want := []string{"v0.1.0", "v0.2.0-rc.1", "v0.2.0-rc.2", "v0.2.0", "v0.3.0-rc.1"}; !reflect.DeepEqual(m.Releases, want) {
 		t.Errorf("releases = %v, want %v", m.Releases, want)
 	}
 }
@@ -219,7 +223,7 @@ func TestSnapshotPaginates(t *testing.T) {
 	if len(s.Pulls) != 1 || s.Pulls[0].State != "merged" || s.Pulls[0].MergeCommit != "abc" || !reflect.DeepEqual(s.Pulls[0].ClosingIssues, []int{2}) {
 		t.Errorf("pulls = %+v", s.Pulls)
 	}
-	if len(s.Tags) != 6 || !s.ObservedAt.Equal(fixedNow()) || s.Schema != SnapshotSchema {
+	if len(s.Tags) != 7 || !s.ObservedAt.Equal(fixedNow()) || s.Schema != SnapshotSchema {
 		t.Errorf("tags = %d, observed %v, schema %d", len(s.Tags), s.ObservedAt, s.Schema)
 	}
 	for key, pages := range api.pages {
@@ -227,7 +231,7 @@ func TestSnapshotPaginates(t *testing.T) {
 			t.Errorf("%d unread %s pages", len(pages), key)
 		}
 	}
-	// A written snapshot reads back the same.
+
 	path := filepath.Join(t.TempDir(), "s.json")
 	if err := writeJSON(nil, path, s); err != nil {
 		t.Fatal(err)

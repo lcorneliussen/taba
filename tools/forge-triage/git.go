@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// Git reads tags and containment from a local checkout. It never fetches:
-// the caller decides how fresh the checkout's tags are.
 type Git struct{ Dir string }
 
 func (g Git) run(args ...string) (string, error) {
@@ -23,7 +21,6 @@ func (g Git) run(args ...string) (string, error) {
 	return string(out), nil
 }
 
-// Tags lists every tag with the commit it points at.
 func (g Git) Tags() ([]Tag, error) {
 	out, err := g.run("tag", "--list", "--format=%(refname:short)%09%(objectname)%09%(*objectname)%09%(creatordate:iso-strict)")
 	if err != nil {
@@ -39,7 +36,7 @@ func (g Git) Tags() ([]Tag, error) {
 			return nil, fmt.Errorf("git tag: unexpected line %q", line)
 		}
 		commit := f[1]
-		if f[2] != "" { // annotated: the peeled commit
+		if f[2] != "" {
 			commit = f[2]
 		}
 		date, err := time.Parse(time.RFC3339, f[3])
@@ -51,9 +48,6 @@ func (g Git) Tags() ([]Tag, error) {
 	return tags, nil
 }
 
-// FirstReleases maps every commit in a release tag to the first release, in
-// release order, that contains it. It is what `git tag --contains` answers
-// for each commit, computed with one rev-list per release.
 func (g Git) FirstReleases(releases []Release) (map[string]Release, error) {
 	first := map[string]Release{}
 	var earlier []string
@@ -73,7 +67,6 @@ func (g Git) FirstReleases(releases []Release) (map[string]Release, error) {
 	return first, nil
 }
 
-// HasCommit reports whether the checkout has the commit.
 func (g Git) HasCommit(sha string) bool {
 	_, err := g.run("cat-file", "-e", sha+"^{commit}")
 	return err == nil

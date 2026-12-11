@@ -1,21 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
 	"taba.sh/taba/internal/forgecli"
 )
 
-// GraphQL runs one GitHub GraphQL query. The snapshot reads the forge only
-// through it, so tests replace it with canned pages.
 type GraphQL interface {
 	Query(query string, vars map[string]any, out any) error
 }
 
-// ghGraphQL runs queries through the gh CLI.
 type ghGraphQL struct{}
 
 func (ghGraphQL) Query(query string, vars map[string]any, out any) error {
@@ -30,7 +30,11 @@ func (ghGraphQL) Query(query string, vars map[string]any, out any) error {
 	}
 	body, err := forgecli.Command("gh", args...).Output()
 	if err != nil {
-		return fmt.Errorf("gh api graphql: %w", err)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 {
+			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(exit.Stderr))
+		}
+		return fmt.Errorf("gh api graphql: %w (check `gh auth status` and -repo)", err)
 	}
 	var envelope struct {
 		Data   json.RawMessage `json:"data"`
@@ -124,9 +128,6 @@ number title state description dueOn closedAt issues(states:[OPEN]){totalCount}
 
 const labelsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){labels(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name description color}}}}`
 
-// TakeSnapshot reads the complete inventory of repo (owner/name), paginated,
-// with the checkout's tags. now is the observation cutoff: the time the read
-// started, so anything changed during the read is seen again next time.
 func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" {

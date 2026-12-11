@@ -6,47 +6,41 @@ import (
 	"time"
 )
 
-// Delivery is what the forge and the release map together say about an
-// issue's work.
 const (
-	DeliveryNone            = "none"              // open, no merged work
-	DeliveryPartial         = "partial"           // open with merged work, acceptance not complete
-	DeliveryAwaitingRelease = "awaiting-release"  // open, whole acceptance merged, in no tag
-	DeliveryPrereleased     = "prereleased"       // open, whole acceptance in a published rc
-	DeliveryShipped         = "shipped"           // closed as completed, in a stable release
-	DeliveryClosedEarly     = "closed-unreleased" // closed as completed, in no stable release yet
-	DeliveryClosedUnlinked  = "closed-unlinked"   // closed as completed with no linked work at all
-	DeliveryNotPlanned      = "not-planned"       // closed as not planned or duplicate
+	DeliveryNone            = "none"
+	DeliveryPartial         = "partial"
+	DeliveryAwaitingRelease = "awaiting-release"
+	DeliveryPrereleased     = "prereleased"
+	DeliveryShipped         = "shipped"
+	DeliveryClosedEarly     = "closed-unreleased"
+	DeliveryClosedUnlinked  = "closed-unlinked"
+	DeliveryNotPlanned      = "not-planned"
 )
 
-// Flags on a release-map entry: facts triage asked to see.
 const (
-	FlagBranchOnly           = "branch-only"            // a slice links the issue only by its branch name
-	FlagClosedWithoutPR      = "closed-without-pr"      // closed, no merged PR links it
-	FlagReopened             = "reopened"               // reopened at least once
-	FlagReopenedAfterRelease = "reopened-after-release" // reopened after a stable release containing its work
-	FlagMissingCommit        = "missing-commit"         // a slice's merge commit is not in the checkout
+	FlagBranchOnly           = "branch-only"
+	FlagClosedWithoutPR      = "closed-without-pr"
+	FlagReopened             = "reopened"
+	FlagReopenedAfterRelease = "reopened-after-release"
+	FlagMissingCommit        = "missing-commit"
 )
 
-// Slice is one merged PR linked to an issue.
 type Slice struct {
 	Pull     int        `json:"pull"`
-	Link     string     `json:"link"` // closes | branch
+	Link     string     `json:"link"`
 	Branch   string     `json:"branch"`
 	Commit   string     `json:"commit,omitempty"`
 	MergedAt *time.Time `json:"merged_at,omitempty"`
-	Release  string     `json:"release"` // first release tag containing it, or "unreleased"
+	Release  string     `json:"release"`
 }
 
-// Source is one source's answer for the first containing version.
 type Source struct {
-	Version string   `json:"version"`         // X.Y.Z or "unreleased"
-	Release string   `json:"release"`         // the first release: v0.2.12-rc.3, 0.2.12-rc.3, or "unreleased"
-	Files   []string `json:"files,omitempty"` // notes: the files naming the issue
-	Pulls   []int    `json:"pulls,omitempty"` // forge: the merged PRs
+	Version string   `json:"version"`
+	Release string   `json:"release"`
+	Files   []string `json:"files,omitempty"`
+	Pulls   []int    `json:"pulls,omitempty"`
 }
 
-// Entry is one issue in the release map.
 type Entry struct {
 	Issue        int      `json:"issue"`
 	Title        string   `json:"title"`
@@ -54,8 +48,8 @@ type Entry struct {
 	StateReason  string   `json:"state_reason,omitempty"`
 	Milestone    string   `json:"milestone,omitempty"`
 	Labels       []string `json:"labels"`
-	Version      string   `json:"version,omitempty"` // first containing version, X.Y.Z or "unreleased"
-	Release      string   `json:"release,omitempty"` // the first release itself
+	Version      string   `json:"version,omitempty"`
+	Release      string   `json:"release,omitempty"`
 	Delivery     string   `json:"delivery"`
 	Notes        *Source  `json:"notes,omitempty"`
 	Forge        *Source  `json:"forge,omitempty"`
@@ -64,21 +58,18 @@ type Entry struct {
 	Flags        []string `json:"flags,omitempty"`
 }
 
-// ReleaseMap is the issue → release map of a snapshot.
 type ReleaseMap struct {
 	Repo       string    `json:"repo"`
 	ObservedAt time.Time `json:"observed_at"`
-	Releases   []string  `json:"releases"` // release tags in release order
+	Releases   []string  `json:"releases"`
 	Entries    []Entry   `json:"issues"`
-	// Unknown lists issue numbers named by notes or PRs that the snapshot
-	// does not have.
+
 	Unknown []int `json:"unknown,omitempty"`
 
 	byIssue map[int]int
 	tags    map[string]Tag
 }
 
-// Entry returns the issue's entry.
 func (m *ReleaseMap) Entry(n int) *Entry {
 	if i, ok := m.byIssue[n]; ok {
 		return &m.Entries[i]
@@ -86,24 +77,18 @@ func (m *ReleaseMap) Entry(n int) *Entry {
 	return nil
 }
 
-// HasRelease reports whether a release tag (v-prefixed name) is published.
 func (m *ReleaseMap) HasRelease(name string) bool { _, ok := m.tags[name]; return ok }
 
-// ReleaseDate is the date of a published release tag.
 func (m *ReleaseMap) ReleaseDate(name string) (time.Time, bool) {
 	t, ok := m.tags[name]
 	return t.Date, ok
 }
 
-// Containment answers, for a merge commit, the first release containing it.
 type Containment interface {
 	FirstReleases(releases []Release) (map[string]Release, error)
 	HasCommit(sha string) bool
 }
 
-// BuildReleaseMap joins the snapshot, the release notes and the checkout's
-// tags into one entry per issue that has work or is closed, plus every open
-// issue, so a report can list a milestone in full.
 func BuildReleaseMap(s *Snapshot, notes []NoteRef, git Containment) (*ReleaseMap, error) {
 	releases := ReleaseTags(s.Tags)
 	first, err := git.FirstReleases(releases)
@@ -219,11 +204,8 @@ func notesSource(refs []NoteRef) *Source {
 	return src
 }
 
-// resolve picks the first containing version, reports disagreements, and
-// classifies the delivery.
 func (m *ReleaseMap) resolve(e *Entry, issue *Issue) {
-	// The forge answer comes from Git containment; the notes are statements
-	// about it. Prefer containment and report where they differ.
+
 	switch {
 	case e.Forge != nil:
 		e.Version, e.Release = e.Forge.Version, e.Forge.Release
@@ -234,7 +216,11 @@ func (m *ReleaseMap) resolve(e *Entry, issue *Issue) {
 		}
 	}
 	if e.Forge != nil && e.Notes != nil && e.Forge.Version != e.Notes.Version {
-		e.Disagreement = fmt.Sprintf("release notes say %s, merged PRs are first in %s", e.Notes.Release, e.Forge.Release)
+		forge := "first in " + e.Forge.Release
+		if e.Forge.Release == Unreleased {
+			forge = "in no release tag yet"
+		}
+		e.Disagreement = fmt.Sprintf("release notes say %s, merged PRs are %s", e.Notes.Release, forge)
 	}
 
 	for _, sl := range e.Slices {
@@ -245,8 +231,8 @@ func (m *ReleaseMap) resolve(e *Entry, issue *Issue) {
 			e.Flags = appendFlag(e.Flags, FlagMissingCommit)
 		}
 	}
-	hasWork := e.Forge != nil || e.Notes != nil
-	if !issue.Open() && e.Forge == nil {
+	hasWork := len(e.Slices) > 0 || e.Notes != nil
+	if !issue.Open() && len(e.Slices) == 0 {
 		e.Flags = appendFlag(e.Flags, FlagClosedWithoutPR)
 	}
 	if issue.Reopened() {
@@ -276,14 +262,11 @@ func (m *ReleaseMap) resolve(e *Entry, issue *Issue) {
 	case issue.HasLabel(labelAwaitingRelease):
 		e.Delivery = DeliveryAwaitingRelease
 	default:
-		// Merged work on an open issue is a slice: the issue is open because
-		// acceptance remains, unless a delivery label says it is complete.
+
 		e.Delivery = DeliveryPartial
 	}
 }
 
-// InStable reports whether the entry's first version has a published stable
-// release (which then contains the work).
 func (m *ReleaseMap) InStable(e *Entry) bool {
 	return e.Version != "" && e.Version != Unreleased && m.HasRelease("v"+e.Version)
 }

@@ -8,13 +8,14 @@ Observed 2026-01-25T00:00:00Z.
 |---|---|---|---|---|---|
 | #20 | Filed by execution | agent | open | – | bug |
 
-## Changed issues (3)
+## Changed issues (4)
 
 | Issue | Title | State | Milestone | New comments | Changes |
 |---|---|---|---|---|---|
 | #11 | Branch-only change | closed | 0.2.0 | 1 | updated |
 | #12 | Larger change in parts | open | 0.2.0 | 1 | milestone none → 0.2.0, +planning:human, +status:in-progress |
 | #18 | Reopened after its release | open | 0.1.0 | 1 | state closed → open |
+| #21 | Closed before its stable release | closed | 0.3.0 | 0 | updated |
 
 ## New PRs (1)
 
@@ -22,9 +23,11 @@ Observed 2026-01-25T00:00:00Z.
 |---|---|---|---|---|---|---|
 | #11 | Twenty | dev | open | `20-new` | #20 | – |
 
-## Changed PRs (0)
+## Changed PRs (1)
 
-None.
+| PR | Title | Author | State | Branch | Issues | Changes |
+|---|---|---|---|---|---|---|
+| #12 | Twenty-one | dev | merged | `21-early` | #21 | state open → merged |
 
 ## Requests on finished work (2)
 

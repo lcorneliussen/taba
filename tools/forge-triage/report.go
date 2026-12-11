@@ -8,9 +8,6 @@ import (
 	"time"
 )
 
-// WriteReport renders one table per milestone: every issue in it with its
-// state, labels, first containing version, merged slices and last delivery
-// note. Open issues without a milestone come last.
 func WriteReport(w io.Writer, s *Snapshot, m *ReleaseMap) {
 	fmt.Fprintf(w, "# Triage report for %s\n\nObserved %s. Releases: %s.\n", s.Repo, s.ObservedAt.Format(time.RFC3339), orDash(lastReleases(m.Releases, 3)))
 
@@ -103,8 +100,6 @@ func lastReleases(rs []string, n int) string {
 	return strings.Join(rs, ", ")
 }
 
-// WriteReleaseMapText renders the release map as a table of issues with
-// work, and its disagreements.
 func WriteReleaseMapText(w io.Writer, m *ReleaseMap) {
 	fmt.Fprintln(w, "| Issue | State | Milestone | Version | Release | Delivery | Notes | Forge | Flags |")
 	fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|---|")

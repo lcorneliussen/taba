@@ -8,12 +8,10 @@ import (
 	"time"
 )
 
-// Delta is what changed on the forge since the last triage.
 type Delta struct {
 	Since      time.Time `json:"since"`
 	ObservedAt time.Time `json:"observed_at"`
-	// Baseline is true when the cutoff came from an earlier snapshot, which
-	// also gives field-level changes.
+
 	Baseline      bool           `json:"baseline"`
 	NewIssues     []DeltaIssue   `json:"new_issues"`
 	ChangedIssues []DeltaIssue   `json:"changed_issues"`
@@ -22,7 +20,6 @@ type Delta struct {
 	Requests      []FinishedNote `json:"requests_on_finished_work"`
 }
 
-// DeltaIssue is one new or changed issue.
 type DeltaIssue struct {
 	Number      int      `json:"number"`
 	Title       string   `json:"title"`
@@ -34,7 +31,6 @@ type DeltaIssue struct {
 	Changes     []string `json:"changes,omitempty"`
 }
 
-// DeltaPull is one new or changed PR.
 type DeltaPull struct {
 	Number  int      `json:"number"`
 	Title   string   `json:"title"`
@@ -45,8 +41,6 @@ type DeltaPull struct {
 	Changes []string `json:"changes,omitempty"`
 }
 
-// FinishedNote is a comment posted since the cutoff on an issue whose work
-// had already merged: possibly a new request to split into its own issue.
 type FinishedNote struct {
 	Issue   int       `json:"issue"`
 	Title   string    `json:"title"`
@@ -56,8 +50,6 @@ type FinishedNote struct {
 	Excerpt string    `json:"excerpt"`
 }
 
-// ComputeDelta lists what is new or changed in s since the cutoff. before is
-// the earlier snapshot when there is one.
 func ComputeDelta(s *Snapshot, since time.Time, before *Snapshot) *Delta {
 	d := &Delta{Since: since.UTC(), ObservedAt: s.ObservedAt, Baseline: before != nil}
 	for i := range s.Issues {
@@ -88,7 +80,7 @@ func ComputeDelta(s *Snapshot, since time.Time, before *Snapshot) *Delta {
 			oldPulls[before.Pulls[i].Number] = &before.Pulls[i]
 		}
 	}
-	merged := map[int][]*Pull{} // issue -> merged PRs linking it
+	merged := map[int][]*Pull{}
 	for i := range s.Pulls {
 		p := &s.Pulls[i]
 		issues := pullIssues(p)
@@ -133,8 +125,6 @@ func ComputeDelta(s *Snapshot, since time.Time, before *Snapshot) *Delta {
 	return d
 }
 
-// pullIssues are the issues a PR links: closing references and the issue
-// its branch is named after.
 func pullIssues(p *Pull) []int {
 	out := append([]int(nil), p.ClosingIssues...)
 	if n := BranchIssue(p.HeadRef); n != 0 && !containsInt(out, n) {
@@ -203,7 +193,6 @@ func orNone(s string) string {
 	return s
 }
 
-// excerpt is the first line of body, cut to n runes.
 func excerpt(body string, n int) string {
 	line := strings.TrimSpace(body)
 	for _, l := range strings.Split(line, "\n") {
@@ -219,7 +208,6 @@ func excerpt(body string, n int) string {
 	return line
 }
 
-// WriteDelta renders the delta as Markdown.
 func WriteDelta(w io.Writer, d *Delta) {
 	fmt.Fprintf(w, "# Forge delta since %s\n\nObserved %s.\n", d.Since.Format(time.RFC3339), d.ObservedAt.Format(time.RFC3339))
 	section := func(title string, n int) bool {
@@ -290,7 +278,6 @@ func orDash(s string) string {
 	return s
 }
 
-// cell makes text safe inside a Markdown table cell.
 func cell(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
 	return strings.ReplaceAll(s, "|", `\|`)

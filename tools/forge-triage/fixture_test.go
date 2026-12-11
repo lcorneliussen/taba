@@ -18,9 +18,6 @@ func TestMain(m *testing.M) { testenv.Main(m) }
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata/golden")
 
-// fixtureHistory is the synthetic release history: commits in order, each
-// with the tags placed on it. Merge commits in testdata/forge.json name
-// these commits as @c<n>.
 var fixtureHistory = []struct {
 	commit string
 	day    int
@@ -33,11 +30,10 @@ var fixtureHistory = []struct {
 	{"c4", 6, []string{"v0.2.0-rc.1", "0.2.0-edge.20260106000000.gabcdefabcdef", "not-a-release"}},
 	{"c5", 8, []string{"v0.2.0-rc.2"}},
 	{"c6", 10, []string{"v0.2.0"}},
-	{"c7", 12, nil},
+	{"c7", 12, []string{"v0.3.0-rc.1"}},
+	{"c8", 16, nil},
 }
 
-// fixtureRepo builds a Git repository with the fixture history. Commit and
-// tag dates are fixed, so commit ids are the same on every machine.
 func fixtureRepo(t *testing.T) (string, map[string]string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -64,9 +60,6 @@ func fixtureRepo(t *testing.T) (string, map[string]string) {
 	return dir, commits
 }
 
-// fixtureSnapshot writes testdata/<name> with the fixture repository's
-// commits and tags filled in, as the snapshot command would have recorded
-// them, and returns its path.
 func fixtureSnapshot(t *testing.T, name, repo string, commits map[string]string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", name))
@@ -98,7 +91,6 @@ func fixtureSnapshot(t *testing.T, name, repo string, commits map[string]string)
 	return path
 }
 
-// runFixture runs a command against the fixture and returns its output.
 func runFixture(t *testing.T, args ...string) string {
 	t.Helper()
 	var out bytes.Buffer
@@ -110,8 +102,6 @@ func runFixture(t *testing.T, args ...string) string {
 
 func fixedNow() time.Time { return time.Date(2026, 1, 25, 0, 0, 0, 0, time.UTC) }
 
-// refuseNetwork fails any forge read: only the snapshot command may make
-// one, and tests give it canned pages instead.
 type refuseNetwork struct{ t *testing.T }
 
 func (r refuseNetwork) Query(string, map[string]any, any) error {
@@ -119,8 +109,6 @@ func (r refuseNetwork) Query(string, map[string]any, any) error {
 	return nil
 }
 
-// golden compares got with testdata/golden/<name>, or rewrites it with
-// -update.
 func golden(t *testing.T, name, got string) {
 	t.Helper()
 	path := filepath.Join("testdata", "golden", name)

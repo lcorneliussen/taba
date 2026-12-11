@@ -197,6 +197,45 @@
         "bug"
       ],
       "comments": []
+    },
+    {
+      "number": 21,
+      "title": "Closed before its stable release",
+      "state": "closed",
+      "state_reason": "completed",
+      "author": "maintainer",
+      "created_at": "2026-01-06T00:00:00Z",
+      "updated_at": "2026-01-16T00:00:00Z",
+      "closed_at": "2026-01-16T00:00:00Z",
+      "labels": [],
+      "milestone": "0.3.0",
+      "comments": []
+    },
+    {
+      "number": 22,
+      "title": "In a release candidate",
+      "state": "open",
+      "author": "maintainer",
+      "created_at": "2026-01-06T00:00:00Z",
+      "updated_at": "2026-01-12T00:00:00Z",
+      "labels": [
+        "status:prereleased"
+      ],
+      "milestone": "0.3.0",
+      "comments": []
+    },
+    {
+      "number": 23,
+      "title": "Known only from the release notes",
+      "state": "closed",
+      "state_reason": "completed",
+      "author": "maintainer",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-03T00:00:00Z",
+      "closed_at": "2026-01-03T00:00:00Z",
+      "labels": [],
+      "milestone": "0.1.0",
+      "comments": []
     }
   ],
   "pulls": [
@@ -349,6 +388,36 @@
       "updated_at": "2026-01-23T00:00:00Z",
       "head_ref": "20-new",
       "base_ref": "main"
+    },
+    {
+      "number": 12,
+      "title": "Twenty-one",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-16T00:00:00Z",
+      "merged_at": "2026-01-16T00:00:00Z",
+      "head_ref": "21-early",
+      "base_ref": "main",
+      "merge_commit": "@c8",
+      "closing_issues": [
+        21
+      ]
+    },
+    {
+      "number": 13,
+      "title": "Twenty-two",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-12T00:00:00Z",
+      "merged_at": "2026-01-12T00:00:00Z",
+      "head_ref": "22-rc",
+      "base_ref": "main",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        22
+      ]
     }
   ],
   "milestones": [

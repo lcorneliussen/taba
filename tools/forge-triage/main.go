@@ -1,14 +1,3 @@
-// Command forge-triage gives triage the same view of the forge every time
-// (#709, #710). Run it from the repository root:
-//
-//	go run ./tools/forge-triage snapshot    [-repo owner/name] [-o snapshot.json]
-//	go run ./tools/forge-triage release-map -snapshot snapshot.json [-json]
-//	go run ./tools/forge-triage delta       -snapshot snapshot.json -since <RFC3339|earlier-snapshot.json> [-json]
-//	go run ./tools/forge-triage report      -snapshot snapshot.json [-milestone X.Y.Z]
-//
-// Only snapshot reads the forge, through gh. The other commands read a
-// snapshot file, the release notes and the checkout's tags; none of them
-// writes to the forge.
 package main
 
 import (
@@ -33,7 +22,6 @@ func main() {
 	}
 }
 
-// env is what the commands read besides their flags; tests replace it.
 type env struct {
 	api GraphQL
 	now func() time.Time
@@ -125,7 +113,6 @@ func readSnapshot(path string) (*Snapshot, error) {
 	return ReadSnapshot(path)
 }
 
-// load reads the snapshot and builds its release map.
 func load(snapshot, gitDir, notes string) (*Snapshot, *ReleaseMap, error) {
 	s, err := readSnapshot(snapshot)
 	if err != nil {
@@ -145,8 +132,6 @@ func load(snapshot, gitDir, notes string) (*Snapshot, *ReleaseMap, error) {
 	return s, m, nil
 }
 
-// parseSince reads a cutoff: a time, or a snapshot whose observation time
-// is the cutoff and whose contents are the baseline.
 func parseSince(since string) (time.Time, *Snapshot, error) {
 	if since == "" {
 		return time.Time{}, nil, errors.New("-since is required: the last triage's cutoff time or snapshot file")
@@ -174,8 +159,6 @@ func writeJSON(stdout io.Writer, path string, v any) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
-// OnlyMilestone returns a copy of the snapshot with only the issues of one
-// milestone, for a focused report.
 func (s *Snapshot) OnlyMilestone(title string) *Snapshot {
 	c := *s
 	c.Issues = nil
