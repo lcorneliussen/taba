@@ -1,0 +1,395 @@
+{
+  "schema": 1,
+  "repo": "example/widget",
+  "observed_at": "2026-01-25T00:00:00Z",
+  "issues": [
+    {
+      "number": 10,
+      "title": "First thing",
+      "state": "closed",
+      "author": "maintainer",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-03T00:00:00Z",
+      "labels": [],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-03T00:00:00Z",
+      "milestone": "0.1.0",
+      "events": [
+        {
+          "type": "closed",
+          "at": "2026-01-03T00:00:00Z",
+          "state_reason": "completed"
+        }
+      ]
+    },
+    {
+      "number": 11,
+      "title": "Branch-only change",
+      "state": "closed",
+      "author": "maintainer",
+      "created_at": "2026-01-02T00:00:00Z",
+      "updated_at": "2026-01-22T00:00:00Z",
+      "labels": [],
+      "comments": [
+        {
+          "id": "c11a",
+          "author": "user",
+          "body": "Could it also handle the second case? That would help.",
+          "created_at": "2026-01-22T01:00:00Z",
+          "updated_at": "2026-01-22T01:00:00Z"
+        }
+      ],
+      "state_reason": "completed",
+      "closed_at": "2026-01-10T00:00:00Z",
+      "milestone": "0.2.0"
+    },
+    {
+      "number": 12,
+      "title": "Larger change in parts",
+      "state": "open",
+      "author": "maintainer",
+      "created_at": "2026-01-02T00:00:00Z",
+      "updated_at": "2026-01-16T00:00:00Z",
+      "labels": [
+        "status:in-progress",
+        "planning:human"
+      ],
+      "comments": [
+        {
+          "id": "c12a",
+          "author": "maintainer",
+          "body": "<!-- delivery-checkpoint:12:abc -->\nDelivery checkpoint: #3 is merged.\n\nRemaining:\n- part two",
+          "created_at": "2026-01-07T01:00:00Z",
+          "updated_at": "2026-01-07T01:00:00Z"
+        },
+        {
+          "id": "c12b",
+          "author": "maintainer",
+          "body": "Planning: target `0.2.0` | origin: `planner` | decision: `accepted` (human)",
+          "created_at": "2026-01-16T01:00:00Z",
+          "updated_at": "2026-01-16T01:00:00Z"
+        }
+      ],
+      "milestone": "0.2.0"
+    },
+    {
+      "number": 13,
+      "title": "Thirteen",
+      "state": "closed",
+      "author": "maintainer",
+      "created_at": "2026-01-03T00:00:00Z",
+      "updated_at": "2026-01-09T00:00:00Z",
+      "labels": [],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-09T00:00:00Z",
+      "milestone": "0.2.0"
+    },
+    {
+      "number": 14,
+      "title": "Fourteen",
+      "state": "closed",
+      "author": "maintainer",
+      "created_at": "2026-01-03T00:00:00Z",
+      "updated_at": "2026-01-10T00:00:00Z",
+      "labels": [],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-10T00:00:00Z",
+      "milestone": "0.2.0"
+    },
+    {
+      "number": 15,
+      "title": "Fifteen",
+      "state": "open",
+      "author": "maintainer",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-12T00:00:00Z",
+      "labels": [
+        "status:awaiting-release"
+      ],
+      "comments": [],
+      "milestone": "0.3.0"
+    },
+    {
+      "number": 16,
+      "title": "Sixteen, in progress",
+      "state": "open",
+      "author": "maintainer",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-14T00:00:00Z",
+      "labels": [
+        "status:in-progress"
+      ],
+      "comments": [
+        {
+          "id": "c16a",
+          "author": "maintainer",
+          "body": "Work claim: issue-16-wip. Scope: everything. Expires: 2026-01-20T00:00:00Z",
+          "created_at": "2026-01-13T01:00:00Z",
+          "updated_at": "2026-01-13T01:00:00Z"
+        }
+      ]
+    },
+    {
+      "number": 17,
+      "title": "Closed without a PR",
+      "state": "closed",
+      "author": "maintainer",
+      "created_at": "2026-01-05T00:00:00Z",
+      "updated_at": "2026-01-06T00:00:00Z",
+      "labels": [],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-06T00:00:00Z"
+    },
+    {
+      "number": 18,
+      "title": "Reopened after its release",
+      "state": "open",
+      "author": "maintainer",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-20T00:00:00Z",
+      "labels": [],
+      "comments": [
+        {
+          "id": "c18a",
+          "author": "maintainer",
+          "body": "Reopened: the fix does not cover the second platform.",
+          "created_at": "2026-01-20T01:00:00Z",
+          "updated_at": "2026-01-20T01:00:00Z"
+        }
+      ],
+      "milestone": "0.1.0",
+      "events": [
+        {
+          "type": "closed",
+          "at": "2026-01-03T00:00:00Z",
+          "state_reason": "completed"
+        },
+        {
+          "type": "reopened",
+          "at": "2026-01-20T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "number": 19,
+      "title": "Not planned",
+      "state": "closed",
+      "author": "maintainer",
+      "created_at": "2026-01-05T00:00:00Z",
+      "updated_at": "2026-01-06T00:00:00Z",
+      "labels": [],
+      "comments": [],
+      "state_reason": "not_planned",
+      "closed_at": "2026-01-06T00:00:00Z"
+    },
+    {
+      "number": 20,
+      "title": "Filed by execution",
+      "state": "open",
+      "author": "agent",
+      "created_at": "2026-01-21T00:00:00Z",
+      "updated_at": "2026-01-21T00:00:00Z",
+      "labels": [
+        "bug"
+      ],
+      "comments": []
+    }
+  ],
+  "pulls": [
+    {
+      "number": 1,
+      "title": "First thing",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-02T00:00:00Z",
+      "updated_at": "2026-01-02T00:00:00Z",
+      "head_ref": "10-first",
+      "base_ref": "main",
+      "merged_at": "2026-01-02T00:00:00Z",
+      "merge_commit": "@c1",
+      "closing_issues": [
+        10
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Branch-only change",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-05T00:00:00Z",
+      "updated_at": "2026-01-05T00:00:00Z",
+      "head_ref": "11-branch-only",
+      "base_ref": "main",
+      "merged_at": "2026-01-05T00:00:00Z",
+      "merge_commit": "@c3"
+    },
+    {
+      "number": 3,
+      "title": "Part one",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-06T00:00:00Z",
+      "updated_at": "2026-01-06T00:00:00Z",
+      "head_ref": "12-part-one",
+      "base_ref": "main",
+      "merged_at": "2026-01-06T00:00:00Z",
+      "merge_commit": "@c4",
+      "closing_issues": [
+        12
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Thirteen",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-08T00:00:00Z",
+      "updated_at": "2026-01-08T00:00:00Z",
+      "head_ref": "feature/13-thing",
+      "base_ref": "main",
+      "merged_at": "2026-01-08T00:00:00Z",
+      "merge_commit": "@c5",
+      "closing_issues": [
+        13
+      ]
+    },
+    {
+      "number": 5,
+      "title": "Fourteen",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-10T00:00:00Z",
+      "updated_at": "2026-01-10T00:00:00Z",
+      "head_ref": "issue-14-x",
+      "base_ref": "main",
+      "merged_at": "2026-01-10T00:00:00Z",
+      "merge_commit": "@c6",
+      "closing_issues": [
+        14
+      ]
+    },
+    {
+      "number": 6,
+      "title": "Fifteen",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-12T00:00:00Z",
+      "updated_at": "2026-01-12T00:00:00Z",
+      "head_ref": "15-await",
+      "base_ref": "main",
+      "merged_at": "2026-01-12T00:00:00Z",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        15
+      ]
+    },
+    {
+      "number": 7,
+      "title": "Sixteen, work in progress",
+      "state": "open",
+      "author": "dev",
+      "created_at": "2026-01-13T00:00:00Z",
+      "updated_at": "2026-01-14T00:00:00Z",
+      "head_ref": "16-wip",
+      "base_ref": "main"
+    },
+    {
+      "number": 8,
+      "title": "Abandoned alternative",
+      "state": "closed",
+      "author": "dev",
+      "created_at": "2026-01-07T00:00:00Z",
+      "updated_at": "2026-01-07T00:00:00Z",
+      "head_ref": "13-alt",
+      "base_ref": "main",
+      "closing_issues": [
+        13
+      ]
+    },
+    {
+      "number": 9,
+      "title": "Eighteen",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-03T00:00:00Z",
+      "updated_at": "2026-01-03T00:00:00Z",
+      "head_ref": "fix-eighteen",
+      "base_ref": "main",
+      "merged_at": "2026-01-03T00:00:00Z",
+      "merge_commit": "@c2",
+      "closing_issues": [
+        18
+      ]
+    },
+    {
+      "number": 10,
+      "title": "Thirteen follow-up from a fork",
+      "state": "merged",
+      "author": "dev",
+      "created_at": "2026-01-09T00:00:00Z",
+      "updated_at": "2026-01-09T00:00:00Z",
+      "head_ref": "13-follow-up",
+      "base_ref": "main",
+      "merged_at": "2026-01-09T00:00:00Z",
+      "merge_commit": "0000000000000000000000000000000000000001",
+      "closing_issues": [
+        13
+      ]
+    },
+    {
+      "number": 11,
+      "title": "Twenty",
+      "state": "open",
+      "author": "dev",
+      "created_at": "2026-01-23T00:00:00Z",
+      "updated_at": "2026-01-23T00:00:00Z",
+      "head_ref": "20-new",
+      "base_ref": "main"
+    }
+  ],
+  "milestones": [
+    {
+      "number": 1,
+      "title": "0.1.0",
+      "state": "closed",
+      "due_on": "2026-01-03T00:00:00Z",
+      "closed_at": "2026-01-04T00:00:00Z",
+      "open_issues": 1
+    },
+    {
+      "number": 2,
+      "title": "0.2.0",
+      "state": "open",
+      "description": "Release 0.2.0.",
+      "open_issues": 1
+    },
+    {
+      "number": 3,
+      "title": "0.3.0",
+      "state": "open",
+      "open_issues": 1
+    }
+  ],
+  "labels": [
+    {
+      "name": "bug"
+    },
+    {
+      "name": "planning:human"
+    },
+    {
+      "name": "status:in-progress"
+    },
+    {
+      "name": "status:awaiting-release"
+    },
+    {
+      "name": "status:prereleased"
+    }
+  ],
+  "tags": []
+}

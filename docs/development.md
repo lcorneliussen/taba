@@ -265,6 +265,11 @@ the numbered note; the release workflow publishes that exact file as the
 GitHub release body. Candidate cuts retain fragments. Stable publication
 requires that the stable cut has consumed them. See [release notes](release-notes.md).
 
+[`tools/forge-triage`](../tools/forge-triage/README.md) gives issue triage the
+same facts each time: a forge snapshot, which release first contains each
+issue's work, what changed since the last triage, and a per-milestone report.
+It reads the forge only when taking a snapshot and never writes to it.
+
 [Public demos](demos/README.md) record actual collection and bootstrap commands
 against synthetic local repositories. They need no forge account or agent.
 
