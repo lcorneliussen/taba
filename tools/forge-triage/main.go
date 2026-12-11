@@ -28,15 +28,17 @@ func main() {
 }
 
 type env struct {
-	api GraphQL
-	now func() time.Time
+	api    GraphQL
+	now    func() time.Time
+	repo   string
+	writer ForgeWriter
 }
 
 func run(args []string, stdout io.Writer, now func() time.Time) error {
 	return runEnv(args, stdout, env{api: ghGraphQL{}, now: now})
 }
 
-const usage = "usage: forge-triage snapshot|release-map|delta|report|lint [flags]; -h after a command lists its flags"
+const usage = "usage: forge-triage snapshot|release-map|delta|report|lint|aftermath [flags]; -h after a command lists its flags"
 
 func runEnv(args []string, stdout io.Writer, e env) error {
 	if len(args) == 0 {
@@ -126,6 +128,18 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 			return fmt.Errorf("%d error(s)", n)
 		}
 		return nil
+	case "aftermath":
+		repo := fs.String("repo", defaultRepo, "forge repository, owner/name, when no -snapshot is given")
+		apply := fs.Bool("apply", false, "write to the forge: close released issues and the milestone (needs release authorization)")
+		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return errors.New("usage: forge-triage aftermath [-snapshot FILE] [-apply] X.Y.Z")
+		}
+		e.repo = *repo
+		return aftermath(stdout, e, *snapshot, *gitDir, *notes, fs.Arg(0), *apply, *asJSON)
 	case "report":
 		milestone := fs.String("milestone", "", "only this milestone")
 		if err := fs.Parse(args); err != nil {
@@ -197,6 +211,55 @@ func stagedNotes(gitDir string) ([]string, error) {
 		files = append(files, strings.TrimPrefix(f, notesDir+"/"))
 	}
 	return files, nil
+}
+
+func aftermath(stdout io.Writer, e env, snapshot, gitDir, notes, version string, apply, asJSON bool) error {
+	if apply && snapshot != "" {
+		return errors.New("-apply plans from a fresh snapshot; leave out -snapshot")
+	}
+	if snapshot == "" {
+		dir, err := os.MkdirTemp("", "forge-triage-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		repo := defaultRepo
+		if e.repo != "" {
+			repo = e.repo
+		}
+		s, err := TakeSnapshot(e.api, Git{Dir: gitDir}, repo, e.now())
+		if err != nil {
+			return err
+		}
+		snapshot = filepath.Join(dir, "snapshot.json")
+		if err := writeJSON(nil, snapshot, s); err != nil {
+			return err
+		}
+	}
+	s, m, err := load(snapshot, gitDir, notes)
+	if err != nil {
+		return err
+	}
+	a, err := PlanAftermath(s, m, version, os.DirFS(gitDir))
+	if err != nil {
+		return err
+	}
+	if apply {
+		w := e.writer
+		if w == nil {
+			w = ghWriter{repo: s.Repo}
+		}
+		n, err := ApplyAftermath(a, w)
+		fmt.Fprintf(os.Stderr, "aftermath: %d write(s)\n", n)
+		if err != nil {
+			return err
+		}
+	}
+	if asJSON {
+		return writeJSON(stdout, "", a)
+	}
+	WriteAftermath(stdout, a, apply)
+	return nil
 }
 
 func readSnapshot(path string) (*Snapshot, error) {

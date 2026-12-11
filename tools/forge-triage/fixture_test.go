@@ -36,6 +36,11 @@ var fixtureHistory = []struct {
 
 func fixtureRepo(t *testing.T) (string, map[string]string) {
 	t.Helper()
+	return fixtureRepoWith(t, nil)
+}
+
+func fixtureRepoWith(t *testing.T, extra map[string][]string) (string, map[string]string) {
+	t.Helper()
 	dir := t.TempDir()
 	git := func(day int, args ...string) string {
 		t.Helper()
@@ -53,7 +58,7 @@ func fixtureRepo(t *testing.T) (string, map[string]string) {
 	for _, h := range fixtureHistory {
 		git(h.day, "commit", "-q", "--allow-empty", "-m", h.commit)
 		commits["@"+h.commit] = git(h.day, "rev-parse", "HEAD")
-		for _, tag := range h.tags {
+		for _, tag := range append(append([]string(nil), h.tags...), extra[h.commit]...) {
 			git(h.day, "tag", tag)
 		}
 	}
