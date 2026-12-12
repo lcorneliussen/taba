@@ -89,6 +89,11 @@ func TestCompatibility(t *testing.T) {
 		// A prerelease of the next minor sorts below it, as dev builds do.
 		{">=0.4,<0.5", "0.5.0-edge.20261127151200.g5f525fa5abcd", true},
 		{">=0.4,<0.5", "0.5.1-edge.20261127151200.g5f525fa5abcd", false},
+		{">=0.4.2-rc.6,<0.5", "0.4.2-rc.7.edge.20261127151200.g5f525fa5abcd", true},
+		{">=0.4.2-rc.7,<0.5", "0.4.2-rc.7.edge.20261127151200.g5f525fa5abcd", true},
+		{">=0.4.2-rc.8,<0.5", "0.4.2-rc.7.edge.20261127151200.g5f525fa5abcd", false},
+		{">=0.4.2-rc.1,<0.5", "0.4.2-0.edge.20261127151200.g5f525fa5abcd", false},
+		{">=0.4.1,<0.5", "0.4.2-0.edge.20261127151200.g5f525fa5abcd", true},
 	}
 	for _, c := range cases {
 		if got := compatible(c.requirement, c.version); got != c.want {
