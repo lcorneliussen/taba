@@ -274,6 +274,7 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 			}
 			s.Authority = VersionSource{File: root.File, Version: root.Version, State: root.State}
 			if v, err := releaseVersion(root.Version); err != nil {
+				s.Authority.State = "invalid"
 				notice(VersionPinInvalid, fmt.Sprintf("%s selects %q, not a release version", root.File, root.Version), "select one release version such as 0.2.12 there")
 			} else {
 				pin = v.String()

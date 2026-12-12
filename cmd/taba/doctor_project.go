@@ -86,7 +86,7 @@ func projectSecretsCheck(p *taba.ProjectContext) map[string]any {
 
 var runningNotices = []string{taba.VersionRunningDiffers, taba.VersionGlobalFallback, taba.VersionRunningOutsideRange, taba.VersionDevBuild}
 
-func projectMemberCheck(dir string) map[string]any {
+func projectMemberCheck(dir string, project []taba.ConventionFinding) map[string]any {
 	name := filepath.Base(dir)
 	row := map[string]any{"name": "member " + name, "collection": dir, "ok": true}
 	c, err := taba.OpenCollection(dir)
@@ -97,15 +97,14 @@ func projectMemberCheck(dir string) map[string]any {
 	var problems []string
 	state := ""
 	for _, n := range c.VersionSelection().Drift() {
-		if !slices.Contains(runningNotices, n.Kind) {
+		if !slices.Contains(runningNotices, n.Kind) && !slices.Contains(projectPinNotices, n.Kind) {
 			problems, state = append(problems, "version: "+n.Text), "drift"
-			break
 		}
 	}
 	findings, err := c.ConventionFindings()
 	if err != nil {
 		problems, state = append(problems, "conventions not checked: "+err.Error()), "problem"
-	} else if n := actionableFindings(collectionFindings(findings)); n > 0 {
+	} else if n := actionableFindings(collectionFindings(findings, project)); n > 0 {
 		problems = append(problems, fmt.Sprintf("%d convention(s) to migrate", n))
 		if state == "" {
 			state = "migrate"
@@ -120,10 +119,10 @@ func projectMemberCheck(dir string) map[string]any {
 	return row
 }
 
-func collectionFindings(findings []taba.ConventionFinding) []taba.ConventionFinding {
+func collectionFindings(findings, project []taba.ConventionFinding) []taba.ConventionFinding {
 	var own []taba.ConventionFinding
 	for _, f := range findings {
-		if f.Area != "harness" {
+		if !slices.ContainsFunc(project, func(p taba.ConventionFinding) bool { return p.ID == f.ID && p.Path == f.Path }) {
 			own = append(own, f)
 		}
 	}
@@ -149,12 +148,12 @@ func runProjectDoctor(p *taba.ProjectContext, asJSON bool) error {
 		checks = append(checks, map[string]any{"name": "compatibility", "ok": compatible(requires, version), "detail": fmt.Sprintf("requires %s; running %s", requires, version)})
 	}
 	checks = append(checks, projectVersionCheck(p))
-	findings, err := taba.LocalProjectConventionFindings(p.Root, p.ConfigDir)
+	projectFindings, err := taba.LocalProjectConventionFindings(p.Root, p.ConfigDir)
 	if err != nil {
 		return err
 	}
 	configRoot, _ := secrets["root"].(string)
-	findings = append(findings, taba.UserConventionFindings(configRoot)...)
+	findings := append(slices.Clone(projectFindings), taba.UserConventionFindings(configRoot)...)
 	taba.SortConventionFindings(findings)
 	checks = append(checks, conventionsCheck(findings))
 	for _, row := range adHocFolderChecks(p.Root) {
@@ -168,7 +167,7 @@ func runProjectDoctor(p *taba.ProjectContext, asJSON bool) error {
 		checks = append(checks, map[string]any{"name": "members", "ok": true, "detail": branding.Text("none yet → {{command}} new <name>")})
 	}
 	for _, dir := range members {
-		checks = append(checks, projectMemberCheck(dir))
+		checks = append(checks, projectMemberCheck(dir, projectFindings))
 	}
 	required := []string{"git", "registry", "compatibility", "secrets-root"}
 	if !p.WTCCompat() {

@@ -443,8 +443,9 @@ func TestVersionSelectionLocalMemberInheritsTheRootPin755(t *testing.T) {
 	}
 
 	fixtureFile(t, pin, tools("latest"), 0644)
-	if got := notice(t, observeVersionSelection(in), VersionPinInvalid); !strings.Contains(got.Text, `selects "latest", not a release version`) {
-		t.Fatalf("a root selection that is not a release: %+v", got)
+	s = observeVersionSelection(in)
+	if got := notice(t, s, VersionPinInvalid); !strings.Contains(got.Text, `selects "latest", not a release version`) || s.Authority.State != "invalid" || s.Generated.State == "inherits" {
+		t.Fatalf("a root selection that is not a release: %+v", s)
 	}
 
 	fixtureFile(t, pin, tools("0.2.13"), 0644)

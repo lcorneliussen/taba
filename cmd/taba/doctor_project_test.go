@@ -145,12 +145,22 @@ func TestDoctorAtALocalProjectRootWithoutAPin755(t *testing.T) {
 	if _, _, err := initCLI(t, root, "init", "--local", "--yes"); err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := initCLI(t, root, "new", "one", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, ".taba", "config", "taba.toml"), "[mise.tools]\n\"github:lcorneliussen/wtc-cli\" = \"0.2.12\"\n") // taba:allow-wtc: the legacy tool key in the project configuration
 	rows, err := doctorJSON(t, root)
 	if err != nil {
 		t.Fatalf("a missing pin failed doctor at the root: %v", err)
 	}
 	if row := doctorRow(t, rows, "version"); row["ok"] != false || !strings.Contains(row["detail"].(string), "the project pins no CLI release") {
 		t.Fatalf("version row without a pin: %+v", row)
+	}
+	if row := doctorRow(t, rows, "conventions"); row["ok"] != false {
+		t.Fatalf("the project's legacy tool key is not reported at the root: %+v", row)
+	}
+	if row := doctorRow(t, rows, "member one"); row["ok"] != true {
+		t.Fatalf("a member reports the project's pin and configuration as its own: %+v", row)
 	}
 }
 
