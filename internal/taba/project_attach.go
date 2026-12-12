@@ -204,7 +204,7 @@ func attachSiblings(owner, name string, collections []string) ([]attachSibling, 
 			}
 		}
 		if _, err := os.Lstat(filepath.Join(record, "locked")); err == nil {
-			block("it is locked with git worktree lock; unlock it with git worktree unlock %s, then retry", path)
+			block("it is locked with git worktree lock; unlock it with git -C %s worktree unlock %s, then retry", path, path)
 		}
 		changed, err := uncommittedPaths(path)
 		if err != nil {

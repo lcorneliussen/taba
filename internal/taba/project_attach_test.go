@@ -58,7 +58,7 @@ func TestAttachSiblingsRefusesBusyLockedAndLinkedCheckouts(t *testing.T) {
 	for _, want := range []string{
 		merging + " cannot become " + filepath.Join(root, "merging", "harness") + ": a merge is in progress in it",
 		indexed + " cannot become " + filepath.Join(root, "indexed", "harness") + ": a Git process holds " + filepath.Join(record(indexed), "index.lock"),
-		locked + " cannot become " + filepath.Join(root, "locked", "harness") + ": it is locked with git worktree lock",
+		locked + " cannot become " + filepath.Join(root, "locked", "harness") + ": it is locked with git worktree lock; unlock it with git -C " + locked + " worktree unlock " + locked,
 		linked + " cannot become " + filepath.Join(root, "linked", "harness") + ": it is a link to a checkout",
 	} {
 		if !strings.Contains(err.Error(), want) {
