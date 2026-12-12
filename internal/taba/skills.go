@@ -570,8 +570,6 @@ func (c *Context) seedScope(dryRun bool, r *SkillRenderResult) error {
 	}
 	_, statErr := os.Lstat(dest)
 	if os.IsNotExist(statErr) && (TabaNative(c.Harness) || c.LocalProject() && !fileExists(filepath.Join(c.Harness, ".wtc-cli-version"))) { // taba:allow-wtc: a legacy pin keeps the legacy scope name
-		// Neither name exists. Only a harness that moved to the new names gets
-		// SCOPE.md; others may have tooling that reads WTC-SCOPE.md.
 		dest = filepath.Join(c.Collection, "SCOPE.md")
 	}
 	name := filepath.Base(dest)

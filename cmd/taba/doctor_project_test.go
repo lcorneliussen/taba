@@ -124,7 +124,7 @@ func TestDoctorChecksALocalProjectFromItsRoot755(t *testing.T) {
 
 	writeFile(t, filepath.Join(root, ".taba", "config", ".taba-version"), "0.2.12\n")
 	rows, err = doctorJSON(t, root)
-	if err != nil || doctorRow(t, rows, "version")["ok"] != true || doctorRow(t, rows, "member one")["state"] != "drift" {
+	if row := doctorRow(t, rows, "member one"); err != nil || doctorRow(t, rows, "version")["ok"] != true || row["state"] != "drift" || !strings.Contains(row["detail"].(string), "mise.toml selects 0.2.13, the project pins 0.2.12") {
 		t.Fatalf("a member behind the project pin: %v %+v", err, rows)
 	}
 	if _, _, err := initCLI(t, member, "env", "setup"); err != nil {

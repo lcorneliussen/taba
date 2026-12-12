@@ -337,7 +337,11 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 				s.Generated.State = "current"
 			} else {
 				s.Generated.State = "stale"
-				notice(VersionGeneratedStale, fmt.Sprintf("mise.toml selects %s, the harness pins %s", version, pin), command+" env setup")
+				pinner := "the harness"
+				if in.projectRoot != "" {
+					pinner = "the project"
+				}
+				notice(VersionGeneratedStale, fmt.Sprintf("mise.toml selects %s, %s pins %s", version, pinner, pin), command+" env setup")
 			}
 			s.Selected, s.SelectedBy = version, "mise.toml"
 		} else if _, err := os.Stat(generated); err != nil {
