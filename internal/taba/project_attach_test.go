@@ -75,8 +75,17 @@ func TestAttachSiblingsRefusesBusyLockedAndLinkedCheckouts(t *testing.T) {
 	if err != nil || len(found) != 1 || found[0].path != clean || found[0].remove {
 		t.Fatalf("a clean, published checkout: %+v, %v", found, err)
 	}
-	if found, err := attachSiblings(owner, "harness", []string{filepath.Join(root, "clean")}); err != nil || len(found) != 0 {
+	named := filepath.Join(root, "named")
+	fixtureGit(t, "--git-dir="+owner, "worktree", "add", "-q", "--detach", filepath.Join(named, "harness"), "origin/main")
+	if found, err := attachSiblings(owner, "harness", []string{named}); err != nil || len(found) != 0 {
 		t.Fatalf("a project repository named harness found itself beside harness: %+v, %v", found, err)
+	}
+	if _, err := os.Stat(filepath.Join(named, "HARNESS")); err != nil {
+		t.Log("case-sensitive volume: a name differing only in case is another directory")
+		return
+	}
+	if found, err := attachSiblings(owner, "Harness", []string{named}); err != nil || len(found) != 0 {
+		t.Fatalf("on a case-insensitive volume, Harness found harness as a second checkout: %+v, %v", found, err)
 	}
 }
 

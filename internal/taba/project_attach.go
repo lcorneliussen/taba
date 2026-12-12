@@ -167,9 +167,6 @@ func attachSiblings(owner, name string, collections []string) ([]attachSibling, 
 	for _, collection := range collections {
 		path := filepath.Join(collection, name)
 		harness := filepath.Join(collection, "harness")
-		if path == harness {
-			continue
-		}
 		block := func(format string, args ...any) {
 			blocking = append(blocking, fmt.Errorf("%s cannot become %s: %s", path, harness, fmt.Sprintf(format, args...)))
 		}
@@ -188,7 +185,7 @@ func attachSiblings(owner, name string, collections []string) ([]attachSibling, 
 			block("%s is a link; remove the link, then retry", harness)
 			continue
 		}
-		if sameCanonicalPath(path, harness) {
+		if sameDirectory(path, harness) {
 			continue
 		}
 		if !registeredWorktree(owner, path) {
@@ -250,6 +247,12 @@ func attachSiblings(owner, name string, collections []string) ([]attachSibling, 
 		return nil, errors.Join(blocking...)
 	}
 	return found, nil
+}
+
+func sameDirectory(a, b string) bool {
+	x, errA := os.Stat(a)
+	y, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(x, y)
 }
 
 func someOf(paths []string) string {
