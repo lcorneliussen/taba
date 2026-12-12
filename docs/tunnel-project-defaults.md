@@ -20,7 +20,7 @@ out. Two cases stay visible:
   not keep an inherited default listed.
 - A tunnel the collection registered or started before its repository was
   removed. Its row stays until its retained cleanup has been run with
-  `taba svc tunnel`.
+  `taba svc tunnel <repo>/<service> --name <name> --action unregister`.
 
 ## Configure
 
