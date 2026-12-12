@@ -1,11 +1,4 @@
 name: Lifecycle check
-# The local-project lifecycle, run end to end with a real taba binary in a
-# throwaway home with synthetic repositories (#766, tools/lifecycle-check).
-# Nightly it checks a build of main. On demand and when another workflow
-# calls it, `ref` names the commit to build (default: the selected or calling
-# commit) and `release` a published release to check instead. The job fails
-# when the check does; the `result` output says pass, fail or incomplete. A pull request that changes the check runs
-# the canary instead: the published v0.2.12-rc.7 must fail at #754 and #762.
 on:
   schedule:
     - cron: '37 4 * * *'
@@ -31,7 +24,7 @@ on:
         type: string
     outputs:
       result:
-        description: pass, fail or incomplete
+        description: pass, fail or incomplete; error when the check wrote no report
         value: ${{ jobs.check.outputs.result }}
   pull_request:
     paths:
@@ -44,21 +37,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || inputs.ref || inputs.release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       result: ${{ steps.run.outputs.result }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Check out the commit to build
         if: ${{ !inputs.release }}
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
           path: build
@@ -79,8 +72,9 @@ jobs:
       - name: Run the lifecycle check
         id: run
         run: |
+          go build -o "$RUNNER_TEMP/lifecycle-check" ./tools/lifecycle-check
           set +e
-          go run ./tools/lifecycle-check -binary "$BINARY" -json "$RUNNER_TEMP/lifecycle-check.json" -summary "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/lifecycle-check" -binary "$BINARY" -json "$RUNNER_TEMP/lifecycle-check.json" -summary "$GITHUB_STEP_SUMMARY"
           code=$?
           set -e
           result="$(jq -r .result "$RUNNER_TEMP/lifecycle-check.json" 2>/dev/null || echo error)"
@@ -88,34 +82,36 @@ jobs:
           exit "$code"
       - name: Keep the report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4
         with:
           name: lifecycle-check
           path: ${{ runner.temp }}/lifecycle-check.json
           if-no-files-found: ignore
           retention-days: 14
   canary:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !inputs.ref && !inputs.release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Fetch v0.2.12-rc.7
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash tools/lifecycle-check/fetch-release.sh v0.2.12-rc.7 "$RUNNER_TEMP/release"
-      - name: The check fails v0.2.12-rc.7 at #754 and #762
+      - name: 'The check fails v0.2.12-rc.7 at #754 and #762'
         run: |
+          go build -o "$RUNNER_TEMP/lifecycle-check" ./tools/lifecycle-check
           set +e
-          go run ./tools/lifecycle-check -binary "$BINARY" -json "$RUNNER_TEMP/rc7.json" -summary "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/lifecycle-check" -binary "$BINARY" -json "$RUNNER_TEMP/rc7.json" -summary "$GITHUB_STEP_SUMMARY"
           code=$?
           set -e
-          [ "$code" -eq 1 ] || { echo "::error::expected exit 1 (findings), got $code"; exit 1; }
+          result="$(jq -r .result "$RUNNER_TEMP/rc7.json")"
+          [ "$code" -eq 1 ] && [ "$result" = fail ] || { echo "::error::expected exit 1 and result fail, got $code and $result"; exit 1; }
           for want in fresh/member-status:754 fresh/member-catch-up:754 attach-map/attach:762; do
             step="${want%:*}" issue="${want#*:}"
             jq -e --arg step "$step" --argjson issue "$issue" \

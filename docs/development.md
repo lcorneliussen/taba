@@ -271,20 +271,18 @@ against synthetic local repositories. They need no forge account or agent.
 ## Lifecycle release check
 
 `tools/lifecycle-check` runs a real binary through the local-project
-lifecycle: init, new, add-repo, promote, join, attach, then status, catch-up,
-doctor and services. It uses a throwaway home and synthetic bare remotes, and
-reaches no forge:
+lifecycle in a throwaway home with synthetic remotes, and reaches no forge:
 
 ```sh
 go build -o /tmp/taba ./cmd/taba
-go run ./tools/lifecycle-check -binary /tmp/taba
+go run ./tools/lifecycle-check -binary /tmp/taba   # -h: flags and exit codes
 ```
 
-It prints a JSON report and exits 1 when a check fails. The
-`Lifecycle check` workflow runs it nightly on main and on demand, and other
-workflows can call it. Until the release workflow does (#747), run it on the
-cutoff commit before tagging a release candidate or a release. See
-[its README](../tools/lifecycle-check/README.md).
+The `Lifecycle check` workflow runs it nightly on main and on demand, with
+`ref` (a commit to build) or `release` (a published tag), and other workflows
+can call it. Until the release workflow does (#747), run it on the cutoff
+commit before tagging a release candidate or a release, and tag only when it
+passes: `gh workflow run lifecycle-check.yml -f ref=<sha>`.
 
 ## OpenClaw integration tests
 

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,11 +14,6 @@ import (
 	"taba.sh/taba/internal/testenv"
 )
 
-// The test binary doubles as a synthetic stand-in for taba: when
-// LIFECYCLE_FAKE names a behaviour, it acts as that kind of build instead of
-// running tests. It creates owners and worktrees with real git, so the probes
-// see real checkouts, but its messages and exit codes are made up after the
-// real ones. Nothing a run with it reports says anything about taba itself.
 func TestMain(m *testing.M) {
 	if mode := os.Getenv("LIFECYCLE_FAKE"); mode != "" {
 		os.Exit(fakeTaba(mode, os.Args[1:]))
@@ -25,8 +21,6 @@ func TestMain(m *testing.M) {
 	testenv.Main(m)
 }
 
-// fakeBinary writes a script that runs the test binary as the stand-in with
-// the given behaviour: healthy, rc7, rc8, warn, hang or noversion.
 func fakeBinary(t *testing.T, mode string) string {
 	t.Helper()
 	self, err := os.Executable()
@@ -54,7 +48,6 @@ func fakeTaba(mode string, args []string) int {
 	}
 	isRoot := func(dir string) bool { _, err := os.Stat(filepath.Join(dir, ".bare")); return err == nil }
 	repoName := func(url string) string { return strings.TrimSuffix(filepath.Base(url), ".git") }
-	// checkout clones url's owner under root once and adds a worktree for it.
 	checkout := func(root, collection, url, as string) error {
 		owner := filepath.Join(root, ".bare", repoName(url)+".git")
 		if _, err := os.Stat(owner); err != nil {
@@ -126,8 +119,12 @@ func fakeTaba(mode string, args []string) int {
 		root := isRoot(cwd)
 		switch {
 		case mode == "hang" && args[0] == "status" && !has(os.Getenv("HOME"), "hung"):
-			_ = os.WriteFile(filepath.Join(os.Getenv("HOME"), "hung"), nil, 0o644)
-			time.Sleep(time.Hour) //nolint:forbidigo // the first status hangs until the check kills it
+			child := exec.Command("sleep", "3600")
+			if err := child.Start(); err != nil {
+				return fail("%v", err)
+			}
+			_ = os.WriteFile(filepath.Join(os.Getenv("HOME"), "hung"), []byte(strconv.Itoa(child.Process.Pid)), 0o644)
+			_ = child.Wait()
 		case root && mode != "healthy" && mode != "warn":
 			return fail("not inside a worktree collection (harness/.harness-repos.yml not found); select an explicit collection for this command")
 		case mode == "rc7" && args[0] == "status":
@@ -148,12 +145,12 @@ func fakeTaba(mode string, args []string) int {
 	return 0
 }
 
-func runFake(t *testing.T, mode string, extra ...string) (*Report, int, string) {
+func runFake(t *testing.T, mode string, extra ...string) (*Report, int, string, string) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("drives a stand-in binary through every scenario with real git")
 	}
-	t.Parallel() // each run has its own directory and environment
+	t.Parallel()
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "report.json")
 	var stdout, stderr strings.Builder
@@ -164,7 +161,7 @@ func runFake(t *testing.T, mode string, extra ...string) (*Report, int, string) 
 		t.Fatalf("no report (exit %d): %v\n%s", code, err, stderr.String())
 	}
 	rep := decodeReport(t, data)
-	return rep, code, string(data)
+	return rep, code, string(data), filepath.Join(dir, "work")
 }
 
 func stepStatus(rep *Report, id string) string {
@@ -186,7 +183,7 @@ func findingsFor(rep *Report, step string) []Finding {
 }
 
 func TestFakeHealthyBuildPasses(t *testing.T) {
-	rep, code, _ := runFake(t, "healthy")
+	rep, code, _, _ := runFake(t, "healthy")
 	if code != exitPass || rep.Result != "pass" || len(rep.Findings) != 0 {
 		t.Fatalf("exit %d, result %s, findings %+v", code, rep.Result, rep.Findings)
 	}
@@ -198,11 +195,8 @@ func TestFakeHealthyBuildPasses(t *testing.T) {
 	}
 }
 
-// TestFakeRC7Failures: a build with the #754 and #762 bugs fails at the steps
-// that reproduce them, and what depends on a failed step is skipped, never
-// passed.
 func TestFakeRC7Failures(t *testing.T) {
-	rep, code, _ := runFake(t, "rc7")
+	rep, code, _, _ := runFake(t, "rc7")
 	if code != exitFindings || rep.Result != "fail" {
 		t.Fatalf("exit %d, result %s", code, rep.Result)
 	}
@@ -228,15 +222,11 @@ func TestFakeRC7Failures(t *testing.T) {
 	}
 }
 
-// TestFakeRC8Failures: a duplicate project checkout is found on disk and in
-// status and svc output that exit zero; the report names no machine path.
 func TestFakeRC8Failures(t *testing.T) {
-	rep, code, raw := runFake(t, "rc8")
+	rep, code, raw, _ := runFake(t, "rc8")
 	if code != exitFindings {
 		t.Fatalf("exit %d", code)
 	}
-	// The report shows the run directory as <work>, also in commands and
-	// output.
 	if strings.Contains(raw, os.TempDir()) || strings.Contains(raw, "/private/") || !strings.Contains(raw, "file://<work>/remotes/hub.git") {
 		t.Fatalf("report leaks a path or lost the placeholder:\n%s", raw)
 	}
@@ -258,7 +248,7 @@ func TestFakeRC8Failures(t *testing.T) {
 }
 
 func TestFakeWarningsDoNotFail(t *testing.T) {
-	rep, code, _ := runFake(t, "warn")
+	rep, code, _, _ := runFake(t, "warn")
 	if code != exitPass || rep.Counts.Warnings == 0 || rep.Counts.Errors != 0 {
 		t.Fatalf("exit %d, counts %+v", code, rep.Counts)
 	}
@@ -267,11 +257,9 @@ func TestFakeWarningsDoNotFail(t *testing.T) {
 	}
 }
 
-// TestFakeStepTimeout: a hanging command is killed at the step limit and
-// reported, and the run goes on: the stand-in hangs at the first status only.
 func TestFakeStepTimeout(t *testing.T) {
 	began := time.Now()
-	rep, code, _ := runFake(t, "hang", "-step-timeout", "1s")
+	rep, code, _, work := runFake(t, "hang", "-step-timeout", "1s")
 	if code != exitFindings || time.Since(began) > time.Minute {
 		t.Fatalf("exit %d after %s", code, time.Since(began))
 	}
@@ -281,15 +269,20 @@ func TestFakeStepTimeout(t *testing.T) {
 	if f := findingsFor(rep, "fresh/member-status"); len(f) != 1 || f[0].Check != "timeout" {
 		t.Fatalf("findings %+v", f)
 	}
+	pid, err := os.ReadFile(filepath.Join(work, "home", "hung"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("ps", "-o", "stat=", "-p", string(pid)).Output(); err == nil && !strings.HasPrefix(strings.TrimSpace(string(out)), "Z") {
+		t.Fatalf("the hanging command's child %s outlived the step: %s", pid, out)
+	}
 	if got := stepStatus(rep, "fresh/member-doctor"); got != "pass" {
 		t.Fatalf("the run did not go on: doctor is %s", got)
 	}
 }
 
-// TestFakeBudget: when the run's budget ends, the rest is skipped and the
-// result is incomplete, not a pass.
 func TestFakeBudget(t *testing.T) {
-	rep, code, _ := runFake(t, "hang", "-timeout", "5s")
+	rep, code, _, _ := runFake(t, "hang", "-timeout", "8s")
 	if code != exitIncomplete || rep.Result != "incomplete" {
 		t.Fatalf("exit %d, result %s", code, rep.Result)
 	}

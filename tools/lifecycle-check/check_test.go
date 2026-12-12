@@ -30,8 +30,6 @@ func fixture(t *testing.T, name string) string {
 	return string(data)
 }
 
-// TestEvaluate reads outputs shaped like those of real builds (testdata,
-// synthetic paths) and checks what each is reported as.
 func TestEvaluate(t *testing.T) {
 	rootDoctor := sig(`not inside a worktree collection`, "doctor at the project root", 755)
 	type want struct {
@@ -121,9 +119,6 @@ func TestMarkdownEscapesTableCells(t *testing.T) {
 	}
 }
 
-// TestSandboxEnvironment: nothing of the caller's environment reaches the
-// binary, git may use only file:// remotes, and a forge CLI on the caller's
-// PATH is not on the sandbox's.
 func TestSandboxEnvironment(t *testing.T) {
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -159,9 +154,6 @@ func TestSandboxEnvironment(t *testing.T) {
 	}
 }
 
-// TestHubRegistryListsEveryRemote: the project repository's registry lists
-// the repositories the scenarios add, with the remotes they use, and pins
-// the version under test.
 func TestHubRegistryListsEveryRemote(t *testing.T) {
 	sb, err := newSandbox(t.Context(), fakeBinary(t, "healthy"), filepath.Join(t.TempDir(), "work"))
 	if err != nil {

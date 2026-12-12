@@ -9,10 +9,9 @@ import (
 
 const reportSchema = "taba-lifecycle-check/v1"
 
-// Report is the machine-readable result of one run.
 type Report struct {
 	Schema     string     `json:"schema"`
-	Result     string     `json:"result"` // pass, fail or incomplete
+	Result     string     `json:"result"`
 	ExitCode   int        `json:"exit_code"`
 	Binary     BinaryInfo `json:"binary"`
 	DurationMS int64      `json:"duration_ms"`
@@ -23,7 +22,6 @@ type Report struct {
 	Incomplete bool       `json:"-"`
 }
 
-// BinaryInfo identifies the build that ran, never where it came from.
 type BinaryInfo struct {
 	Version string `json:"version"`
 	SHA256  string `json:"sha256"`
@@ -79,7 +77,6 @@ func (r *Report) JSON() ([]byte, error) {
 	return b.Bytes(), err
 }
 
-// Markdown is the run summary for a person or a CI job summary.
 func (r *Report) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Lifecycle check: %s (taba %s)\n\n", r.Result, r.Binary.Version)

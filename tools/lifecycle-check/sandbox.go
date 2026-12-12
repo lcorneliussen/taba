@@ -16,21 +16,16 @@ import (
 	"taba.sh/taba/internal/gitref"
 )
 
-// pathTools are the only programs on the sandbox PATH besides the binary under
-// test: git and the basic tools a repository hook may call. Forge CLIs, version
-// managers and multiplexers are left out on purpose; a missing tool is skipped.
 var pathTools = []string{
 	"git", "sh", "bash", "env", "cat", "ls", "mkdir", "rm", "mv", "cp", "ln",
 	"sed", "grep", "awk", "tr", "head", "tail", "sort", "uname", "dirname",
 	"basename", "readlink", "mktemp", "date", "sleep", "id", "touch", "chmod",
 }
 
-// Sandbox is one run's throwaway world: a home, a PATH, bare remotes and the
-// workspace the scenarios create their projects in.
 type Sandbox struct {
-	Work    string // canonical run directory
+	Work    string
 	Home    string
-	Bin     string // holds the binary under test as taba, and the PATH tools
+	Bin     string
 	Remotes string
 	WS      string
 	Logs    string
@@ -38,7 +33,7 @@ type Sandbox struct {
 	Version string
 	SHA256  string
 	Tools   []string
-	aliases []string // other spellings of Work, redacted like it
+	aliases []string
 }
 
 func newSandbox(ctx context.Context, binary, work string) (*Sandbox, error) {
@@ -46,17 +41,15 @@ func newSandbox(ctx context.Context, binary, work string) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info, err := os.Stat(src); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(src); err != nil {
+		return nil, fmt.Errorf("binary: %w", err)
+	} else if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("binary %s is not a regular file", binary)
 	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil, errors.New("git is not on PATH")
 	}
-	if work == "" {
-		if work, err = os.MkdirTemp("", "lifecycle-check-"); err != nil {
-			return nil, err
-		}
-	} else if entries, err := os.ReadDir(work); err == nil && len(entries) > 0 {
+	if entries, err := os.ReadDir(work); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("-work %s is not empty", work)
 	}
 	if err := os.MkdirAll(work, 0o755); err != nil {
@@ -114,14 +107,10 @@ func (s *Sandbox) path(elem ...string) string {
 	return filepath.Join(append([]string{s.Work}, elem...)...)
 }
 
-// Remote is the clone URL of a synthetic remote.
 func (s *Sandbox) Remote(name string) string {
 	return "file://" + filepath.Join(s.Remotes, name+".git")
 }
 
-// Env is the whole environment of every command: nothing of the caller's
-// leaks in, git may only use file:// remotes, and the binary runs itself
-// rather than handing over to a development build.
 func (s *Sandbox) Env() []string {
 	return []string{
 		"HOME=" + s.Home,
@@ -152,8 +141,6 @@ func (s *Sandbox) command(ctx context.Context, dir, name string, args ...string)
 	return cmd
 }
 
-// Redact replaces the run directory in text, so a report names no machine
-// path.
 func (s *Sandbox) Redact(text string) string {
 	for _, p := range append([]string{s.Work}, s.aliases...) {
 		text = strings.ReplaceAll(text, p, "<work>")
@@ -161,9 +148,6 @@ func (s *Sandbox) Redact(text string) string {
 	return text
 }
 
-// seedRemotes creates alpha and beta, two ordinary repositories, and hub, a
-// project repository whose registry lists all three and pins the binary's
-// own version, so attaching it selects no other release.
 func (s *Sandbox) seedRemotes(ctx context.Context) error {
 	ref := gitref.RemoteBranch("origin", "main").Short()
 	registry := "schema_version: 1\nrepos:\n"

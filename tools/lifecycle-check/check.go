@@ -16,22 +16,19 @@ import (
 	"time"
 )
 
-// Step is one command of a scenario, or a probe of what the commands left
-// on disk.
 type Step struct {
-	ID       string   // <scenario>/<name>, unique in a run
-	Dir      string   // working directory, relative to the sandbox workspace
-	Args     []string // arguments to taba; empty for a probe
-	Needs    []string // steps that must pass first; otherwise this one is skipped
-	Doctor   bool     // read doctor's check rows
+	ID       string
+	Dir      string
+	Args     []string
+	Needs    []string
+	Doctor   bool
 	Known    []Signature
 	Probe    func(s *Sandbox) []Finding
-	Severity string // a probe's severity when not error
+	Severity string
 }
 
 func (s Step) Scenario() string { return s.ID[:strings.Index(s.ID, "/")] }
 
-// Signature is output that marks a known failure, whatever the exit code.
 type Signature struct {
 	Pattern *regexp.Regexp
 	Issues  []int
@@ -42,8 +39,6 @@ func sig(pattern, what string, issues ...int) Signature {
 	return Signature{Pattern: regexp.MustCompile(pattern), Issues: issues, What: what}
 }
 
-// knownFailures are checked in the output of every step. Each names the
-// issue that describes it.
 var knownFailures = []Signature{
 	sig(`cannot read status worktree inventory`, "status cannot read the collection's worktrees", 754),
 	sig(`cannot infer target harness repository`, "catch-up cannot infer a harness repository for a local project", 754),
@@ -59,7 +54,6 @@ var (
 	doctorRow   = regexp.MustCompile(`(?m)^(\S+)\s+(problem|drift|error|failed|fail)\b\s*(.*)$`)
 )
 
-// Finding is one failed check, in the shape of the forge-triage findings.
 type Finding struct {
 	Check    string `json:"check"`
 	Severity string `json:"severity"`
@@ -70,23 +64,18 @@ type Finding struct {
 	Evidence string `json:"evidence,omitempty"`
 }
 
-// Result is what one step did.
 type Result struct {
 	ID       string `json:"id"`
 	Scenario string `json:"scenario"`
 	Command  string `json:"command"`
 	Dir      string `json:"dir"`
-	Status   string `json:"status"` // pass, fail, timeout or skipped
+	Status   string `json:"status"`
 	ExitCode *int   `json:"exit_code,omitempty"`
 	Duration int64  `json:"duration_ms"`
 	Reason   string `json:"reason,omitempty"`
 	Output   string `json:"output,omitempty"`
 }
 
-// Evaluate turns one command's exit code and output into findings. Known
-// failures are reported whatever the exit code; the generic checks (an
-// unexpected exit, failed catch-up rows, doctor problems, warnings) only when
-// no known failure explains the step.
 func Evaluate(step Step, exit int, output string) []Finding {
 	f := func(check, severity, message, evidence string, issues ...int) Finding {
 		return Finding{Check: check, Severity: severity, Scenario: step.Scenario(), Step: step.ID,
@@ -133,7 +122,6 @@ func lastLine(text string) string {
 	return strings.TrimSpace(lines[len(lines)-1])
 }
 
-// tail keeps the end of a command's output for the report.
 func tail(text string, lines, bytes int) string {
 	text = strings.TrimRight(text, "\n")
 	parts := strings.Split(text, "\n")
@@ -147,8 +135,6 @@ func tail(text string, lines, bytes int) string {
 	return text
 }
 
-// Execute runs the steps in order. A step whose needs did not pass is
-// skipped; once the context's budget is spent, every remaining step is.
 func Execute(ctx context.Context, sb *Sandbox, steps []Step, stepTimeout time.Duration, progress io.Writer) *Report {
 	start := time.Now()
 	rep := &Report{Schema: reportSchema, Binary: BinaryInfo{Version: sb.Version, SHA256: sb.SHA256}, Tools: sb.Tools}
@@ -216,8 +202,6 @@ func Execute(ctx context.Context, sb *Sandbox, steps []Step, stepTimeout time.Du
 	return rep
 }
 
-// runStep runs one command in its own process group, so a timeout also ends
-// whatever it started, and keeps its whole output as a log.
 func runStep(ctx context.Context, sb *Sandbox, step Step, limit time.Duration, n int) (exit int, output string, timedOut bool, err error) {
 	sctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
