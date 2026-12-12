@@ -370,19 +370,6 @@ func planAttach(plan *InitPlan, remote string, adopted *attachAdoption) error {
 	return nil
 }
 
-// applyAttach attaches the project repository at remote. Until its registry
-// is verified to list every repository of the local project with the same
-// remote, the local project is left as it is: only the bare owner is
-// cloned, or an existing one gets the origin fetch refspec and a fetch, and
-// a clone this run made is removed again on refusal. Then, in order: the project repository is
-// checked out in each collection, the root selection is written, the
-// collections' descriptors are removed, then the project's local registry,
-// pin and descriptor, and last every collection is set up and mise installs
-// the pinned release. Until the project descriptor goes, a rerun of
-// init --remote finds the same local project and repeats what is missing.
-// After it, the root is a project of the project repository, and a rerun
-// there completes the setup of its first collection (--collection names
-// another).
 func applyAttach(root, remote string, collections []string) error {
 	name, err := remoteName(remote)
 	if err != nil {
