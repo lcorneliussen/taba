@@ -173,6 +173,9 @@ func (c *Context) recordedTunnelItems(observed []RuntimeItem) []RuntimeItem {
 	for key := range keys {
 		e, wanted := desired[key]
 		old, exists := saved[key]
+		if !wanted && !old.needsCleanup() {
+			continue
+		}
 		dir := key.Repo
 		for _, task := range plan.Tasks {
 			if task.Repo == key.Repo && task.Group == task.Dir+"/"+key.Service {

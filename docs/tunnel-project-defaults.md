@@ -5,6 +5,25 @@ A project can declare a named tunnel once, in
 collection's own `.config/tunnels.toml` entry with the same
 `<repo>.<service>.<name>` replaces the inherited one completely.
 
+## Repositories a collection lacks
+
+Most collections check out only some of the project's repositories. A
+project default for a repository a collection has not checked out does not
+apply there: `taba svc`, `taba status` and `taba doctor` leave it out, as
+the control root's other per-repository configuration is not applied to an
+absent repository either. It applies again once the repository is checked
+out. A folder named for the repository that taba cannot read as a checkout at
+all still counts as present, so doctor can report it; a readable checkout of
+another repository does not. Two cases stay visible:
+
+- A definition in the collection's own `.config/tunnels.toml` for a
+  repository the collection lacks. Doctor reports it as a problem to fix. A
+  `[starts]` selection there is a session choice, not a definition, and does
+  not keep an inherited default listed.
+- A tunnel the collection registered or started before its repository was
+  removed. Its row stays until its retained cleanup has been run with
+  `taba svc tunnel <repo>/<service> --name <name> --action unregister`.
+
 ## Configure
 
 Write a project default from any collection of the project. The definition
