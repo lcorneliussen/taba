@@ -657,8 +657,8 @@ func configFiles(own string) []string {
 		if err != nil {
 			return err
 		}
-		switch rel {
-		case adHocRegistryFile, filepath.Base(mustConfigInput(own)), ".DS_Store":
+		switch {
+		case rel == adHocRegistryFile, rel == filepath.Base(mustConfigInput(own)), rel == ".DS_Store", backupFile(entry.Name()):
 		default:
 			files = append(files, rel)
 		}
@@ -785,6 +785,13 @@ func inspectJoin(collection string, t *joinTarget) (*JoinPlan, []string, error) 
 	blocking = append(blocking, conflicts...)
 	for _, rel := range configFilesDiffer(c.Harness, t.config) {
 		block("%s in its configuration is not in the project's %s; move it there or remove it first", rel, t.config)
+	}
+	backups, err := backupFiles(c.Harness)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, rel := range backups {
+		block("%s in its configuration is a backup or editor file, and joining removes %s; move it out of there first", rel, c.Harness)
 	}
 	scope, err := ReceivingContext{Collection: c.Collection}.resolveEnvironment(false, false)
 	if err != nil {
