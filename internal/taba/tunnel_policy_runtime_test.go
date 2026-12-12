@@ -173,7 +173,7 @@ func TestTunnelProjectDefaultsUseVerifiedRegisteredIdentityAcrossDirectoryAliase
 	for _, foreignCase := range []struct {
 		remote  string
 		entries int
-	}{{"https://github.com/independent/widget.git", 1}, {"https://gitlab.com/example/widget.git", 1}} {
+	}{{"https://github.com/independent/widget.git", 1}, {"https://gitlab.com/example/widget.git", 0}} {
 		fixtureGit(t, "-C", alias, "remote", "set-url", "origin", foreignCase.remote)
 		foreign, _, err := c.runtimePlan(ctxBinary)
 		if err != nil {

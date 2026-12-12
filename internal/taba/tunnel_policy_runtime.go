@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -128,20 +129,21 @@ func (c *Context) withoutAbsentInheritedTunnels(entries []tunnelEffectiveEntry) 
 	if len(names) == 0 {
 		return entries
 	}
-	folder := func(repo string) bool {
+	identities := c.prRepositories(names...)
+	uninspected := func(repo string) bool {
 		for _, name := range repoNames(repo) {
 			for _, dir := range []string{name, "ext." + name} {
-				if _, err := os.Lstat(filepath.Join(c.Collection, dir)); err == nil {
+				inspected := slices.ContainsFunc(identities[dir], func(identity *prRepository) bool { return slices.Contains(identity.dirs, dir) })
+				if _, err := os.Lstat(filepath.Join(c.Collection, dir)); err == nil && !inspected {
 					return true
 				}
 			}
 		}
 		return false
 	}
-	identities := c.prRepositories(names...)
 	absent := map[tunnelKey]bool{}
 	for _, e := range entries {
-		if identity, err := identities.resolve(e.Key.Repo); e.Scope == "project" && err == nil && (identity == nil || identity.dir() == "") && !folder(e.Key.Repo) {
+		if identity, err := identities.resolve(e.Key.Repo); e.Scope == "project" && err == nil && (identity == nil || identity.dir() == "") && !uninspected(e.Key.Repo) {
 			absent[e.Key] = true
 		}
 	}
