@@ -680,7 +680,7 @@ func TestEdgeWorkflowPublishesOneEdgeBuildPerCommit(t *testing.T) {
 		}
 		gh := `case "$*" in
 *"git/ref/tags/` + version + `"*) grep -qx '` + version + `' '` + list + `' ;;
-*"--paginate repos/o/taba/git/matching-refs/tags/ "*) cat '` + list + `' ;;
+'api --paginate repos/o/taba/git/matching-refs/tags/ --jq .[].ref | ltrimstr("refs/tags/")') cat '` + list + `' ;;
 *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
 `
@@ -713,10 +713,16 @@ func TestEdgeWorkflowNamesTheBuildAfterItsPublishedRelease(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	pkg := workflowJob(t, "package")
-	script := fmt.Sprint(step(t, pkg, "version")["run"])
-	if !strings.Contains(script, `--jq '.[] | select(.draft | not) | .tag_name'`) {
-		t.Error("only published releases may place an edge build")
+	steps := pkg["steps"].([]any)
+	if first := steps[0].(map[string]any); first["id"] != "releases" {
+		t.Errorf("the release list must be read before any step runs the commit's code, not after %v", first)
 	}
+	for _, s := range steps[1:] {
+		if env, _ := s.(map[string]any)["env"].(map[string]any); env["GH_TOKEN"] != nil {
+			t.Errorf("only the release list may hold the token: %v", s)
+		}
+	}
+	script := fmt.Sprint(step(t, pkg, "releases")["run"]) + "\n" + fmt.Sprint(step(t, pkg, "version")["run"])
 	if with := step(t, pkg, "actions/checkout@11d5960a326750d5838078e36cf38b85af677262")["with"].(map[string]any); with["fetch-depth"] != 0 || with["fetch-tags"] != true {
 		t.Errorf("package must fetch the commit's history and tags: %v", with)
 	}
@@ -733,7 +739,7 @@ func TestEdgeWorkflowNamesTheBuildAfterItsPublishedRelease(t *testing.T) {
 	published := filepath.Join(t.TempDir(), "published")
 	bin := fakeBin(t, map[string]string{
 		"gh": `case "$*" in
-*"--paginate repos/o/taba/releases?per_page=100 "*) cat '` + published + `' ;;
+'api --paginate repos/o/taba/releases?per_page=100 --jq .[] | select(.draft | not) | .tag_name') cat '` + published + `' ;;
 *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
 `,

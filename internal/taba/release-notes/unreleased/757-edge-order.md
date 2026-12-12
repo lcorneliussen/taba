@@ -1,8 +1,10 @@
 ## Upgrade
 
-- **Edge builds sit between the release candidates around them.** An edge
-  build is now named after the latest published release in its commit's
-  history, such as `0.2.12-rc.7.edge.<time>.g<commit>`, so it satisfies a
-  compatibility range from that candidate and not one from the next. Earlier
-  `0.2.12-edge.…` builds stay recognized; each commit keeps one edge build
-  ([#757](https://github.com/lcorneliussen/taba/issues/757)).
+- **Edge builds sort between the release candidates around them.** An edge
+  build is named after the latest published release in its commit's history,
+  such as `0.2.12-rc.7.edge.<time>.g<commit>`. A range such as
+  `>=0.2.12-rc.7` accepts it, and `>=0.2.12-rc.8` does not. Earlier
+  `0.2.12-edge.…` builds are still recognized but sort below every candidate
+  of their version, so choose a newer build to satisfy a candidate's range. A
+  commit that already has an edge build is not published again under the new
+  name ([#757](https://github.com/lcorneliussen/taba/issues/757)).

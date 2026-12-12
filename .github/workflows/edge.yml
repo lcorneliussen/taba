@@ -104,10 +104,19 @@ jobs:
       !cancelled() && ((needs.evidence.result == 'success' && needs.evidence.outputs.published == '') ||
       (github.event_name == 'pull_request' && needs.evidence.result == 'skipped'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       sha: ${{ steps.version.outputs.sha }}
     steps:
+      - name: List published releases
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | .tag_name' > "$RUNNER_TEMP/published"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.evidence.outputs.sha || github.event.pull_request.head.sha }}
@@ -124,13 +133,9 @@ jobs:
         run: bash tools/release-provenance/verify-helper.sh
       - name: Name the edge build
         id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           sha="$(git rev-parse HEAD)"
           git tag --list --merged HEAD 'v*' > "$RUNNER_TEMP/ancestors"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '.[] | select(.draft | not) | .tag_name' > "$RUNNER_TEMP/published"
           version="$(go run ./tools/edge-release version -sha "$sha" -time "$(git show -s --format=%ct HEAD)" \
             -ancestors "$RUNNER_TEMP/ancestors" -published "$RUNNER_TEMP/published")"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
