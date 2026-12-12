@@ -1,0 +1,6 @@
+# Catch-up report
+
+| Collection | Repo / step | Target ref | Outcome | Reason |
+| --- | --- | --- | --- | --- |
+| one | alpha |  | failed | worktree is mid-merge |
+| one | beta | main | current | already contains default tip |

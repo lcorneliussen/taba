@@ -1,0 +1,6 @@
+registry        ok       2 repositories
+git             ok       <work>/bin/git
+mise            missing  
+version         ok       running 9.9.9, selected by mise.toml
+conventions     migrate  1 convention(s) to migrate
+named-tunnels   ok       none configured

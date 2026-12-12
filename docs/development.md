@@ -268,6 +268,23 @@ requires that the stable cut has consumed them. See [release notes](release-note
 [Public demos](demos/README.md) record actual collection and bootstrap commands
 against synthetic local repositories. They need no forge account or agent.
 
+## Lifecycle release check
+
+`tools/lifecycle-check` runs a real binary through the local-project
+lifecycle in a throwaway home with synthetic remotes, and reaches no forge:
+
+```sh
+go run ./tools/lifecycle-check -source .           # builds this checkout first
+go run ./tools/lifecycle-check -binary /path/taba  # -h: flags and exit codes
+```
+
+The `Lifecycle check` workflow runs it nightly on main and on demand, with
+`ref` (a commit to build), `version` (the version to build it as) or
+`release` (a published tag), and other workflows can call it. Until the
+release workflow does (#747), run it on the cutoff commit before tagging a
+release candidate or a release, and tag only when it passes:
+`gh workflow run lifecycle-check.yml -f ref=<sha> -f version=<version>`.
+
 ## OpenClaw integration tests
 
 `internal/openclaw` holds what `wtc` does under OpenClaw ([guide](openclaw.md)).
