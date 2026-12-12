@@ -184,6 +184,13 @@ func attachSiblings(owner, name string, collections []string) ([]attachSibling, 
 			block("it is a link to a checkout; remove the link or move it aside, then retry")
 			continue
 		}
+		if harnessInfo, err := os.Lstat(harness); err == nil && harnessInfo.Mode()&os.ModeSymlink != 0 {
+			block("%s is a link; remove the link, then retry", harness)
+			continue
+		}
+		if sameCanonicalPath(path, harness) {
+			continue
+		}
 		if !registeredWorktree(owner, path) {
 			block("it is a checkout, but not a worktree of the project repository's owner %s; move it aside, then retry", owner)
 			continue

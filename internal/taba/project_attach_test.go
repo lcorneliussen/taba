@@ -39,6 +39,10 @@ func TestAttachSiblingsRefusesBusyLockedAndLinkedCheckouts(t *testing.T) {
 	locked := checkout("locked")
 	fixtureGit(t, "--git-dir="+owner, "worktree", "lock", locked)
 	clean := checkout("clean")
+	aliased := checkout("aliased")
+	if err := os.Symlink(aliased, filepath.Join(root, "aliased", "harness")); err != nil {
+		t.Fatal(err)
+	}
 	linked := filepath.Join(root, "linked", "example-project")
 	if err := os.MkdirAll(filepath.Dir(linked), 0o755); err != nil {
 		t.Fatal(err)
@@ -48,7 +52,7 @@ func TestAttachSiblingsRefusesBusyLockedAndLinkedCheckouts(t *testing.T) {
 	}
 
 	var collections []string
-	for _, name := range []string{"merging", "indexed", "locked", "linked"} {
+	for _, name := range []string{"merging", "indexed", "locked", "linked", "aliased"} {
 		collections = append(collections, filepath.Join(root, name))
 	}
 	_, err = attachSiblings(owner, "example-project", collections)
@@ -60,6 +64,7 @@ func TestAttachSiblingsRefusesBusyLockedAndLinkedCheckouts(t *testing.T) {
 		indexed + " cannot become " + filepath.Join(root, "indexed", "harness") + ": a Git process holds " + filepath.Join(record(indexed), "index.lock"),
 		locked + " cannot become " + filepath.Join(root, "locked", "harness") + ": it is locked with git worktree lock; unlock it with git -C " + locked + " worktree unlock " + locked,
 		linked + " cannot become " + filepath.Join(root, "linked", "harness") + ": it is a link to a checkout",
+		aliased + " cannot become " + filepath.Join(root, "aliased", "harness") + ": " + filepath.Join(root, "aliased", "harness") + " is a link",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not name %q:\n%v", want, err)
