@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -58,14 +59,20 @@ func localProjectRepos(root string) ([]Repo, error) {
 		return nil, err
 	}
 	var extra []string
+	var conflict error
 	for _, e := range entries {
-		if !slices.Contains(localProjectFiles, e.Name()) {
-			extra = append(extra, filepath.Join(".taba", "config", e.Name()))
+		switch name := e.Name(); {
+		case slices.Contains(localProjectFiles, name):
+		case name == registryMapFile:
+			if !generatedRegistryMap(filepath.Join(config, name), root) {
+				conflict = fmt.Errorf("%s is not the bare-owner map %s registry refresh writes here (a regular file naming only owners in .bare), so it may point repositories at other owners, which would stop applying once the project repository's registry takes over; check it, remove it, and retry", filepath.Join(".taba", "config", name), branding.Name())
+			}
+		default:
+			extra = append(extra, filepath.Join(".taba", "config", name))
 		}
 	}
-	var conflict error
 	if len(extra) > 0 {
-		conflict = fmt.Errorf("this local project has its own configuration (%s), which would stop applying once the project repository's takes over; move it into the project repository first", strings.Join(extra, ", "))
+		conflict = errors.Join(fmt.Errorf("this local project has its own configuration (%s), which would stop applying once the project repository's takes over; move it into the project repository first", strings.Join(extra, ", ")), conflict)
 	}
 	data, err := os.ReadFile(filepath.Join(config, "repos.yml"))
 	if os.IsNotExist(err) {
@@ -76,6 +83,161 @@ func localProjectRepos(root string) ([]Repo, error) {
 	}
 	registry, err := ParseRegistry(data)
 	return registry.Repos, errors.Join(conflict, err)
+}
+
+// generatedRegistryMap reports whether path holds the bare-owner map as
+// RefreshRegistry writes it for the project at root: a regular file under its
+// header that maps each name only to that name's owner in root/.bare. Any
+// other map may be meant as configuration, since its paths override owners.
+func generatedRegistryMap(path, root string) bool {
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	body, ok := strings.CutPrefix(string(data), registryMapHeader)
+	if !ok {
+		return false
+	}
+	bare := filepath.Join(root, ".bare")
+	for line := range strings.Lines(body) {
+		name, owner, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
+		if !ok || !validRepoName.MatchString(name) || filepath.Base(owner) != name+".git" || !sameCanonicalPath(filepath.Dir(owner), bare) {
+			return false
+		}
+	}
+	return true
+}
+
+// attachSibling is a collection's existing checkout of the project
+// repository under the repository's own name. Attaching makes it harness/,
+// so the collection keeps one checkout with its branch, commit and ignored
+// files; where harness/ already is one, it is removed instead.
+type attachSibling struct {
+	path, harness, branch, commit string
+	remove                        bool
+}
+
+func (s attachSibling) step() InitStep {
+	at := "on branch " + s.branch
+	if s.branch == "" {
+		at = "detached at " + shortCommit(s.commit)
+	}
+	if s.remove {
+		kept := "its commit stays in the owner and on the remote"
+		if s.branch != "" {
+			kept = "branch " + s.branch + " stays in the owner and on the remote"
+		}
+		return InitStep{Action: "remove", Path: s.path, Detail: "a second checkout of the project repository beside " + s.harness + ", clean and " + at + " with nothing unpublished; " + kept}
+	}
+	return InitStep{Action: "move", Path: s.harness, Detail: "the project repository's checkout " + s.path + " becomes it, " + at + " with nothing unpublished, so the collection keeps one checkout"}
+}
+
+func shortCommit(commit string) string {
+	if len(commit) > 12 {
+		return commit[:12]
+	}
+	return commit
+}
+
+// attachSiblings finds the project repository's checkouts named after it in
+// the collections, and checks each before anything is written. One moves to
+// harness/, or is removed where harness/ already is a checkout, only when
+// nothing in it could be lost; the error names every other one, in every
+// collection.
+func attachSiblings(owner, name string, collections []string) ([]attachSibling, error) {
+	var found []attachSibling
+	var blocking []error
+	for _, collection := range collections {
+		path := filepath.Join(collection, name)
+		harness := filepath.Join(collection, "harness")
+		block := func(format string, args ...any) {
+			blocking = append(blocking, fmt.Errorf("%s cannot become %s: %s", path, harness, fmt.Sprintf(format, args...)))
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+			continue
+		}
+		if !info.IsDir() {
+			block("it is a link to a checkout; remove the link or move it aside, then retry")
+			continue
+		}
+		if !registeredWorktree(owner, path) {
+			block("it is a checkout, but not a worktree of the project repository's owner %s; move it aside, then retry", owner)
+			continue
+		}
+		record, err := worktreeRecord(path)
+		if err != nil {
+			block("%v", err)
+			continue
+		}
+		for _, op := range adoptOperations {
+			if _, err := os.Lstat(filepath.Join(record, op.path)); err == nil {
+				block("%s is in progress in it; finish or abort it, then retry", op.what)
+			}
+		}
+		for _, lock := range []string{"index.lock", "HEAD.lock", "locked"} {
+			if _, err := os.Lstat(filepath.Join(record, lock)); err == nil {
+				block("it is locked (%s); wait for the Git command to finish, or unlock it, then retry", filepath.Join(record, lock))
+			}
+		}
+		// Not gitOutput: it trims the leading space of a status line.
+		status, err := exec.Command("git", "-C", path, "status", "--porcelain=v1", "--untracked-files=all").Output()
+		if err != nil {
+			block("git status: %v", err)
+			continue
+		}
+		var changed []string
+		for line := range strings.Lines(string(status)) {
+			line = strings.TrimSuffix(line, "\n")
+			changed = append(changed, line[min(3, len(line)):])
+		}
+		if len(changed) > 0 {
+			block("it has uncommitted changes (%s); commit and push them, or move them aside, then retry", someOf(changed))
+		}
+		commit, err := gitOutput("-C", path, "rev-parse", "--verify", "--quiet", "HEAD")
+		if err != nil {
+			block("it has no commit checked out")
+			continue
+		}
+		branch, _ := gitOutput("-C", path, "symbolic-ref", "--quiet", "--short", "HEAD")
+		unpublished, err := gitOutput("-C", path, "rev-list", "--count", "HEAD", "--not", "--remotes")
+		switch {
+		case err != nil:
+			block("%v", err)
+		case unpublished != "0" && branch != "":
+			block("branch %s has %s commits that no remote has; push them, then retry", branch, unpublished)
+		case unpublished != "0":
+			block("it is detached at %s, with %s commits that no remote has; put them on a branch and push it, then retry", shortCommit(commit), unpublished)
+		}
+		s := attachSibling{path: path, harness: harness, branch: branch, commit: commit, remove: registeredWorktree(owner, harness)}
+		if s.remove {
+			if ignored, err := gitOutput("-C", path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"); err != nil {
+				block("%v", err)
+			} else if ignored != "" {
+				blocking = append(blocking, fmt.Errorf("%s is a second checkout of the project repository beside %s, and removing it would delete its ignored files (%s); move them aside, then retry", path, harness, someOf(strings.Split(ignored, "\n"))))
+			}
+		}
+		found = append(found, s)
+	}
+	if len(blocking) > 0 {
+		return nil, errors.Join(blocking...)
+	}
+	return found, nil
+}
+
+// someOf lists the first few paths and counts the rest.
+func someOf(paths []string) string {
+	const shown = 5
+	if len(paths) <= shown {
+		return strings.Join(paths, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(paths[:shown], ", "), len(paths)-shown)
 }
 
 func checkAttachRepository(repo Repo, remote, owner string) error {
@@ -141,6 +303,12 @@ func planAttach(plan *InitPlan, remote string, adopted *attachAdoption) error {
 			}
 		}
 	}
+	var siblings []attachSibling
+	if !adopting {
+		var err error
+		siblings, err = attachSiblings(owner, name, collections)
+		conflicts = errors.Join(conflicts, err)
+	}
 	if conflicts != nil {
 		return conflicts
 	}
@@ -156,21 +324,35 @@ func planAttach(plan *InitPlan, remote string, adopted *attachAdoption) error {
 	)
 	for _, collection := range collections {
 		harness := filepath.Join(collection, "harness")
+		i := slices.IndexFunc(siblings, func(s attachSibling) bool { return s.harness == harness })
+		if i >= 0 && !siblings[i].remove {
+			plan.Steps = append(plan.Steps, siblings[i].step())
+			continue
+		}
 		plan.Steps = append(plan.Steps, InitStep{Action: "checkout", Path: harness, Detail: "the project repository, detached at the default ref its registry declares", Done: !adopting && registeredWorktree(owner, harness)})
+		if i >= 0 {
+			plan.Steps = append(plan.Steps, siblings[i].step())
+		}
 	}
 	plan.Steps = append(plan.Steps, InitStep{Action: "write", Path: filepath.Join(root, RootSelectionFile), Detail: branding.Text("selects the {{command}} release the project repository pins at the project root")})
 	for _, collection := range collections {
 		plan.Steps = append(plan.Steps, InitStep{Action: "remove", Path: filepath.Join(collection, CollectionDescriptorFile), Detail: "its project repository checkout now makes it a collection of the project"})
 	}
-	plan.Steps = append(plan.Steps,
-		InitStep{Action: "remove", Path: filepath.Join(root, ".taba"), Detail: "the local registry, pin and descriptor; the project repository's registry and pin take over"},
-	)
+	removed := "the local registry, pin and descriptor; the project repository's registry and pin take over"
+	mapped := !adopting && fileExists(filepath.Join(root, ".taba", "config", registryMapFile))
+	if mapped {
+		removed = "the local registry, pin, descriptor and generated bare-owner map; the project repository's registry and pin take over"
+	}
+	plan.Steps = append(plan.Steps, InitStep{Action: "remove", Path: filepath.Join(root, ".taba"), Detail: removed})
 	for _, collection := range collections {
 		plan.Steps = append(plan.Steps, InitStep{Action: "run", Path: collection, Detail: "collection setup with the project repository's configuration; checkouts, branches and uncommitted work stay"})
 	}
 	plan.Next = []string{
 		branding.Text("{{command}} project show — the project and the repositories its project repository lists"),
 		branding.Text("{{command}} new <name> [repo ...] — from the project root, start another collection"),
+	}
+	if mapped {
+		plan.Next = append(plan.Next, branding.Text("{{command}} registry refresh — in a collection, writes the bare-owner map again for commands that read it"))
 	}
 	return nil
 }
@@ -205,8 +387,12 @@ func applyAttach(root, remote string, collections []string) error {
 			}
 		}
 	}
-	if collections == nil {
+	adopting := collections != nil
+	if !adopting {
 		if collections, err = localProjectMembers(root, owner); err != nil {
+			return err
+		}
+		if _, err := attachSiblings(owner, name, collections); err != nil {
 			return err
 		}
 	}
@@ -254,6 +440,21 @@ func applyAttach(root, remote string, collections []string) error {
 			return refuse(fmt.Errorf("its registry lists %s with remote %s, but this project's %s comes from %s", repo.Name, listed[i].Remote, repo.Name, repo.Remote))
 		}
 	}
+	// The fetch may have pruned what published a checkout's commits: check
+	// the checkouts named after the project repository again before any moves.
+	var siblings []attachSibling
+	if !adopting {
+		if siblings, err = attachSiblings(owner, name, collections); err != nil {
+			return refuse(err)
+		}
+	}
+	for _, s := range siblings {
+		if s.remove {
+			if _, err := gitOutput("--git-dir="+owner, "worktree", "remove", s.path); err != nil {
+				return err
+			}
+		}
+	}
 	for _, collection := range collections {
 		harness := filepath.Join(collection, "harness")
 		if registeredWorktree(owner, harness) {
@@ -262,7 +463,11 @@ func applyAttach(root, remote string, collections []string) error {
 		if _, err := os.Lstat(harness); err == nil {
 			return fmt.Errorf("%s exists and is not a checkout of the project repository; move it aside and rerun", harness)
 		}
-		if _, err := gitOutput("--git-dir="+owner, "worktree", "add", "--quiet", "--detach", harness, source.Commit); err != nil {
+		if i := slices.IndexFunc(siblings, func(s attachSibling) bool { return s.harness == harness }); i >= 0 {
+			if _, err := gitOutput("--git-dir="+owner, "worktree", "move", siblings[i].path, harness); err != nil {
+				return err
+			}
+		} else if _, err := gitOutput("--git-dir="+owner, "worktree", "add", "--quiet", "--detach", harness, source.Commit); err != nil {
 			return err
 		}
 		trustWorktreeMise(harness)
@@ -276,7 +481,7 @@ func applyAttach(root, remote string, collections []string) error {
 		}
 		_ = os.Remove(filepath.Join(collection, filepath.Dir(CollectionDescriptorFile)))
 	}
-	for _, file := range localProjectFiles {
+	for _, file := range append(slices.Clone(localProjectFiles), registryMapFile) {
 		if err := removeIfPresent(filepath.Join(root, ".taba", "config", file)); err != nil {
 			return err
 		}

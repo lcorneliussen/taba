@@ -180,7 +180,21 @@ root gets its CLI selection, and the local registry, pin and descriptors are
 removed: the project then reads the project repository's registry, and the
 adopted owner, worktree and local work stay as they are. Local configuration
 in `.taba/config` other than the registry and pin is refused rather than
-dropped.
+dropped. The bare-owner map `.harness-repos` that `taba registry refresh`
+writes there is not configuration: attaching removes it, and `taba registry
+refresh` in a collection writes it again. A map that is a link, lacks the
+generated header or names an owner outside `.bare/` is refused, since its
+paths would override owners.
+
+A collection that already has the project repository checked out under its
+own name keeps that one checkout: it becomes `harness`, on its branch or
+commit, rather than getting a second checkout beside it. Before anything is
+written, every such checkout is checked, and the plan names each one that
+has uncommitted changes, commits no remote has (on a branch or detached), a
+Git operation or lock in progress, or another owner than the project
+repository's. Where `harness` already is a checkout, the second one is
+removed instead, if it is clean, published and holds no ignored files; its
+branch stays in the owner and on the remote.
 
 ## Promoting an ad-hoc collection
 
