@@ -1,0 +1,3 @@
+Services (synthetic)
+  two/harness
+    @declarations configuration unknown · ambiguous enlisted repository "harness"; verify registry remotes and use distinct repository directories

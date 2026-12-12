@@ -1,0 +1,124 @@
+name: Lifecycle check
+# The local-project lifecycle, run end to end with a real taba binary in a
+# throwaway home with synthetic repositories (#766, tools/lifecycle-check).
+# Nightly it checks a build of main. On demand and when another workflow
+# calls it, `ref` names the commit to build (default: the selected or calling
+# commit) and `release` a published release to check instead. The job fails
+# when the check does; the `result` output says pass, fail or incomplete. A pull request that changes the check runs
+# the canary instead: the published v0.2.12-rc.7 must fail at #754 and #762.
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit to build and check, e.g. a release cutoff; empty means the selected branch
+        required: false
+        type: string
+      release:
+        description: Published release tag to check instead of a build, e.g. v0.2.12-rc.8
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build and check; empty means the caller's commit
+        required: false
+        type: string
+      release:
+        description: Published release tag to check instead of a build
+        required: false
+        type: string
+    outputs:
+      result:
+        description: pass, fail or incomplete
+        value: ${{ jobs.check.outputs.result }}
+  pull_request:
+    paths:
+      - tools/lifecycle-check/**
+      - .github/workflows/lifecycle-check.yml
+permissions:
+  contents: read
+concurrency:
+  group: lifecycle-check-${{ github.event_name }}-${{ inputs.release || inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      result: ${{ steps.run.outputs.result }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Check out the commit to build
+        if: ${{ !inputs.release }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: build
+          persist-credentials: false
+      - name: Build it as an edge version
+        if: ${{ !inputs.release }}
+        run: |
+          sha="$(git -C build rev-parse HEAD)"
+          version="$(go run ./tools/edge-release version -sha "$sha" -time "$(git -C build log -1 --format=%ct)" -notes build/internal/taba/release-notes)"
+          (cd build && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/taba" ./cmd/taba)
+          echo "BINARY=$RUNNER_TEMP/taba" >> "$GITHUB_ENV"
+      - name: Fetch the release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: bash tools/lifecycle-check/fetch-release.sh "$RELEASE" "$RUNNER_TEMP/release"
+      - name: Run the lifecycle check
+        id: run
+        run: |
+          set +e
+          go run ./tools/lifecycle-check -binary "$BINARY" -json "$RUNNER_TEMP/lifecycle-check.json" -summary "$GITHUB_STEP_SUMMARY"
+          code=$?
+          set -e
+          result="$(jq -r .result "$RUNNER_TEMP/lifecycle-check.json" 2>/dev/null || echo error)"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lifecycle-check
+          path: ${{ runner.temp }}/lifecycle-check.json
+          if-no-files-found: ignore
+          retention-days: 14
+  canary:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Fetch v0.2.12-rc.7
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/lifecycle-check/fetch-release.sh v0.2.12-rc.7 "$RUNNER_TEMP/release"
+      - name: The check fails v0.2.12-rc.7 at #754 and #762
+        run: |
+          set +e
+          go run ./tools/lifecycle-check -binary "$BINARY" -json "$RUNNER_TEMP/rc7.json" -summary "$GITHUB_STEP_SUMMARY"
+          code=$?
+          set -e
+          [ "$code" -eq 1 ] || { echo "::error::expected exit 1 (findings), got $code"; exit 1; }
+          for want in fresh/member-status:754 fresh/member-catch-up:754 attach-map/attach:762; do
+            step="${want%:*}" issue="${want#*:}"
+            jq -e --arg step "$step" --argjson issue "$issue" \
+              'any(.findings[]; .step == $step and .check == "known-failure" and (.issues | index($issue)))' \
+              "$RUNNER_TEMP/rc7.json" >/dev/null || { echo "::error::no #$issue finding at $step"; exit 1; }
+          done
