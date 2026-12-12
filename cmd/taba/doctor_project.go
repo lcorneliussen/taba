@@ -12,8 +12,8 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-// localProjectAt returns the local project dir lies in when dir is not inside
-// one of its collections.
+// localProjectAt returns the local project that encloses dir, when dir is
+// not inside one of the project's collections.
 func localProjectAt(dir string) *taba.ProjectContext {
 	location, err := taba.DiscoverLocation(dir)
 	if err != nil || location.Kind != taba.LocationProject || location.Project.Mode != "local" {
@@ -32,7 +32,11 @@ func projectVersionCheck(p *taba.ProjectContext) map[string]any {
 	s := p.VersionSelection()
 	for _, n := range s.Notices {
 		if slices.Contains(projectPinNotices, n.Kind) {
-			return map[string]any{"name": "version", "ok": false, "detail": n.Text, "selection": s}
+			detail := n.Text
+			if n.Next != "" {
+				detail += " → " + n.Next
+			}
+			return map[string]any{"name": "version", "ok": false, "detail": detail, "selection": s}
 		}
 	}
 	detail := fmt.Sprintf("%s pins %s for the project's collections", relativeToProject(p, s.Authority.File), s.Authority.Version)
@@ -58,11 +62,18 @@ func projectOwnersCheck(p *taba.ProjectContext, repos []taba.Repo) map[string]an
 	if len(owners.Missing) > 0 {
 		detail += fmt.Sprintf("; not cloned yet: %s (the first collection that uses one clones it)", strings.Join(owners.Missing, ", "))
 	}
+	bare := func(names []string) string {
+		paths := make([]string, len(names))
+		for i, name := range names {
+			paths[i] = filepath.Join(".bare", name+".git")
+		}
+		return strings.Join(paths, ", ")
+	}
 	if len(owners.Broken) > 0 {
-		detail += fmt.Sprintf("; not a bare Git repository: %s", strings.Join(owners.Broken, ", "))
+		detail += fmt.Sprintf("; %s is not a bare Git repository: move it aside, and the first collection that uses it clones it again", bare(owners.Broken))
 	}
 	if len(owners.Unlisted) > 0 {
-		detail += fmt.Sprintf("; not in the registry: %s", strings.Join(owners.Unlisted, ", "))
+		detail += fmt.Sprintf("; %s is not in the registry, so no collection uses it", bare(owners.Unlisted))
 	}
 	return map[string]any{"name": "owners", "ok": len(owners.Broken) == 0, "detail": detail, "owners": owners}
 }
@@ -175,9 +186,13 @@ func runProjectDoctor(p *taba.ProjectContext, asJSON bool) error {
 	for _, dir := range members {
 		checks = append(checks, projectMemberCheck(dir))
 	}
+	required := []string{"git", "registry", "compatibility", "secrets-root"}
+	if !p.WTCCompat() {
+		required = append(required, "conventions")
+	}
 	okay := true
 	for _, check := range checks {
-		if slices.Contains([]string{"git", "registry", "compatibility", "secrets-root"}, check["name"].(string)) && !check["ok"].(bool) {
+		if slices.Contains(required, check["name"].(string)) && !check["ok"].(bool) {
 			okay = false
 		}
 	}

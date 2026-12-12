@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/BurntSushi/toml"
+	"taba.sh/taba/internal/envcompat"
 )
 
 // ProjectOwners compares a local project's registry with the owners in its
@@ -82,6 +85,22 @@ func (p *ProjectContext) Requires() string {
 		return ""
 	}
 	return compatibilityRequires(string(config))
+}
+
+// WTCCompat reports whether the project keeps the old names working: the
+// environment decides first, then the project's configuration, as in its
+// collections.
+func (p *ProjectContext) WTCCompat() bool {
+	if on, ok := envcompat.ParseSwitch(os.Getenv(envcompat.SwitchName)); ok {
+		return on
+	}
+	var cfg Config
+	if config, _, err := p.configBytes(); err == nil {
+		if _, err := toml.Decode(string(config), &cfg); err == nil && cfg.Compat.Legacy != nil {
+			return *cfg.Compat.Legacy
+		}
+	}
+	return wtcCompatDefault
 }
 
 // VersionSelection explains which CLI release a local project pins for its

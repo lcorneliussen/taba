@@ -234,6 +234,11 @@ func TestPromotionAdoptsTheTabaConfigNameAndLeavesBackups755(t *testing.T) {
 	if !strings.Contains(out, "`mv "+legacySettings+" taba.toml` in the project's `.taba/config`") || !strings.Contains(out, ".taba/config/"+legacySettings) || strings.Contains(out, "git mv") {
 		t.Fatalf("migration advice at the root:\n%s", out)
 	}
+	// With the old names turned off, that convention fails doctor at the root as in a member.
+	t.Setenv("TABA_WTC_COMPAT", "off") // taba:allow-wtc: the compat switch
+	if rows, err := doctorJSON(t, workspace); err == nil || rows.OK || doctorRow(t, rows, "conventions")["ok"] != false {
+		t.Fatalf("doctor at the root with the old names off: %v %+v", err, rows)
+	}
 }
 
 // TestJoinRefusesBackupFilesItWouldRemove755: joining removes a collection's

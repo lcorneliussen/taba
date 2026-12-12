@@ -310,11 +310,20 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 			other := VersionSource{File: relativeTo(in.collection, path), Version: strings.TrimSpace(string(data)), State: "ignored"}
 			s.Legacy = append(s.Legacy, other)
 			if other.Version != s.Authority.Version {
+				where := " in a harness commit"
+				if in.projectRoot != "" {
+					where = " from the project configuration"
+				}
 				notice(VersionLegacyPinConflict, fmt.Sprintf("%s selects %s; %s (%s) is ignored", s.Authority.File, s.Authority.Version, other.File, other.Version),
-					"keep one pin file: remove "+filepath.Base(file)+" or "+name+" in a harness commit")
+					"keep one pin file: remove "+filepath.Base(file)+" or "+name+where)
 			}
 		}
-		if pin != "" && in.requires != "" {
+		if pin != "" && in.requires != "" && s.Authority.State == "inherited" {
+			if admits, known := rangeAdmits(in.requires, pin); known && !admits {
+				notice(VersionRangeExcludesPin, fmt.Sprintf("%s selects %s, outside [compatibility] requires %q in the project configuration", s.Authority.File, pin, in.requires),
+					"select a release in that range there, or set requires to match it")
+			}
+		} else if pin != "" && in.requires != "" {
 			if admits, known := rangeAdmits(in.requires, pin); known && !admits {
 				notice(VersionRangeExcludesPin, fmt.Sprintf("pin %s is outside [compatibility] requires %q; the upgrade was interrupted or edited by hand", pin, in.requires),
 					command+" upgrade --version "+pin+" after restoring the harness files, or set requires to match the pin")

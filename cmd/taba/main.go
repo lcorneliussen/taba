@@ -249,6 +249,10 @@ named tunnels, and setup drift: what add-repo, new or catch-up would still chang
 (secrets to link or refused, init hooks that did not complete, skills, MCP and toolchain
 renders). Doctor changes nothing.
 
+At a local project's root, doctor checks the project instead: its registry, the
+owners in .bare, the shared secrets root, the CLI pin, the project
+configuration's conventions and each member collection.
+
 Under OpenClaw, or with --openclaw, doctor checks the OpenClaw gateway on this
 host instead, and inside an OpenClaw sandbox the sandbox. --all checks every
 collection in the workspace for conventions still in use.`}
@@ -284,7 +288,7 @@ collection in the workspace for conventions still in use.`}
 			if dir, wdErr := os.Getwd(); wdErr == nil {
 				if p := localProjectAt(dir); p != nil {
 					if len(doctorRequirementFlags.examples) > 0 || doctorRequirementFlags.process {
-						return fmt.Errorf("requirements flags apply only to one local collection")
+						return fmt.Errorf("--example and --process-environment check one collection; run doctor in a member collection of the project")
 					}
 					return runProjectDoctor(p, *jsonFlag)
 				}

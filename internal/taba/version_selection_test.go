@@ -449,7 +449,12 @@ func TestVersionSelectionLocalMemberInheritsTheRootPin755(t *testing.T) {
 		t.Fatalf("a root selection that is not a release: %+v", got)
 	}
 
-	in.projectRoot = ""
 	fixtureFile(t, pin, tools("0.2.13"), 0644)
+	in.requires = ">=0.2.14,<0.3"
+	if got := notice(t, observeVersionSelection(in), VersionRangeExcludesPin); !strings.Contains(got.Text, pin+" selects 0.2.13") || strings.Contains(got.Next, "harness") {
+		t.Fatalf("a root pin outside the project's range: %+v", got)
+	}
+
+	in.projectRoot, in.requires = "", ""
 	notice(t, observeVersionSelection(in), VersionPinMissing)
 }

@@ -37,8 +37,8 @@ func backupFiles(dir string) ([]string, error) {
 	return found, err
 }
 
-// onlyBackups reports whether dir holds nothing but backup and editor files
-// and the folders around them.
+// onlyBackups reports whether dir holds nothing but backup and editor files,
+// Finder's .DS_Store and the folders around them.
 func onlyBackups(dir string) bool {
 	only := true
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
