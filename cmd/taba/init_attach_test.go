@@ -10,9 +10,6 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-// attachFixture is an adopted local project whose registry lists the
-// project repository example-project, checked out under that name in main
-// and in each further collection named.
 func attachFixture(t *testing.T, base string, collections ...string) (root, project string) {
 	t.Helper()
 	root, appRemote := adoptFixture(t, base)
@@ -33,7 +30,6 @@ func attachFixture(t *testing.T, base string, collections ...string) (root, proj
 	return root, project
 }
 
-// checkoutState is the branch, commit and changes of a checkout.
 func checkoutState(t *testing.T, dir string) string {
 	t.Helper()
 	return strings.Join([]string{
@@ -43,7 +39,6 @@ func checkoutState(t *testing.T, dir string) string {
 	}, "\n")
 }
 
-// ownerWorktrees lists the checkouts of owner, relative to root.
 func ownerWorktrees(t *testing.T, root, owner string) []string {
 	t.Helper()
 	var paths []string
@@ -67,10 +62,6 @@ func stepsOf(t *testing.T, out string) []string {
 	return steps
 }
 
-// TestAttachReplacesTheGeneratedRegistryMap (#762): the bare-owner map that
-// registry refresh writes into a local project is not configuration, and
-// attaching replaces it without anything moved by hand. A map that is not
-// exactly that generated file is refused, before anything changes.
 func TestAttachReplacesTheGeneratedRegistryMap(t *testing.T) {
 	base := initEnv(t)
 	root, appRemote := adoptFixture(t, base)
@@ -157,11 +148,6 @@ func TestAttachReplacesTheGeneratedRegistryMap(t *testing.T) {
 	}
 }
 
-// TestAttachMovesTheProjectRepositoryCheckout (#763): a collection that has
-// the project repository checked out under its own name keeps that one
-// checkout, as harness/, on its branch or commit; a collection without one
-// gets a new checkout. The plan says which, and a rerun completes nothing
-// twice.
 func TestAttachMovesTheProjectRepositoryCheckout(t *testing.T) {
 	base := initEnv(t)
 	root, project := attachFixture(t, base, "second", "third")
@@ -225,8 +211,6 @@ func TestAttachMovesTheProjectRepositoryCheckout(t *testing.T) {
 		if out, _, err := initCLI(t, filepath.Join(root, collection), "project", "show", "--json"); err != nil || decodeInspection(t, out).Data.Location != "member-collection" {
 			t.Fatalf("%s after attaching: %v\n%s", collection, err, out)
 		}
-		// Two checkouts of the project repository made status and service
-		// discovery report it as ambiguous.
 		t.Chdir(filepath.Join(root, collection))
 		if out, stderr, err := statusCapture(t, "status", "--json"); err != nil || strings.Contains(out, "ambiguous") {
 			t.Fatalf("status in %s after attaching: %v\n%s\n%s", collection, err, stderr, out)
@@ -240,11 +224,6 @@ func TestAttachMovesTheProjectRepositoryCheckout(t *testing.T) {
 	}
 }
 
-// TestAttachRefusesCheckoutsThatWouldLoseWork (#763): before anything is
-// written, attach names every member whose checkout under the project
-// repository's name holds uncommitted changes, unpublished commits on a
-// branch or detached, or belongs to another owner. A refused or declined
-// plan changes nothing; once each is resolved, a rerun attaches.
 func TestAttachRefusesCheckoutsThatWouldLoseWork(t *testing.T) {
 	base := initEnv(t)
 	root, project := attachFixture(t, base, "second", "third", "fourth")
@@ -283,7 +262,7 @@ func TestAttachRefusesCheckoutsThatWouldLoseWork(t *testing.T) {
 		}
 		for _, want := range []string{
 			checkout("main") + " cannot become " + filepath.Join(root, "main", "harness") + ": it has uncommitted changes (taba.toml, draft.txt)",
-			checkout("second") + " cannot become " + filepath.Join(root, "second", "harness") + ": branch local-work has 1 commits that no remote has",
+			checkout("second") + " cannot become " + filepath.Join(root, "second", "harness") + ": branch local-work has 1 commit that no remote has",
 			checkout("third") + " cannot become " + filepath.Join(root, "third", "harness") + ": it is detached at ",
 			checkout("fourth") + " cannot become " + filepath.Join(root, "fourth", "harness") + ": it is a checkout, but not a worktree of the project repository's owner",
 		} {
@@ -329,11 +308,6 @@ func TestAttachRefusesCheckoutsThatWouldLoseWork(t *testing.T) {
 	}
 }
 
-// TestAttachCompletesAfterSomeCheckoutsMoved: an attach interrupted after
-// some collections got harness/ is completed by a rerun. A second checkout
-// beside an existing harness/ is removed when nothing in it could be lost,
-// with its branch kept, and refused while removing it would delete ignored
-// files.
 func TestAttachCompletesAfterSomeCheckoutsMoved(t *testing.T) {
 	base := initEnv(t)
 	root, project := attachFixture(t, base, "second")
@@ -366,7 +340,7 @@ func TestAttachCompletesAfterSomeCheckoutsMoved(t *testing.T) {
 			t.Errorf("rerun would check out %s again", s.Path)
 		}
 	}
-	if i := slices.IndexFunc(plan.Steps, func(s taba.InitStep) bool { return s.Action == "remove" && s.Path == second }); i < 0 || !strings.Contains(plan.Steps[i].Detail, "branch kept stays in the owner and on the remote") {
+	if i := slices.IndexFunc(plan.Steps, func(s taba.InitStep) bool { return s.Action == "remove" && s.Path == second }); i < 0 || !strings.Contains(plan.Steps[i].Detail, "branch kept stays in the owner") {
 		t.Fatalf("the plan does not remove the second checkout keeping its branch: %+v", plan.Steps)
 	}
 	if _, _, err := initCLI(t, root, "init", "--remote", project, "--yes", "--json"); err != nil {
@@ -376,4 +350,33 @@ func TestAttachCompletesAfterSomeCheckoutsMoved(t *testing.T) {
 		t.Fatalf("checkouts of the project repository: %v", got)
 	}
 	git(t, root, "--git-dir="+owner, "rev-parse", "--verify", "refs/heads/kept")
+}
+
+func TestAttachChecksCheckoutsAgainAfterTheFetch(t *testing.T) {
+	base := initEnv(t)
+	root, project := attachFixture(t, base, "second")
+	second := filepath.Join(root, "second", "example-project")
+	git(t, second, "switch", "-q", "-c", "short-lived")
+	git(t, second, "commit", "-q", "--allow-empty", "-m", "published, then deleted on the remote")
+	git(t, second, "push", "-q", "origin", "short-lived")
+	if _, _, err := initCLI(t, root, "init", "--remote", project, "--dry-run", "--json"); err != nil {
+		t.Fatalf("while the remote has the branch: %v", err)
+	}
+	git(t, base, "--git-dir="+project, "branch", "-q", "-D", "short-lived")
+	before := checkoutState(t, second)
+	_, _, err := initCLI(t, root, "init", "--remote", project, "--yes", "--json")
+	if err == nil || !strings.Contains(err.Error(), "branch short-lived has 1 commit that no remote has") || !strings.Contains(err.Error(), "the project stays local") {
+		t.Fatalf("a branch the fetch pruned: %v", err)
+	}
+	for _, collection := range []string{"main", "second"} {
+		if _, err := os.Lstat(filepath.Join(root, collection, "harness")); !os.IsNotExist(err) {
+			t.Errorf("%s got harness although the attach was refused: %v", collection, err)
+		}
+	}
+	if after := checkoutState(t, second); after != before {
+		t.Fatalf("the refused checkout changed:\nbefore %q\nafter  %q", before, after)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".taba", "config", "repos.yml")); err != nil {
+		t.Fatalf("the local project was changed: %v", err)
+	}
 }

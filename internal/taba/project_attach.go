@@ -13,9 +13,6 @@ import (
 	"taba.sh/taba/internal/gitref"
 )
 
-// localProjectFiles are the files a local project root holds that attaching
-// a project repository replaces. Anything else under .taba/config is the
-// user's configuration, which would stop applying, so attaching refuses it.
 var localProjectFiles = []string{"repos.yml", ".taba-version"}
 
 // attachAdoption names the repository and collection an adoption is about
@@ -64,8 +61,8 @@ func localProjectRepos(root string) ([]Repo, error) {
 		switch name := e.Name(); {
 		case slices.Contains(localProjectFiles, name):
 		case name == registryMapFile:
-			if !generatedRegistryMap(filepath.Join(config, name), root) {
-				conflict = fmt.Errorf("%s is not the bare-owner map %s registry refresh writes here (a regular file naming only owners in .bare), so it may point repositories at other owners, which would stop applying once the project repository's registry takes over; check it, remove it, and retry", filepath.Join(".taba", "config", name), branding.Name())
+			if problem := registryMapProblem(filepath.Join(config, name), root); problem != "" {
+				conflict = fmt.Errorf("%s is not the bare-owner map %s registry refresh writes here: %s. Its paths override owners, which would stop applying once the project repository's registry takes over; check it, remove it, and retry", filepath.Join(".taba", "config", name), branding.Name(), problem)
 			}
 		default:
 			extra = append(extra, filepath.Join(".taba", "config", name))
@@ -85,36 +82,34 @@ func localProjectRepos(root string) ([]Repo, error) {
 	return registry.Repos, errors.Join(conflict, err)
 }
 
-// generatedRegistryMap reports whether path holds the bare-owner map as
-// RefreshRegistry writes it for the project at root: a regular file under its
-// header that maps each name only to that name's owner in root/.bare. Any
-// other map may be meant as configuration, since its paths override owners.
-func generatedRegistryMap(path, root string) bool {
-	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-		return false
+func registryMapProblem(path, root string) string {
+	if info, err := os.Lstat(path); err != nil {
+		return err.Error()
+	} else if !info.Mode().IsRegular() {
+		return "it is not a regular file"
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false
+		return err.Error()
 	}
 	body, ok := strings.CutPrefix(string(data), registryMapHeader)
 	if !ok {
-		return false
+		return "it does not start with the generated header"
 	}
 	bare := filepath.Join(root, ".bare")
 	for line := range strings.Lines(body) {
-		name, owner, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
-		if !ok || !validRepoName.MatchString(name) || filepath.Base(owner) != name+".git" || !sameCanonicalPath(filepath.Dir(owner), bare) {
-			return false
+		line = strings.TrimSuffix(line, "\n")
+		name, owner, ok := strings.Cut(line, "=")
+		if !ok || !validRepoName.MatchString(name) {
+			return fmt.Sprintf("its line %q does not map a repository to an owner", line)
+		}
+		if filepath.Base(owner) != name+".git" || !sameCanonicalPath(filepath.Dir(owner), bare) {
+			return fmt.Sprintf("it maps %s to %s, not to %s", name, owner, filepath.Join(bare, name+".git"))
 		}
 	}
-	return true
+	return ""
 }
 
-// attachSibling is a collection's existing checkout of the project
-// repository under the repository's own name. Attaching makes it harness/,
-// so the collection keeps one checkout with its branch, commit and ignored
-// files; where harness/ already is one, it is removed instead.
 type attachSibling struct {
 	path, harness, branch, commit string
 	remove                        bool
@@ -126,13 +121,13 @@ func (s attachSibling) step() InitStep {
 		at = "detached at " + shortCommit(s.commit)
 	}
 	if s.remove {
-		kept := "its commit stays in the owner and on the remote"
+		kept := "its commit is on a remote"
 		if s.branch != "" {
-			kept = "branch " + s.branch + " stays in the owner and on the remote"
+			kept = "branch " + s.branch + " stays in the owner, and its commits are on a remote"
 		}
-		return InitStep{Action: "remove", Path: s.path, Detail: "a second checkout of the project repository beside " + s.harness + ", clean and " + at + " with nothing unpublished; " + kept}
+		return InitStep{Action: "remove", Path: s.path, Detail: "a second checkout of the project repository beside " + s.harness + ", clean and " + at + "; " + kept}
 	}
-	return InitStep{Action: "move", Path: s.harness, Detail: "the project repository's checkout " + s.path + " becomes it, " + at + " with nothing unpublished, so the collection keeps one checkout"}
+	return InitStep{Action: "move", Path: s.harness, Detail: "the project repository's checkout " + s.path + " becomes it, " + at + " with every commit on a remote, so the collection keeps one checkout"}
 }
 
 func shortCommit(commit string) string {
@@ -142,17 +137,39 @@ func shortCommit(commit string) string {
 	return commit
 }
 
-// attachSiblings finds the project repository's checkouts named after it in
-// the collections, and checks each before anything is written. One moves to
-// harness/, or is removed where harness/ already is a checkout, only when
-// nothing in it could be lost; the error names every other one, in every
-// collection.
+func commits(count string) string {
+	if count == "1" {
+		return "1 commit"
+	}
+	return count + " commits"
+}
+
+func uncommittedPaths(worktree string) ([]string, error) {
+	status, err := exec.Command("git", "-C", worktree, "status", "--porcelain=v1", "--untracked-files=all").Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return nil, fmt.Errorf("git status: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
+		return nil, fmt.Errorf("git status: %w", err)
+	}
+	var paths []string
+	for line := range strings.Lines(string(status)) {
+		line = strings.TrimSuffix(line, "\n")
+		paths = append(paths, line[min(3, len(line)):])
+	}
+	return paths, nil
+}
+
 func attachSiblings(owner, name string, collections []string) ([]attachSibling, error) {
 	var found []attachSibling
 	var blocking []error
 	for _, collection := range collections {
 		path := filepath.Join(collection, name)
 		harness := filepath.Join(collection, "harness")
+		if path == harness {
+			continue
+		}
 		block := func(format string, args ...any) {
 			blocking = append(blocking, fmt.Errorf("%s cannot become %s: %s", path, harness, fmt.Sprintf(format, args...)))
 		}
@@ -181,21 +198,18 @@ func attachSiblings(owner, name string, collections []string) ([]attachSibling, 
 				block("%s is in progress in it; finish or abort it, then retry", op.what)
 			}
 		}
-		for _, lock := range []string{"index.lock", "HEAD.lock", "locked"} {
+		for _, lock := range []string{"index.lock", "HEAD.lock"} {
 			if _, err := os.Lstat(filepath.Join(record, lock)); err == nil {
-				block("it is locked (%s); wait for the Git command to finish, or unlock it, then retry", filepath.Join(record, lock))
+				block("a Git process holds %s; wait for it to finish, or remove the lock if no Git command is running, then retry", filepath.Join(record, lock))
 			}
 		}
-		// Not gitOutput: it trims the leading space of a status line.
-		status, err := exec.Command("git", "-C", path, "status", "--porcelain=v1", "--untracked-files=all").Output()
-		if err != nil {
-			block("git status: %v", err)
-			continue
+		if _, err := os.Lstat(filepath.Join(record, "locked")); err == nil {
+			block("it is locked with git worktree lock; unlock it with git worktree unlock %s, then retry", path)
 		}
-		var changed []string
-		for line := range strings.Lines(string(status)) {
-			line = strings.TrimSuffix(line, "\n")
-			changed = append(changed, line[min(3, len(line)):])
+		changed, err := uncommittedPaths(path)
+		if err != nil {
+			block("%v", err)
+			continue
 		}
 		if len(changed) > 0 {
 			block("it has uncommitted changes (%s); commit and push them, or move them aside, then retry", someOf(changed))
@@ -211,9 +225,9 @@ func attachSiblings(owner, name string, collections []string) ([]attachSibling, 
 		case err != nil:
 			block("%v", err)
 		case unpublished != "0" && branch != "":
-			block("branch %s has %s commits that no remote has; push them, then retry", branch, unpublished)
+			block("branch %s has %s that no remote has; push it, then retry", branch, commits(unpublished))
 		case unpublished != "0":
-			block("it is detached at %s, with %s commits that no remote has; put them on a branch and push it, then retry", shortCommit(commit), unpublished)
+			block("it is detached at %s, with %s that no remote has; put them on a branch and push it, then retry", shortCommit(commit), commits(unpublished))
 		}
 		s := attachSibling{path: path, harness: harness, branch: branch, commit: commit, remove: registeredWorktree(owner, harness)}
 		if s.remove {
@@ -231,7 +245,6 @@ func attachSiblings(owner, name string, collections []string) ([]attachSibling, 
 	return found, nil
 }
 
-// someOf lists the first few paths and counts the rest.
 func someOf(paths []string) string {
 	const shown = 5
 	if len(paths) <= shown {
@@ -440,8 +453,6 @@ func applyAttach(root, remote string, collections []string) error {
 			return refuse(fmt.Errorf("its registry lists %s with remote %s, but this project's %s comes from %s", repo.Name, listed[i].Remote, repo.Name, repo.Remote))
 		}
 	}
-	// The fetch may have pruned what published a checkout's commits: check
-	// the checkouts named after the project repository again before any moves.
 	var siblings []attachSibling
 	if !adopting {
 		if siblings, err = attachSiblings(owner, name, collections); err != nil {

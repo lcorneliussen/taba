@@ -189,12 +189,12 @@ paths would override owners.
 A collection that already has the project repository checked out under its
 own name keeps that one checkout: it becomes `harness`, on its branch or
 commit, rather than getting a second checkout beside it. Before anything is
-written, every such checkout is checked, and the plan names each one that
-has uncommitted changes, commits no remote has (on a branch or detached), a
-Git operation or lock in progress, or another owner than the project
-repository's. Where `harness` already is a checkout, the second one is
-removed instead, if it is clean, published and holds no ignored files; its
-branch stays in the owner and on the remote.
+written, every such checkout is checked, and attaching stops, naming each one
+that has uncommitted changes, commits no remote has (on a branch or
+detached), a Git operation or lock in progress, or another owner than the
+project repository's. Where `harness` already is a checkout, the second one
+is removed instead, if it is clean, has every commit on a remote and holds
+no ignored files; its branch stays in the owner.
 
 ## Promoting an ad-hoc collection
 
