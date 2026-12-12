@@ -215,15 +215,20 @@ func TestInheritedTunnelDefaultNamingAnAliasFollowsTheCheckout(t *testing.T) {
 
 func TestInheritedTunnelDefaultStaysWhenTheCheckoutCannotBeInspected(t *testing.T) {
 	socket := doctorTunnelSocket(t)
-	root := localProject(t).Root
-	c := absentRepoMember(t, root, "two", false)
-	fixtureFile(t, filepath.Join(c.Collection, "widget/.git"), "gitdir: "+filepath.Join(root, "missing-owner")+"\n", 0644)
-	fixtureFile(t, filepath.Join(root, ".config/tunnels.toml"), absentRepoProjectPolicy(socket), 0600)
+	for _, folder := range []string{"widget", "ext.widget", "gadget", "ext.gadget"} {
+		t.Run(folder, func(t *testing.T) {
+			root := localProject(t).Root
+			fixtureFile(t, filepath.Join(root, ".taba/config/repos.yml"), "repos:\n  - name: widget\n    remote: https://example.invalid/widget.git\n    default_ref: origin/main\n    aliases: [gadget]\n", 0644)
+			c := absentRepoMember(t, root, "two", false)
+			fixtureFile(t, filepath.Join(c.Collection, folder, ".git"), "gitdir: "+filepath.Join(root, "missing-owner")+"\n", 0644)
+			fixtureFile(t, filepath.Join(root, ".config/tunnels.toml"), absentRepoProjectPolicy(socket), 0600)
 
-	if entries, err := c.effectiveTunnels(nil); err != nil || len(entries) != 2 {
-		t.Fatalf("a checkout that cannot be inspected hid its tunnels: %+v, %v", entries, err)
-	}
-	if diagnostics, err := c.NamedTunnelDiagnostics(); err != nil || len(diagnostics) != 2 {
-		t.Fatalf("doctor with a checkout that cannot be inspected: %+v, %v", diagnostics, err)
+			if entries, err := c.effectiveTunnels(nil); err != nil || len(entries) != 2 {
+				t.Fatalf("a checkout that cannot be inspected hid its tunnels: %+v, %v", entries, err)
+			}
+			if diagnostics, err := c.NamedTunnelDiagnostics(); err != nil || len(diagnostics) != 2 {
+				t.Fatalf("doctor with a checkout that cannot be inspected: %+v, %v", diagnostics, err)
+			}
+		})
 	}
 }
