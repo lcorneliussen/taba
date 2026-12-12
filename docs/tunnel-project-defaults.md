@@ -12,7 +12,8 @@ project default for a repository a collection has not checked out does not
 apply there: `taba svc`, `taba status` and `taba doctor` leave it out, as
 the control root's other per-repository configuration is not applied to an
 absent repository either. It applies again once the repository is checked
-out. Two cases stay visible:
+out. A folder named for the repository that taba cannot read as a checkout
+still counts as present, so doctor can report it. Two cases stay visible:
 
 - A definition in the collection's own `.config/tunnels.toml` for a
   repository the collection lacks. Doctor reports it as a problem to fix. A

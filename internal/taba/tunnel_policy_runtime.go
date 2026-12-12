@@ -113,22 +113,35 @@ func (c *Context) effectiveTunnels(plan *runtimeManifest) ([]tunnelEffectiveEntr
 }
 
 func (c *Context) withoutAbsentInheritedTunnels(entries []tunnelEffectiveEntry) []tunnelEffectiveEntry {
+	repoNames := func(repo string) []string {
+		if registered, err := c.Repository(repo); err == nil {
+			return append(registered.Names(), repo)
+		}
+		return []string{repo}
+	}
 	names := []string{}
 	for _, e := range entries {
 		if e.Scope == "project" {
-			names = append(names, e.Key.Repo)
-			if repo, err := c.Repository(e.Key.Repo); err == nil {
-				names = append(names, repo.Names()...)
-			}
+			names = append(names, repoNames(e.Key.Repo)...)
 		}
 	}
 	if len(names) == 0 {
 		return entries
 	}
+	folder := func(repo string) bool {
+		for _, name := range repoNames(repo) {
+			for _, dir := range []string{name, "ext." + name} {
+				if _, err := os.Lstat(filepath.Join(c.Collection, dir)); err == nil {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	identities := c.prRepositories(names...)
 	absent := map[tunnelKey]bool{}
 	for _, e := range entries {
-		if identity, err := identities.resolve(e.Key.Repo); e.Scope == "project" && err == nil && (identity == nil || identity.dir() == "") {
+		if identity, err := identities.resolve(e.Key.Repo); e.Scope == "project" && err == nil && (identity == nil || identity.dir() == "") && !folder(e.Key.Repo) {
 			absent[e.Key] = true
 		}
 	}

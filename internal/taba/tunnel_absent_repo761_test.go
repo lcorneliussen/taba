@@ -212,3 +212,18 @@ func TestInheritedTunnelDefaultNamingAnAliasFollowsTheCheckout(t *testing.T) {
 		t.Fatalf("alias of an absent repository: %+v, %v", diagnostics, err)
 	}
 }
+
+func TestInheritedTunnelDefaultStaysWhenTheCheckoutCannotBeInspected(t *testing.T) {
+	socket := doctorTunnelSocket(t)
+	root := localProject(t).Root
+	c := absentRepoMember(t, root, "two", false)
+	fixtureFile(t, filepath.Join(c.Collection, "widget/.git"), "gitdir: "+filepath.Join(root, "missing-owner")+"\n", 0644)
+	fixtureFile(t, filepath.Join(root, ".config/tunnels.toml"), absentRepoProjectPolicy(socket), 0600)
+
+	if entries, err := c.effectiveTunnels(nil); err != nil || len(entries) != 2 {
+		t.Fatalf("a checkout that cannot be inspected hid its tunnels: %+v, %v", entries, err)
+	}
+	if diagnostics, err := c.NamedTunnelDiagnostics(); err != nil || len(diagnostics) != 2 {
+		t.Fatalf("doctor with a checkout that cannot be inspected: %+v, %v", diagnostics, err)
+	}
+}
