@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -91,11 +92,41 @@ func doctorWorkspace(c *taba.Context, discoverErr error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	collections, err := taba.WorkspaceCollections(dir)
+	collections, err := doctorAllCollections(dir)
 	if err != nil || len(collections) == 0 {
 		return "", fmt.Errorf("doctor --all needs a collection or a workspace root: %w", discoverErr)
 	}
 	return dir, nil
+}
+
+// doctorAllCollections lists a workspace's collections, and a local
+// project's members, which have no harness folder.
+func doctorAllCollections(workspace string) ([]string, error) {
+	collections, err := taba.WorkspaceCollections(workspace)
+	if err != nil {
+		return nil, err
+	}
+	p := localProjectAt(workspace)
+	if p == nil {
+		return collections, nil
+	}
+	members, err := taba.LocalProjectMembers(p.Root)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, dir := range collections {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			seen[real] = true
+		}
+	}
+	for _, dir := range members {
+		if real, err := filepath.EvalSymlinks(dir); err != nil || !seen[real] {
+			collections = append(collections, dir)
+		}
+	}
+	slices.Sort(collections)
+	return collections, nil
 }
 
 func runDoctorAll(c *taba.Context, discoverErr error, asJSON bool) error {
@@ -103,7 +134,7 @@ func runDoctorAll(c *taba.Context, discoverErr error, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	collections, err := taba.WorkspaceCollections(workspace)
+	collections, err := doctorAllCollections(workspace)
 	if err != nil {
 		return err
 	}
