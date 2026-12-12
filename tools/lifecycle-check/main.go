@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -17,7 +18,7 @@ const (
 	exitIncomplete = 3
 )
 
-const usage = `Usage: lifecycle-check -binary <taba> [flags]
+const usage = `Usage: lifecycle-check -binary <taba> | -source <checkout> [flags]
 
 Runs the binary through the local-project lifecycle (init --local, new,
 add-repo, promote, join, attach, then status, catch-up, doctor and svc) in a
@@ -40,7 +41,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		fs.PrintDefaults()
 	}
-	binary := fs.String("binary", "", "taba binary to check (required)")
+	binary := fs.String("binary", "", "taba binary to check")
+	source := fs.String("source", "", "check a build of this taba checkout instead, versioned from git describe like a dev build")
+	buildOnly := fs.String("build", "", "with -source: only build the binary to this path and print its version")
+	version := fs.String("version", "", "with -source: the version to build, e.g. the release being cut (default: an edge version of the commit)")
 	work := fs.String("work", "", "empty or missing directory for the run (default: a new temporary directory, removed afterwards)")
 	jsonOut := fs.String("json", "", "write the JSON report here instead of standard output")
 	summary := fs.String("summary", "", "also write a Markdown summary here, e.g. $GITHUB_STEP_SUMMARY (appended)")
@@ -52,9 +56,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 	} else if err != nil {
 		return exitUsage
 	}
-	if *binary == "" || fs.NArg() > 0 || *budget <= 0 || *stepTimeout <= 0 {
+	if (*binary == "") == (*source == "") || (*buildOnly != "" || *version != "") && *source == "" || fs.NArg() > 0 || *budget <= 0 || *stepTimeout <= 0 {
 		fs.Usage()
 		return exitUsage
+	}
+	if *source != "" {
+		built, err := build(*source, *version, *buildOnly)
+		if err != nil {
+			fmt.Fprintln(stderr, "lifecycle-check:", err)
+			return exitUsage
+		}
+		if *buildOnly != "" {
+			fmt.Fprintln(stdout, built.version)
+			return exitPass
+		}
+		defer os.RemoveAll(built.dir)
+		*binary = built.path
 	}
 	temporary := *work == ""
 	if temporary {
@@ -110,4 +127,31 @@ func writeReport(rep *Report, jsonOut, summary string, stdout io.Writer) error {
 	}
 	_, werr := io.WriteString(f, rep.Markdown())
 	return errors.Join(werr, f.Close())
+}
+
+type built struct{ path, dir, version string }
+
+func build(source, version, output string) (built, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	var err error
+	if version == "" {
+		if version, err = sourceVersion(ctx, source); err != nil {
+			return built{}, err
+		}
+	}
+	b := built{path: output, version: version}
+	if output == "" {
+		if b.dir, err = os.MkdirTemp("", "lifecycle-check-build-"); err != nil {
+			return built{}, err
+		}
+		b.path = filepath.Join(b.dir, "taba")
+	}
+	if err := buildSource(ctx, source, version, b.path); err != nil {
+		if b.dir != "" {
+			os.RemoveAll(b.dir)
+		}
+		return built{}, err
+	}
+	return b, nil
 }

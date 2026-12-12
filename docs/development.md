@@ -274,15 +274,16 @@ against synthetic local repositories. They need no forge account or agent.
 lifecycle in a throwaway home with synthetic remotes, and reaches no forge:
 
 ```sh
-go build -o /tmp/taba ./cmd/taba
-go run ./tools/lifecycle-check -binary /tmp/taba   # -h: flags and exit codes
+go run ./tools/lifecycle-check -source .           # builds this checkout first
+go run ./tools/lifecycle-check -binary /path/taba  # -h: flags and exit codes
 ```
 
 The `Lifecycle check` workflow runs it nightly on main and on demand, with
-`ref` (a commit to build) or `release` (a published tag), and other workflows
-can call it. Until the release workflow does (#747), run it on the cutoff
-commit before tagging a release candidate or a release, and tag only when it
-passes: `gh workflow run lifecycle-check.yml -f ref=<sha>`.
+`ref` (a commit to build), `version` (the version to build it as) or
+`release` (a published tag), and other workflows can call it. Until the
+release workflow does (#747), run it on the cutoff commit before tagging a
+release candidate or a release, and tag only when it passes:
+`gh workflow run lifecycle-check.yml -f ref=<sha> -f version=<version>`.
 
 ## OpenClaw integration tests
 

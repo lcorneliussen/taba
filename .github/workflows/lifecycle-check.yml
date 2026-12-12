@@ -8,6 +8,10 @@ on:
         description: Commit to build and check, e.g. a release cutoff; empty means the selected branch
         required: false
         type: string
+      version:
+        description: Version to build the commit as, e.g. the release being cut; empty means an edge version of the commit
+        required: false
+        type: string
       release:
         description: Published release tag to check instead of a build, e.g. v0.2.12-rc.8
         required: false
@@ -16,6 +20,10 @@ on:
     inputs:
       ref:
         description: Commit to build and check; empty means the caller's commit
+        required: false
+        type: string
+      version:
+        description: Version to build the commit as, e.g. the release being cut; empty means an edge version of the commit
         required: false
         type: string
       release:
@@ -38,7 +46,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: lifecycle-check-${{ github.event_name }}-${{ inputs.release || inputs.ref || github.ref }}
+  group: lifecycle-check-${{ github.event_name }}-${{ inputs.release || inputs.ref || github.ref }}-${{ inputs.version }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
@@ -60,14 +68,8 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           path: build
+          fetch-depth: 0
           persist-credentials: false
-      - name: Build it as an edge version
-        if: ${{ !inputs.release }}
-        run: |
-          sha="$(git -C build rev-parse HEAD)"
-          version="$(go run ./tools/edge-release version -sha "$sha" -time "$(git -C build log -1 --format=%ct)" -notes build/internal/taba/release-notes)"
-          (cd build && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$RUNNER_TEMP/taba" ./cmd/taba)
-          echo "BINARY=$RUNNER_TEMP/taba" >> "$GITHUB_ENV"
       - name: Fetch the release
         if: ${{ inputs.release }}
         env:
@@ -76,10 +78,13 @@ jobs:
         run: bash tools/lifecycle-check/fetch-release.sh "$RELEASE" "$RUNNER_TEMP/release"
       - name: Run the lifecycle check
         id: run
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           go build -o "$RUNNER_TEMP/lifecycle-check" ./tools/lifecycle-check
+          if [ -n "${BINARY:-}" ]; then target=(-binary "$BINARY"); else target=(-source build ${VERSION:+-version "$VERSION"}); fi
           set +e
-          "$RUNNER_TEMP/lifecycle-check" -binary "$BINARY" -json "$RUNNER_TEMP/lifecycle-check.json" -summary "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/lifecycle-check" "${target[@]}" -json "$RUNNER_TEMP/lifecycle-check.json" -summary "$GITHUB_STEP_SUMMARY"
           code=$?
           set -e
           result="$(jq -r .result "$RUNNER_TEMP/lifecycle-check.json" 2>/dev/null || echo error)"
@@ -100,17 +105,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Build the pull request commit as the check job does
+        run: |
+          go build -o "$RUNNER_TEMP/lifecycle-check" ./tools/lifecycle-check
+          "$RUNNER_TEMP/lifecycle-check" -source . -build "$RUNNER_TEMP/taba-pr"
+          "$RUNNER_TEMP/taba-pr" --version
       - name: Fetch v0.2.12-rc.7
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash tools/lifecycle-check/fetch-release.sh v0.2.12-rc.7 "$RUNNER_TEMP/release"
       - name: 'The check fails v0.2.12-rc.7 at #754 and #762'
         run: |
-          go build -o "$RUNNER_TEMP/lifecycle-check" ./tools/lifecycle-check
           set +e
           "$RUNNER_TEMP/lifecycle-check" -binary "$BINARY" -json "$RUNNER_TEMP/rc7.json" -summary "$GITHUB_STEP_SUMMARY"
           code=$?

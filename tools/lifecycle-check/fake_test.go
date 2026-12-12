@@ -299,11 +299,15 @@ func TestUsageErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, args := range map[string][]string{
-		"no binary":       {},
-		"missing binary":  {"-binary", filepath.Join(dir, "absent")},
-		"work not empty":  {"-binary", fakeBinary(t, "healthy"), "-work", full},
-		"no version":      {"-binary", fakeBinary(t, "noversion")},
-		"extra arguments": {"-binary", fakeBinary(t, "healthy"), "extra"},
+		"no binary":              {},
+		"missing binary":         {"-binary", filepath.Join(dir, "absent")},
+		"work not empty":         {"-binary", fakeBinary(t, "healthy"), "-work", full},
+		"no version":             {"-binary", fakeBinary(t, "noversion")},
+		"extra arguments":        {"-binary", fakeBinary(t, "healthy"), "extra"},
+		"binary and source":      {"-binary", fakeBinary(t, "healthy"), "-source", dir},
+		"build without source":   {"-binary", fakeBinary(t, "healthy"), "-build", filepath.Join(dir, "out")},
+		"version without source": {"-binary", fakeBinary(t, "healthy"), "-version", "1.2.3"},
+		"source without a tag":   {"-source", dir},
 	} {
 		var stdout, stderr strings.Builder
 		if code := run(args, &stdout, &stderr); code != exitUsage || stdout.Len() != 0 {
