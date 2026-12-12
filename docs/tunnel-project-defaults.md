@@ -14,11 +14,12 @@ the control root's other per-repository configuration is not applied to an
 absent repository either. It applies again once the repository is checked
 out. Two cases stay visible:
 
-- An entry in the collection's own `.config/tunnels.toml`, a definition or a
-  `[starts]` selection, for a repository the collection lacks. Doctor
-  reports it as a problem to fix.
+- A definition in the collection's own `.config/tunnels.toml` for a
+  repository the collection lacks. Doctor reports it as a problem to fix. A
+  `[starts]` selection there is a session choice, not a definition, and does
+  not keep an inherited default listed.
 - A tunnel the collection registered or started before its repository was
-  removed. Its row stays, so its retained cleanup can still be run with
+  removed. Its row stays until its retained cleanup has been run with
   `taba svc tunnel`.
 
 ## Configure

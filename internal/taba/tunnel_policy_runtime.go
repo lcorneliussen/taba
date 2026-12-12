@@ -109,24 +109,13 @@ func (c *Context) effectiveTunnels(plan *runtimeManifest) ([]tunnelEffectiveEntr
 	if err != nil {
 		return nil, err
 	}
-	return c.withoutAbsentInheritedTunnels(entries, collection), nil
+	return c.withoutAbsentInheritedTunnels(entries), nil
 }
 
-// withoutAbsentInheritedTunnels leaves out project defaults for repositories
-// this collection has not checked out, as other per-repository configuration
-// of the control root is not applied there. An entry the collection's own
-// policy names stays, as a mismatch to diagnose. So does one with recorded
-// state here, whose retained cleanup must remain visible and runnable.
-func (c *Context) withoutAbsentInheritedTunnels(entries []tunnelEffectiveEntry, collection tunnelPolicy) []tunnelEffectiveEntry {
-	inherited := func(e tunnelEffectiveEntry) bool {
-		_, selected := collection.Starts[e.Key]
-		return e.Scope == "project" && !selected
-	}
-	// Ask for every registered name, so an entry naming an alias of a
-	// checked-out repository stays for doctor to name the alias.
+func (c *Context) withoutAbsentInheritedTunnels(entries []tunnelEffectiveEntry) []tunnelEffectiveEntry {
 	names := []string{}
 	for _, e := range entries {
-		if inherited(e) {
+		if e.Scope == "project" {
 			names = append(names, e.Key.Repo)
 			if repo, err := c.Repository(e.Key.Repo); err == nil {
 				names = append(names, repo.Names()...)
@@ -139,7 +128,7 @@ func (c *Context) withoutAbsentInheritedTunnels(entries []tunnelEffectiveEntry, 
 	identities := c.prRepositories(names...)
 	absent := map[tunnelKey]bool{}
 	for _, e := range entries {
-		if identity, err := identities.resolve(e.Key.Repo); inherited(e) && err == nil && (identity == nil || identity.dir() == "") {
+		if identity, err := identities.resolve(e.Key.Repo); e.Scope == "project" && err == nil && (identity == nil || identity.dir() == "") {
 			absent[e.Key] = true
 		}
 	}
@@ -151,7 +140,9 @@ func (c *Context) withoutAbsentInheritedTunnels(entries []tunnelEffectiveEntry, 
 		return entries
 	}
 	for _, saved := range state.Entries {
-		delete(absent, saved.Key)
+		if saved.needsCleanup() {
+			delete(absent, saved.Key)
+		}
 	}
 	kept := make([]tunnelEffectiveEntry, 0, len(entries))
 	for _, e := range entries {

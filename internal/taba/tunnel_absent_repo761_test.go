@@ -7,15 +7,10 @@ import (
 	"testing"
 )
 
-// A project tunnel policy as every member inherits it: widget/web is declared
-// where widget is checked out, widget/api is not declared anywhere.
 func absentRepoProjectPolicy(socket string) string {
 	return "schema = 1\n" + tailscaleDoctorPolicy(socket) + strings.ReplaceAll(tailscaleDoctorPolicy(socket), "widget.web.", "widget.api.")
 }
 
-// absentRepoMember makes a member collection of the project at root. Every
-// member has an orders checkout; with widget it also has a widget checkout
-// declaring web.
 func absentRepoMember(t *testing.T, root, name string, widget bool) *Context {
 	t.Helper()
 	member := filepath.Join(root, name)
@@ -30,7 +25,7 @@ func absentRepoMember(t *testing.T, root, name string, widget bool) *Context {
 	}
 	for _, repo := range repos {
 		dir := filepath.Join(member, repo)
-		fixtureFile(t, filepath.Join(dir, ".harness/dekit.tasks.yaml"), "tasks:\n web/server:\n  cmd: [echo, synthetic]\n  x-wtc: {url: 'http://127.0.0.1:3000'}\n", 0644)
+		fixtureFile(t, filepath.Join(dir, ".harness/dekit.tasks.yaml"), "tasks:\n web/server:\n  cmd: [echo, synthetic]\n  ready: {http: 'http://127.0.0.1:3000/health'}\n", 0644)
 		fixtureGit(t, "-C", dir, "init", "-q", "-b", "main")
 		fixtureGit(t, "-C", dir, "remote", "add", "origin", "https://example.invalid/"+repo+".git")
 	}
@@ -42,9 +37,6 @@ func absentRepoMember(t *testing.T, root, name string, widget bool) *Context {
 	return c
 }
 
-// attachedTunnelProject is a project attached to its project repository: the
-// harness is a bare owner whose worktree each member checks out, and the local
-// tunnel policy is still the project's own.
 func attachedTunnelProject(t *testing.T) string {
 	t.Helper()
 	root := realPath(t, t.TempDir())
@@ -88,9 +80,6 @@ func absentRepoDiagnostic(t *testing.T, c *Context, tunnel string) NamedTunnelDi
 	return NamedTunnelDiagnostic{}
 }
 
-// #761/#764: two members share one project tunnel policy. Only the member
-// with a widget checkout lists widget's tunnels in svc, status and doctor;
-// there a tunnel for an undeclared service is still a problem.
 func TestInheritedTunnelDefaultForAbsentRepositoryIsLeftOut(t *testing.T) {
 	socket := doctorTunnelSocket(t)
 	for mode, project := range map[string]func(*testing.T) string{
@@ -134,8 +123,6 @@ func TestInheritedTunnelDefaultForAbsentRepositoryIsLeftOut(t *testing.T) {
 	}
 }
 
-// A collection's own policy naming an absent repository is a real mismatch:
-// its definition and its start selection for an inherited entry stay visible.
 func TestCollectionTunnelOverrideForAbsentRepositoryStaysDiagnostic(t *testing.T) {
 	socket := doctorTunnelSocket(t)
 	root := localProject(t).Root
@@ -147,16 +134,14 @@ func TestCollectionTunnelOverrideForAbsentRepositoryStaysDiagnostic(t *testing.T
 	if override.Scope != "collection" || override.State != NamedTunnelStateProblem || !strings.Contains(problemText(override), "repository widget is not checked out in this collection") {
 		t.Fatalf("collection override: %+v", override)
 	}
-	if selected := absentRepoDiagnostic(t, c, "widget/api/tailnet"); selected.State != NamedTunnelStateProblem {
-		t.Fatalf("collection start selection: %+v", selected)
+	if diagnostics, err := c.NamedTunnelDiagnostics(); err != nil || len(diagnostics) != 1 {
+		t.Fatalf("a start selection kept an inherited default listed: %+v, %v", diagnostics, err)
 	}
-	if rows := absentRepoManagedRows(c); len(rows) != 2 {
+	if rows := absentRepoManagedRows(c); len(rows) != 1 || rows[0].Source != filepath.Join(c.Collection, ".config/tunnels.toml") {
 		t.Fatalf("svc rows: %+v", rows)
 	}
 }
 
-// A tunnel this collection registered keeps its row and its cleanup after the
-// repository is removed; the project default it never used leaves no trace.
 func TestRetainedTunnelForRemovedRepositoryKeepsCleanup(t *testing.T) {
 	f := newDerivedFixture(t)
 	d, _ := derivedDefinition(t, f.beta, "tailnet")
@@ -189,11 +174,30 @@ func TestRetainedTunnelForRemovedRepositoryKeepsCleanup(t *testing.T) {
 	if e := acceptanceEntry(t, f.beta, "tailnet"); e.needsCleanup() {
 		t.Fatalf("cleanup left obligations: %+v", e)
 	}
+	if rows := absentRepoManagedRows(f.beta); len(rows) != 0 {
+		t.Fatalf("svc rows after cleanup: %+v", rows)
+	}
+	if diagnostics, err := f.beta.NamedTunnelDiagnostics(); err != nil || len(diagnostics) != 0 {
+		t.Fatalf("doctor after cleanup: %+v, %v", diagnostics, err)
+	}
 }
 
-// A project default naming a checked-out repository by an earlier name is
-// still listed, so doctor can name the registered one; without a checkout it
-// is left out like any other.
+func TestUnreadableTunnelJournalLeavesInheritedDefaultsListed(t *testing.T) {
+	socket := doctorTunnelSocket(t)
+	root := localProject(t).Root
+	c := absentRepoMember(t, root, "two", false)
+	fixtureFile(t, filepath.Join(root, ".config/tunnels.toml"), absentRepoProjectPolicy(socket), 0600)
+	fixtureFile(t, c.tunnelJournalPath(), "not a journal", 0600)
+
+	entries, err := c.effectiveTunnels(nil)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries with an unreadable journal: %+v, %v", entries, err)
+	}
+	if diagnostics, err := c.NamedTunnelDiagnostics(); err != nil || len(diagnostics) != 2 {
+		t.Fatalf("doctor with an unreadable journal: %+v, %v", diagnostics, err)
+	}
+}
+
 func TestInheritedTunnelDefaultNamingAnAliasFollowsTheCheckout(t *testing.T) {
 	socket := doctorTunnelSocket(t)
 	root := localProject(t).Root

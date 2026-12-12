@@ -33,7 +33,7 @@ It checks:
 - **The repository identity.** The tunnel's repository must be checked out
   once in the collection under its registered name. A project default for a
   repository the collection has not checked out is left out instead, unless
-  the collection has recorded state for it (see
+  the collection still has to clean up a tunnel it registered for it (see
   [tunnel project defaults](tunnel-project-defaults.md#repositories-a-collection-lacks)).
 - **The provider inputs that can be checked without provider I/O.** Each mode
   needs these inputs:

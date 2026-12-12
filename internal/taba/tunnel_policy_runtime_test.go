@@ -149,6 +149,7 @@ func TestTunnelProjectDefaultsUseVerifiedRegisteredIdentityAcrossDirectoryAliase
 	if err != nil || len(entries) != 1 || !entries[0].Matched || entries[0].Scope != "project" {
 		t.Fatal("registered project default did not match alias", entries, err)
 	}
+	registered := entries[0]
 	d, err := c.tunnelDefinitionFor(entries[0], plan)
 	if err != nil || d.Directory != "ext.widget" || d.Target != "http://127.0.0.1:3000" {
 		t.Fatal("policy chose a colliding owner/forge target", d, err)
@@ -176,10 +177,10 @@ func TestTunnelProjectDefaultsUseVerifiedRegisteredIdentityAcrossDirectoryAliase
 			t.Fatal(err)
 		}
 		entries, err = c.effectiveTunnels(foreign)
-		if err != nil || entries[0].Matched {
+		if err != nil || len(entries) > 0 && entries[0].Matched {
 			t.Fatal("foreign checkout inherited registered default", entries, err)
 		}
-		if _, err = c.tunnelDefinitionFor(entries[0], foreign); err == nil {
+		if _, err = c.tunnelDefinitionFor(registered, foreign); err == nil {
 			t.Fatal("foreign identity selected target/hook path")
 		}
 	}
