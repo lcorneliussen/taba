@@ -412,7 +412,7 @@
 2	internal/taba/runtime_tunnel.go
 7	internal/taba/runtime_tunnel_test.go
 4	internal/taba/secrets_test.go
-22	internal/taba/skills.go
+23	internal/taba/skills.go
 8	internal/taba/skills_diff_test.go
 39	internal/taba/skills_rename_test.go
 7	internal/taba/skills_render_hooks_test.go

@@ -22,9 +22,6 @@ func TestBackupFileNames755(t *testing.T) {
 	}
 }
 
-// TestPromotedConfigStepsAreRepeatable755: a promotion interrupted after
-// moving the configuration completes the rename and leaves the backups with
-// the collection, and running the steps again changes nothing.
 func TestPromotedConfigStepsAreRepeatable755(t *testing.T) {
 	base := t.TempDir()
 	config, from := filepath.Join(base, "project"), filepath.Join(base, "collection")
@@ -61,9 +58,6 @@ func TestPromotedConfigStepsAreRepeatable755(t *testing.T) {
 	}
 }
 
-// TestPromotionInterruptedAfterTheConfigurationCompletes755: rerunning a
-// promotion that stopped after the configuration moved does not take the
-// backups left with the collection for configuration that still has to move.
 func TestPromotionInterruptedAfterTheConfigurationCompletes755(t *testing.T) {
 	f := newPromoteFixture(t, false)
 	own := filepath.Join(f.source, AdHocConfigDir)

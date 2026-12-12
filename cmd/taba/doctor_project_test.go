@@ -12,7 +12,6 @@ import (
 
 const rootPin = "[tools]\n\"github:lcorneliussen/taba\" = \"0.2.13\"\n"
 
-// legacySettings is the settings file name before taba.toml.
 const legacySettings = "wtc.toml" // taba:allow-wtc: promotion and doctor handle the legacy settings file
 
 type doctorRows struct {
@@ -56,8 +55,6 @@ func envVersion(t *testing.T, dir string) taba.VersionSelection {
 	return env.Data
 }
 
-// assertInheritedVersion checks that a member of the local project at root
-// takes its CLI release from the root's mise.toml, in doctor and env version.
 func assertInheritedVersion(t *testing.T, root, member string) {
 	t.Helper()
 	rows, _ := doctorJSON(t, member)
@@ -71,10 +68,6 @@ func assertInheritedVersion(t *testing.T, root, member string) {
 	}
 }
 
-// TestDoctorChecksALocalProjectFromItsRoot755: a root pin present before
-// --local keeps init from writing .taba-version; doctor at the root then
-// reports the project, and the member inherits the pin without drift, like a
-// project whose pin file was written by init.
 func TestDoctorChecksALocalProjectFromItsRoot755(t *testing.T) {
 	base := initEnv(t)
 	version = "0.2.13"
@@ -121,7 +114,6 @@ func TestDoctorChecksALocalProjectFromItsRoot755(t *testing.T) {
 		}
 	}
 
-	// A pin added after init is what init writes without a root pin.
 	writeFile(t, filepath.Join(root, ".taba", "config", ".taba-version"), "0.2.13\n")
 	if _, _, err := initCLI(t, member, "env", "setup"); err != nil {
 		t.Fatal(err)
@@ -135,7 +127,6 @@ func TestDoctorChecksALocalProjectFromItsRoot755(t *testing.T) {
 	if err != nil || doctorRow(t, rows, "version")["ok"] != true || doctorRow(t, rows, "member one")["state"] != "drift" {
 		t.Fatalf("a member behind the project pin: %v %+v", err, rows)
 	}
-	// Once the member selects the pin, the release running at the root is not its drift.
 	if _, _, err := initCLI(t, member, "env", "setup"); err != nil {
 		t.Fatal(err)
 	}
@@ -163,9 +154,6 @@ func TestDoctorAtALocalProjectRootWithoutAPin755(t *testing.T) {
 	}
 }
 
-// TestPromotionAdoptsTheTabaConfigNameAndLeavesBackups755: promotion turns
-// the collection's legacy settings file into the project's taba.toml, leaves a backup
-// beside it in the collection, and the promoted member inherits the root pin.
 func TestPromotionAdoptsTheTabaConfigNameAndLeavesBackups755(t *testing.T) {
 	workspace, source := newPromoteFixture(t, false)
 	version = "0.2.13"
@@ -220,30 +208,24 @@ func TestPromotionAdoptsTheTabaConfigNameAndLeavesBackups755(t *testing.T) {
 	if err != nil || !rows.OK || doctorRow(t, rows, "conventions")["ok"] != true || doctorRow(t, rows, "version")["ok"] != true {
 		t.Fatalf("doctor at the promoted root: %v %+v", err, rows)
 	}
-	// The ad-hoc collection's old scope file name is its own to migrate; the CLI pin is fine.
 	if row := doctorRow(t, rows, "member source"); row["state"] != "migrate" || strings.Contains(row["detail"].(string), "version") {
 		t.Fatalf("promoted member row: %+v", row)
 	}
 	loadGeneratedEnv(t, source)
 	assertInheritedVersion(t, workspace, source)
 
-	// A settings file under the old name gets advice a plain folder can follow.
 	writeFile(t, filepath.Join(config, legacySettings), settings)
 	leaveCollectionEnv(t, source)
 	out, _, _ = initCLI(t, workspace, "doctor")
 	if !strings.Contains(out, "`mv "+legacySettings+" taba.toml` in the project's `.taba/config`") || !strings.Contains(out, ".taba/config/"+legacySettings) || strings.Contains(out, "git mv") {
 		t.Fatalf("migration advice at the root:\n%s", out)
 	}
-	// With the old names turned off, that convention fails doctor at the root as in a member.
 	t.Setenv("TABA_WTC_COMPAT", "off") // taba:allow-wtc: the compat switch
 	if rows, err := doctorJSON(t, workspace); err == nil || rows.OK || doctorRow(t, rows, "conventions")["ok"] != false {
 		t.Fatalf("doctor at the root with the old names off: %v %+v", err, rows)
 	}
 }
 
-// TestJoinRefusesBackupFilesItWouldRemove755: joining removes a collection's
-// configuration folder, so a backup in it blocks the join instead of being
-// lost, even when the project has a copy of the same name.
 func TestJoinRefusesBackupFilesItWouldRemove755(t *testing.T) {
 	workspace, source := newPromoteFixture(t, false)
 	leaveCollectionEnv(t, source)

@@ -166,17 +166,12 @@ func (c *Context) ConventionFindings() ([]ConventionFinding, error) {
 	return out, nil
 }
 
-// localConfigMigrate replaces the harness migration steps that assume a Git
-// checkout: a local project's configuration is a plain folder.
 var localConfigMigrate = map[string]string{
 	"harness-config":    "`mv wtc.toml taba.toml` in the project's `.taba/config`. It is not a Git checkout, so there is nothing to commit.",             // taba:allow-wtc: names the legacy file to rename
 	"harness-pin":       "`mv .wtc-cli-version .taba-version` in the project's `.taba/config`. It is not a Git checkout, so there is nothing to commit.", // taba:allow-wtc: names the legacy file to rename
 	"skill-base-digest": "`mv` each digest file to `.taba-base.sha256` in the same folder of the project's `.taba/config`.",
 }
 
-// LocalProjectConventionFindings checks a local project's configuration
-// folder as harness conventions, with paths from the project root and
-// migration steps for a folder that is not a Git checkout.
 func LocalProjectConventionFindings(root, config string) ([]ConventionFinding, error) {
 	found, err := harnessConventionFindings(config)
 	for i := range found {

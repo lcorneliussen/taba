@@ -67,9 +67,6 @@ type versionSelectionInputs struct {
 	devBuild    *DevBuild
 	globalFile  string
 	installsDir string
-	// projectRoot is a local project's root, whose own mise configuration
-	// pins the CLI for its collections when the project configuration has no
-	// pin file.
 	projectRoot string
 }
 
@@ -153,9 +150,6 @@ func nearestCLISelection(dir, global string) (VersionSource, bool) {
 	}
 }
 
-// rootCLISelection is the CLI release a local project root's own mise
-// configuration selects. Unlike nearestCLISelection it does not look above
-// the root: a folder that encloses the project does not pin it.
 func rootCLISelection(root string) (VersionSource, bool) {
 	for _, name := range miseConfigNames {
 		path := filepath.Join(root, name)
@@ -318,7 +312,7 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 					"keep one pin file: remove "+filepath.Base(file)+" or "+name+where)
 			}
 		}
-		if pin != "" && in.requires != "" && s.Authority.State == "inherited" {
+		if pin != "" && in.requires != "" && in.projectRoot != "" {
 			if admits, known := rangeAdmits(in.requires, pin); known && !admits {
 				notice(VersionRangeExcludesPin, fmt.Sprintf("%s selects %s, outside [compatibility] requires %q in the project configuration", s.Authority.File, pin, in.requires),
 					"select a release in that range there, or set requires to match it")

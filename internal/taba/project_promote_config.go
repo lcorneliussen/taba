@@ -10,8 +10,6 @@ import (
 	"strings"
 )
 
-// backupFile reports whether name is a backup or editor file: a copy someone
-// kept by hand or an editor's swap file, never configuration.
 func backupFile(name string) bool {
 	switch {
 	case strings.HasPrefix(name, ".#"), strings.HasPrefix(name, "#") && strings.HasSuffix(name, "#"), strings.HasSuffix(name, "~"):
@@ -20,7 +18,6 @@ func backupFile(name string) bool {
 	return slices.Contains([]string{".bak", ".orig", ".rej", ".swp", ".swo"}, filepath.Ext(name))
 }
 
-// backupFiles lists the backup and editor files under dir, relative to it.
 func backupFiles(dir string) ([]string, error) {
 	var found []string
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
@@ -37,8 +34,6 @@ func backupFiles(dir string) ([]string, error) {
 	return found, err
 }
 
-// onlyBackups reports whether dir holds nothing but backup and editor files,
-// Finder's .DS_Store and the folders around them.
 func onlyBackups(dir string) bool {
 	only := true
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
@@ -54,9 +49,6 @@ func onlyBackups(dir string) bool {
 	return err == nil && only
 }
 
-// leaveBackupsBehind moves the backup and editor files that came along with
-// the collection's configuration back to where they were, so that the
-// project's configuration holds none of them.
 func leaveBackupsBehind(config, from string) error {
 	found, err := backupFiles(config)
 	if err != nil {
@@ -77,11 +69,8 @@ func leaveBackupsBehind(config, from string) error {
 	return nil
 }
 
-// legacySettingsFile is the settings file name before taba.toml.
 const legacySettingsFile = "wtc.toml" // taba:allow-wtc: promotion renames the legacy settings file
 
-// adoptTabaConfigName renames a project configuration's legacy settings file
-// to taba.toml, unless both are there.
 func adoptTabaConfigName(config string) error {
 	legacy, current := filepath.Join(config, legacySettingsFile), filepath.Join(config, "taba.toml")
 	if _, err := os.Lstat(current); err == nil || !errors.Is(err, fs.ErrNotExist) {
@@ -96,9 +85,6 @@ func adoptTabaConfigName(config string) error {
 	return os.Rename(legacy, current)
 }
 
-// promoteConfigSteps plans what promotion does with the collection's
-// configuration beyond moving it: the settings file takes the taba name, and
-// backup and editor files stay with the collection.
 func promoteConfigSteps(p *PromotePlan, config string) []InitStep {
 	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
 	stays := filepath.Join(p.Collection, p.Config)

@@ -12,8 +12,6 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-// localProjectAt returns the local project that encloses dir, when dir is
-// not inside one of the project's collections.
 func localProjectAt(dir string) *taba.ProjectContext {
 	location, err := taba.DiscoverLocation(dir)
 	if err != nil || location.Kind != taba.LocationProject || location.Project.Mode != "local" {
@@ -22,12 +20,8 @@ func localProjectAt(dir string) *taba.ProjectContext {
 	return location.Project
 }
 
-// projectPinNotices are the version notices about what the project pins, as
-// opposed to what one collection or shell selects and runs.
 var projectPinNotices = []string{taba.VersionPinMissing, taba.VersionPinInvalid, taba.VersionLegacyPinConflict, taba.VersionRangeExcludesPin}
 
-// projectVersionCheck reports the CLI release the project pins for its
-// collections.
 func projectVersionCheck(p *taba.ProjectContext) map[string]any {
 	s := p.VersionSelection()
 	for _, n := range s.Notices {
@@ -90,13 +84,8 @@ func projectSecretsCheck(p *taba.ProjectContext) map[string]any {
 	return map[string]any{"name": "secrets-root", "ok": true, "detail": detail, "root": scope.Root}
 }
 
-// runningNotices compare a selection with the running CLI. At the project
-// root that is the root's CLI, not the one a member's shell runs.
 var runningNotices = []string{taba.VersionRunningDiffers, taba.VersionGlobalFallback, taba.VersionRunningOutsideRange, taba.VersionDevBuild}
 
-// projectMemberCheck sums up one member collection: whether it opens, its
-// CLI selection and the conventions it still uses. Its own doctor has the
-// rest.
 func projectMemberCheck(dir string) map[string]any {
 	name := filepath.Base(dir)
 	row := map[string]any{"name": "member " + name, "collection": dir, "ok": true}
@@ -131,8 +120,6 @@ func projectMemberCheck(dir string) map[string]any {
 	return row
 }
 
-// collectionFindings leaves out the project configuration's findings, which
-// every member shares and the project rows report once.
 func collectionFindings(findings []taba.ConventionFinding) []taba.ConventionFinding {
 	var own []taba.ConventionFinding
 	for _, f := range findings {
@@ -143,9 +130,6 @@ func collectionFindings(findings []taba.ConventionFinding) []taba.ConventionFind
 	return own
 }
 
-// runProjectDoctor checks a local project from its root: its registry, the
-// owners in .bare, the shared secrets root, the CLI pin, its configuration's
-// conventions and each member collection.
 func runProjectDoctor(p *taba.ProjectContext, asJSON bool) error {
 	checks := []map[string]any{{"name": "project", "ok": true, "detail": "local project at " + p.Root}}
 	repos, err := p.Repositories()

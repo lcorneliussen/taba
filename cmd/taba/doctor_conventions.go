@@ -99,8 +99,6 @@ func doctorWorkspace(c *taba.Context, discoverErr error) (string, error) {
 	return dir, nil
 }
 
-// doctorAllCollections lists a workspace's collections, and a local
-// project's members, which have no harness folder.
 func doctorAllCollections(workspace string) ([]string, error) {
 	collections, err := taba.WorkspaceCollections(workspace)
 	if err != nil {

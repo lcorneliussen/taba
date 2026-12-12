@@ -415,10 +415,8 @@ func TestVersionSelectionReadsMiseToolForms(t *testing.T) {
 	}
 }
 
-// TestVersionSelectionLocalMemberInheritsTheRootPin755: a local project whose
-// root mise.toml pinned the CLI before init has no pin file; its members
-// inherit the root's selection without drift, and a missing pin anywhere is
-// still reported.
+const legacyPinFile = ".wtc-cli-version" // taba:allow-wtc: the legacy pin file next to the current one
+
 func TestVersionSelectionLocalMemberInheritsTheRootPin755(t *testing.T) {
 	root := t.TempDir()
 	tools := func(version string) string { return "[tools]\n\"" + cliMiseTool + "\" = \"" + version + "\"\n" }
@@ -455,6 +453,21 @@ func TestVersionSelectionLocalMemberInheritsTheRootPin755(t *testing.T) {
 		t.Fatalf("a root pin outside the project's range: %+v", got)
 	}
 
-	in.projectRoot, in.requires = "", ""
+	fixtureFile(t, filepath.Join(in.harness, ".taba-version"), "0.2.13\n", 0644)
+	if got := notice(t, observeVersionSelection(in), VersionRangeExcludesPin); !strings.Contains(got.Text, "0.2.13, outside") || strings.Contains(got.Next, "upgrade") {
+		t.Fatalf("a project pin file outside the project's range: %+v", got)
+	}
+	in.requires = ""
+	fixtureFile(t, filepath.Join(in.harness, legacyPinFile), "0.2.12\n", 0644)
+	if got := notice(t, observeVersionSelection(in), VersionLegacyPinConflict); !strings.HasSuffix(got.Next, " from the project configuration") {
+		t.Fatalf("two pin files in a local project: %+v", got)
+	}
+
+	in.projectRoot = ""
+	for _, name := range []string{".taba-version", legacyPinFile} {
+		if err := os.Remove(filepath.Join(in.harness, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	notice(t, observeVersionSelection(in), VersionPinMissing)
 }

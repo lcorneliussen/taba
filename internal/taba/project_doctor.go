@@ -10,16 +10,10 @@ import (
 	"taba.sh/taba/internal/envcompat"
 )
 
-// ProjectOwners compares a local project's registry with the owners in its
-// .bare folder.
 type ProjectOwners struct {
-	Present []string `json:"present"`
-	// Missing owners are cloned the first time a collection uses them.
-	Missing []string `json:"missing"`
-	// Broken entries are in .bare under a registry name but are not bare Git
-	// repositories.
-	Broken []string `json:"broken"`
-	// Unlisted owners are in .bare without a registry entry.
+	Present  []string `json:"present"`
+	Missing  []string `json:"missing"`
+	Broken   []string `json:"broken"`
 	Unlisted []string `json:"unlisted"`
 }
 
@@ -28,19 +22,14 @@ func isBareOwner(path string) bool {
 	return err == nil && bare == "true"
 }
 
-// LocalProjectMembers lists the member collections of the local project at
-// root.
 func LocalProjectMembers(root string) ([]string, error) {
 	return localProjectMembers(root, "")
 }
 
-// Repositories reads what the project's registry lists. A local project lists
-// none until a repository is added.
 func (p *ProjectContext) Repositories() ([]Repo, error) {
 	return inspectRepositories(Location{Kind: LocationProject, Project: p}, &LocalProject{Root: p.Root, Mode: p.Mode})
 }
 
-// Owners reports which of repos have their owner in the project's .bare.
 func (p *ProjectContext) Owners(repos []Repo) ProjectOwners {
 	owners := ProjectOwners{Present: []string{}, Missing: []string{}, Broken: []string{}, Unlisted: []string{}}
 	bare := filepath.Join(p.Root, ".bare")
@@ -72,13 +61,10 @@ func (p *ProjectContext) Owners(repos []Repo) ProjectOwners {
 	return owners
 }
 
-// SecretsRoot resolves the secrets root the project's collections share,
-// from the project's own policy alone.
 func (p *ProjectContext) SecretsRoot() (ResolvedScope, error) {
 	return ReceivingContext{Project: p}.resolveEnvironment(false, false)
 }
 
-// Requires is the [compatibility] range in the project's configuration.
 func (p *ProjectContext) Requires() string {
 	config, _, err := p.configBytes()
 	if err != nil {
@@ -87,9 +73,6 @@ func (p *ProjectContext) Requires() string {
 	return compatibilityRequires(string(config))
 }
 
-// WTCCompat reports whether the project keeps the old names working: the
-// environment decides first, then the project's configuration, as in its
-// collections.
 func (p *ProjectContext) WTCCompat() bool {
 	if on, ok := envcompat.ParseSwitch(os.Getenv(envcompat.SwitchName)); ok {
 		return on
@@ -103,9 +86,6 @@ func (p *ProjectContext) WTCCompat() bool {
 	return wtcCompatDefault
 }
 
-// VersionSelection explains which CLI release a local project pins for its
-// collections: its pin file, or the root's own mise configuration that the
-// collections inherit.
 func (p *ProjectContext) VersionSelection() VersionSelection {
 	in := versionSelectionInputs{harness: p.ConfigDir, projectRoot: p.Root, requires: p.Requires(), running: CLIVersion}
 	return observeVersionSelection(in)
