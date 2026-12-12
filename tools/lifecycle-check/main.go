@@ -42,7 +42,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 	binary := fs.String("binary", "", "taba binary to check")
-	source := fs.String("source", "", "check a build of this taba checkout instead, versioned from git describe like a dev build")
+	source := fs.String("source", "", "check a build of this taba checkout instead, as an edge version of its commit unless -version is given")
 	buildOnly := fs.String("build", "", "with -source: only build the binary to this path and print its version")
 	version := fs.String("version", "", "with -source: the version to build, e.g. the release being cut (default: an edge version of the commit)")
 	work := fs.String("work", "", "empty or missing directory for the run (default: a new temporary directory, removed afterwards)")

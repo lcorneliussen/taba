@@ -23,11 +23,11 @@ func sourceVersion(ctx context.Context, source string) (string, error) {
 	}
 	describe, err := git("describe", "--tags", "--long", "--match", "v[0-9]*")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w; fetch the release tags (a full clone) or pass -version", err)
 	}
 	m := describedTag.FindStringSubmatch(describe)
 	if m == nil {
-		return "", fmt.Errorf("cannot derive a version from %q", describe)
+		return "", fmt.Errorf("cannot derive a version from %q; pass -version", describe)
 	}
 	patch, _ := strconv.Atoi(m[3])
 	if m[4] == "" {
