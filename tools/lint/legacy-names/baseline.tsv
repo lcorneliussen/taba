@@ -529,7 +529,7 @@
 14	openclaw-plugin/tools/check-version-labels.mjs
 1	openclaw-plugin/tools/tunnel-menu-fixture.html
 1	tools/edge-release/main.go
-6	tools/edge-release/main_test.go
+5	tools/edge-release/main_test.go
 1	tools/release-provenance/check.py
 54	tools/upgrade-rehearsal/rehearse.sh
 27	tools/upgrade-rehearsal/rehearse_test.py
