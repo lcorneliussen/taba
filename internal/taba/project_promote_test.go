@@ -156,7 +156,7 @@ func checkPromoted(t *testing.T, f promoteFixture, crowded bool, before, webBefo
 	if got := adoptGit(t, app, "config", "--bool", "promote.flag"); got != "true" {
 		t.Fatalf("a valueless boolean became %q", got)
 	}
-	if settings := string(mustRead(t, filepath.Join(root, ".taba", "config", "wtc.toml"))); !strings.Contains(settings, "return_merged = false") { // taba:allow-wtc: the carried legacy settings file keeps its name
+	if settings := string(mustRead(t, filepath.Join(root, ".taba", "config", "taba.toml"))); !strings.Contains(settings, "return_merged = false") || fileExists(filepath.Join(root, ".taba", "config", legacySettingsFile)) {
 		t.Fatalf("settings were not carried over: %q", settings)
 	}
 	if c, err := OpenCollection(collection); err != nil || c.Config.Status.ReturnMerged == nil || *c.Config.Status.ReturnMerged {
