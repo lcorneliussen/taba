@@ -50,12 +50,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
-    if: inputs.mode == 'check' || (github.event_name != 'pull_request' && !inputs.mode)
+    if: inputs.mode != 'canary' && (inputs.mode || github.event_name != 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       result: ${{ steps.run.outputs.result || 'error' }}
     steps:
+      - name: Accept only the modes this workflow has
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          case "${MODE:-check}" in
+            check) ;;
+            *) echo "::error::mode must be check or canary, not '$MODE'"; exit 1 ;;
+          esac
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
