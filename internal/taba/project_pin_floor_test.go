@@ -380,3 +380,27 @@ func TestAttachNamesAnUnclearPinWithoutPinAdvice(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestRootPinWriteKeepsAnEditMadeAfterItWasPrepared(t *testing.T) {
+	dir := t.TempDir()
+	writePinFile(t, dir, "mise.toml", "0.2.12-rc.7")
+	pin, err := checkRootPin(dir)
+	if err != nil || pin.Update == "" {
+		t.Fatalf("%+v %v", pin, err)
+	}
+	w, err := prepareRootPin(dir, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := "# edited meanwhile\n[tools]\n\"" + pinTool + "\" = \"0.2.12-rc.7\"\n"
+	fixtureFile(t, filepath.Join(dir, "mise.toml"), edited, 0o644)
+	if err := w.write(); err == nil || !strings.Contains(err.Error(), "changed while it was being updated") {
+		t.Fatalf("an edit after the preparation was overwritten: %v", err)
+	}
+	if got := string(mustRead(t, filepath.Join(dir, "mise.toml"))); got != edited {
+		t.Fatalf("the edited file changed:\n%s", got)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("left %v", entries)
+	}
+}
