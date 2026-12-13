@@ -216,6 +216,9 @@ func TestUpdateRootPinChangesOnlyTheVersion(t *testing.T) {
 		"string": {"mise.toml",
 			"# the team's tools\n[tools]\nnode = \"22\"   # LTS\n\"" + pinTool + "\" = \"0.2.12-rc.4\" # pinned for the demo\n\n[env]\nMODE = \"0.2.12-rc.4\"\n\n[settings]\nexperimental = true\n",
 			"# the team's tools\n[tools]\nnode = \"22\"   # LTS\n\"" + pinTool + "\" = \"0.2.12-rc.9\" # pinned for the demo\n\n[env]\nMODE = \"0.2.12-rc.4\"\n\n[settings]\nexperimental = true\n"},
+		"comments quoting it": {"mise.toml",
+			"# was \"0.2.12-rc.4\" before\n[tools]\n\"" + pinTool + "\" = \"0.2.12-rc.4\" # \"0.2.12-rc.4\" until the floor\n",
+			"# was \"0.2.12-rc.4\" before\n[tools]\n\"" + pinTool + "\" = \"0.2.12-rc.9\" # \"0.2.12-rc.4\" until the floor\n"},
 		"env first": {".mise.toml",
 			"[env]\nMODE = \"0.2.12-rc.4\"\n[tools]\n'" + pinTool + "' = '0.2.12-rc.4'\n",
 			"[env]\nMODE = \"0.2.12-rc.4\"\n[tools]\n'" + pinTool + "' = '0.2.12-rc.9'\n"},
@@ -449,6 +452,20 @@ func TestReadRootPinLeavesTheGeneratedSelectionToItsGenerator(t *testing.T) {
 	}
 	if got := string(mustRead(t, filepath.Join(dir, ".mise", "config.toml"))); got != generated {
 		t.Fatalf("the generated selection changed:\n%s", got)
+	}
+
+	for name, files := range map[string]map[string]string{
+		"another tool name": {".tool-versions": legacyCLIMiseTool + " 0.2.11\n"},
+		"unreadable":        {".config/mise/conf.d/a.toml": "[tools\n"},
+	} {
+		dir := t.TempDir()
+		fixtureFile(t, filepath.Join(dir, ".mise", "config.toml"), generated, 0o644)
+		for file, content := range files {
+			fixtureFile(t, filepath.Join(dir, filepath.FromSlash(file)), content, 0o644)
+		}
+		if _, err := checkRootPin(dir); err == nil {
+			t.Errorf("%s below the generated selection was not refused", name)
+		}
 	}
 }
 

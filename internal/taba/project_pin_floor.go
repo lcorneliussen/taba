@@ -54,6 +54,7 @@ func (p *RootPin) UpdateDetail() string {
 type rootPinChoice struct {
 	file, tool, value string
 	shadowed          []string
+	generated         bool
 }
 
 func readRootPin(dir string) (*rootPinChoice, error) {
@@ -81,25 +82,21 @@ func readRootPin(dir string) (*rootPinChoice, error) {
 		if len(tools) == 0 {
 			continue
 		}
-		if name == RootSelectionFile && generated != RootSelectionMissing && generated != RootSelectionConflict {
-			if choice == nil {
-				return nil, nil
-			}
-			choice.shadowed = append(choice.shadowed, name)
-			continue
-		}
 		tool, value, err := rootPinTool(name, tools)
 		if err != nil {
 			return nil, err
 		}
 		if choice == nil {
-			choice = &rootPinChoice{file: name, tool: tool, value: value}
+			choice = &rootPinChoice{file: name, tool: tool, value: value, generated: name == RootSelectionFile && generated != RootSelectionMissing && generated != RootSelectionConflict}
 			continue
 		}
 		if tool != choice.tool && value != choice.value {
 			return nil, fmt.Errorf("%s selects %s %s as %s and %s selects %s as %s, and mise puts both on PATH", choice.file, branding.Name(), choice.value, choice.tool, name, value, tool)
 		}
 		choice.shadowed = append(choice.shadowed, name)
+	}
+	if choice != nil && choice.generated {
+		return nil, nil
 	}
 	return choice, nil
 }
@@ -401,6 +398,10 @@ func replaceRootPinVersion(name string, data []byte, from, to string) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
+	var current map[string]any
+	if _, err := toml.Decode(string(data), &current); err != nil {
+		return nil, err
+	}
 	for i := range lines {
 		for _, quote := range []string{`"`, `'`} {
 			old, replacement := quote+from+quote, quote+to+quote
@@ -412,9 +413,12 @@ func replaceRootPinVersion(name string, data []byte, from, to string) ([]byte, e
 				n += at
 				candidate := slices.Clone(lines)
 				candidate[i] = lines[i][:n] + replacement + lines[i][n+len(old):]
-				if got, err := pinned(strings.Join(candidate, "")); err == nil && reflect.DeepEqual(got, want) {
-					lines, at = candidate, n+len(replacement)
-					continue
+				var raw map[string]any
+				if _, err := toml.Decode(strings.Join(candidate, ""), &raw); err == nil && !reflect.DeepEqual(raw, current) {
+					if got, err := pinned(strings.Join(candidate, "")); err == nil && reflect.DeepEqual(got, want) {
+						lines, current, at = candidate, raw, n+len(replacement)
+						continue
+					}
 				}
 				at = n + len(old)
 			}
