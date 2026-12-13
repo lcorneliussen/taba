@@ -21,7 +21,6 @@ func pinToml(version string) string {
 	return "# the team's tools\n[tools]\n\"" + pinTool + "\" = \"" + version + "\" # kept\n\n[settings]\nexperimental = true\n"
 }
 
-// runningCLI sets the version the CLI under test reports.
 func runningCLI(t *testing.T, v string) {
 	t.Helper()
 	saved := version
@@ -29,8 +28,6 @@ func runningCLI(t *testing.T, v string) {
 	version = v
 }
 
-// offlineMiseIn returns what an isolated, offline mise selects for the CLI
-// in dir; it is empty when mise was not found before the test changed PATH.
 func offlineMiseIn(t *testing.T, mise, dir, trusted string) string {
 	t.Helper()
 	if mise == "" {
@@ -77,10 +74,6 @@ func hasStep(plan taba.InitPlan, action, path string) bool {
 	return slices.ContainsFunc(plan.Steps, func(s taba.InitStep) bool { return s.Action == action && s.Path == path })
 }
 
-// TestPromoteUpdatesARootPinTooOldForTheProject: with mise.toml at RC7 and
-// .tool-versions at RC8, mise selects RC7 in the promoted members, so the
-// plan names mise.toml, both versions and the update, and applying it moves
-// only that version.
 func TestPromoteUpdatesARootPinTooOldForTheProject(t *testing.T) {
 	mise := misePath()
 	workspace, source := newPromoteFixture(t, false)
@@ -151,8 +144,6 @@ func TestPromoteUpdatesARootPinTooOldForTheProject(t *testing.T) {
 	}
 }
 
-// TestPromoteKeepsARootPinThatRunsTheProject reverses the two files as a
-// control, then plans each kind of release in mise.toml alone.
 func TestPromoteKeepsARootPinThatRunsTheProject(t *testing.T) {
 	mise := misePath()
 	workspace, source := newPromoteFixture(t, false)
@@ -224,8 +215,6 @@ func TestPromoteRefusesARootPinItCannotTell(t *testing.T) {
 	}
 }
 
-// TestJoinUpdatesAnOutdatedRootPin: a local project whose root kept an old
-// pin, which its collections reuse, gets the update with the next join.
 func TestJoinUpdatesAnOutdatedRootPin(t *testing.T) {
 	workspace, source := newPromoteFixture(t, false)
 	runningCLI(t, "0.2.12-rc.9")
@@ -261,8 +250,6 @@ func TestJoinUpdatesAnOutdatedRootPin(t *testing.T) {
 	}
 }
 
-// TestAttachNamesTheAgeOfARootOverride keeps refusing any root override,
-// and says which file mise prefers and whether its release is too old.
 func TestAttachNamesTheAgeOfARootOverride(t *testing.T) {
 	base := initEnv(t)
 	root, appRemote := adoptFixture(t, base)

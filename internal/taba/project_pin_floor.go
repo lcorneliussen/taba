@@ -15,19 +15,10 @@ import (
 	"taba.sh/taba/internal/branding"
 )
 
-// ProjectCLIFloor is the first release that runs a local project: status
-// reads its collections (#754) and attaching a project repository takes the
-// corrected path.
 const ProjectCLIFloor = "0.2.12-rc.8"
 
-// projectCLIFloorEdge is the commit time of ProjectCLIFloor on main. Edge
-// builds of the same base sort below its candidates, so their commit time
-// decides.
 const projectCLIFloorEdge = "20261212145537"
 
-// rootPinFiles are the files in one folder that can select a tool, in the
-// order mise prefers them. Files in .config/mise/conf.d come after
-// .config/mise/config.toml, the last by name first.
 var rootPinFiles = []string{
 	".mise.local.toml", "mise.local.toml", "mise/config.local.toml", ".mise/config.local.toml", ".config/mise.local.toml", ".config/mise/config.local.toml",
 	".mise.toml", "mise.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/config.toml",
@@ -36,9 +27,6 @@ var rootPinFiles = []string{
 
 const rootPinConfD = ".config/mise/conf.d"
 
-// RootPin is the CLI release a project root's own files select, the file
-// that selects it as mise resolves them, and the update a plan makes when
-// that release cannot run the project.
 type RootPin struct {
 	File     string   `json:"file"`
 	Version  string   `json:"version"`
@@ -47,7 +35,6 @@ type RootPin struct {
 	Update   string   `json:"update,omitempty"`
 }
 
-// Outdated describes a pin older than the minimum, or is empty.
 func (p *RootPin) Outdated() string {
 	if p == nil || p.Minimum == "" {
 		return ""
@@ -55,7 +42,6 @@ func (p *RootPin) Outdated() string {
 	return fmt.Sprintf("%s selects %s %s, older than %s, the first release that can run a local project", p.File, branding.Name(), p.Version, p.Minimum)
 }
 
-// UpdateDetail is the plan step that moves an outdated pin.
 func (p *RootPin) UpdateDetail() string {
 	detail := fmt.Sprintf("%s; the %s pin moves to %s, and the rest of the file stays as it is", p.Outdated(), branding.Name(), p.Update)
 	if len(p.Shadowed) > 0 {
@@ -69,9 +55,6 @@ type rootPinChoice struct {
 	shadowed          []string
 }
 
-// readRootPin reads which CLI release the files in dir select, as mise
-// resolves them: the first file in mise's order that names the CLI wins.
-// It is nil when none names it, and an error when that cannot be told.
 func readRootPin(dir string) (*rootPinChoice, error) {
 	confD, err := os.ReadDir(filepath.Join(dir, filepath.FromSlash(rootPinConfD)))
 	if err != nil && !os.IsNotExist(err) {
@@ -109,8 +92,6 @@ func readRootPin(dir string) (*rootPinChoice, error) {
 	return choice, nil
 }
 
-// rootPinTools reads the CLI entries of one mise file, by tool name. A missing
-// file has none.
 func rootPinTools(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -182,8 +163,6 @@ func rootPinTool(file string, tools map[string]string) (tool, value string, err 
 	return tool, value, nil
 }
 
-// pinRelease is the release a selection names exactly, or empty for
-// latest, a prefix, a reference or anything else mise resolves later.
 func pinRelease(value string) string {
 	v := strings.TrimPrefix(value, "v")
 	if cliVersionPattern.MatchString(v) {
@@ -192,10 +171,6 @@ func pinRelease(value string) string {
 	return ""
 }
 
-// runsLocalProject reports whether a release is ProjectCLIFloor or later.
-// Edge builds named <patch>-edge.<time>.g<commit> sort below every candidate
-// of their patch, so for the floor's patch their commit time decides; edge
-// builds named after the release before them sort by SemVer.
 func runsLocalProject(version string) (bool, error) {
 	v, err := semver.StrictNewVersion(version)
 	if err != nil {
@@ -217,8 +192,6 @@ func runsLocalProject(version string) (bool, error) {
 	return parts[1] >= projectCLIFloorEdge, nil
 }
 
-// pinUpdateTarget is the release an outdated pin moves to: the running one
-// when it is a release that runs a local project, otherwise the floor.
 func pinUpdateTarget() string {
 	running := pinRelease(CLIVersion)
 	if running == "" {
@@ -233,9 +206,6 @@ func pinUpdateTarget() string {
 	return running
 }
 
-// checkRootPin diagnoses the CLI release a project root's own files select:
-// nil without one, an error when which release runs cannot be told, and an
-// update to plan when it is older than ProjectCLIFloor.
 func checkRootPin(root string) (*RootPin, error) {
 	sel, err := readRootPin(root)
 	if err != nil {
@@ -259,9 +229,6 @@ func checkRootPin(root string) (*RootPin, error) {
 	return pin, nil
 }
 
-// updateRootPin moves an outdated root pin to pin.Update. It first checks
-// that the root still selects what the plan found, changes only the version
-// in that file, keeps a linked file linked and checks the result.
 func updateRootPin(root string, pin *RootPin) error {
 	if pin == nil || pin.Update == "" {
 		return nil
@@ -300,8 +267,6 @@ func updateRootPin(root string, pin *RootPin) error {
 	return nil
 }
 
-// replaceRootPinVersion replaces one occurrence of the CLI's version in a mise
-// file and accepts the result only if nothing else in the file changed.
 func replaceRootPinVersion(name string, data []byte, tool, from, to string) ([]byte, error) {
 	lines := strings.SplitAfter(string(data), "\n")
 	if name == ".tool-versions" {
@@ -351,7 +316,6 @@ func replaceRootPinVersion(name string, data []byte, tool, from, to string) ([]b
 	return nil, errors.New("the CLI version could not be changed without touching anything else")
 }
 
-// rootPinSteps is the plan step that updates an outdated root pin.
 func rootPinSteps(plan *InitPlan) []InitStep {
 	if plan.RootPin.Outdated() == "" {
 		return nil
@@ -359,8 +323,6 @@ func rootPinSteps(plan *InitPlan) []InitStep {
 	return []InitStep{{Action: "update", Path: filepath.Join(plan.Directory, filepath.FromSlash(plan.RootPin.File)), Detail: plan.RootPin.UpdateDetail()}}
 }
 
-// attachPinAge explains which release a root override selects, for the
-// refusal that asks to remove it.
 func attachPinAge(pin *RootPin, err error) string {
 	switch {
 	case err != nil:

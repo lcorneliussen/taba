@@ -27,8 +27,6 @@ func writePinFile(t *testing.T, dir, name, version string) {
 	}
 }
 
-// offlineMise is what an isolated, offline mise selects for the CLI in dir,
-// or empty without mise on PATH.
 func offlineMise(t *testing.T, dir, trusted string) string {
 	t.Helper()
 	mise, err := exec.LookPath("mise")
@@ -58,8 +56,6 @@ func offlineMise(t *testing.T, dir, trusted string) string {
 	return current[0].Requested
 }
 
-// TestReadRootPinFollowsMisePrecedence writes every file mise reads in
-// one folder, each with its own version, and removes the winner in turn.
 func TestReadRootPinFollowsMisePrecedence(t *testing.T) {
 	dir := t.TempDir()
 	order := slices.Insert(slices.Clone(rootPinFiles), len(rootPinFiles)-1, rootPinConfD+"/b.toml", rootPinConfD+"/a.toml")

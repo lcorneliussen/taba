@@ -77,11 +77,8 @@ type InitPlan struct {
 	Kept []string `json:"kept,omitempty"`
 	// KeptVersion is the CLI release a kept file selects, reused instead of
 	// pinning another.
-	KeptVersion string `json:"kept_version,omitempty"`
-	// RootPin is the CLI release the project root's own files select for a
-	// promotion, join or attach, with the update the plan makes when it is
-	// too old to run the project.
-	RootPin *RootPin `json:"root_pin,omitempty"`
+	KeptVersion string   `json:"kept_version,omitempty"`
+	RootPin     *RootPin `json:"root_pin,omitempty"`
 	// Blocking names what stops setup here; Reason explains it.
 	Blocking []string   `json:"blocking,omitempty"`
 	Reason   string     `json:"reason,omitempty"`
@@ -280,8 +277,7 @@ func folderContents(dir string) (kept, blocking []string, err error) {
 	return kept, blocking, nil
 }
 
-// keptCLIVersion is the CLI release the kept version-manager files select,
-// from the first in mise's order that names the CLI.
+// keptCLIVersion is the CLI release a kept version-manager file selects.
 func keptCLIVersion(dir string, kept []string) string {
 	kept = slices.Clone(kept)
 	slices.SortStableFunc(kept, func(a, b string) int {
