@@ -463,8 +463,13 @@ func TestReadRootPinLeavesTheGeneratedSelectionToItsGenerator(t *testing.T) {
 		for file, content := range files {
 			fixtureFile(t, filepath.Join(dir, filepath.FromSlash(file)), content, 0o644)
 		}
-		if _, err := checkRootPin(dir); err == nil {
+		_, err := checkRootPin(dir)
+		if err == nil {
 			t.Errorf("%s below the generated selection was not refused", name)
+			continue
+		}
+		if name == "another tool name" && !strings.HasSuffix(err.Error(), "; remove "+legacyCLIMiseTool+" from .tool-versions and rerun") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

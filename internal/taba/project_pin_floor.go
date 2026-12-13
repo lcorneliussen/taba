@@ -90,6 +90,9 @@ func readRootPin(dir string) (*rootPinChoice, error) {
 			choice = &rootPinChoice{file: name, tool: tool, value: value, generated: name == RootSelectionFile && generated != RootSelectionMissing && generated != RootSelectionConflict}
 			continue
 		}
+		if tool != choice.tool && value != choice.value && choice.generated {
+			return nil, rootPinBesideGenerated{fmt.Errorf("%s, which %s generates, selects %s %s as %s and %s selects %s as %s, and mise puts both on PATH", choice.file, branding.Name(), branding.Name(), choice.value, choice.tool, name, value, tool), name, tool}
+		}
 		if tool != choice.tool && value != choice.value {
 			return nil, fmt.Errorf("%s selects %s %s as %s and %s selects %s as %s, and mise puts both on PATH", choice.file, branding.Name(), choice.value, choice.tool, name, value, tool)
 		}
@@ -223,12 +226,21 @@ type rootPinUnreadable struct{ error }
 
 func (e rootPinUnreadable) Unwrap() error { return e.error }
 
+type rootPinBesideGenerated struct {
+	error
+	file, tool string
+}
+
 type rootPinError struct {
 	reason     string
 	unreadable bool
+	beside     *rootPinBesideGenerated
 }
 
 func (e rootPinError) Error() string {
+	if e.beside != nil {
+		return fmt.Sprintf("%s; remove %s from %s and rerun", e.reason, e.beside.tool, e.beside.file)
+	}
 	if e.unreadable {
 		return e.reason + "; fix that file so mise can read it, or remove it, and rerun"
 	}
@@ -239,7 +251,12 @@ func checkRootPin(root string) (*RootPin, error) {
 	sel, err := readRootPin(root)
 	if err != nil {
 		var unreadable rootPinUnreadable
-		return nil, rootPinError{reason: fmt.Sprintf("which %s release the project root selects is unclear: %v", branding.Name(), err), unreadable: errors.As(err, &unreadable)}
+		var beside rootPinBesideGenerated
+		pinErr := rootPinError{reason: fmt.Sprintf("which %s release the project root selects is unclear: %v", branding.Name(), err), unreadable: errors.As(err, &unreadable)}
+		if errors.As(err, &beside) {
+			pinErr.beside = &beside
+		}
+		return nil, pinErr
 	}
 	if sel == nil {
 		return nil, nil
