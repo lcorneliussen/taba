@@ -921,6 +921,11 @@ func planJoin(plan *InitPlan, opt InitOptions) error {
 		return err
 	}
 	var blocking []string
+	pin, err := checkRootPin(t.root)
+	if err != nil {
+		blocking = append(blocking, err.Error())
+	}
+	plan.RootPin = pin
 	plan.Joins = nil
 	for _, member := range members {
 		if j, err := readJoinJournal(member); err == nil {
@@ -940,7 +945,7 @@ func planJoin(plan *InitPlan, opt InitOptions) error {
 		plan.Blocking = blocking
 		return fmt.Errorf("cannot join the project: %s. Nothing was changed", strings.Join(blocking, "; "))
 	}
-	plan.Steps = joinSteps(plan.Joins, map[string]bool{})
+	plan.Steps = append(rootPinSteps(plan), joinSteps(plan.Joins, map[string]bool{})...)
 	plan.Next = []string{
 		branding.Text("{{command}} project show — this project and its repositories"),
 		branding.Text("{{command}} new <name> [repo ...] — another collection of the project"),

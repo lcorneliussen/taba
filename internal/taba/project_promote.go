@@ -668,6 +668,13 @@ func planPromote(plan *InitPlan, opt InitOptions) error {
 		}
 	}
 	plan.Promote = p
+	if p.Layout == PromoteParent {
+		pin, err := checkRootPin(p.Root)
+		if err != nil {
+			blocking = append(blocking, err.Error())
+		}
+		plan.RootPin = pin
+	}
 	if folder && len(p.InTheWay) > 0 {
 		for _, e := range p.InTheWay {
 			plan.Blocking = append(plan.Blocking, e.Entry+": "+e.Detail)
@@ -722,6 +729,12 @@ func planResumedPromote(plan *InitPlan, opt InitOptions) error {
 	}
 	plan.Promote, plan.Directory, plan.Target = p, root, p.Collection
 	if p.Layout == PromoteParent {
+		pin, err := checkRootPin(root)
+		plan.RootPin = pin
+		if err != nil {
+			plan.Blocking = []string{err.Error()}
+			return fmt.Errorf("the promotion cannot be completed: %w. Nothing was changed", err)
+		}
 		for _, name := range joinableCollections(root) {
 			if collection := filepath.Join(root, name); !sameCanonicalPath(collection, p.Collection) {
 				plan.Joins = append(plan.Joins, &JoinPlan{Root: root, Collection: collection, Name: name, Pending: true})
@@ -741,9 +754,16 @@ func promoteSteps(plan *InitPlan, p *PromotePlan) {
 		for _, a := range p.Along {
 			steps = append(steps, InitStep{Action: "keep", Path: filepath.Join(p.Root, a.Entry), Detail: a.Detail})
 		}
+		steps = append(steps, rootPinSteps(plan)...)
 		for _, k := range p.Kept {
+			if plan.RootPin.Outdated() != "" && k == plan.RootPin.File {
+				continue
+			}
 			detail := "left as it is"
-			if p.KeptVersion != "" {
+			switch pin := plan.RootPin; {
+			case pin != nil && slices.Contains(pin.Shadowed, k):
+				detail = fmt.Sprintf("left as it is; it names %s too, but mise prefers %s", branding.Name(), pin.File)
+			case p.KeptVersion != "":
 				detail = fmt.Sprintf("left as it is; it selects %s %s, which the project's collections reuse instead of a second pin", branding.Name(), p.KeptVersion)
 			}
 			steps = append(steps, InitStep{Action: "keep", Path: filepath.Join(p.Root, k), Detail: detail})
@@ -838,6 +858,9 @@ func applyPromote(plan InitPlan) error {
 			return err
 		}
 	} else if err != nil {
+		return err
+	}
+	if err := updateRootPin(root, plan.RootPin); err != nil {
 		return err
 	}
 	staging := filepath.Join(root, promoteStaging)

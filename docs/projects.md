@@ -75,6 +75,20 @@ empty, as does macOS Finder's `.DS_Store`. The file is kept; an ad-hoc project r
 instead of pinning another, and otherwise pins the running release in
 `.taba/config/.taba-version`.
 
+Promotion and join check the CLI pin at the project root that the project's
+collections reuse. The plan reads it the way mise does: `mise.local.toml`
+before `mise.toml`, and both before `.tool-versions`. If that file selects a
+release before 0.2.12-rc.8, the first that can run a local project, the plan
+names the file and both versions and updates the pin to the running release,
+or to 0.2.12-rc.8 when the running CLI is not a release. Only the version
+changes; comments, other tools and settings stay, and a linked file stays
+linked. The file is read again before it is written, and a change since the
+plan stops the update. A pin the plan cannot compare, such as `latest`, a
+version prefix or a file mise cannot read, stops the plan with the step to
+take. Attaching a project repository still asks you to remove any CLI pin at
+the root, and the refusal says which file mise uses and whether its release
+is too old.
+
 Every choice shows its plan, what gets created, moved or cloned, and asks
 before writing. Without a terminal (scripts, agents, `--json`) nothing is
 asked: give the choice as a flag with `--yes` to apply it or `--dry-run` to
