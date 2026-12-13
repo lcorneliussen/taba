@@ -404,3 +404,75 @@ func TestRootPinWriteKeepsAnEditMadeAfterItWasPrepared(t *testing.T) {
 		t.Fatalf("left %v", entries)
 	}
 }
+
+func TestUpdateRootPinKeepsFilesBesideItAndItsMode(t *testing.T) {
+	dir := t.TempDir()
+	writePinFile(t, dir, "mise.toml", "0.2.12-rc.7")
+	if err := os.Chmod(filepath.Join(dir, "mise.toml"), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	neighbour := filepath.Join(dir, "mise.toml.taba-pin")
+	fixtureFile(t, neighbour, "the user's own file\n", 0o644)
+	pin, err := checkRootPin(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := updateRootPin(dir, pin); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mustRead(t, neighbour)); got != "the user's own file\n" {
+		t.Fatalf("the file beside the pin changed: %q", got)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "mise.toml")); err != nil || info.Mode().Perm() != 0o664 {
+		t.Fatalf("mode %v %v", info.Mode(), err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
+		t.Fatalf("left %v", entries)
+	}
+}
+
+func TestReadRootPinLeavesTheGeneratedSelectionToItsGenerator(t *testing.T) {
+	dir := t.TempDir()
+	generated := "[_.taba]\ngenerated = \"" + rootSelectionMarker + "\"\nharness = \"example-project\"\n\n[tools]\n\"" + pinTool + "\" = \"0.2.12-rc.4\"\n"
+	fixtureFile(t, filepath.Join(dir, ".mise", "config.toml"), generated, 0o644)
+	writePinFile(t, dir, ".tool-versions", "0.2.12-rc.4")
+	if pin, err := checkRootPin(dir); pin != nil || err != nil {
+		t.Fatalf("the generated selection was taken for a pin: %+v %v", pin, err)
+	}
+	writePinFile(t, dir, "mise.toml", "0.2.12-rc.7")
+	pin, err := checkRootPin(dir)
+	if err != nil || pin.File != "mise.toml" || !slices.Equal(pin.Shadowed, []string{".mise/config.toml", ".tool-versions"}) {
+		t.Fatalf("%+v %v", pin, err)
+	}
+	if err := updateRootPin(dir, pin); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mustRead(t, filepath.Join(dir, ".mise", "config.toml"))); got != generated {
+		t.Fatalf("the generated selection changed:\n%s", got)
+	}
+}
+
+func TestUpdateRootPinMovesEveryMatchingEntry(t *testing.T) {
+	for name, tc := range map[string]struct{ file, before, after string }{
+		"two names": {"mise.toml",
+			"[tools]\n\"" + pinTool + "\" = \"0.2.12-rc.4\"\n\"" + legacyCLIMiseTool + "\" = \"0.2.12-rc.4\"\n",
+			"[tools]\n\"" + pinTool + "\" = \"0.2.12-rc.9\"\n\"" + legacyCLIMiseTool + "\" = \"0.2.12-rc.9\"\n"},
+		"same line twice": {".tool-versions",
+			pinTool + " 0.2.12-rc.4\nnode 22\n" + pinTool + " 0.2.12-rc.4\n",
+			pinTool + " 0.2.12-rc.9\nnode 22\n" + pinTool + " 0.2.12-rc.9\n"},
+	} {
+		dir := t.TempDir()
+		fixtureFile(t, filepath.Join(dir, tc.file), tc.before, 0o644)
+		pin, err := checkRootPin(dir)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		pin.Update = "0.2.12-rc.9"
+		if err := updateRootPin(dir, pin); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := string(mustRead(t, filepath.Join(dir, tc.file))); got != tc.after {
+			t.Fatalf("%s:\n%s", name, got)
+		}
+	}
+}

@@ -241,6 +241,11 @@ func TestJoinUpdatesAnOutdatedRootPin(t *testing.T) {
 		t.Fatal("a refused join changed files")
 	}
 	writeFile(t, misePin, pinToml("0.2.12-rc.4"))
+	if err := os.Chmod(misePin, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	neighbour := misePin + ".taba-pin"
+	writeFile(t, neighbour, "the user's own file\n")
 	before := treeOf(t, workspace)
 
 	out, _, err := initCLI(t, workspace, "init", "--join", "--dry-run", "--json")
@@ -260,6 +265,12 @@ func TestJoinUpdatesAnOutdatedRootPin(t *testing.T) {
 	}
 	if got := readText(t, misePin); got != pinToml("0.2.12-rc.9") {
 		t.Fatalf("mise.toml after the join:\n%s", got)
+	}
+	if info, err := os.Stat(misePin); err != nil || info.Mode().Perm() != 0o664 {
+		t.Fatalf("mise.toml mode after the join: %v %v", info.Mode(), err)
+	}
+	if got := readText(t, neighbour); got != "the user's own file\n" {
+		t.Fatalf("the file beside the pin after the join: %q", got)
 	}
 }
 

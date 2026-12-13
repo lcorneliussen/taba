@@ -68,6 +68,10 @@ func readRootPin(dir string) (*rootPinChoice, error) {
 		}
 	}
 	files := slices.Insert(slices.Clone(rootPinFiles), len(rootPinFiles)-1, extra...)
+	_, generated, err := readRootSelection(dir)
+	if err != nil {
+		return nil, rootPinUnreadable{err}
+	}
 	var choice *rootPinChoice
 	for _, name := range files {
 		tools, err := rootPinTools(filepath.Join(dir, filepath.FromSlash(name)))
@@ -75,6 +79,13 @@ func readRootPin(dir string) (*rootPinChoice, error) {
 			return nil, err
 		}
 		if len(tools) == 0 {
+			continue
+		}
+		if name == RootSelectionFile && generated != RootSelectionMissing && generated != RootSelectionConflict {
+			if choice == nil {
+				return nil, nil
+			}
+			choice.shadowed = append(choice.shadowed, name)
 			continue
 		}
 		tool, value, err := rootPinTool(name, tools)
@@ -101,6 +112,10 @@ func rootPinTools(path string) (map[string]string, error) {
 	if err != nil {
 		return nil, rootPinUnreadable{err}
 	}
+	return parseRootPinTools(path, data)
+}
+
+func parseRootPinTools(path string, data []byte) (map[string]string, error) {
 	tools := map[string]string{}
 	if filepath.Base(path) == ".tool-versions" {
 		for _, line := range strings.Split(string(data), "\n") {
@@ -274,7 +289,10 @@ func prepareRootPin(root string, pin *RootPin) (*rootPinWrite, error) {
 	if err != nil {
 		return nil, err
 	}
-	updated, err := replaceRootPinVersion(filepath.Base(pin.File), data, sel.tool, sel.value, pin.Update)
+	updated, err := replaceRootPinVersion(filepath.Base(pin.File), data, sel.value, pin.Update)
+	if err == nil {
+		err = checkReplacedPin(pin.File, data, updated, pin.Update)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s at %s cannot be updated safely (%w); nothing was changed: change %s %s to %s there and rerun", pin.File, root, err, branding.Name(), pin.Version, pin.Update)
 	}
@@ -288,12 +306,17 @@ func (w *rootPinWrite) write() error {
 	if data, err := os.ReadFile(w.path); err != nil || !bytes.Equal(data, w.old) {
 		return fmt.Errorf("%s at %s changed while it was being updated and was left as it is; rerun to update it", w.pin.File, w.root)
 	}
-	tmp := w.path + ".taba-pin"
-	if err := os.WriteFile(tmp, w.new, w.mode); err != nil {
-		_ = os.Remove(tmp)
+	f, err := os.CreateTemp(filepath.Dir(w.path), "."+filepath.Base(w.path)+".taba-pin-*")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, w.path); err != nil {
+	tmp := f.Name()
+	_, err = f.Write(w.new)
+	err = errors.Join(err, f.Chmod(w.mode), f.Close())
+	if err == nil {
+		err = os.Rename(tmp, w.path)
+	}
+	if err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -311,53 +334,98 @@ func updateRootPin(root string, pin *RootPin) error {
 	return w.write()
 }
 
-func replaceRootPinVersion(name string, data []byte, tool, from, to string) ([]byte, error) {
+func checkReplacedPin(file string, before, after []byte, to string) error {
+	old, err := parseRootPinTools(file, before)
+	if err != nil {
+		return err
+	}
+	tools, err := parseRootPinTools(file, after)
+	if err != nil {
+		return err
+	}
+	if len(tools) != len(old) {
+		return errors.New("the CLI entries changed")
+	}
+	for tool, version := range tools {
+		if version != to {
+			return fmt.Errorf("%s still selects %s", tool, version)
+		}
+	}
+	return nil
+}
+
+func replaceRootPinVersion(name string, data []byte, from, to string) ([]byte, error) {
 	lines := strings.SplitAfter(string(data), "\n")
 	if name == ".tool-versions" {
+		replaced := false
 		for i, line := range lines {
 			body, _, _ := strings.Cut(line, "#")
 			fields := strings.Fields(body)
-			if len(fields) < 2 || fields[0] != tool || fields[1] != from {
+			if len(fields) < 2 || !cliToolName(fields[0]) || fields[1] != from {
 				continue
 			}
-			at := strings.Index(line, tool) + len(tool)
+			at := strings.Index(line, fields[0]) + len(fields[0])
 			at += strings.Index(line[at:], from)
 			lines[i] = line[:at] + to + line[at+len(from):]
-			return []byte(strings.Join(lines, "")), nil
+			replaced = true
 		}
-		return nil, errors.New("the CLI line was not found")
+		if !replaced {
+			return nil, errors.New("the CLI line was not found")
+		}
+		return []byte(strings.Join(lines, "")), nil
 	}
-	var want map[string]any
-	if _, err := toml.Decode(string(data), &want); err != nil {
-		return nil, err
-	}
-	tools, _ := want["tools"].(map[string]any)
-	switch v := tools[tool].(type) {
-	case string:
-		tools[tool] = to
-	case []any:
-		v[0] = to
-	case map[string]any:
-		v["version"] = to
-	default:
-		return nil, errors.New("the CLI entry was not found")
-	}
-	for i, line := range lines {
-		for _, quote := range []string{`"`, `'`} {
-			old := quote + from + quote
-			if !strings.Contains(line, old) {
+	pinned := func(text string) (map[string]any, error) {
+		var doc map[string]any
+		if _, err := toml.Decode(text, &doc); err != nil {
+			return nil, err
+		}
+		tools, _ := doc["tools"].(map[string]any)
+		for tool, value := range tools {
+			if !cliToolName(tool) {
 				continue
 			}
-			candidate := slices.Clone(lines)
-			candidate[i] = strings.Replace(line, old, quote+to+quote, 1)
-			result := strings.Join(candidate, "")
-			var got map[string]any
-			if _, err := toml.Decode(result, &got); err == nil && reflect.DeepEqual(got, want) {
-				return []byte(result), nil
+			switch v := value.(type) {
+			case string:
+				tools[tool] = to
+			case []any:
+				if len(v) > 0 {
+					v[0] = to
+				}
+			case map[string]any:
+				v["version"] = to
+			}
+		}
+		return doc, nil
+	}
+	want, err := pinned(string(data))
+	if err != nil {
+		return nil, err
+	}
+	for i := range lines {
+		for _, quote := range []string{`"`, `'`} {
+			old, replacement := quote+from+quote, quote+to+quote
+			for at := 0; ; {
+				n := strings.Index(lines[i][at:], old)
+				if n < 0 {
+					break
+				}
+				n += at
+				candidate := slices.Clone(lines)
+				candidate[i] = lines[i][:n] + replacement + lines[i][n+len(old):]
+				if got, err := pinned(strings.Join(candidate, "")); err == nil && reflect.DeepEqual(got, want) {
+					lines, at = candidate, n+len(replacement)
+					continue
+				}
+				at = n + len(old)
 			}
 		}
 	}
-	return nil, errors.New("the CLI version could not be changed without touching anything else")
+	result := strings.Join(lines, "")
+	var got map[string]any
+	if _, err := toml.Decode(result, &got); err != nil || !reflect.DeepEqual(got, want) {
+		return nil, errors.New("the CLI version could not be changed without touching anything else")
+	}
+	return []byte(result), nil
 }
 
 func rootPinSteps(plan *InitPlan) []InitStep {
