@@ -204,7 +204,11 @@ func TestPromoteRefusesARootPinItCannotTell(t *testing.T) {
 		before := treeOf(t, workspace)
 		out, _, err := initCLI(t, source, "init", "--promote", "--dry-run", "--json")
 		plan := decodeInit(t, out).Data
-		if err == nil || !strings.Contains(err.Error(), "or later") || !slices.ContainsFunc(plan.Blocking, func(b string) bool { return strings.Contains(b, taba.ProjectCLIFloor) }) {
+		advice := taba.ProjectCLIFloor + " or later"
+		if content == "[tools\n" {
+			advice = "fix that file so mise can read it"
+		}
+		if err == nil || !strings.Contains(err.Error(), advice) || !slices.ContainsFunc(plan.Blocking, func(b string) bool { return strings.Contains(b, advice) }) {
 			t.Fatalf("%q: %v %v", content, err, plan.Blocking)
 		}
 		if _, _, err := initCLI(t, source, "init", "--promote", "--yes"); err == nil {

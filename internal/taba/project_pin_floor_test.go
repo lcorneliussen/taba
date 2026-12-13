@@ -198,7 +198,14 @@ func TestCheckRootPinRefusesWhatItCannotTell(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := checkRootPin(dir); err == nil || !strings.Contains(err.Error(), ProjectCLIFloor) {
+		_, err := checkRootPin(dir)
+		if name == "broken" {
+			if err == nil || !strings.Contains(err.Error(), "fix that file so mise can read it") || strings.Contains(err.Error(), "or later") {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), ProjectCLIFloor) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

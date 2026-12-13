@@ -59,7 +59,7 @@ type rootPinChoice struct {
 func readRootPin(dir string) (*rootPinChoice, error) {
 	confD, err := os.ReadDir(filepath.Join(dir, filepath.FromSlash(rootPinConfD)))
 	if err != nil && !os.IsNotExist(err) {
-		return nil, err
+		return nil, rootPinUnreadable{err}
 	}
 	var extra []string
 	for _, e := range slices.Backward(confD) {
@@ -99,7 +99,7 @@ func rootPinTools(path string) (map[string]string, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, rootPinUnreadable{err}
 	}
 	tools := map[string]string{}
 	if filepath.Base(path) == ".tool-versions" {
@@ -120,7 +120,7 @@ func rootPinTools(path string) (map[string]string, error) {
 		Tools map[string]any `toml:"tools"`
 	}
 	if _, err := toml.Decode(string(data), &doc); err != nil {
-		return nil, fmt.Errorf("cannot read %s: %w", path, err)
+		return nil, rootPinUnreadable{fmt.Errorf("cannot read %s: %w", path, err)}
 	}
 	for tool, value := range doc.Tools {
 		if !cliToolName(tool) {
@@ -207,16 +207,27 @@ func pinUpdateTarget() string {
 	return running
 }
 
-type rootPinError struct{ reason string }
+type rootPinUnreadable struct{ error }
+
+func (e rootPinUnreadable) Unwrap() error { return e.error }
+
+type rootPinError struct {
+	reason     string
+	unreadable bool
+}
 
 func (e rootPinError) Error() string {
+	if e.unreadable {
+		return e.reason + "; fix that file so mise can read it, or remove it, and rerun"
+	}
 	return fmt.Sprintf("%s; make it select one exact release, %s or later, or remove the CLI pin there", e.reason, ProjectCLIFloor)
 }
 
 func checkRootPin(root string) (*RootPin, error) {
 	sel, err := readRootPin(root)
 	if err != nil {
-		return nil, rootPinError{fmt.Sprintf("which %s release the project root selects is unclear: %v", branding.Name(), err)}
+		var unreadable rootPinUnreadable
+		return nil, rootPinError{reason: fmt.Sprintf("which %s release the project root selects is unclear: %v", branding.Name(), err), unreadable: errors.As(err, &unreadable)}
 	}
 	if sel == nil {
 		return nil, nil
@@ -224,11 +235,11 @@ func checkRootPin(root string) (*RootPin, error) {
 	pin := &RootPin{File: sel.file, Version: sel.value, Shadowed: sel.shadowed}
 	release := pinRelease(sel.value)
 	if release == "" {
-		return pin, rootPinError{fmt.Sprintf("%s at the project root selects %s %q, which names no exact release", sel.file, branding.Name(), sel.value)}
+		return pin, rootPinError{reason: fmt.Sprintf("%s at the project root selects %s %q, which names no exact release", sel.file, branding.Name(), sel.value)}
 	}
 	ok, err := runsLocalProject(release)
 	if err != nil {
-		return pin, rootPinError{fmt.Sprintf("%s at the project root selects %s %s, which cannot be compared with %s: %v", sel.file, branding.Name(), sel.value, ProjectCLIFloor, err)}
+		return pin, rootPinError{reason: fmt.Sprintf("%s at the project root selects %s %s, which cannot be compared with %s: %v", sel.file, branding.Name(), sel.value, ProjectCLIFloor, err)}
 	}
 	if !ok {
 		pin.Minimum, pin.Update = ProjectCLIFloor, pinUpdateTarget()
