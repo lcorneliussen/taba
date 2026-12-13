@@ -1,6 +1,7 @@
 package taba
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -85,7 +86,7 @@ func readRootPin(dir string) (*rootPinChoice, error) {
 			continue
 		}
 		if tool != choice.tool && value != choice.value {
-			return nil, fmt.Errorf("%s selects %s %s as %s and %s selects %s as %s; mise keeps both, so which one runs cannot be told", choice.file, branding.Name(), choice.value, choice.tool, name, value, tool)
+			return nil, fmt.Errorf("%s selects %s %s as %s and %s selects %s as %s, and mise puts both on PATH", choice.file, branding.Name(), choice.value, choice.tool, name, value, tool)
 		}
 		choice.shadowed = append(choice.shadowed, name)
 	}
@@ -157,7 +158,7 @@ func rootPinTool(file string, tools map[string]string) (tool, value string, err 
 	tool, value = names[0], tools[names[0]]
 	for _, other := range names[1:] {
 		if tools[other] != value {
-			return "", "", fmt.Errorf("%s names %s as %s (%s) and as %s (%s); mise keeps both, so which one runs cannot be told", file, branding.Name(), tool, value, other, tools[other])
+			return "", "", fmt.Errorf("%s names %s as %s (%s) and as %s (%s), and mise puts both on PATH", file, branding.Name(), tool, value, other, tools[other])
 		}
 	}
 	return tool, value, nil
@@ -206,10 +207,16 @@ func pinUpdateTarget() string {
 	return running
 }
 
+type rootPinError struct{ reason string }
+
+func (e rootPinError) Error() string {
+	return fmt.Sprintf("%s; make it select one exact release, %s or later, or remove the CLI pin there", e.reason, ProjectCLIFloor)
+}
+
 func checkRootPin(root string) (*RootPin, error) {
 	sel, err := readRootPin(root)
 	if err != nil {
-		return nil, fmt.Errorf("which %s release the project root selects cannot be told: %w; pin one exact release, %s or later, or remove the CLI pin there", branding.Name(), err, ProjectCLIFloor)
+		return nil, rootPinError{fmt.Sprintf("which %s release the project root selects is unclear: %v", branding.Name(), err)}
 	}
 	if sel == nil {
 		return nil, nil
@@ -217,11 +224,11 @@ func checkRootPin(root string) (*RootPin, error) {
 	pin := &RootPin{File: sel.file, Version: sel.value, Shadowed: sel.shadowed}
 	release := pinRelease(sel.value)
 	if release == "" {
-		return pin, fmt.Errorf("%s at the project root selects %s %q, which names no exact release; pin %s or later there, or remove the CLI pin", sel.file, branding.Name(), sel.value, ProjectCLIFloor)
+		return pin, rootPinError{fmt.Sprintf("%s at the project root selects %s %q, which names no exact release", sel.file, branding.Name(), sel.value)}
 	}
 	ok, err := runsLocalProject(release)
 	if err != nil {
-		return pin, fmt.Errorf("%s at the project root selects %s %s, which cannot be compared with %s: %w; pin %s or later there, or remove the CLI pin", sel.file, branding.Name(), sel.value, ProjectCLIFloor, err, ProjectCLIFloor)
+		return pin, rootPinError{fmt.Sprintf("%s at the project root selects %s %s, which cannot be compared with %s: %v", sel.file, branding.Name(), sel.value, ProjectCLIFloor, err)}
 	}
 	if !ok {
 		pin.Minimum, pin.Update = ProjectCLIFloor, pinUpdateTarget()
@@ -229,42 +236,68 @@ func checkRootPin(root string) (*RootPin, error) {
 	return pin, nil
 }
 
-func updateRootPin(root string, pin *RootPin) error {
+type rootPinWrite struct {
+	root, path string
+	pin        *RootPin
+	old, new   []byte
+	mode       os.FileMode
+}
+
+func prepareRootPin(root string, pin *RootPin) (*rootPinWrite, error) {
 	if pin == nil || pin.Update == "" {
-		return nil
+		return nil, nil
 	}
 	sel, err := readRootPin(root)
 	if err != nil || sel == nil || sel.file != pin.File || sel.value != pin.Version {
-		return fmt.Errorf("the %s pin at %s changed since the plan, which updates %s from %s; nothing was changed, so rerun to plan again", branding.Name(), root, pin.File, pin.Version)
+		return nil, fmt.Errorf("the %s pin at %s changed since the plan, which updates %s from %s; nothing was changed, so rerun to plan again", branding.Name(), root, pin.File, pin.Version)
 	}
 	path, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(pin.File)))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	updated, err := replaceRootPinVersion(filepath.Base(pin.File), data, sel.tool, sel.value, pin.Update)
 	if err != nil {
-		return fmt.Errorf("%s at %s cannot be updated safely (%w); change %s %s to %s there and rerun", pin.File, root, err, branding.Name(), pin.Version, pin.Update)
+		return nil, fmt.Errorf("%s at %s cannot be updated safely (%w); nothing was changed: change %s %s to %s there and rerun", pin.File, root, err, branding.Name(), pin.Version, pin.Update)
 	}
-	tmp := path + ".taba-pin"
-	if err := os.WriteFile(tmp, updated, info.Mode().Perm()); err != nil {
-		return err
+	return &rootPinWrite{root: root, path: path, pin: pin, old: data, new: updated, mode: info.Mode().Perm()}, nil
+}
+
+func (w *rootPinWrite) write() error {
+	if w == nil {
+		return nil
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if data, err := os.ReadFile(w.path); err != nil || !bytes.Equal(data, w.old) {
+		return fmt.Errorf("%s at %s changed while it was being updated and was left as it is; rerun to update it", w.pin.File, w.root)
+	}
+	tmp := w.path + ".taba-pin"
+	if err := os.WriteFile(tmp, w.new, w.mode); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if sel, err := readRootPin(root); err != nil || sel == nil || sel.value != pin.Update {
-		return fmt.Errorf("%s at %s was updated to %s %s, but mise would not select it there; check the file", pin.File, root, branding.Name(), pin.Update)
+	if err := os.Rename(tmp, w.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if sel, err := readRootPin(w.root); err != nil || sel == nil || sel.value != w.pin.Update {
+		return fmt.Errorf("%s at %s was updated to %s %s, but mise would not select it there; check the file", w.pin.File, w.root, branding.Name(), w.pin.Update)
 	}
 	return nil
+}
+
+func updateRootPin(root string, pin *RootPin) error {
+	w, err := prepareRootPin(root, pin)
+	if err != nil {
+		return err
+	}
+	return w.write()
 }
 
 func replaceRootPinVersion(name string, data []byte, tool, from, to string) ([]byte, error) {
@@ -324,7 +357,10 @@ func rootPinSteps(plan *InitPlan) []InitStep {
 }
 
 func attachPinAge(pin *RootPin, err error) string {
+	var unclear rootPinError
 	switch {
+	case errors.As(err, &unclear):
+		return "; " + unclear.reason
 	case err != nil:
 		return "; " + err.Error()
 	case pin.Outdated() != "":

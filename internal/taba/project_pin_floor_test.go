@@ -2,6 +2,7 @@ package taba
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,7 @@ func offlineMise(t *testing.T, dir, trusted string) string {
 	t.Helper()
 	mise, err := exec.LookPath("mise")
 	if err != nil {
+		t.Log("mise is not on PATH: the order is checked as recorded, not against mise")
 		return ""
 	}
 	state := t.TempDir()
@@ -278,5 +280,96 @@ func TestUpdateRootPinKeepsALinkAndRechecks(t *testing.T) {
 	}
 	if got := offlineMise(t, dir, dir+":"+shared); got != "" && got != pin.Update {
 		t.Fatalf("mise selects %s after the update", got)
+	}
+}
+
+func TestPromotionChecksTheRootPinBeforeItStarts(t *testing.T) {
+	saved := CLIVersion
+	t.Cleanup(func() { CLIVersion = saved })
+	CLIVersion = "0.2.12-rc.9"
+	f := newPromoteFixture(t, false)
+	misePin := filepath.Join(f.workspace, "mise.toml")
+	staging := filepath.Join(f.workspace, promoteStaging)
+
+	writePinFile(t, f.workspace, "mise.toml", "0.2.12-rc.7")
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil || plan.RootPin.Update != "0.2.12-rc.9" {
+		t.Fatalf("%v %+v", err, plan.RootPin)
+	}
+	writePinFile(t, f.workspace, "mise.toml", "0.2.12-rc.6")
+	if _, err := ApplyInit(plan); err == nil || !strings.Contains(err.Error(), "changed since the plan") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("a pin changed after the plan: %v", err)
+	}
+	if _, err := os.Lstat(staging); !os.IsNotExist(err) {
+		t.Fatalf("the promotion started: %v", err)
+	}
+
+	writePinFile(t, f.workspace, "mise.toml", "0.2.12-rc.7")
+	before := string(mustRead(t, misePin))
+	if plan, err = PlanInit(InitOptions{Dir: f.source, Choice: InitPromote}); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, filepath.Join(f.workspace, "notes.txt"), "not a collection\n", 0o644)
+	if _, err := ApplyInit(plan); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("the parent folder changed after the plan: %v", err)
+	}
+	if got := string(mustRead(t, misePin)); got != before {
+		t.Fatalf("a refused promotion updated the pin:\n%s", got)
+	}
+}
+
+func TestResumedPromotionPlansTheRootPin(t *testing.T) {
+	saved := CLIVersion
+	t.Cleanup(func() { CLIVersion = saved })
+	CLIVersion = "0.2.12-rc.9"
+	f := newPromoteFixture(t, false)
+	misePin := filepath.Join(f.workspace, "mise.toml")
+	writePinFile(t, f.workspace, "mise.toml", "0.2.12-rc.7")
+	plan, err := PlanInit(InitOptions{Dir: f.source, Choice: InitPromote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("interrupted")
+	promoteCheckpoint = func(at string) error {
+		if at == "baseline" {
+			return stop
+		}
+		return nil
+	}
+	t.Cleanup(func() { promoteCheckpoint = func(string) error { return nil } })
+	if _, err := ApplyInit(plan); !errors.Is(err, stop) {
+		t.Fatalf("not interrupted: %v", err)
+	}
+	promoteCheckpoint = func(string) error { return nil }
+	if sel, _ := readRootPin(f.workspace); sel.value != "0.2.12-rc.9" {
+		t.Fatalf("the interrupted promotion left %s", sel.value)
+	}
+
+	fixtureFile(t, misePin, "[tools]\n\""+pinTool+"\" = \"latest\"\n", 0o644)
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
+	if err == nil || !plan.Resumed || len(plan.Blocking) != 1 || !strings.Contains(err.Error(), "names no exact release") {
+		t.Fatalf("a resumed promotion with an unclear pin: %v %+v", err, plan.Blocking)
+	}
+
+	writePinFile(t, f.workspace, "mise.toml", "0.2.12-rc.4")
+	plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
+	if err != nil || !plan.Resumed || plan.RootPin.Update != "0.2.12-rc.9" || !slices.ContainsFunc(plan.Steps, func(s InitStep) bool { return s.Action == "update" && s.Path == misePin }) {
+		t.Fatalf("resumed plan: %v %+v", err, plan.RootPin)
+	}
+	if _, err := ApplyInit(plan); err != nil {
+		t.Fatalf("completing: %v", err)
+	}
+	if sel, _ := readRootPin(f.workspace); sel.value != "0.2.12-rc.9" {
+		t.Fatalf("the completed promotion left %s", sel.value)
+	}
+}
+
+func TestAttachNamesAnUnclearPinWithoutPinAdvice(t *testing.T) {
+	dir := t.TempDir()
+	fixtureFile(t, filepath.Join(dir, "mise.toml"), "[tools]\n\""+pinTool+"\" = \"latest\"\n", 0o644)
+	pin, err := checkRootPin(dir)
+	got := attachPinAge(pin, err)
+	if !strings.Contains(got, "names no exact release") || strings.Contains(got, "or later") {
+		t.Fatalf("%q", got)
 	}
 }

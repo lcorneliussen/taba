@@ -852,6 +852,10 @@ func applyPromote(plan InitPlan) error {
 		return errors.New("no promotion planned")
 	}
 	root := p.Root
+	pinWrite, err := prepareRootPin(root, plan.RootPin)
+	if err != nil {
+		return err
+	}
 	j, err := readPromoteJournal(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		if j, err = startPromotion(plan); err != nil {
@@ -860,7 +864,7 @@ func applyPromote(plan InitPlan) error {
 	} else if err != nil {
 		return err
 	}
-	if err := updateRootPin(root, plan.RootPin); err != nil {
+	if err := pinWrite.write(); err != nil {
 		return err
 	}
 	staging := filepath.Join(root, promoteStaging)

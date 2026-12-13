@@ -31,6 +31,7 @@ func runningCLI(t *testing.T, v string) {
 func offlineMiseIn(t *testing.T, mise, dir, trusted string) string {
 	t.Helper()
 	if mise == "" {
+		t.Log("mise is not on PATH: members are not checked against mise")
 		return ""
 	}
 	state := t.TempDir()
@@ -227,6 +228,14 @@ func TestJoinUpdatesAnOutdatedRootPin(t *testing.T) {
 	}
 	late := filepath.Join(workspace, "late")
 	misePin := filepath.Join(workspace, "mise.toml")
+	writeFile(t, misePin, "[tools]\n\""+pinTool+"\" = \"latest\"\n")
+	unclear := treeOf(t, workspace)
+	if out, _, err := initCLI(t, late, "init", "--join", "--yes", "--json"); err == nil || !strings.Contains(err.Error(), "names no exact release") || len(decodeInit(t, out).Data.Blocking) == 0 {
+		t.Fatalf("join with an unclear pin: %v\n%s", err, out)
+	}
+	if after := treeOf(t, workspace); !slices.Equal(unclear, after) {
+		t.Fatal("a refused join changed files")
+	}
 	writeFile(t, misePin, pinToml("0.2.12-rc.4"))
 	before := treeOf(t, workspace)
 
