@@ -39,7 +39,7 @@ receiving policy's root when that is unambiguous; see
 the selection and which are derived from it, and `taba env version` checks
 each collection afterwards.
 
-The [rename configuration-input groundwork](rename-config-inputs.md) also
+Upgrade also
 accepts `.taba-version` and `taba.toml`. When only those names exist, upgrade
 updates them in place and applies dirty-file protection to those same files.
 Existing legacy names take precedence when both are present.

@@ -3,7 +3,6 @@
 2	.github/workflows/release.yml
 3	.goreleaser.edge.yaml
 8	.goreleaser.yaml
-41	MIGRATION.md
 6	README.md
 3	cmd/taba/add_repo.go
 5	cmd/taba/adhoc_test.go
@@ -125,19 +124,12 @@
 4	docs/forges.md
 3	docs/formal/verify-intent-marker/SKILL.md
 13	docs/getting-started.md
-11	docs/harness-design.md
-1	docs/next-actions-plan.md
 1	docs/openclaw-gateway-ports.md
 115	docs/openclaw.md
 1	docs/project-root-version.md
 4	docs/projects.md
 16	docs/release-notes.md
 12	docs/released-bootstrap.md
-8	docs/rename-collection-directories.md
-20	docs/rename-collection-state.md
-21	docs/rename-compatibility.md
-18	docs/rename-config-inputs.md
-15	docs/rename-invocation.md
 5	docs/renaming-repositories.md
 1	docs/repository-bases.md
 4	docs/retirement.md
