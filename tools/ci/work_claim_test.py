@@ -73,6 +73,36 @@ class WorkClaimTest(unittest.TestCase):
     def start(self):
         return self.execute(self.command("claim")["inputs"], "10")
 
+    def test_bad_lease_arguments_are_not_ownership_conflicts(self):
+        requests = [
+            ("claim", "10", "without --lease"), ("edit", "10", "without --lease"),
+            ("renew", "0", "existing lease ID"), ("release", "0", "existing lease ID"),
+            ("take-over", "0", "expired lease ID"),
+        ]
+        for operation, lease, hint in requests:
+            args = [] if lease == "0" else ["--lease", lease]
+            with self.subTest(operation=operation):
+                with self.assertRaisesRegex(claim.Conflict, hint):
+                    self.command(operation, *args, "--apply")
+                with self.assertRaisesRegex(claim.Conflict, hint):
+                    self.execute(dict(item="42", operation=operation, lease=lease, revision="0"), "20")
+        self.assertEqual(self.writes, [])
+
+    def test_lease_can_expire_during_account_lookup(self):
+        old = self.execute(self.command("edit")["inputs"], "10")
+        expiry = datetime.strptime(old["expires"], claim.STAMP).replace(tzinfo=timezone.utc)
+        writes = list(self.writes)
+        with patch.object(claim, "now") as clock:
+            def slow_lookup(path, *args, **kwargs):
+                if path == "user":
+                    clock.return_value = expiry
+                return self.github(path, *args, **kwargs)
+            for operation in ("status", "renew"):
+                clock.return_value = expiry - timedelta(seconds=1)
+                with patch.object(claim, "api", side_effect=slow_lookup), self.assertRaisesRegex(claim.Conflict, "Expired"):
+                    self.command(operation, "--lease", "10")
+        self.assertEqual(self.writes, writes)
+
     def test_clients_see_same_snapshot_only_one_wins(self):
         first = self.command("claim")["inputs"]
         second = self.command("claim")["inputs"]
@@ -203,6 +233,17 @@ class WorkClaimTest(unittest.TestCase):
         with self.assertRaisesRegex(claim.Conflict, "Unrecognized"):
             self.command("claim")
 
+    def test_last_manual_state_controls_annotated_releases(self):
+        row = dict(id=45, user={"id": 7}, author_association="COLLABORATOR")
+        self.comments.append(row)
+        for dash in ("—", "–", "-"):
+            row["body"] = f"Claim: writer. State: claimed. State: released {dash} first pass complete."
+            self.assertEqual(self.command()["state"], "unclaimed")
+            row["body"] += " State: claimed."
+            with self.assertRaisesRegex(claim.Conflict, "Manual"):
+                self.command("claim", "--apply")
+        self.assertEqual(self.writes, [])
+
     def test_untrusted_record_is_never_an_edit_target(self):
         self.comments.append(dict(user={"id": 42}, id=41, body="Claim: session-10. " + claim.MARKER))
         self.start()
@@ -240,7 +281,7 @@ class WorkClaimTest(unittest.TestCase):
         self.assertEqual(len(self.comments), 1)
 
     def test_changed_comment_count_and_close_during_write(self):
-        with patch.object(claim, "api", side_effect=[dict(self.issue, comments=1), []]):
+        with patch.object(claim, "api", side_effect=[{"id": 7}, dict(self.issue, comments=1), []]):
             with self.assertRaisesRegex(claim.Conflict, "comment count changed"):
                 self.command("claim")
         self.assertEqual(self.writes, [])
@@ -268,6 +309,19 @@ class WorkClaimTest(unittest.TestCase):
                 {"default_branch": "trunk"}, response, {"status": "completed", "conclusion": "cancelled"}
             ]), self.assertRaises(error):
                 claim.dispatch(REPO, {"item": "42", "operation": "claim"})
+
+    def test_dispatch_timeout_reports_the_lease_to_check(self):
+        for op, lease, expected in (("claim", "0", "41"), ("edit", "0", "41"),
+                                    ("take-over", "10", "41"), ("renew", "10", "10"),
+                                    ("release", "10", "10")):
+            replies = [{"default_branch": "trunk"}, {"workflow_run_id": 41}, {"status": "queued"}]
+            with self.subTest(op=op), patch.object(claim, "api", side_effect=replies), \
+                    patch.object(claim.time, "monotonic", side_effect=[0, 1, 241]), \
+                    patch.object(claim.time, "sleep") as pause, self.assertRaises(RuntimeError) as caught:
+                claim.dispatch(REPO, {"item": "42", "operation": op, "lease": lease})
+            pause.assert_called_once_with(5)
+            self.assertIn(f"https://github.com/{REPO}/actions/runs/41", str(caught.exception))
+            self.assertIn(f"lease ID for this request is {expected}.", str(caught.exception))
 
     def test_fresh_default_branch_dispatch_only(self):
         event = {"repository": {"default_branch": "trunk", "full_name": REPO},

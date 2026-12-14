@@ -87,8 +87,10 @@ def read_record(comments, at, url):
             records.append(dict(purpose=purpose.lower(), lease=lease, actor=actor, revision=revision, state=state,
                                 expires=expires, comment=number(str(c["id"]))))
         elif c.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR"):
-            if re.match(r"(work )?claim(?: \(advisory\))?:", body, re.I) and not re.search(
-                    r"\bState:\s*released(?:\.(?: Expires: \S+)?| [—–-] .+)$", body, re.I):
+            if not re.match(r"(work )?claim(?: \(advisory\))?:", body, re.I):
+                continue
+            last_state = re.split(r"\bState:", body, flags=re.I)[-1].strip()
+            if not re.fullmatch(r"released(?:\.(?: Expires: \S+)?| [—–-] .+)", last_state, re.I):
                 raise Conflict(f"Manual claim at {url}#issuecomment-{c['id']}. "
                                "Ask the writer to end that comment with 'State: released.' when finished.")
     if len(records) > 1:
@@ -113,13 +115,22 @@ def snapshot(repo, item):
                 kind="pr" if pr else "issue", progress=progress)
 
 
+def check_lease_argument(operation, lease):
+    if operation in START and lease != "0":
+        raise Conflict("Start a claim or edit without --lease.")
+    if operation in ("renew", "release") and lease == "0":
+        raise Conflict(f"Use --lease ID with your existing lease ID to {operation}.")
+    if operation == "take-over" and lease == "0":
+        raise Conflict("Run status and supply the expired lease ID with --lease ID.")
+
+
 def check(old, operation, actor, lease, revision, checked=False):
     if operation not in OPERATIONS or old["revision"] != revision:
         raise Conflict("Request is invalid or out of date. Run status and use the current revision.")
     if operation != "release" and not old["open"]:
         raise Conflict("Item is closed.")
     if operation in START:
-        if lease != "0" or old["state"] not in ("unclaimed", "released"):
+        if old["state"] not in ("unclaimed", "released"):
             raise Conflict("Already claimed. Check status and contact the writer.")
     elif lease != old["lease"] or old["state"] not in ("claimed", "expired"):
         raise Conflict("Lease ID no longer owns this item.")
@@ -137,9 +148,10 @@ def check(old, operation, actor, lease, revision, checked=False):
 def update(repo, inputs, actor, run):
     item = number(inputs["item"])
     op = inputs["operation"]
+    lease = number(inputs["lease"], True)
+    check_lease_argument(op, lease)
     old = snapshot(repo, item)
-    check(old, op, actor, number(inputs["lease"], True), number(inputs["revision"], True),
-          inputs.get("checked_owner") == "true")
+    check(old, op, actor, lease, number(inputs["revision"], True), inputs.get("checked_owner") == "true")
     purpose = op if op in START else old["purpose"]
     lease = run if op in START + ("take-over",) else old["lease"]
     state = "released" if op == "release" else "claimed"
@@ -227,17 +239,19 @@ def client(argv):
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", args.repo) or args.repo.split("/")[1] in (".", ".."):
         parser.error("expected a GitHub owner/repository")
+    if args.operation == "status" and args.apply:
+        parser.error("status is read-only")
+    lease = args.lease or "0"
+    check_lease_argument(args.operation, lease)
+    actor = str(api("user")["id"]) if args.lease or args.operation != "status" else None
     old = snapshot(args.repo, args.item)
     if args.operation == "status":
-        if args.apply:
-            parser.error("status is read-only")
         if args.lease:
-            check(old, "renew", str(api("user")["id"]), args.lease, old["revision"])
+            check(old, "renew", actor, lease, old["revision"])
             if missing_progress(old):
                 raise Conflict("Missing progress label. Renew to repair it before proceeding.")
         return old
-    lease = args.lease or "0"
-    check(old, args.operation, str(api("user")["id"]), lease, old["revision"], args.checked_owner)
+    check(old, args.operation, actor, lease, old["revision"], args.checked_owner)
     inputs = dict(item=args.item, operation=args.operation, lease=lease, revision=old["revision"],
                   checked_owner="true" if args.checked_owner else "false")
     if not args.apply:
