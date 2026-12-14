@@ -412,7 +412,7 @@
 2	internal/taba/runtime_tunnel.go
 7	internal/taba/runtime_tunnel_test.go
 4	internal/taba/secrets_test.go
-23	internal/taba/skills.go
+22	internal/taba/skills.go
 8	internal/taba/skills_diff_test.go
 39	internal/taba/skills_rename_test.go
 7	internal/taba/skills_render_hooks_test.go
@@ -529,7 +529,7 @@
 14	openclaw-plugin/tools/check-version-labels.mjs
 1	openclaw-plugin/tools/tunnel-menu-fixture.html
 1	tools/edge-release/main.go
-6	tools/edge-release/main_test.go
+5	tools/edge-release/main_test.go
 1	tools/release-provenance/check.py
 54	tools/upgrade-rehearsal/rehearse.sh
 27	tools/upgrade-rehearsal/rehearse_test.py

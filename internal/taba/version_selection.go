@@ -67,6 +67,7 @@ type versionSelectionInputs struct {
 	devBuild    *DevBuild
 	globalFile  string
 	installsDir string
+	projectRoot string
 }
 
 var requiresValue = regexp.MustCompile(`^\s*requires\s*=\s*"([^"]*)"`)
@@ -149,6 +150,16 @@ func nearestCLISelection(dir, global string) (VersionSource, bool) {
 	}
 }
 
+func rootCLISelection(root string) (VersionSource, bool) {
+	for _, name := range miseConfigNames {
+		path := filepath.Join(root, name)
+		if version, ok := cliToolSelection(path); ok {
+			return VersionSource{File: path, Version: version, State: "inherited"}, true
+		}
+	}
+	return VersionSource{}, false
+}
+
 func toolVersion(value any) string {
 	switch v := value.(type) {
 	case string:
@@ -225,6 +236,9 @@ func (c *Context) VersionSelection() VersionSelection {
 	if c.AdHoc {
 		in.harness = ""
 	}
+	if c.LocalProject() {
+		in.projectRoot = c.Project.Root
+	}
 	return observeVersionSelection(in)
 }
 
@@ -251,6 +265,20 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 		switch {
 		case err != nil || readErr != nil && !os.IsNotExist(readErr):
 			s.Authority.State = "unreadable"
+		case os.IsNotExist(readErr) && in.projectRoot != "":
+			root, ok := rootCLISelection(in.projectRoot)
+			if !ok {
+				s.Authority.State = "missing"
+				notice(VersionPinMissing, "the project pins no CLI release; whatever is on PATH runs", "select one in "+filepath.Join(in.projectRoot, "mise.toml")+" or write it to "+s.Authority.File)
+				break
+			}
+			s.Authority = VersionSource{File: root.File, Version: root.Version, State: root.State}
+			if v, err := releaseVersion(root.Version); err != nil {
+				s.Authority.State = "invalid"
+				notice(VersionPinInvalid, fmt.Sprintf("%s selects %q, not a release version", root.File, root.Version), "select one release version such as 0.2.12 there")
+			} else {
+				pin = v.String()
+			}
 		case os.IsNotExist(readErr):
 			s.Authority.State = "missing"
 			notice(VersionPinMissing, "the harness pins no CLI release; whatever is on PATH runs", command+" upgrade --version <release>")
@@ -277,11 +305,20 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 			other := VersionSource{File: relativeTo(in.collection, path), Version: strings.TrimSpace(string(data)), State: "ignored"}
 			s.Legacy = append(s.Legacy, other)
 			if other.Version != s.Authority.Version {
+				where := " in a harness commit"
+				if in.projectRoot != "" {
+					where = " from the project configuration"
+				}
 				notice(VersionLegacyPinConflict, fmt.Sprintf("%s selects %s; %s (%s) is ignored", s.Authority.File, s.Authority.Version, other.File, other.Version),
-					"keep one pin file: remove "+filepath.Base(file)+" or "+name+" in a harness commit")
+					"keep one pin file: remove "+filepath.Base(file)+" or "+name+where)
 			}
 		}
-		if pin != "" && in.requires != "" {
+		if pin != "" && in.requires != "" && in.projectRoot != "" {
+			if admits, known := rangeAdmits(in.requires, pin); known && !admits {
+				notice(VersionRangeExcludesPin, fmt.Sprintf("%s selects %s, outside [compatibility] requires %q in the project configuration", s.Authority.File, pin, in.requires),
+					"select a release in that range there, or set requires to match it")
+			}
+		} else if pin != "" && in.requires != "" {
 			if admits, known := rangeAdmits(in.requires, pin); known && !admits {
 				notice(VersionRangeExcludesPin, fmt.Sprintf("pin %s is outside [compatibility] requires %q; the upgrade was interrupted or edited by hand", pin, in.requires),
 					command+" upgrade --version "+pin+" after restoring the harness files, or set requires to match the pin")
@@ -291,6 +328,7 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 	if pin != "" {
 		s.Selected, s.SelectedBy = pin, s.Authority.File
 	}
+	inherited := s.Authority.State == "inherited"
 	if in.collection != "" && in.harness != "" {
 		generated := filepath.Join(in.collection, "mise.toml")
 		s.Generated = VersionSource{File: "mise.toml"}
@@ -300,15 +338,21 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 				s.Generated.State = "current"
 			} else {
 				s.Generated.State = "stale"
-				notice(VersionGeneratedStale, fmt.Sprintf("mise.toml selects %s, the harness pins %s", version, pin), command+" env setup")
+				pinner := "the harness"
+				if in.projectRoot != "" {
+					pinner = "the project"
+				}
+				notice(VersionGeneratedStale, fmt.Sprintf("mise.toml selects %s, %s pins %s", version, pinner, pin), command+" env setup")
 			}
 			s.Selected, s.SelectedBy = version, "mise.toml"
 		} else if _, err := os.Stat(generated); err != nil {
 			s.Generated.State = "missing"
-			if pin != "" {
+			if pin != "" && !inherited {
 				notice(VersionGeneratedMissing, "this collection has no generated mise.toml, so nothing selects the pin here", command+" env setup")
 				s.Selected, s.SelectedBy = "", ""
 			}
+		} else if inherited {
+			s.Generated.State = "inherits"
 		} else {
 			s.Generated.State = "unselected"
 			if pin != "" {

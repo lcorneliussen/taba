@@ -73,7 +73,9 @@ A folder holding only a version-manager file (`mise.toml`, `.mise.toml` or
 `.tool-versions`), such as the one `mise use` writes to install taba, counts as
 empty, as does macOS Finder's `.DS_Store`. The file is kept; an ad-hoc project reuses the taba release it selects
 instead of pinning another, and otherwise pins the running release in
-`.taba/config/.taba-version`.
+`.taba/config/.taba-version`. Its collections inherit the release the root's
+file selects: `taba doctor` and `taba env version` in them report that file as
+the pin, and drift only when the running release differs from it.
 
 Every choice shows its plan, what gets created, moved or cloned, and asks
 before writing. Without a terminal (scripts, agents, `--json`) nothing is
@@ -180,7 +182,21 @@ root gets its CLI selection, and the local registry, pin and descriptors are
 removed: the project then reads the project repository's registry, and the
 adopted owner, worktree and local work stay as they are. Local configuration
 in `.taba/config` other than the registry and pin is refused rather than
-dropped.
+dropped. The bare-owner map `.harness-repos` that `taba registry refresh`
+writes there is not configuration: attaching removes it, and `taba registry
+refresh` in a collection writes it again. A map that is a link, lacks the
+generated header or names an owner outside `.bare/` is refused, since its
+paths would override owners.
+
+A collection that already has the project repository checked out under its
+own name keeps that one checkout: it becomes `harness`, on its branch or
+commit, rather than getting a second checkout beside it. Before anything is
+written, every such checkout is checked, and attaching stops, naming each one
+that has uncommitted changes, commits no remote has (on a branch or
+detached), a Git operation or lock in progress, or another owner than the
+project repository's. Where `harness` already is a checkout, the second one
+is removed instead, if it is clean, has every commit on a remote and holds
+no ignored files; its branch stays in the owner.
 
 ## Promoting an ad-hoc collection
 
@@ -289,7 +305,10 @@ or cloned from its remote on first use.
 The collection's registry, settings (`taba.toml`) and hooks become the
 project's `.taba/config/`, with recorded owners dropped from the registry;
 its secrets root becomes the project's `.config/`, and links in its worktrees
-follow. Nothing is asked again.
+follow. Nothing is asked again. Settings under the name from before the rename
+become `taba.toml`. Backup and editor files in the configuration folder, such
+as `*.bak`, `*~` and swap files, stay where they are in the collection; the
+plan lists each as `keep`.
 
 Before anything moves, promotion refuses what it cannot carry over, naming
 it: a merge, rebase or other operation in progress, a Git lock file,
@@ -331,6 +350,8 @@ Before anything changes, joining refuses, naming the conflict:
   value, or a file of the collection's configuration folder, such as a hook,
   that the project's lacks; a setting only the collection has is merged into
   the project's settings instead;
+- a backup or editor file in the collection's configuration folder, which
+  joining would remove with that folder;
 - a branch or tag that moved apart between the owners, a branch checked out
   in two worktrees, or an owner hook that differs;
 - what promotion refuses, such as an operation in progress or a lock file.

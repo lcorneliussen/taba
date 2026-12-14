@@ -152,6 +152,8 @@ func TestUpgradeRefusesEdgeBuilds(t *testing.T) {
 	for _, opt := range []UpgradeOptions{
 		{Version: "0.1.12-edge.20261127151200.g5f525fa5abcd"},
 		{Version: "0.1.12-edge.20261127151200.g5f525fa5abcd", DryRun: true},
+		{Version: "0.1.12-rc.2.edge.20261127151200.g5f525fa5abcd"},
+		{Version: "0.1.12-0.edge.20261127151200.g5f525fa5abcd", DryRun: true},
 	} {
 		if _, err := c.Upgrade(opt); err == nil || !strings.Contains(err.Error(), "edge build") {
 			t.Fatalf("edge build accepted as a pin (dry run %t): %v", opt.DryRun, err)
@@ -159,6 +161,30 @@ func TestUpgradeRefusesEdgeBuilds(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(pin); string(data) != "0.1.9\n" {
 		t.Fatalf("edge build wrote the pin: %q", data)
+	}
+}
+
+func TestEdgeBuildNamesAndRanges(t *testing.T) {
+	for version, want := range map[string]bool{
+		"0.2.12-edge.20261127151200.g5f525fa5abcd":      true,
+		"0.2.12-rc.7.edge.20261127151200.g5f525fa5abcd": true,
+		"0.2.13-0.edge.20261127151200.g5f525fa5abcd":    true,
+		"0.2.12-rc.7":                    false,
+		"0.2.12-rc.7.dev.3+dev.gabc1234": false,
+		"0.2.12-edgy.1":                  false,
+		"0.2.12":                         false,
+	} {
+		if got := edgeBuild(semver.MustParse(version)); got != want {
+			t.Errorf("edgeBuild(%s) = %t, want %t", version, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		requires string
+		want     bool
+	}{{">=0.2.12-rc.6,<0.3", true}, {">=0.2.12-rc.7,<0.3", true}, {">=0.2.12-rc.8,<0.3", false}} {
+		if admits, known := rangeAdmits(tc.requires, "0.2.12-rc.7.edge.20261127151200.g5f525fa5abcd"); !known || admits != tc.want {
+			t.Errorf("rangeAdmits(%q) = %t, %t; want %t", tc.requires, admits, known, tc.want)
+		}
 	}
 }
 

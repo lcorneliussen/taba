@@ -143,7 +143,13 @@ func tabaSkillNames() bool {
 // UserConventionFindings, once per machine.
 func (c *Context) ConventionFindings() ([]ConventionFinding, error) {
 	var out []ConventionFinding
-	if !c.AdHoc && c.Harness != "" {
+	if c.LocalProject() {
+		found, err := LocalProjectConventionFindings(c.Project.Root, c.Harness)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, found...)
+	} else if !c.AdHoc && c.Harness != "" {
 		found, err := harnessConventionFindings(c.Harness)
 		if err != nil {
 			return nil, err
@@ -158,6 +164,25 @@ func (c *Context) ConventionFindings() ([]ConventionFinding, error) {
 		out = append(out, found...)
 	}
 	return out, nil
+}
+
+var localConfigMigrate = map[string]string{
+	"harness-config":    "`mv wtc.toml taba.toml` in the project's `.taba/config`. It is not a Git checkout, so there is nothing to commit.",             // taba:allow-wtc: names the legacy file to rename
+	"harness-pin":       "`mv .wtc-cli-version .taba-version` in the project's `.taba/config`. It is not a Git checkout, so there is nothing to commit.", // taba:allow-wtc: names the legacy file to rename
+	"skill-base-digest": "`mv` each digest file to `.taba-base.sha256` in the same folder of the project's `.taba/config`.",
+}
+
+func LocalProjectConventionFindings(root, config string) ([]ConventionFinding, error) {
+	found, err := harnessConventionFindings(config)
+	for i := range found {
+		if rel, relErr := filepath.Rel(root, filepath.Join(filepath.Dir(config), filepath.FromSlash(found[i].Path))); relErr == nil {
+			found[i].Path = filepath.ToSlash(rel)
+		}
+		if migrate, ok := localConfigMigrate[found[i].ID]; ok {
+			found[i].Migrate = migrate
+		}
+	}
+	return found, err
 }
 
 func harnessConventionFindings(harness string) ([]ConventionFinding, error) {
