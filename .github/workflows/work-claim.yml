@@ -4,20 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       item:
-        description: Issue or pull request number
+        description: Issue or pull request number in this repository
         required: true
         type: string
       operation:
-        description: Use take-over only after checking the expired writer has stopped
+        description: Claim work for 4 hours or reserve an edit for 15 minutes. Take over only after expiry and an owner check.
         required: true
         type: choice
         options: [claim, edit, renew, release, take-over]
       lease:
-        description: Current lease ID (zero for a new claim or edit)
+        description: Enter 0 for a new claim or edit. Otherwise enter the existing lease ID, even after renewal.
         required: true
         type: string
       revision:
-        description: Observed record revision (zero if absent)
+        description: Enter the revision from python3 tools/ci/work_claim.py OWNER/REPO NUMBER status. Enter 0 if no workflow record exists.
         required: true
         type: string
       checked_owner:
