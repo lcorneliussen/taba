@@ -188,6 +188,7 @@ func addReviewCommands(root *cobra.Command, asJSON *bool) {
 	var force, progress, failed bool
 	var postBody, reason string
 	post := &cobra.Command{Use: "post <bundle-dir>", Short: "Post or update a review summary and inline findings", Args: cobra.ExactArgs(1)}
+	post.Long = "Post or update a review summary and inline findings.\n\nWhen a create was interrupted, the bundle keeps comment.create-pending and posting refuses.\nInspect the PR first: if the comment exists, save its numeric ID in the bundle's comment.id\nso the next post updates it. Remove comment.create-pending only after verifying that no\ncomment was created."
 	post.Flags().BoolVar(&force, "force", false, "Post even when the reviewed head is stale")
 	post.Flags().BoolVar(&progress, "progress", false, "Post an in-progress status")
 	post.Flags().BoolVar(&failed, "failed", false, "Mark the run as failed")

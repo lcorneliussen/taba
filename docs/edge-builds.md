@@ -90,8 +90,7 @@ agent shell that refreshes it between writing the file and `mise install` has
 no edge install to find, so run `taba agent-env --write` after installing.
 
 Processes that are already running keep the binary they started with.
-Restart the status pane and agents to run the edge build (see
-[CLI version in status](status-version.md)). The harness compatibility range
+Restart the status pane and agents to run the edge build. The harness compatibility range
 still applies. An edge build after `rc.7` satisfies `>=0.2.12-rc.7` and ranges
 from earlier candidates, but not `>=0.2.12-rc.8`. Like dev builds, an edge
 build after a candidate of the next minor (`0.3.0-rc.1.edge.…`) still

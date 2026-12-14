@@ -18,8 +18,7 @@ the client's own default.
 | `agy` | yes | refused |
 
 A public review runs only with a client that taba can start without the user's
-and the project's instructions, skills, hooks and MCP servers (see
-[review audiences](review-audiences.md)). A custom launcher set in
+and the project's instructions, skills, hooks and MCP servers. A custom launcher set in
 `TABA_REVIEW_AGENT_CMD` replaces every built-in client and is responsible for
 its own isolation.
 
