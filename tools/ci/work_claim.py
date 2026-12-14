@@ -143,7 +143,9 @@ def check(old, operation, actor, lease, revision, checked=False):
     elif operation == "renew" and old["state"] == "expired":
         raise Conflict("Expired. Check the previous writer before taking over.")
     if operation in START + ("take-over",) and old["needs_owner_check"] and not checked:
-        raise Conflict("Check linked issues, PRs and existing writers first. Then use --checked-owner.")
+        raise Conflict("Check linked issues, pull requests and existing writers first. "
+                       "If no other writer is active, use --checked-owner on the CLI "
+                       "or select the owner confirmation checkbox in the workflow form.")
 
 
 def update(repo, inputs, actor, run):

@@ -164,10 +164,10 @@ class WorkClaimTest(unittest.TestCase):
 
     def test_pull_request_requires_owner_check_and_never_touches_labels(self):
         self.issue["pull_request"] = {}
-        with self.assertRaises(claim.Conflict):
+        with self.assertRaisesRegex(claim.Conflict, "no other writer is active.*--checked-owner"):
             self.command("claim")
         request = self.command("claim", "--checked-owner")["inputs"]
-        with self.assertRaises(claim.Conflict):
+        with self.assertRaisesRegex(claim.Conflict, "confirmation checkbox in the workflow form"):
             self.execute(dict(request, checked_owner="false"), "11")
         self.execute(request, "12")
         self.issue["state"] = "closed"
