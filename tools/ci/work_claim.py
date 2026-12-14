@@ -25,9 +25,10 @@ class Conflict(Exception):
     pass
 
 
-def number(value, zero=False):
-    if not (re.fullmatch(r"[1-9][0-9]{0,18}", value) or (zero and value == "0")):
-        raise ValueError("expected a canonical decimal ID")
+def number(value, field="ID", zero_hint=""):
+    if not (re.fullmatch(r"[1-9][0-9]{0,18}", value) or (zero_hint and value == "0")):
+        message = f"Invalid {field}. Use 1 to 19 digits (0-9) without leading zeros."
+        raise ValueError(f"{message} {zero_hint}" if zero_hint else message)
     return value
 
 
@@ -146,12 +147,13 @@ def check(old, operation, actor, lease, revision, checked=False):
 
 
 def update(repo, inputs, actor, run):
-    item = number(inputs["item"])
+    item = number(inputs["item"], "item (issue or pull request number)")
     op = inputs["operation"]
-    lease = number(inputs["lease"], True)
+    lease = number(inputs["lease"], "lease", "Enter 0 for a new claim or edit.")
+    revision = number(inputs["revision"], "revision", "Enter 0 if no workflow record exists.")
     check_lease_argument(op, lease)
     old = snapshot(repo, item)
-    check(old, op, actor, lease, number(inputs["revision"], True), inputs.get("checked_owner") == "true")
+    check(old, op, actor, lease, revision, inputs.get("checked_owner") == "true")
     purpose = op if op in START else old["purpose"]
     lease = run if op in START + ("take-over",) else old["lease"]
     state = "released" if op == "release" else "claimed"

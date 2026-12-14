@@ -356,3 +356,18 @@ class WorkClaimTest(unittest.TestCase):
         with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "[[1,2],[3]]")) as run:
             self.assertEqual(claim.api("comments", pages=True), [1, 2, 3])
             self.assertIn("--paginate", run.call_args.args[0])
+
+    def test_bad_workflow_inputs_name_the_field_and_format(self):
+        inputs = dict(item="42", operation="claim", lease="0", revision="0")
+        for field, hint in (("item", "issue or pull request"), ("lease", "0 for a new claim or edit"),
+                            ("revision", "0 if no workflow record exists")):
+            for value in ("042", "9" * 20, "bad input"):
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError) as caught:
+                    self.execute({**inputs, field: value}, "10")
+                message = str(caught.exception)
+                self.assertIn(field, message)
+                self.assertIn(hint, message)
+                self.assertIn("1 to 19 digits", message)
+                self.assertIn("without leading zeros", message)
+                self.assertNotIn(value, message)
+        claim.api.assert_not_called()
