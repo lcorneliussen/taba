@@ -1,0 +1,259 @@
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import work_claim as claim
+
+
+REPO = "example/tools"
+BASE = "repos/" + REPO
+ITEM = BASE + "/issues/42"
+BOT = {"id": 41898282, "login": "github-actions[bot]"}
+
+
+class WorkClaimTest(unittest.TestCase):
+    def setUp(self):
+        self.issue = dict(number=42, state="open", labels=[{"name": "other"}], assignees=[],
+                          repository_url="https://api.github.com/" + BASE)
+        self.comments = []
+        self.writes = []
+        self.failure = None
+        self.lost = False
+        self.stub = patch.object(claim, "api", side_effect=self.github)
+        self.stub.start()
+        self.addCleanup(self.stub.stop)
+
+    def github(self, path, body=None, method="POST", pages=False):
+        if path == self.failure:
+            raise RuntimeError("interrupted")
+        if body is None:
+            if path == "user":
+                return {"id": 7}
+            if path == ITEM:
+                return dict(self.issue, comments=len(self.comments))
+            if path == ITEM + "/comments?per_page=100":
+                self.assertTrue(pages)
+                return self.comments
+            if path == BASE + "/labels/" + claim.PROGRESS:
+                return {"name": claim.PROGRESS}
+            if path == BASE:
+                return {"default_branch": "trunk"}
+            if path == BASE + "/actions/runs/50":
+                return dict(status="completed", conclusion="success")
+        self.writes.append((path, method, body))
+        if path == BASE + "/actions/workflows/work-claim.yml/dispatches":
+            self.assertEqual(body["ref"], "trunk")
+            self.execute(body["inputs"], "50")
+            return {"workflow_run_id": 50}
+        if path == ITEM + "/comments" and method == "POST":
+            if not self.lost:
+                self.comments.append(dict(user=BOT, id=60, **body))
+        elif path == BASE + "/issues/comments/60" and method == "PATCH":
+            self.comments[-1].update(body)
+        elif path == ITEM + "/labels" and method == "POST":
+            self.assertEqual(body, {"labels": [claim.PROGRESS]})
+            self.issue["labels"].append({"name": claim.PROGRESS})
+        else:
+            self.fail(f"unexpected call to {path}")
+
+    def command(self, *args):
+        return claim.client([REPO, "42", *args])
+
+    def execute(self, inputs, run, actor="7"):
+        return claim.update(REPO, inputs, actor, run)
+
+    def start(self):
+        return self.execute(self.command("claim")["inputs"], "10")
+
+    def test_clients_see_same_snapshot_only_one_wins(self):
+        first = self.command("claim")["inputs"]
+        second = self.command("claim")["inputs"]
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.execute(second, "11")["lease"], "11")
+        with self.assertRaisesRegex(claim.Conflict, "out of date"):
+            self.execute(first, "10")
+        with self.assertRaisesRegex(claim.Conflict, "Already claimed"):
+            self.command("claim", "--checked-owner")
+        self.assertEqual(len(self.writes), 2)
+        self.assertEqual([x["name"] for x in self.issue["labels"]], ["other", claim.PROGRESS])
+
+    def test_delayed_release_cannot_undo_renewal_or_new_claim(self):
+        self.start()
+        release = self.command("release", "--lease", "10")["inputs"]
+        renew = self.command("renew", "--lease", "10")["inputs"]
+        self.assertEqual(self.execute(renew, "12")["lease"], "10")
+        with self.assertRaises(claim.Conflict):
+            self.execute(release, "13")
+        release = self.command("release", "--lease", "10")["inputs"]
+        self.assertEqual(self.execute(release, "14")["state"], "released")
+        new = self.command("claim", "--checked-owner")["inputs"]
+        self.execute(new, "15")
+        with self.assertRaises(claim.Conflict):
+            self.execute(release, "16")
+        with self.assertRaises(claim.Conflict):
+            self.command("release", "--lease", "10")
+        self.assertEqual(len(self.comments), 1)
+        self.assertEqual(self.command("--lease", "15")["state"], "claimed")
+
+    def test_wrong_actor_or_lease_cannot_write(self):
+        self.start()
+        for op in ("renew", "release"):
+            with self.assertRaises(claim.Conflict):
+                self.command(op, "--lease", "91")
+            inputs = self.command(op, "--lease", "10")["inputs"]
+            with self.assertRaises(claim.Conflict):
+                self.execute(inputs, "21", actor="9")
+        with self.assertRaises(claim.Conflict):
+            self.command("take-over", "--lease", "10", "--checked-owner")
+        self.assertEqual(len(self.writes), 2)
+
+    def test_expiry_requires_explicit_handoff(self):
+        old = self.start()
+        with patch.object(claim, "now", return_value=old["expires"]):
+            self.assertEqual(self.command()["state"], "expired")
+            for args in (("claim",), ("--lease", "10"), ("renew", "--lease", "10"),
+                         ("take-over", "--lease", "10")):
+                with self.assertRaises(claim.Conflict):
+                    self.command(*args)
+            takeover = self.command("take-over", "--lease", "10", "--checked-owner")["inputs"]
+        self.comments[0]["body"] = self.comments[0]["body"].replace(old["expires"], "2001-01-01T00:00:00Z")
+        self.assertEqual(self.execute(takeover, "21", actor="9")["lease"], "21")
+        self.assertEqual(len(self.comments), 1)
+        with self.assertRaises(claim.Conflict):
+            self.command("renew", "--lease", "10")
+
+    def test_pull_request_requires_owner_check_and_never_touches_labels(self):
+        self.issue["pull_request"] = {}
+        with self.assertRaises(claim.Conflict):
+            self.command("claim")
+        request = self.command("claim", "--checked-owner")["inputs"]
+        with self.assertRaises(claim.Conflict):
+            self.execute(dict(request, checked_owner="false"), "11")
+        self.execute(request, "12")
+        self.issue["state"] = "closed"
+        with self.assertRaises(claim.Conflict):
+            self.command("renew", "--lease", "12")
+        self.execute(self.command("release", "--lease", "12")["inputs"], "13")
+        self.assertEqual(self.issue["labels"], [{"name": "other"}])
+        self.assertEqual(len(self.writes), 2)
+        with self.assertRaises(claim.Conflict):
+            self.command("claim", "--checked-owner")
+
+    def test_edit_reservation_excludes_other_writers_without_starting_work(self):
+        edited = self.execute(self.command("edit")["inputs"], "10")
+        self.assertEqual(self.command("--lease", "10")["purpose"], "edit")
+        expires = datetime.strptime(edited["expires"], claim.STAMP).replace(tzinfo=timezone.utc)
+        self.assertLessEqual(expires - datetime.now(timezone.utc), timedelta(minutes=15))
+        for operation in ("edit", "claim"):
+            with self.assertRaises(claim.Conflict):
+                self.command(operation)
+        for run, op in (("11", "renew"), ("12", "release")):
+            self.execute(self.command(op, "--lease", "10")["inputs"], run)
+        self.assertEqual(self.issue["labels"], [{"name": "other"}])
+        self.assertEqual(len(self.comments), 1)
+        self.assertTrue(self.comments[0]["body"].startswith("Edit:"))
+        self.assertTrue(self.execute(self.command("claim")["inputs"], "13")["progress"])
+        self.assertEqual(len(self.comments), 1)
+
+    def test_existing_assignment_or_progress_requires_owner_check(self):
+        with self.subTest("assigned"):
+            self.issue["assignees"] = [{"id": 8}]
+            with self.assertRaises(claim.Conflict):
+                self.command("claim")
+        with self.subTest("in progress"):
+            self.issue["assignees"] = []
+            self.issue["labels"].append({"name": claim.PROGRESS})
+            with self.assertRaises(claim.Conflict):
+                self.command("edit")
+
+    def test_manual_claim_and_extra_bot_records_block_writes(self):
+        manual = dict(user={"id": 7}, body="Claim: writer. State: claimed.", author_association="OWNER")
+        self.comments.append(manual)
+        with self.assertRaisesRegex(claim.Conflict, "Manual"):
+            self.command("claim")
+        manual["body"] = "Claim: writer. State: released. Expires: 2001-01-01T00:00:00Z"
+        self.start()
+        self.comments.append(dict(self.comments[-1]))
+        with self.assertRaisesRegex(claim.Conflict, "Multiple"):
+            self.command("renew", "--lease", "10")
+        self.comments[-1]["body"] = claim.MARKER + "v2 -->"
+        with self.assertRaisesRegex(claim.Conflict, "Unrecognized"):
+            self.command("claim")
+
+    def test_untrusted_record_is_never_an_edit_target(self):
+        self.comments.append(dict(user={"id": 42}, id=41, body="Claim: session-10. " + claim.MARKER))
+        self.start()
+        self.assertEqual(self.comments[0]["id"], 41)
+        self.assertEqual(len(self.comments), 2)
+
+    def test_failed_write_or_missing_record_never_confirms(self):
+        self.failure = ITEM + "/comments"
+        with self.assertRaises(RuntimeError):
+            self.start()
+        self.assertEqual(self.writes, [])
+        self.failure = None
+        self.lost = True
+        with self.assertRaisesRegex(claim.Conflict, "verify"):
+            self.start()
+
+    def test_renew_repairs_failed_label_write(self):
+        self.failure = ITEM + "/labels"
+        with self.assertRaises(RuntimeError):
+            self.start()
+        with self.assertRaisesRegex(claim.Conflict, "progress label"):
+            self.command("--lease", "10")
+        self.failure = None
+        self.execute(self.command("renew", "--lease", "10")["inputs"], "11")
+        self.assertTrue(self.command("--lease", "10")["progress"])
+        self.assertEqual(len(self.comments), 1)
+
+    def test_explicit_apply_watches_and_checks_the_dispatched_run(self):
+        self.assertEqual(self.command("claim", "--apply")["lease"], "50")
+        self.assertEqual(len(self.writes), 3)
+        with self.assertRaisesRegex(claim.Conflict, "verify"):
+            claim.confirm(REPO, "42", "49", "claimed")
+
+    def test_cancelled_dispatch_and_lost_response_do_not_grant_a_claim(self):
+        for response, error in (({}, RuntimeError), ({"workflow_run_id": 41}, claim.Conflict)):
+            with patch.object(claim, "api", side_effect=[
+                {"default_branch": "trunk"}, response, {"status": "completed", "conclusion": "cancelled"}
+            ]), self.assertRaises(error):
+                claim.dispatch(REPO, {"item": "42", "operation": "claim"})
+
+    def test_fresh_default_branch_dispatch_only(self):
+        event = {"repository": {"default_branch": "trunk", "full_name": REPO},
+                 "inputs": self.command("claim")["inputs"]}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "event.json"
+            path.write_text(json.dumps(event))
+            env = dict(GITHUB_ACTIONS="true", GITHUB_SERVER_URL="https://github.com",
+                       GITHUB_REPOSITORY=REPO, GITHUB_REF="refs/heads/trunk", GITHUB_RUN_ATTEMPT="1",
+                       GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH=str(path),
+                       GITHUB_ACTOR_ID="7", GITHUB_RUN_ID="11")
+            with patch.dict(os.environ, env):
+                for key, value in (("GITHUB_REF", "refs/heads/topic"), ("GITHUB_RUN_ATTEMPT", "2"),
+                                   ("GITHUB_EVENT_NAME", "pull_request")):
+                    with patch.dict(os.environ, {key: value}), self.assertRaises(claim.Conflict):
+                        claim.workflow()
+                self.assertEqual(self.writes, [])
+                self.assertEqual(claim.workflow()["revision"], "11")
+
+    def test_transferred_issue_does_not_redirect_a_write(self):
+        self.issue["repository_url"] = "https://api.github.com/repos/example/moved"
+        with self.assertRaisesRegex(claim.Conflict, "destination"):
+            self.command("claim", "--apply")
+        self.assertEqual(self.writes, [])
+
+    def test_pagination_and_canonical_item_keys(self):
+        for bad in ("0", "042", "42 ", "42\n", "４２", "../42", "1.0", "4e1"):
+            with self.assertRaises(ValueError):
+                self.execute({"item": bad, "operation": "claim"}, "11")
+        self.stub.stop()
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "[[1,2],[3]]")) as run:
+            self.assertEqual(claim.api("comments", pages=True), [1, 2, 3])
+            self.assertIn("--paginate", run.call_args.args[0])

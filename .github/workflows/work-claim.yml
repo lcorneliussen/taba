@@ -1,0 +1,48 @@
+name: Work claim
+
+on:
+  workflow_dispatch:
+    inputs:
+      item:
+        description: Issue or pull request number
+        required: true
+        type: string
+      operation:
+        description: Use take-over only after checking the expired writer has stopped
+        required: true
+        type: choice
+        options: [claim, edit, renew, release, take-over]
+      lease:
+        description: Current claim ID (zero for a new claim)
+        required: true
+        type: string
+      revision:
+        description: Observed record revision (zero if absent)
+        required: true
+        type: string
+      checked_owner:
+        description: I checked linked work and confirmed there is no competing writer
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: work-claim-${{ inputs.item }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check and update this item
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/ci/work_claim.py --workflow

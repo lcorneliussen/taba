@@ -1,0 +1,233 @@
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+
+START = ("claim", "edit")
+OPERATIONS = START + ("renew", "release", "take-over")
+PROGRESS = "status:in-progress"
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+MARKER = "<!-- work-claim:"
+RECORD = re.compile(
+    r"(Claim|Edit): session-([1-9][0-9]*)\. "
+    r"<!-- work-claim:v1 actor=([1-9][0-9]*) revision=([1-9][0-9]*) --> "
+    r"State: (claimed|released)\. Expires: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"
+)
+
+
+class Conflict(Exception):
+    pass
+
+
+def number(value, zero=False):
+    if not (re.fullmatch(r"[1-9][0-9]{0,18}", value) or (zero and value == "0")):
+        raise ValueError("expected a canonical decimal ID")
+    return value
+
+
+def api(path, body=None, method="POST", pages=False):
+    args = ["gh", "api", "--hostname", "github.com", path,
+            "-H", "X-GitHub-Api-Version: 2026-03-10"]
+    if body is not None:
+        args.extend(["--method", method, "--input", "-"])
+    if pages:
+        args.extend(["--paginate", "--slurp"])
+    result = subprocess.run(args, text=True, capture_output=True, timeout=60,
+                            input=json.dumps(body) if body is not None else None)
+    if result.returncode:
+        raise RuntimeError(f"GitHub request failed for {path}. Recheck status before retrying.")
+    data = json.loads(result.stdout)
+    return [c for page in data for c in page] if pages else data
+
+
+def now():
+    return datetime.now(timezone.utc).strftime(STAMP)
+
+
+def read_record(comments, at):
+    records = []
+    for c in comments:
+        body = (c["body"] or "").strip()
+        user = c["user"] or {}
+        if user.get("id") == 41898282 and user.get("login") == "github-actions[bot]":
+            if MARKER not in body and not body.startswith(("Claim: session-", "Edit: session-")):
+                continue
+            match = RECORD.fullmatch(body)
+            if not match:
+                raise Conflict("Unrecognized workflow claim. Inspect the item.")
+            purpose, lease, actor, revision, state, expires = match.groups()
+            datetime.strptime(expires, STAMP)
+            if state == "claimed" and expires <= at:
+                state = "expired"
+            records.append(dict(purpose=purpose.lower(), lease=lease, actor=actor, revision=revision, state=state,
+                                expires=expires, comment=number(str(c["id"]))))
+        elif c.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR"):
+            if re.match(r"(work )?claim:", body, re.I) and not re.search(
+                    r"\bState: released\.(?: Expires: \S+)?$", body, re.I):
+                raise Conflict("Manual claim present. Check with the writer before proceeding.")
+    if len(records) > 1:
+        raise Conflict("Multiple workflow claims. Reconcile them before writing.")
+    return records[0] if records else dict(state="unclaimed", revision="0", lease="0")
+
+
+def snapshot(repo, item):
+    path = f"repos/{repo}/issues/{item}"
+    issue = api(path)
+    comments = api(path + "/comments?per_page=100", pages=True)
+    if issue["repository_url"].lower() != f"https://api.github.com/repos/{repo}".lower():
+        raise Conflict("Repository changed. Check the destination first.")
+    if str(issue["number"]) != item or len(comments) != issue["comments"]:
+        raise Conflict("Item or comment count changed. Refresh first.")
+    claim = read_record(comments, now())
+    pr = "pull_request" in issue
+    progress = any(label["name"] == PROGRESS for label in issue["labels"])
+    needs_check = claim["state"] == "expired" or (
+        claim["state"] in ("unclaimed", "released") and (pr or progress or bool(issue["assignees"])))
+    return dict(claim, item=item, open=issue["state"] == "open", needs_owner_check=needs_check,
+                kind="pr" if pr else "issue", progress=progress)
+
+
+def check(old, operation, actor, lease, revision, checked=False):
+    if operation not in OPERATIONS or old["revision"] != revision:
+        raise Conflict("Request is invalid or out of date. Refresh first.")
+    if operation != "release" and not old["open"]:
+        raise Conflict("Item is closed.")
+    if operation in START:
+        if lease != "0" or old["state"] not in ("unclaimed", "released"):
+            raise Conflict("Already claimed. Check status and contact the writer.")
+    elif lease != old["lease"] or old["state"] not in ("claimed", "expired"):
+        raise Conflict("Claim ID no longer owns this item.")
+    elif operation == "take-over":
+        if old["state"] != "expired":
+            raise Conflict("Claim is still active.")
+    elif old["actor"] != actor:
+        raise Conflict("Another GitHub account owns this claim.")
+    elif operation == "renew" and old["state"] == "expired":
+        raise Conflict("Expired. Check the previous writer before taking over.")
+    if operation in START + ("take-over",) and old["needs_owner_check"] and not checked:
+        raise Conflict("Check linked issues, PRs and existing writers first. Then use --checked-owner.")
+
+
+def update(repo, inputs, actor, run):
+    item = number(inputs["item"])
+    op = inputs["operation"]
+    old = snapshot(repo, item)
+    check(old, op, actor, number(inputs["lease"], True), number(inputs["revision"], True),
+          inputs.get("checked_owner") == "true")
+    purpose = op if op in START else old["purpose"]
+    lease = run if op in START + ("take-over",) else old["lease"]
+    state = "released" if op == "release" else "claimed"
+    expires = datetime.now(timezone.utc)
+    if state == "claimed":
+        expires += timedelta(minutes=15) if purpose == "edit" else timedelta(hours=4)
+    text = (f"{purpose.title()}: session-{lease}. <!-- work-claim:v1 actor={actor} revision={run} --> "
+            f"State: {state}. Expires: {expires.strftime(STAMP)}")
+    base = f"repos/{repo}/issues"
+    add_label = state == "claimed" and missing_progress(dict(old, purpose=purpose))
+    if add_label:
+        api(f"repos/{repo}/labels/{PROGRESS}")
+    if "comment" in old:
+        api(f"{base}/comments/{old['comment']}", {"body": text}, "PATCH")
+    else:
+        api(f"{base}/{item}/comments", {"body": text})
+    if add_label:
+        api(f"{base}/{item}/labels", {"labels": [PROGRESS]})
+    return confirm(repo, item, run, state)
+
+
+def confirm(repo, item, run, state):
+    result = snapshot(repo, item)
+    if result["revision"] != run or result["state"] != state:
+        raise Conflict("Could not verify the write. Recheck status before proceeding.")
+    if state == "claimed" and (not result["open"] or missing_progress(result)):
+        raise Conflict("Item closed or lost its progress label. Recheck status.")
+    return result
+
+
+def missing_progress(record):
+    return record["purpose"] == "claim" and record["kind"] == "issue" and not record["progress"]
+
+
+def workflow():
+    env = os.environ
+    event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+    repo = event["repository"]
+    if (env["GITHUB_ACTIONS"] != "true" or env["GITHUB_SERVER_URL"] != "https://github.com"
+            or env["GITHUB_EVENT_NAME"] != "workflow_dispatch" or env["GITHUB_RUN_ATTEMPT"] != "1"
+            or env["GITHUB_REF"] != "refs/heads/" + repo["default_branch"]
+            or env["GITHUB_REPOSITORY"] != repo["full_name"]):
+        raise Conflict("Expected a fresh dispatch on the default branch.")
+    return update(repo["full_name"], event["inputs"], number(env["GITHUB_ACTOR_ID"]),
+                  number(env["GITHUB_RUN_ID"]))
+
+
+def dispatch(repo, inputs):
+    base = f"repos/{repo}"
+    branch = api(base)["default_branch"]
+    result = api(base + "/actions/workflows/work-claim.yml/dispatches",
+                 {"ref": branch, "inputs": inputs})
+    if not result.get("workflow_run_id"):
+        raise RuntimeError("Dispatch returned no run ID. Recheck status before retrying.")
+    run = number(str(result["workflow_run_id"]))
+    print(f"Watching claim run {run}", file=sys.stderr, flush=True)
+    deadline = time.monotonic() + 240
+    while time.monotonic() < deadline:
+        status = api(f"{base}/actions/runs/{run}")
+        if status["status"] == "completed":
+            if status["conclusion"] != "success":
+                raise Conflict(f"Run {run} did not succeed. Recheck status.")
+            state = "released" if inputs["operation"] == "release" else "claimed"
+            return confirm(repo, inputs["item"], run, state)
+        time.sleep(5)
+    raise RuntimeError(f"Run {run} still pending. Recheck status before proceeding.")
+
+
+def client(argv):
+    parser = argparse.ArgumentParser(
+        description="Coordinate one GitHub writer. Preview by default. Keep the returned lease ID.",
+        epilog="claim starts work for four hours. edit reserves a 15-minute edit without changing labels. "
+               "Check status --lease ID before writing. Renew or release with the same ID. "
+               "Only take over an expired ID after confirming the writer has stopped.")
+    parser.add_argument("repo", metavar="OWNER/REPO")
+    parser.add_argument("item", type=number)
+    parser.add_argument("operation", choices=("status",) + OPERATIONS, default="status", nargs="?")
+    parser.add_argument("--lease", type=number, help="claim ID returned when acquiring this item")
+    parser.add_argument("--checked-owner", action="store_true",
+                        help="confirm no competing writer after checking linked work")
+    parser.add_argument("--apply", action="store_true", help="dispatch on GitHub and verify the result")
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", args.repo) or args.repo.split("/")[1] in (".", ".."):
+        parser.error("expected a GitHub owner/repository")
+    old = snapshot(args.repo, args.item)
+    if args.operation == "status":
+        if args.apply:
+            parser.error("status is read-only")
+        if args.lease:
+            check(old, "renew", str(api("user")["id"]), args.lease, old["revision"])
+            if missing_progress(old):
+                raise Conflict("Missing progress label. Renew to repair it before proceeding.")
+        return old
+    lease = args.lease or "0"
+    check(old, args.operation, str(api("user")["id"]), lease, old["revision"], args.checked_owner)
+    inputs = dict(item=args.item, operation=args.operation, lease=lease, revision=old["revision"],
+                  checked_owner="true" if args.checked_owner else "false")
+    if not args.apply:
+        return dict(dry_run=True, repo=args.repo, inputs=inputs, current=old)
+    return dispatch(args.repo, inputs)
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(workflow() if sys.argv[1:] == ["--workflow"] else client(sys.argv[1:])))
+    except Conflict as exc:
+        print(json.dumps({"conflict": str(exc)}))
+        sys.exit(1)
+    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        sys.exit(2)
