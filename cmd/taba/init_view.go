@@ -96,7 +96,7 @@ func actionTone(action string) string {
 	switch action {
 	case "clone", "merge", "move", "relink", "join", "register":
 		return initToneAction
-	case "write":
+	case "write", "update":
 		return initToneWrite
 	case "remove", "note":
 		return initToneWarning
@@ -318,7 +318,12 @@ func writePromoteSummary(b *strings.Builder, plan taba.InitPlan, v initView) {
 
 	if len(p.Kept) > 0 {
 		kept := strings.Join(p.Kept, ", ")
-		if p.KeptVersion != "" {
+		switch pin := plan.RootPin; {
+		case pin.Outdated() != "":
+			kept += fmt.Sprintf(", where %s moves from %s %s to %s", pin.File, branding.Name(), pin.Version, pin.Update)
+		case pin != nil:
+			kept += fmt.Sprintf(", where %s selects %s %s", pin.File, branding.Name(), pin.Version)
+		case p.KeptVersion != "":
 			kept += fmt.Sprintf(", which selects %s %s", branding.Name(), p.KeptVersion)
 		}
 		v.row(b, "kept", kept, nil)

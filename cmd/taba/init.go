@@ -390,6 +390,13 @@ func initTextAs(plan taba.InitPlan, v initView) string {
 		}
 		fmt.Fprintf(&b, "Kept: %s\n", kept)
 	}
+	if problem := plan.RootPin.Outdated(); problem != "" {
+		next := "the plan moves it to " + plan.RootPin.Update
+		if plan.Choice == taba.InitRemote {
+			next = "remove the CLI pin there before attaching"
+		}
+		fmt.Fprintf(&b, "%s %s; %s\n", v.paint(initToneWarning, "Pin:"), problem, next)
+	}
 	if plan.Reason != "" && (plan.Choice == "" || plan.Resumed) {
 		fmt.Fprintf(&b, "%s%s\n", strings.ToUpper(plan.Reason[:1]), plan.Reason[1:])
 	}
