@@ -141,7 +141,11 @@ func chooseMultiplexer(setting string, inRexTerminal, herdrInstalled bool) (stri
 		}
 		return "herdr", nil
 	}
-	return "", fmt.Errorf("TABA_MULTIPLEXER is %q; expected herdr or rex", setting)
+	names := "TABA_MULTIPLEXER"
+	if envcompat.Legacy() {
+		names += " or its legacy alias WTC_MULTIPLEXER" // taba:allow-wtc: the invalid value may come from the legacy setting
+	}
+	return "", fmt.Errorf("invalid multiplexer %q (expected herdr or rex). Check %s", setting, names)
 }
 
 func herdrInstalled() bool {

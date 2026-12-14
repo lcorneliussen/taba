@@ -935,11 +935,13 @@ func TestMultiplexerSettingAppliesEverywhere(t *testing.T) {
 	if host, err := statusNextHost(c, statusNextRunner{}); err != nil || host.Kind() != "rex" {
 		t.Fatalf("status next ignores the machine setting: %v %v", host, err)
 	}
-	if err := os.WriteFile(path, []byte("TABA_MULTIPLEXER=screen\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := browseCallerIsAgent(c); err == nil || !strings.Contains(err.Error(), `TABA_MULTIPLEXER is "screen"`) {
-		t.Fatalf("expected the invalid setting and its value in the error, got %v", err)
+	for _, name := range []string{"TABA_MULTIPLEXER", "WTC_MULTIPLEXER"} { // taba:allow-wtc: the diagnostic must cover the legacy setting too
+		if err := os.WriteFile(path, []byte(name+"=screen\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := browseCallerIsAgent(c); err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), `"screen"`) {
+			t.Fatalf("expected %s and its invalid value in the error, got %v", name, err)
+		}
 	}
 
 	outside := t.TempDir()

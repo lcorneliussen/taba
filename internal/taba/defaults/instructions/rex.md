@@ -9,15 +9,18 @@ trim and retirement. This guide lists only what differs. Like herdr, it is
 ## When taba uses Rex
 
 `taba open --runtime rex` opens the current collection in Rex and remembers
-that choice. Use `--runtime herdr` to switch back. Close the collection's
-workspace in the previous runtime first. A running agent cannot move.
+that choice. Use `--runtime herdr` to switch back.
+
+Before switching, close the collection's workspace in the previous runtime.
+A running agent cannot move, so even a dry run reports the open workspace
+and refuses the switch. Once it is closed, preview the switch with
+`taba open <collection> --runtime rex --dry-run`. Run the same command
+without `--dry-run` to open the collection in Rex.
 
 To make Rex the default for one project, set `TABA_MULTIPLEXER=rex` in
 that project's machine settings file under `$TABA_CONFIG_ROOT`. Use
 `wtc.env` if it exists, otherwise `taba.env`. This default applies only to
-collections with no recorded runtime. To preview a switch, run
-`taba open <collection> --runtime rex --dry-run`. Once the old workspace
-is closed, run it again without `--dry-run`.
+collections with no recorded runtime.
 
 Set `TABA_MULTIPLEXER` to `herdr` or `rex`. Other nonempty values are
 errors. A nonempty environment value overrides the settings file. With
