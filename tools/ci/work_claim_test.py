@@ -84,7 +84,8 @@ class WorkClaimTest(unittest.TestCase):
             with self.subTest(operation=operation):
                 with self.assertRaisesRegex(claim.Conflict, hint):
                     self.command(operation, *args, "--apply")
-                with self.assertRaisesRegex(claim.Conflict, hint):
+                workflow_hint = "Enter 0 in the workflow lease field" if lease != "0" else "workflow lease field"
+                with self.assertRaisesRegex(claim.Conflict, workflow_hint):
                     self.execute(dict(item="42", operation=operation, lease=lease, revision="0"), "20")
         self.assertEqual(self.writes, [])
 

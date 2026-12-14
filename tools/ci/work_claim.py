@@ -117,11 +117,11 @@ def snapshot(repo, item):
 
 def check_lease_argument(operation, lease):
     if operation in START and lease != "0":
-        raise Conflict("Start a claim or edit without --lease.")
+        raise Conflict("Start a claim or edit without --lease on the CLI. Enter 0 in the workflow lease field.")
     if operation in ("renew", "release") and lease == "0":
-        raise Conflict(f"Use --lease ID with your existing lease ID to {operation}.")
+        raise Conflict(f"To {operation}, supply your existing lease ID with --lease or in the workflow lease field.")
     if operation == "take-over" and lease == "0":
-        raise Conflict("Run status and supply the expired lease ID with --lease ID.")
+        raise Conflict("Run status and supply the expired lease ID with --lease or in the workflow lease field.")
 
 
 def check(old, operation, actor, lease, revision, checked=False):
