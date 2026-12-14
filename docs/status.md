@@ -246,7 +246,7 @@ addresses and providers, one line per service. States stay short: `checking`
 while the runner starts and task state is not observable yet, `unknown` when
 the runner could not be read, `config error` for a refused declaration, and
 `no answer`, `login` or `failed` for observed trouble. An idle task that is
-wanted shows `waiting` while its dependencies are on their way, and `blocked`
+wanted (it was started, or a started task needs it) shows `waiting` while its dependencies are on their way, and `blocked`
 when a dependency will not get ready by itself. `unconfigured` is a task that
 is declared but not imported into this collection's runtime configuration; it
 is neither a failure nor evidence that the task runs. Readiness begins with a

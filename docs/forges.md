@@ -60,11 +60,11 @@ review command, one catch-up) and frozen for it, so a changed selection
 applies to the next operation and nothing observed through the previous
 client is reused: the selection and the read credential are part of the
 status authenticated context, and observations made through TWG are shared
-only under a credential status can identify. A token replaced in the keychain
-for the same account keeps the context, even one with narrower permission
+only under a credential status can identify. GitHub operations never
+consult the selection. On GitHub, a `gh` token replaced in the keychain for the
+same account keeps the status context, even one with narrower permission
 scopes (a fine-grained token, or one without SSO authorization): it is then
-served lists cached under the earlier token. GitHub operations never
-consult the selection.
+served lists cached under the earlier token.
 
 Status keys a TWG profile login by the identity TWG reports for it (#610).
 With the `twg` client, the personal credential and no `TWG_BBC_TOKEN` in the
