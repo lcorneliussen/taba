@@ -414,3 +414,61 @@ func TestVersionSelectionReadsMiseToolForms(t *testing.T) {
 		t.Fatalf("a .tool-versions entry with several versions: %+v", s)
 	}
 }
+
+const legacyPinFile = ".wtc-cli-version" // taba:allow-wtc: the legacy pin file next to the current one
+
+func TestVersionSelectionLocalMemberInheritsTheRootPin755(t *testing.T) {
+	root := t.TempDir()
+	tools := func(version string) string { return "[tools]\n\"" + cliMiseTool + "\" = \"" + version + "\"\n" }
+	in := versionSelectionInputs{collection: filepath.Join(root, "one"), harness: filepath.Join(root, ".taba", "config"), projectRoot: root, running: "0.2.13", globalFile: filepath.Join(root, "global.toml")}
+	fixtureFile(t, filepath.Join(in.collection, "mise.toml"), "[env]\n_.file = [\".env.collection\"]\n", 0644)
+	if err := os.MkdirAll(in.harness, 0755); err != nil {
+		t.Fatal(err)
+	}
+	s := observeVersionSelection(in)
+	if s.Authority.State != "missing" || !strings.Contains(notice(t, s, VersionPinMissing).Text, "the project pins no CLI release") {
+		t.Fatalf("a local project without any pin: %+v", s)
+	}
+
+	pin := filepath.Join(root, "mise.toml")
+	fixtureFile(t, pin, tools("0.2.13"), 0644)
+	s = observeVersionSelection(in)
+	if len(s.Notices) != 0 || s.Authority.State != "inherited" || s.Authority.File != pin || s.Selected != "0.2.13" || s.SelectedBy != pin || s.Generated.State != "inherits" {
+		t.Fatalf("a member inheriting the root pin: %+v", s)
+	}
+
+	in.running = "0.2.12"
+	if got := notice(t, observeVersionSelection(in), VersionRunningDiffers); !strings.Contains(got.Text, pin+" selects 0.2.13") {
+		t.Fatalf("drift does not name the root pin: %+v", got)
+	}
+
+	fixtureFile(t, pin, tools("latest"), 0644)
+	s = observeVersionSelection(in)
+	if got := notice(t, s, VersionPinInvalid); !strings.Contains(got.Text, `selects "latest", not a release version`) || s.Authority.State != "invalid" || s.Generated.State == "inherits" {
+		t.Fatalf("a root selection that is not a release: %+v", s)
+	}
+
+	fixtureFile(t, pin, tools("0.2.13"), 0644)
+	in.requires = ">=0.2.14,<0.3"
+	if got := notice(t, observeVersionSelection(in), VersionRangeExcludesPin); !strings.Contains(got.Text, pin+" selects 0.2.13") || strings.Contains(got.Next, "harness") {
+		t.Fatalf("a root pin outside the project's range: %+v", got)
+	}
+
+	fixtureFile(t, filepath.Join(in.harness, ".taba-version"), "0.2.13\n", 0644)
+	if got := notice(t, observeVersionSelection(in), VersionRangeExcludesPin); !strings.Contains(got.Text, "0.2.13, outside") || strings.Contains(got.Next, "upgrade") {
+		t.Fatalf("a project pin file outside the project's range: %+v", got)
+	}
+	in.requires = ""
+	fixtureFile(t, filepath.Join(in.harness, legacyPinFile), "0.2.12\n", 0644)
+	if got := notice(t, observeVersionSelection(in), VersionLegacyPinConflict); !strings.HasSuffix(got.Next, " from the project configuration") {
+		t.Fatalf("two pin files in a local project: %+v", got)
+	}
+
+	in.projectRoot = ""
+	for _, name := range []string{".taba-version", legacyPinFile} {
+		if err := os.Remove(filepath.Join(in.harness, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notice(t, observeVersionSelection(in), VersionPinMissing)
+}

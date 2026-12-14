@@ -40,7 +40,7 @@ func localProjectMembers(root, owner string) ([]string, error) {
 			}
 			continue
 		}
-		if registeredWorktree(owner, filepath.Join(dir, "harness")) {
+		if owner != "" && registeredWorktree(owner, filepath.Join(dir, "harness")) {
 			members = append(members, dir)
 		}
 	}

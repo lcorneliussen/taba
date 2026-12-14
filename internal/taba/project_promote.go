@@ -793,6 +793,7 @@ func promoteSteps(plan *InitPlan, p *PromotePlan) {
 		detail = fmt.Sprintf("%s's registry, settings and hooks from %s become the project's, because %s; settings of the others that it lacks are merged in, and nothing is re-asked", p.Name, p.Config, p.ConfigReason)
 	}
 	steps = append(steps, InitStep{Action: "move", Path: config, Detail: detail, Done: exists(filepath.Join(config, "repos.yml"))})
+	steps = append(steps, promoteConfigSteps(p, config)...)
 	if p.Layout == PromoteParent && p.Secrets && p.SharedSecrets {
 		steps = append(steps, InitStep{Action: "merge", Path: filepath.Join(p.Root, ".config"), Detail: "the collection's secrets join the shared folder, which becomes the project's secrets root; identical ones are skipped, links in its worktrees follow, and its own secrets root is removed"})
 	} else if p.Layout == PromoteParent && p.Secrets {
@@ -958,13 +959,20 @@ func applyPromote(plan InitPlan) error {
 		}
 	}
 	config := filepath.Join(root, ".taba", "config")
-	if from := filepath.Join(collection, filepath.FromSlash(j.Config)); exists(from) {
+	from := filepath.Join(collection, filepath.FromSlash(j.Config))
+	if exists(from) && !(exists(config) && onlyBackups(from)) {
 		if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
 			return err
 		}
 		if err := move(from, config); err != nil {
 			return err
 		}
+	}
+	if err := leaveBackupsBehind(config, from); err != nil {
+		return err
+	}
+	if err := adoptTabaConfigName(config); err != nil {
+		return err
 	}
 	if err := rewritePromotedRegistry(config); err != nil {
 		return err
