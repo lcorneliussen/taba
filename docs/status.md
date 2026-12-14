@@ -72,8 +72,7 @@ worktree that cannot be read keeps a row marked `unreadable`; its siblings and
 enlisted PRs still show, `unreadable` in the report names it, and the exit
 status says the result is partial. Ahead and behind
 need not use the same ref. Neither count is a changed-file count or a general
-proof that work needs pushing. Raw counts can remain after squash landing; see
-[squash status](squash-status.md).
+proof that work needs pushing. Raw counts can remain after squash landing.
 
 ## Read PR signals as a sentence
 
@@ -102,7 +101,7 @@ and C/M/R aligned; the merge-slot `✗` carries conflict state without its long
 label. If the complete representation cannot fit, prefix markers retain
 state and identity before optional signals. In the PR table,
 conflict takes priority over draft in STATE. A clean working tree can have a
-conflicting proposed PR merge; see [mergeability](status-mergeability.md).
+conflicting proposed PR merge.
 
 R is the **forge's review summary**, not the separate `taba review` gate.
 Inspect current-head local review trust with `taba review status <repo> <pr>
@@ -203,8 +202,7 @@ its current declined state in the PR's activity log, from the same bounded
 read that dates a Bitbucket merge; `updated_on` never stands in. Unlike a
 merge, a decline can be reopened, so it is dated only when
 `twg` reads with a known credential (a `TWG_BBC_TOKEN` environment token, an
-identified `twg` profile login or a host read credential; see
-[status-auth-cache.md](status-auth-cache.md)). That
+identified `twg` profile login or a host read credential). That
 read is cached under the PR's `updated_on` and serves later runs until a
 reopen or re-decline changes `updated_on` (assumed from Bitbucket's
 last-update field; not verified against a live provider) or the credential
@@ -247,7 +245,11 @@ Color supplies state; SERVICES names the task, its most urgent member state,
 addresses and providers, one line per service. States stay short: `checking`
 while the runner starts and task state is not observable yet, `unknown` when
 the runner could not be read, `config error` for a refused declaration, and
-`no answer`, `login` or `failed` for observed trouble. Readiness begins with a
+`no answer`, `login` or `failed` for observed trouble. An idle task that is
+wanted shows `waiting` while its dependencies are on their way, and `blocked`
+when a dependency will not get ready by itself. `unconfigured` is a task that
+is declared but not imported into this collection's runtime configuration; it
+is neither a failure nor evidence that the task runs. Readiness begins with a
 startup probe; an address with `[public]` says who can reach it, not that it
 is healthy. Provisioned resources are distinct from running services.
 
@@ -275,8 +277,7 @@ Status never restarts, logs in, changes accounts or widens access. Plain
 
 `n` opens explicit next-action choices; the view rechecks status before acting.
 Displaying status does not dispatch an agent prompt. Retirement observations
-separate preservation blockers from unknown coverage; see
-[retirement](retirement.md). `--procs` is a separate view of the processes in the collections' panes.
+separate preservation blockers from unknown coverage. `--procs` is a separate view of the processes in the collections' panes.
 
 ## Freshness, missing facts and controls
 
@@ -317,8 +318,7 @@ a list read is refused, every PR of that repository keeps its last observation,
 `deferred` with the refusal as the reason. When a list read fails, the PRs keep it as `unavailable`. A Bitbucket
 host without a REST credential reads PRs through its CLI only and has no open
 list. Status reads its PRs by number instead, at most once per 90-second cache
-age in a known credential context, and in every pass in an unknown one
-([status-auth-cache.md](status-auth-cache.md)).
+age in a known credential context, and in every pass in an unknown one.
 
 In the collection view, `r` explicitly reads every open-PR list of the pane
 again, even when the lists are still current. It reads a PR on its own only
@@ -532,7 +532,7 @@ does not record merges, repair PR references or move any worktree; with
 `--no-fetch` it changes no Git state at all. The status view's check before it
 runs a selected next step uses the same preview.
 `--cached` preserves the snapshot producer version and age; the live TUI shows
-its own process version. See [version display](status-version.md).
+its own process version.
 
 ### Where a run spends its time
 

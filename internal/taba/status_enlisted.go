@@ -92,7 +92,7 @@ func statusBBDeclineEventTime(raw []byte) string {
 //   - a known credential context (a TWG environment token, a TWG profile
 //     login status identified, or a host read credential), whose cache is
 //     keyed by that credential's identity and dies with it; bb or a TWG
-//     profile status cannot identify is not one (docs/status-auth-cache.md),
+//     profile status cannot identify is not one (docs/forges.md),
 //     and
 //   - a known updated_on (ClosedOn), which keys the log: a reopen or
 //     re-decline changes it, so a log cached for an earlier decline is never

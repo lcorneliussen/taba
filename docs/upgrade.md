@@ -28,7 +28,7 @@ with the pin, and a pin outside its own range is reported as
 | harness `.taba-version` | selector | you, or `taba upgrade` | yes, in the harness |
 | harness `taba.toml` `[compatibility] requires` | range | you, or `taba upgrade` | yes, in the harness |
 | collection `mise.toml` | derived from the pin | `taba env setup`, `taba new`, catch-up, `taba upgrade` | no (generated) |
-| project root `.mise/config.toml` | derived from the pin at the harness default ref | `taba env root`, catch-up, `taba upgrade` ([details](project-root-version.md)) | no (generated) |
+| project root `.mise/config.toml` | derived from the pin at the harness default ref | `taba env root`, catch-up, `taba upgrade` | no (generated) |
 | installed releases | applied state | `mise install` | no |
 | collection `mise.local.toml` | intentional override for this collection | you | no |
 | one-shot or followed dev build | intentional override | `taba dev install`, `taba dev mode` ([details](development.md)) | no |
@@ -116,4 +116,4 @@ error unchanged, and a harness that loads is not refused: `taba doctor` and
 - **Older collections.** A collection created before `mise.toml` was generated
   shows `generated_missing`; `taba env setup` brings it in line.
 - **Status panes.** `taba status` reports the same running-versus-pin drift in
-  its [version notices](status-version.md#version-notices).
+  its version notices.

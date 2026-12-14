@@ -306,3 +306,10 @@ Logins exist only inside the test container. The tests leave default branches
 alone and remove the branches and pull requests they create.
 `WTC_OPENCLAW_KEEP=1` leaves the gateway container running for a look inside
 (with its sandbox containers and state directory), and `TestNotYetCovered` lists what no test reaches yet.
+
+The Control UI's layout checkers (`openclaw-plugin/tools/check-*.mjs`) run in
+Chromium through an existing Playwright installation, for example:
+
+```sh
+node openclaw-plugin/tools/check-fact-cells.mjs <playwright-module> <output-dir>
+```

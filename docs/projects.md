@@ -10,8 +10,7 @@ repository (a directory in the project or a commit of its bare owner). A
 Projects do not depend on the terminal host. The same commands work in herdr,
 in a plain terminal and under OpenClaw. Only the source of the listing changes:
 the gateway's configured projects under OpenClaw or in a sandbox whose
-`WTC_GATEWAY_GIT` names the gateway's service (see
-[sandbox project discovery](sandbox-projects.md)), and local discovery
+`WTC_GATEWAY_GIT` names the gateway's service, and local discovery
 everywhere else.
 
 ## Where a directory sits
