@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -436,5 +437,5 @@ func (c *Context) upgradeRootSelection(result *UpgradeResult) {
 // edgeBuild reports an opt-in edge build of main (docs/edge-builds.md). Edge
 // builds are never pinned, so upgrade refuses them before writing anything.
 func edgeBuild(v *semver.Version) bool {
-	return strings.HasPrefix(v.Prerelease(), "edge.")
+	return slices.Contains(strings.Split(v.Prerelease(), "."), "edge")
 }

@@ -18,7 +18,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
@@ -29,63 +28,108 @@ const sha = "5f525fa5abcdef0123456789abcdef0123456789"
 
 var commitTime = time.Date(2026, 11, 27, 15, 12, 0, 0, time.UTC)
 
-func notes(names ...string) fstest.MapFS {
-	fsys := fstest.MapFS{"unreleased/README.md": {Data: []byte("# Unreleased\n")}}
-	for _, n := range names {
-		fsys[n+".md"] = &fstest.MapFile{Data: []byte("# taba/wtc " + n + "\n")}
-	}
-	return fsys
-}
+func tags(names ...string) []string { return names }
 
-func TestVersionFollowsTheNewestNumberedNotes(t *testing.T) {
-	for _, tc := range []struct {
-		notes []string
-		want  string
+func TestVersionFollowsTheLatestPublishedReleaseInHistory(t *testing.T) {
+	rcs := tags("v0.2.11", "v0.2.12-rc.1", "v0.2.12-rc.2", "v0.2.12-rc.9", "v0.2.12-rc.10")
+	for name, tc := range map[string]struct {
+		ancestors, published []string
+		want                 string
 	}{
-		{[]string{"0.2.9", "0.2.11", "0.2.10"}, "0.2.12-edge.20261127151200.g5f525fa5abcd"},
-		{[]string{"0.2.11", "0.2.12-rc.1"}, "0.2.12-edge.20261127151200.g5f525fa5abcd"},
-		{[]string{"0.2.12-rc.2", "0.2.12"}, "0.2.13-edge.20261127151200.g5f525fa5abcd"},
+		"first edge before any rc":      {tags("v0.2.10", "v0.2.11"), tags("v0.2.10", "v0.2.11"), "0.2.12-0.edge.20261127151200.g5f525fa5abcd"},
+		"rc numbers compare as numbers": {rcs, rcs, "0.2.12-rc.10.edge.20261127151200.g5f525fa5abcd"},
+		"tagged rc not yet published":   {tags("v0.2.12-rc.7", "v0.2.12-rc.8"), tags("v0.2.12-rc.7"), "0.2.12-rc.7.edge.20261127151200.g5f525fa5abcd"},
+		"earlier commit":                {tags("v0.2.11", "v0.2.12-rc.7"), tags("v0.2.11", "v0.2.12-rc.7", "v0.2.12-rc.8"), "0.2.12-rc.7.edge.20261127151200.g5f525fa5abcd"},
+		"after a release":               {tags("v0.2.12-rc.8", "v0.2.12"), tags("v0.2.12-rc.8", "v0.2.12"), "0.2.13-0.edge.20261127151200.g5f525fa5abcd"},
+		"non-numeric prerelease":        {tags("v0.3.0-beta"), tags("v0.3.0-beta"), "0.3.0-beta.0.edge.20261127151200.g5f525fa5abcd"},
+		"other tags are no release": {
+			tags("v0.2.11", "0.2.12", "v0.2", "v0.2.13+build", "V0.2.13", "v0.2.13-rc.1.edge.20261127151200.g5f525fa5abcd", "0.2.12-edge.20261127151200.g5f525fa5abcd", "release-0.3.0"),
+			tags("v0.2.11", "0.2.12", "v0.2", "v0.2.13+build", "V0.2.13", "v0.2.13-rc.1.edge.20261127151200.g5f525fa5abcd", "0.2.12-edge.20261127151200.g5f525fa5abcd", "release-0.3.0"),
+			"0.2.12-0.edge.20261127151200.g5f525fa5abcd",
+		},
 	} {
-		got, err := Version(notes(tc.notes...), sha, commitTime.In(time.FixedZone("x", 3600)))
+		got, err := Version(tc.ancestors, tc.published, sha, commitTime.In(time.FixedZone("x", 3600)))
 		if err != nil || got != tc.want {
-			t.Fatalf("%v: got %q, %v; want %q", tc.notes, got, err, tc.want)
+			t.Errorf("%s: got %q, %v; want %q", name, got, err, tc.want)
 		}
 	}
 }
 
-func TestVersionIsolatesEdgeFromReleasesAndTheirTags(t *testing.T) {
-	edge, err := Version(notes("0.2.11"), sha, commitTime)
+func TestVersionPlacesEdgeBetweenReleaseCandidates(t *testing.T) {
+	published := tags("v0.2.11", "v0.2.12-rc.6", "v0.2.12-rc.7")
+	edge, err := Version(published, published, sha, commitTime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	later, _ := Version(notes("0.2.11"), "0"+sha[1:], commitTime.Add(time.Second))
+	later, _ := Version(published, published, "0"+sha[1:], commitTime.Add(time.Second))
 	v := semver.MustParse(edge)
-	for _, above := range []string{later, "0.2.12-rc.1", "0.2.12"} {
-		if !v.LessThan(semver.MustParse(above)) {
-			t.Fatalf("%s must sort below %s", edge, above)
+	for _, below := range []string{"0.2.11", "0.2.12-rc.7", "0.2.12-rc.7.dev.3"} {
+		if !v.GreaterThan(semver.MustParse(below)) {
+			t.Errorf("%s must sort above %s", edge, below)
 		}
 	}
-	if !v.GreaterThan(semver.MustParse("0.2.11")) || v.Prerelease() == "" {
-		t.Fatalf("%s must be a prerelease above the current release", edge)
+	for _, above := range []string{later, "0.2.12-rc.8", "0.2.12"} {
+		if !v.LessThan(semver.MustParse(above)) {
+			t.Errorf("%s must sort below %s", edge, above)
+		}
+	}
+	for requires, want := range map[string]bool{">=0.2.12-rc.6,<0.3": true, ">=0.2.12-rc.7": true, ">=0.2.12-rc.8": false, ">=0.2.12": false} {
+		c, _ := semver.NewConstraint(requires)
+		c.IncludePrerelease = true
+		if got := c.Check(v); got != want {
+			t.Errorf("%q admits %s: %t, want %t", requires, edge, got, want)
+		}
+	}
+	first, _ := Version(tags("v0.2.11"), tags("v0.2.11"), sha, commitTime)
+	if f := semver.MustParse(first); !f.GreaterThan(semver.MustParse("0.2.11")) || !f.LessThan(semver.MustParse("0.2.12-rc.1")) ||
+		!f.LessThan(semver.MustParse("0.2.12-alpha.1")) {
+		t.Errorf("%s must lie between 0.2.11 and every prerelease of 0.2.12", first)
 	}
 	// The stable/RC workflow publishes v* tags; `upgrade --version` looks up v<version>.
-	if matched, _ := path.Match("v*", edge); matched || !edgeVersion.MatchString(edge) {
-		t.Fatalf("edge tag %s must not look like a release tag", edge)
+	for _, name := range []string{edge, first} {
+		if matched, _ := path.Match("v*", name); matched || !edgeVersion.MatchString(name) {
+			t.Errorf("edge tag %s must not look like a release tag", name)
+		}
 	}
 }
 
-func TestVersionRejectsMissingInputs(t *testing.T) {
-	if _, err := Version(notes("0.2.11"), sha[:12], commitTime); err == nil {
-		t.Fatal("short SHA accepted")
+func TestVersionRejectsInvalidInput(t *testing.T) {
+	published := tags("v0.2.11")
+	for name, tc := range map[string]struct {
+		ancestors, published []string
+		sha                  string
+		when                 time.Time
+		want                 string
+	}{
+		"short SHA":             {published, published, sha[:12], commitTime, "full lowercase SHA"},
+		"uppercase SHA":         {published, published, strings.ToUpper(sha), commitTime, "full lowercase SHA"},
+		"missing commit time":   {published, published, sha, time.Unix(0, 0), "commit time"},
+		"no release in history": {nil, published, sha, commitTime, "no published release"},
+		"nothing published":     {published, nil, sha, commitTime, "no published release"},
+		"only edge tags":        {tags("0.2.12-edge.20261127151200.g5f525fa5abcd"), tags("0.2.12-edge.20261127151200.g5f525fa5abcd"), sha, commitTime, "no published release"},
+	} {
+		if _, err := Version(tc.ancestors, tc.published, tc.sha, tc.when); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %q", name, err, tc.want)
+		}
 	}
-	if _, err := Version(notes("0.2.11"), strings.ToUpper(sha), commitTime); err == nil {
-		t.Fatal("uppercase SHA accepted")
+	dir := t.TempDir()
+	list := filepath.Join(dir, "tags")
+	if err := os.WriteFile(list, []byte("v0.2.11\n\n  v0.2.12-rc.1 \n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := Version(notes("0.2.11"), sha, time.Unix(0, 0)); err == nil {
-		t.Fatal("missing commit time accepted")
+	var out strings.Builder
+	if err := run([]string{"version", "-sha", sha, "-time", fmt.Sprint(commitTime.Unix()), "-ancestors", list, "-published", list}, &out); err != nil ||
+		out.String() != "0.2.12-rc.1.edge.20261127151200.g5f525fa5abcd\n" {
+		t.Errorf("version command: %q, %v", out.String(), err)
 	}
-	if _, err := Version(notes(), sha, commitTime); err == nil {
-		t.Fatal("no numbered notes accepted")
+	for _, args := range [][]string{
+		{"version", "-sha", sha, "-time", "1", "-published", list},
+		{"version", "-sha", sha, "-time", "1", "-ancestors", list},
+		{"version", "-sha", sha, "-time", "1", "-ancestors", filepath.Join(dir, "missing"), "-published", list},
+	} {
+		if err := run(args, &out); err == nil {
+			t.Errorf("%v accepted", args)
+		}
 	}
 }
 
@@ -210,7 +254,7 @@ func dist(t *testing.T, version string, change func(platform string, entries []e
 	return dir
 }
 
-const version = "0.2.12-edge.20261127151200.g5f525fa5abcd"
+const version = "0.2.12-rc.7.edge.20261127151200.g5f525fa5abcd"
 
 func host() string { return runtime.GOOS + "_" + runtime.GOARCH }
 
@@ -299,8 +343,10 @@ func TestVerifyRejectsBrokenPackages(t *testing.T) {
 	if _, err := Verify(dir, "0.2.12", sha, "", host()); err == nil || !strings.Contains(err.Error(), "not an edge version") {
 		t.Errorf("release version: %v", err)
 	}
-	if _, err := Verify(dir, "v"+version, sha, "", host()); err == nil {
-		t.Error("v-prefixed edge tag accepted")
+	for _, name := range []string{"v" + version, "0.2.12-edge.20261127151200.g5f525fa5abcd", "0.2.12-rc.07.edge.20261127151200.g5f525fa5abcd"} {
+		if _, err := Verify(dir, name, sha, "", host()); err == nil || !strings.Contains(err.Error(), "not an edge version") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -516,63 +562,231 @@ func TestEdgeWorkflowNeverCancelsAnotherCommit(t *testing.T) {
 	}
 }
 
-// The skip step finds an edge tag of exactly the source commit, and only that.
+type gitRepo struct {
+	t   *testing.T
+	dir string
+}
+
+func newRepo(t *testing.T) gitRepo {
+	t.Helper()
+	r := gitRepo{t, t.TempDir()}
+	r.git("init", "-q")
+	return r
+}
+
+func (r gitRepo) git(args ...string) string {
+	r.t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+	cmd.Dir = r.dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (r gitRepo) commit(message string) string {
+	r.t.Helper()
+	r.git("commit", "-q", "--allow-empty", "-m", message)
+	return r.git("rev-parse", "HEAD")
+}
+
+func runStep(t *testing.T, script, dir string, env ...string) (string, error) {
+	t.Helper()
+	tmp := t.TempDir()
+	output := filepath.Join(tmp, "output")
+	cmd := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GITHUB_OUTPUT="+output, "RUNNER_TEMP="+tmp, "GITHUB_REPOSITORY=o/taba")
+	for k, v := range readYAML(t, ".github/workflows/edge.yml")["env"].(map[string]any) {
+		cmd.Env = append(cmd.Env, k+"="+fmt.Sprint(v))
+	}
+	cmd.Env = append(cmd.Env, env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), err
+	}
+	data, err := os.ReadFile(output)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return string(data), err
+}
+
+func fakeBin(t *testing.T, scripts map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range scripts {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return "PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")
+}
+
+func workflowJob(t *testing.T, name string) map[string]any {
+	t.Helper()
+	return readYAML(t, ".github/workflows/edge.yml")["jobs"].(map[string]any)[name].(map[string]any)
+}
+
 func TestEdgeWorkflowSkipFindsTheCommitsEdgeTag(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the step is a bash script")
 	}
-	script := fmt.Sprint(step(t, readYAML(t, ".github/workflows/edge.yml")["jobs"].(map[string]any)["evidence"].(map[string]any), "published")["run"])
-	repo := t.TempDir()
-	git := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
-		cmd.Dir = repo
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	git("init", "-q")
-	git("commit", "-q", "--allow-empty", "-m", "source")
-	source := git("rev-parse", "HEAD")
-	git("commit", "-q", "--allow-empty", "-m", "other")
-	other := git("rev-parse", "HEAD")
+	script := fmt.Sprint(step(t, workflowJob(t, "evidence"), "published")["run"])
+	repo := newRepo(t)
+	source := repo.commit("source")
+	other := repo.commit("other")
 	skip := func() string {
 		t.Helper()
-		output := filepath.Join(t.TempDir(), "output")
-		cmd := exec.Command("bash", "-e", "-c", script)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "SHA="+source, "GITHUB_OUTPUT="+output)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("skip step: %v\n%s", err, out)
-		}
-		data, err := os.ReadFile(output)
-		if errors.Is(err, os.ErrNotExist) {
-			return ""
-		}
+		got, err := runStep(t, script, repo.dir, "SHA="+source)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("skip step: %v\n%s", err, got)
 		}
-		return string(data)
+		return got
 	}
 
 	if got := skip(); got != "" {
 		t.Fatalf("no edge tag yet, step wrote %q", got)
 	}
-	ownVersion, err := Version(notes("0.2.11"), source, commitTime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherVersion, _ := Version(notes("0.2.11"), other, commitTime)
-	for _, tag := range []string{otherVersion, "v0.2.12", ownVersion + "-x", "0.2.12-rc.1"} {
-		git("tag", tag, other)
+	own := "0.2.12-rc.7.edge.20261127151200.g" + source[:12]
+	for _, tag := range []string{"0.2.12-rc.7.edge.20261127151200.g" + other[:12], "v0.2.12", "v" + own, own + "-x", own + "0", "0.2.12-rc.1", "x0.2.12-edge.20261127151200.g" + source[:12]} {
+		repo.git("tag", tag, other)
 	}
 	if got := skip(); got != "" {
-		t.Fatalf("only other commits' tags exist, step wrote %q", got)
+		t.Fatalf("only other commits' and non-edge tags exist, step wrote %q", got)
 	}
-	git("tag", ownVersion, source)
-	if got := skip(); got != "tag="+ownVersion+"\n" {
-		t.Fatalf("published commit: step wrote %q, want tag=%s", got, ownVersion)
+	for _, tag := range []string{"0.2.12-edge.20261127151200.g" + source[:12], own, "0.2.13-0.edge.20261127151200.g" + source[:12]} {
+		repo.git("tag", tag, source)
+		if got := skip(); got != "tag="+tag+"\n" {
+			t.Fatalf("published commit: step wrote %q, want tag=%s", got, tag)
+		}
+		repo.git("tag", "-d", tag)
 	}
+}
+
+func TestEdgeWorkflowPublishesOneEdgeBuildPerCommit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the step is a bash script")
+	}
+	script := fmt.Sprint(step(t, workflowJob(t, "publish"), "Refuse an existing edge tag")["run"])
+	version := "0.2.12-rc.8.edge.20261127151200.g" + sha[:12]
+	refuse := func(existing ...string) (string, error) {
+		t.Helper()
+		dir := t.TempDir()
+		list := filepath.Join(dir, "tags")
+		if err := os.WriteFile(list, []byte(strings.Join(existing, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gh := `case "$*" in
+*"git/ref/tags/` + version + `"*) grep -qx '` + version + `' '` + list + `' ;;
+'api --paginate repos/o/taba/git/matching-refs/tags/ --jq .[].ref | ltrimstr("refs/tags/")') cat '` + list + `' ;;
+*) echo "unexpected gh $*" >&2; exit 2 ;;
+esac
+`
+		return runStep(t, script, dir, fakeBin(t, map[string]string{"gh": gh}), "VERSION="+version, "SHA="+sha)
+	}
+	for _, existing := range [][]string{
+		nil,
+		{"v0.2.12-rc.8", "0.2.12-rc.7.edge.20261127151200.g0" + sha[1:12], "v" + version},
+	} {
+		if out, err := refuse(existing...); err != nil {
+			t.Errorf("%v: refused: %v\n%s", existing, err, out)
+		}
+	}
+	for _, existing := range []string{version, "0.2.12-rc.7.edge.20261127151200.g" + sha[:12], "0.2.12-edge.20261127151200.g" + sha[:12]} {
+		if out, err := refuse("v0.2.12-rc.8", existing); err == nil || !strings.Contains(out, "never replaced") {
+			t.Errorf("%s exists, publication not refused: %v\n%s", existing, err, out)
+		}
+	}
+}
+
+func TestEdgeWorkflowNamesTheBuildAfterItsPublishedRelease(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the step is a bash script")
+	}
+	if testing.Short() {
+		t.Skip("builds tools/edge-release with the Go toolchain")
+	}
+	tool := filepath.Join(t.TempDir(), "edge-release")
+	if out, err := exec.Command("go", "build", "-o", tool, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	pkg := workflowJob(t, "package")
+	steps := pkg["steps"].([]any)
+	if first := steps[0].(map[string]any); first["id"] != "releases" {
+		t.Errorf("the release list must be read before any step runs the commit's code, not after %v", first)
+	}
+	for _, s := range steps[1:] {
+		if env, _ := s.(map[string]any)["env"].(map[string]any); env["GH_TOKEN"] != nil {
+			t.Errorf("only the release list may hold the token: %v", s)
+		}
+	}
+	script := fmt.Sprint(step(t, pkg, "releases")["run"]) + "\n" + fmt.Sprint(step(t, pkg, "version")["run"])
+	if with := step(t, pkg, "actions/checkout@11d5960a326750d5838078e36cf38b85af677262")["with"].(map[string]any); with["fetch-depth"] != 0 || with["fetch-tags"] != true {
+		t.Errorf("package must fetch the commit's history and tags: %v", with)
+	}
+	repo := newRepo(t)
+	stable := repo.commit("0.2.11")
+	repo.git("tag", "v0.2.11")
+	afterStable := repo.commit("first change")
+	rc7 := repo.commit("0.2.12-rc.7")
+	repo.git("tag", "v0.2.12-rc.7")
+	repo.git("tag", "0.2.12-edge.20261127151200.g"+rc7[:12])
+	rc8 := repo.commit("0.2.12-rc.8")
+	repo.git("tag", "v0.2.12-rc.8")
+
+	published := filepath.Join(t.TempDir(), "published")
+	bin := fakeBin(t, map[string]string{
+		"gh": `case "$*" in
+'api --paginate repos/o/taba/releases?per_page=100 --jq .[] | select(.draft | not) | .tag_name') cat '` + published + `' ;;
+*) echo "unexpected gh $*" >&2; exit 2 ;;
+esac
+`,
+		"go": `[ "$1 $2" = "run ./tools/edge-release" ] || exit 2
+shift 2
+exec '` + tool + `' "$@"
+`,
+	})
+	name := func(commit string, releases ...string) string {
+		t.Helper()
+		if err := os.WriteFile(published, []byte(strings.Join(releases, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		repo.git("checkout", "-q", "--detach", commit)
+		out, err := runStep(t, script, repo.dir, bin)
+		if err != nil {
+			t.Fatalf("name step: %v\n%s", err, out)
+		}
+		version := strings.TrimPrefix(strings.Split(out, "\n")[1], "version=")
+		when := time.Unix(mustInt(t, repo.git("show", "-s", "--format=%ct", commit)), 0).UTC().Format("20060102150405")
+		return strings.Replace(version, when, "<time>", 1)
+	}
+	for _, tc := range []struct {
+		commit   string
+		releases []string
+		want     string
+	}{
+		{stable, []string{"v0.2.11"}, "0.2.12-0.edge.<time>.g" + stable[:12]},
+		{afterStable, []string{"v0.2.11", "v0.2.12-rc.7", "v0.2.12-rc.8"}, "0.2.12-0.edge.<time>.g" + afterStable[:12]},
+		{rc7, []string{"v0.2.11", "v0.2.12-rc.7", "0.2.12-edge.20261127151200.g" + rc7[:12]}, "0.2.12-rc.7.edge.<time>.g" + rc7[:12]},
+		{rc8, []string{"v0.2.11", "v0.2.12-rc.7"}, "0.2.12-rc.7.edge.<time>.g" + rc8[:12]},
+		{rc8, []string{"v0.2.11", "v0.2.12-rc.7", "v0.2.12-rc.8"}, "0.2.12-rc.8.edge.<time>.g" + rc8[:12]},
+	} {
+		if got := name(tc.commit, tc.releases...); got != tc.want {
+			t.Errorf("%s with %v: got %s, want %s", tc.commit[:7], tc.releases, got, tc.want)
+		}
+	}
+	if out, err := runStep(t, script, repo.dir, bin); err != nil || !strings.HasPrefix(out, "sha="+rc8+"\n") {
+		t.Errorf("step output %q, %v", out, err)
+	}
+}
+
+func mustInt(t *testing.T, s string) int64 {
+	t.Helper()
+	var n int64
+	if _, err := fmt.Sscan(s, &n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
