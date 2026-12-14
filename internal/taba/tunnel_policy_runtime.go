@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -105,7 +106,66 @@ func (c *Context) effectiveTunnels(plan *runtimeManifest) ([]tunnelEffectiveEntr
 	if err != nil {
 		return nil, err
 	}
-	return effectiveTunnelPolicy(project, collection, declaredTunnelServices(plan))
+	entries, err := effectiveTunnelPolicy(project, collection, declaredTunnelServices(plan))
+	if err != nil {
+		return nil, err
+	}
+	return c.withoutAbsentInheritedTunnels(entries), nil
+}
+
+func (c *Context) withoutAbsentInheritedTunnels(entries []tunnelEffectiveEntry) []tunnelEffectiveEntry {
+	repoNames := func(repo string) []string {
+		if registered, err := c.Repository(repo); err == nil {
+			return append(registered.Names(), repo)
+		}
+		return []string{repo}
+	}
+	names := []string{}
+	for _, e := range entries {
+		if e.Scope == "project" {
+			names = append(names, repoNames(e.Key.Repo)...)
+		}
+	}
+	if len(names) == 0 {
+		return entries
+	}
+	identities := c.prRepositories(names...)
+	uninspected := func(repo string) bool {
+		for _, name := range repoNames(repo) {
+			for _, dir := range []string{name, "ext." + name} {
+				inspected := slices.ContainsFunc(identities[dir], func(identity *prRepository) bool { return slices.Contains(identity.dirs, dir) })
+				if _, err := os.Lstat(filepath.Join(c.Collection, dir)); err == nil && !inspected {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	absent := map[tunnelKey]bool{}
+	for _, e := range entries {
+		if identity, err := identities.resolve(e.Key.Repo); e.Scope == "project" && err == nil && (identity == nil || identity.dir() == "") && !uninspected(e.Key.Repo) {
+			absent[e.Key] = true
+		}
+	}
+	if len(absent) == 0 {
+		return entries
+	}
+	state, err := c.readTunnelJournal()
+	if err != nil {
+		return entries
+	}
+	for _, saved := range state.Entries {
+		if saved.needsCleanup() {
+			delete(absent, saved.Key)
+		}
+	}
+	kept := make([]tunnelEffectiveEntry, 0, len(entries))
+	for _, e := range entries {
+		if !absent[e.Key] {
+			kept = append(kept, e)
+		}
+	}
+	return kept
 }
 
 // declaredTunnelServices is the set of <repo>/<service> a plan declares: the
