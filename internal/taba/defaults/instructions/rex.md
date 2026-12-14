@@ -8,25 +8,28 @@ trim and retirement. This guide lists only what differs. Like herdr, it is
 
 ## When taba uses Rex
 
-Each collection records the runtime it was last opened in, and every taba
-command, run from anywhere, finds it there. `taba open --runtime rex` (or `herdr`) opens a collection in that
-runtime and records it, so herdr and Rex collections live side by side.
-A collection that still has a workspace in the other runtime is refused:
-close it there first, since a running agent cannot move.
+`taba open --runtime rex` opens the current collection in Rex and remembers
+that choice. Use `--runtime herdr` to switch back. Close the collection's
+workspace in the previous runtime first. A running agent cannot move.
 
-A collection without a record follows the machine default, which is herdr
-except:
+To make Rex the default for one project, set `TABA_MULTIPLEXER=rex` in
+that project's machine settings file under `$TABA_CONFIG_ROOT`. Use
+`wtc.env` if it exists, otherwise `taba.env`. This default applies only to
+collections with no recorded runtime. To preview a switch, run
+`taba open <collection> --runtime rex --dry-run`. Once the old workspace
+is closed, run it again without `--dry-run`.
 
-- with `WTC_MULTIPLEXER=rex`, in the environment or the machine settings
-  file (`WTC_MULTIPLEXER=herdr` chooses herdr);
-- in a Rex terminal (`REX_BLOCK` set) on a machine without herdr on `PATH`.
+Set `TABA_MULTIPLEXER` to `herdr` or `rex`. Other nonempty values are
+errors. A nonempty environment value overrides the settings file. With
+compatibility enabled, `WTC_MULTIPLEXER` still works. Without a setting,
+taba chooses herdr unless it runs in a Rex terminal (`REX_BLOCK` set)
+without herdr on `PATH`.
 
-Any other value of `WTC_MULTIPLEXER` is an error. `taba host` prints where
-the caller runs (`rex` in a Rex terminal), not where a collection is open.
-`taba new` opens the new collection in the runtime of the collection it was
-run from and records it. Catch-up and `taba upgrade --rollout` reach each
-collection in its own runtime. A Rex terminal taba did not open counts as a
-plain terminal, so an ad-hoc collection retires in place there.
+`taba host` reports the host for the caller and ignores the collection's
+recorded runtime. `taba new --open` uses the source collection's runtime
+and records it for the new collection. Catch-up and `taba upgrade --rollout`
+reach each collection in its own runtime. A Rex terminal taba did not open
+counts as a plain terminal, so an ad-hoc collection retires in place there.
 `taba retire <other>` closes the collection's workspace in its runtime and
 removes the record with the folder.
 
@@ -56,7 +59,7 @@ such a session, because its agent still runs there: close it
 
 Wide, narrow, `auto`, `--add`, `--full`, `--trim`, `--list` and `--dry-run`
 behave as in herdr. `auto` measures the Rex window taba runs in and picks
-narrow below `WTC_LAYOUT_NARROW_AT`; run from anywhere else, it picks wide.
+narrow below `TABA_LAYOUT_NARROW_AT`. From anywhere else, it picks wide.
 
 Every pane taba creates starts in the collection root with the collection's
 environment, the same values a herdr workspace gets. A Rex terminal takes no
