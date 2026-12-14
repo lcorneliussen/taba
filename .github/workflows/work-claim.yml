@@ -13,7 +13,7 @@ on:
         type: choice
         options: [claim, edit, renew, release, take-over]
       lease:
-        description: Current claim ID (zero for a new claim)
+        description: Current lease ID (zero for a new claim or edit)
         required: true
         type: string
       revision:

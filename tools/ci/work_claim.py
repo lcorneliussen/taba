@@ -31,6 +31,23 @@ def number(value, zero=False):
     return value
 
 
+def failure(path, stderr):
+    reason = "Check your network connection and gh auth status."
+    message = stderr.lower()
+    if "rate limit" in message or "http 429" in message:
+        reason = "GitHub rate limit reached. Wait for it to reset."
+    elif "http 401" in message or "gh auth login" in message:
+        reason = "Run gh auth status and sign in to GitHub."
+    elif "http 403" in message:
+        reason = "Check write access and token permissions."
+    elif "http 404" in message:
+        if path.endswith("/labels/" + PROGRESS):
+            reason = f"An administrator must make the {PROGRESS} label available first."
+        else:
+            reason = "Check the repository, item or workflow name and your access."
+    return RuntimeError(f"GitHub request failed for {path}. {reason} Check status before repeating a write.")
+
+
 def api(path, body=None, method="POST", pages=False):
     args = ["gh", "api", "--hostname", "github.com", path,
             "-H", "X-GitHub-Api-Version: 2026-03-10"]
@@ -41,16 +58,18 @@ def api(path, body=None, method="POST", pages=False):
     result = subprocess.run(args, text=True, capture_output=True, timeout=60,
                             input=json.dumps(body) if body is not None else None)
     if result.returncode:
-        raise RuntimeError(f"GitHub request failed for {path}. Recheck status before retrying.")
+        raise failure(path, result.stderr)
+    if not result.stdout.strip():
+        raise RuntimeError(f"No response body for {path}. Check status before repeating a write.")
     data = json.loads(result.stdout)
     return [c for page in data for c in page] if pages else data
 
 
 def now():
-    return datetime.now(timezone.utc).strftime(STAMP)
+    return datetime.now(timezone.utc).replace(microsecond=0)
 
 
-def read_record(comments, at):
+def read_record(comments, at, url):
     records = []
     for c in comments:
         body = (c["body"] or "").strip()
@@ -60,7 +79,7 @@ def read_record(comments, at):
                 continue
             match = RECORD.fullmatch(body)
             if not match:
-                raise Conflict("Unrecognized workflow claim. Inspect the item.")
+                raise Conflict(f"Unrecognized workflow claim. Inspect {url}#issuecomment-{c['id']}.")
             purpose, lease, actor, revision, state, expires = match.groups()
             datetime.strptime(expires, STAMP)
             if state == "claimed" and expires <= at:
@@ -68,9 +87,10 @@ def read_record(comments, at):
             records.append(dict(purpose=purpose.lower(), lease=lease, actor=actor, revision=revision, state=state,
                                 expires=expires, comment=number(str(c["id"]))))
         elif c.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR"):
-            if re.match(r"(work )?claim:", body, re.I) and not re.search(
-                    r"\bState: released\.(?: Expires: \S+)?$", body, re.I):
-                raise Conflict("Manual claim present. Check with the writer before proceeding.")
+            if re.match(r"(work )?claim(?: \(advisory\))?:", body, re.I) and not re.search(
+                    r"\bState:\s*released(?:\.(?: Expires: \S+)?| [—–-] .+)$", body, re.I):
+                raise Conflict(f"Manual claim at {url}#issuecomment-{c['id']}. "
+                               "Ask the writer to end that comment with 'State: released.' when finished.")
     if len(records) > 1:
         raise Conflict("Multiple workflow claims. Reconcile them before writing.")
     return records[0] if records else dict(state="unclaimed", revision="0", lease="0")
@@ -81,10 +101,10 @@ def snapshot(repo, item):
     issue = api(path)
     comments = api(path + "/comments?per_page=100", pages=True)
     if issue["repository_url"].lower() != f"https://api.github.com/repos/{repo}".lower():
-        raise Conflict("Repository changed. Check the destination first.")
+        raise Conflict("Repository renamed or item transferred. Verify the destination and rerun status there.")
     if str(issue["number"]) != item or len(comments) != issue["comments"]:
-        raise Conflict("Item or comment count changed. Refresh first.")
-    claim = read_record(comments, now())
+        raise Conflict(f"Item or comment count changed. Rerun work_claim.py {repo} {item} status.")
+    claim = read_record(comments, now().strftime(STAMP), f"https://github.com/{repo}/issues/{item}")
     pr = "pull_request" in issue
     progress = any(label["name"] == PROGRESS for label in issue["labels"])
     needs_check = claim["state"] == "expired" or (
@@ -95,14 +115,14 @@ def snapshot(repo, item):
 
 def check(old, operation, actor, lease, revision, checked=False):
     if operation not in OPERATIONS or old["revision"] != revision:
-        raise Conflict("Request is invalid or out of date. Refresh first.")
+        raise Conflict("Request is invalid or out of date. Run status and use the current revision.")
     if operation != "release" and not old["open"]:
         raise Conflict("Item is closed.")
     if operation in START:
         if lease != "0" or old["state"] not in ("unclaimed", "released"):
             raise Conflict("Already claimed. Check status and contact the writer.")
     elif lease != old["lease"] or old["state"] not in ("claimed", "expired"):
-        raise Conflict("Claim ID no longer owns this item.")
+        raise Conflict("Lease ID no longer owns this item.")
     elif operation == "take-over":
         if old["state"] != "expired":
             raise Conflict("Claim is still active.")
@@ -123,7 +143,7 @@ def update(repo, inputs, actor, run):
     purpose = op if op in START else old["purpose"]
     lease = run if op in START + ("take-over",) else old["lease"]
     state = "released" if op == "release" else "claimed"
-    expires = datetime.now(timezone.utc)
+    expires = now()
     if state == "claimed":
         expires += timedelta(minutes=15) if purpose == "edit" else timedelta(hours=4)
     text = (f"{purpose.title()}: session-{lease}. <!-- work-claim:v1 actor={actor} revision={run} --> "
@@ -175,17 +195,20 @@ def dispatch(repo, inputs):
     if not result.get("workflow_run_id"):
         raise RuntimeError("Dispatch returned no run ID. Recheck status before retrying.")
     run = number(str(result["workflow_run_id"]))
-    print(f"Watching claim run {run}", file=sys.stderr, flush=True)
+    url = f"https://github.com/{repo}/actions/runs/{run}"
+    print(f"Watching {url}", file=sys.stderr, flush=True)
     deadline = time.monotonic() + 240
     while time.monotonic() < deadline:
         status = api(f"{base}/actions/runs/{run}")
         if status["status"] == "completed":
             if status["conclusion"] != "success":
-                raise Conflict(f"Run {run} did not succeed. Recheck status.")
+                raise Conflict(f"Run did not succeed. See {url} and recheck status.")
             state = "released" if inputs["operation"] == "release" else "claimed"
             return confirm(repo, inputs["item"], run, state)
         time.sleep(5)
-    raise RuntimeError(f"Run {run} still pending. Recheck status before proceeding.")
+    lease = run if inputs["operation"] in START + ("take-over",) else inputs["lease"]
+    raise RuntimeError(f"Still waiting for {url}. Check status after it finishes. "
+                       f"If successful, the lease ID for this request is {lease}.")
 
 
 def client(argv):
@@ -197,7 +220,7 @@ def client(argv):
     parser.add_argument("repo", metavar="OWNER/REPO")
     parser.add_argument("item", type=number)
     parser.add_argument("operation", choices=("status",) + OPERATIONS, default="status", nargs="?")
-    parser.add_argument("--lease", type=number, help="claim ID returned when acquiring this item")
+    parser.add_argument("--lease", type=number, help="lease ID returned when acquiring this item")
     parser.add_argument("--checked-owner", action="store_true",
                         help="confirm no competing writer after checking linked work")
     parser.add_argument("--apply", action="store_true", help="dispatch on GitHub and verify the result")

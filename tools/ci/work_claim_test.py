@@ -24,6 +24,7 @@ class WorkClaimTest(unittest.TestCase):
         self.writes = []
         self.failure = None
         self.lost = False
+        self.next_run = 50
         self.stub = patch.object(claim, "api", side_effect=self.github)
         self.stub.start()
         self.addCleanup(self.stub.stop)
@@ -43,13 +44,15 @@ class WorkClaimTest(unittest.TestCase):
                 return {"name": claim.PROGRESS}
             if path == BASE:
                 return {"default_branch": "trunk"}
-            if path == BASE + "/actions/runs/50":
+            if path == BASE + f"/actions/runs/{self.next_run - 1}":
                 return dict(status="completed", conclusion="success")
         self.writes.append((path, method, body))
         if path == BASE + "/actions/workflows/work-claim.yml/dispatches":
             self.assertEqual(body["ref"], "trunk")
-            self.execute(body["inputs"], "50")
-            return {"workflow_run_id": 50}
+            run = self.next_run
+            self.next_run += 1
+            self.execute(body["inputs"], str(run))
+            return {"workflow_run_id": run}
         if path == ITEM + "/comments" and method == "POST":
             if not self.lost:
                 self.comments.append(dict(user=BOT, id=60, **body))
@@ -114,7 +117,8 @@ class WorkClaimTest(unittest.TestCase):
 
     def test_expiry_requires_explicit_handoff(self):
         old = self.start()
-        with patch.object(claim, "now", return_value=old["expires"]):
+        expiry = datetime.strptime(old["expires"], claim.STAMP).replace(tzinfo=timezone.utc)
+        with patch.object(claim, "now", return_value=expiry):
             self.assertEqual(self.command()["state"], "expired")
             for args in (("claim",), ("--lease", "10"), ("renew", "--lease", "10"),
                          ("take-over", "--lease", "10")):
@@ -145,10 +149,8 @@ class WorkClaimTest(unittest.TestCase):
             self.command("claim", "--checked-owner")
 
     def test_edit_reservation_excludes_other_writers_without_starting_work(self):
-        edited = self.execute(self.command("edit")["inputs"], "10")
+        self.execute(self.command("edit")["inputs"], "10")
         self.assertEqual(self.command("--lease", "10")["purpose"], "edit")
-        expires = datetime.strptime(edited["expires"], claim.STAMP).replace(tzinfo=timezone.utc)
-        self.assertLessEqual(expires - datetime.now(timezone.utc), timedelta(minutes=15))
         for operation in ("edit", "claim"):
             with self.assertRaises(claim.Conflict):
                 self.command(operation)
@@ -159,6 +161,19 @@ class WorkClaimTest(unittest.TestCase):
         self.assertTrue(self.comments[0]["body"].startswith("Edit:"))
         self.assertTrue(self.execute(self.command("claim")["inputs"], "13")["progress"])
         self.assertEqual(len(self.comments), 1)
+
+    def test_exact_lifetimes_and_renewal(self):
+        start = datetime(2026, 12, 31, 23, 55, tzinfo=timezone.utc)
+        for op, minutes in (("claim", 240), ("edit", 15)):
+            self.comments.clear()
+            self.issue["labels"].clear()
+            with self.subTest(op=op), patch.object(claim, "now", return_value=start) as clock:
+                first = self.execute(self.command(op)["inputs"], "10")
+                expiry = start + timedelta(minutes=minutes)
+                self.assertEqual(first["expires"], expiry.strftime(claim.STAMP))
+                clock.return_value += timedelta(minutes=6)
+                renewed = self.execute(self.command("renew", "--lease", "10")["inputs"], "11")
+                self.assertEqual(renewed["expires"], (expiry + timedelta(minutes=6)).strftime(claim.STAMP))
 
     def test_existing_assignment_or_progress_requires_owner_check(self):
         with self.subTest("assigned"):
@@ -172,9 +187,12 @@ class WorkClaimTest(unittest.TestCase):
                 self.command("edit")
 
     def test_manual_claim_and_extra_bot_records_block_writes(self):
-        manual = dict(user={"id": 7}, body="Claim: writer. State: claimed.", author_association="OWNER")
+        manual = dict(id=45, user={"id": 7}, body="Claim: writer. State: claimed.", author_association="OWNER")
         self.comments.append(manual)
-        with self.assertRaisesRegex(claim.Conflict, "Manual"):
+        with self.assertRaisesRegex(claim.Conflict, "Manual.*#issuecomment-45"):
+            self.command("claim")
+        manual["body"] = "Work claim (advisory): writer. State: in review."
+        with self.assertRaisesRegex(claim.Conflict, "State: released"):
             self.command("claim")
         manual["body"] = "Claim: writer. State: released. Expires: 2001-01-01T00:00:00Z"
         self.start()
@@ -217,6 +235,32 @@ class WorkClaimTest(unittest.TestCase):
         self.assertEqual(len(self.writes), 3)
         with self.assertRaisesRegex(claim.Conflict, "verify"):
             claim.confirm(REPO, "42", "49", "claimed")
+        released = self.command("release", "--lease", "50", "--apply")
+        self.assertEqual((released["state"], released["revision"]), ("released", "51"))
+        self.assertEqual(len(self.comments), 1)
+
+    def test_changed_comment_count_and_close_during_write(self):
+        with patch.object(claim, "api", side_effect=[dict(self.issue, comments=1), []]):
+            with self.assertRaisesRegex(claim.Conflict, "comment count changed"):
+                self.command("claim")
+        self.assertEqual(self.writes, [])
+
+        def close_on_write(*args, **kwargs):
+            result = self.github(*args, **kwargs)
+            if args[0] == ITEM + "/comments":
+                self.issue["state"] = "closed"
+            return result
+        with patch.object(claim, "api", side_effect=close_on_write):
+            with self.assertRaisesRegex(claim.Conflict, "Item closed"):
+                self.start()
+
+    def test_error_reasons_do_not_repeat_untrusted_text(self):
+        for cause, hint in (("HTTP 401", "sign in"), ("HTTP 403", "permissions"),
+                            ("HTTP 404", "access"), ("HTTP 429", "rate limit")):
+            msg = str(claim.failure(ITEM, f"untrusted response ({cause})"))
+            self.assertIn(hint, msg)
+            self.assertNotIn("untrusted", msg)
+        self.assertIn("label", str(claim.failure(BASE + "/labels/" + claim.PROGRESS, "HTTP 404")))
 
     def test_cancelled_dispatch_and_lost_response_do_not_grant_a_claim(self):
         for response, error in (({}, RuntimeError), ({"workflow_run_id": 41}, claim.Conflict)):
