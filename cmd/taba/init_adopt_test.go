@@ -728,7 +728,10 @@ func TestAttachReusesRegisteredProjectRepository(t *testing.T) {
 		t.Fatalf("harness did not reuse the project owner: %s", common)
 	}
 	git(t, root, "--git-dir="+owner, "rev-parse", "--verify", "owner-marker")
-	if after := gitState(t, checkout); after != before {
-		t.Fatalf("existing project checkout changed: before %q, after %q", before, after)
+	if _, err := os.Lstat(checkout); !os.IsNotExist(err) {
+		t.Fatalf("the project repository is still checked out beside harness: %v", err)
+	}
+	if after := gitState(t, harness); after != before {
+		t.Fatalf("the existing project checkout did not become harness unchanged: before %q, after %q", before, after)
 	}
 }
