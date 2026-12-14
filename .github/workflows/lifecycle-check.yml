@@ -1,0 +1,143 @@
+name: Lifecycle check
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit to build and check, e.g. a release cutoff; empty means the selected branch
+        required: false
+        type: string
+      version:
+        description: Version to build the commit as, e.g. the release being cut; empty means an edge version of the commit
+        required: false
+        type: string
+      release:
+        description: Published release tag to check instead of a build, e.g. v0.2.12-rc.8
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build and check; empty means the caller's commit
+        required: false
+        type: string
+      version:
+        description: Version to build the commit as, e.g. the release being cut; empty means an edge version of the commit
+        required: false
+        type: string
+      release:
+        description: Published release tag to check instead of a build
+        required: false
+        type: string
+      mode:
+        description: 'check, or canary: check that the published v0.2.12-rc.7 still fails at #754 and #762'
+        required: false
+        type: string
+        default: check
+    outputs:
+      result:
+        description: pass, fail or incomplete; error when the check wrote no report or did not run
+        value: ${{ jobs.check.outputs.result }}
+  pull_request:
+    paths:
+      - tools/lifecycle-check/**
+      - .github/workflows/lifecycle-check.yml
+permissions:
+  contents: read
+concurrency:
+  group: lifecycle-check-${{ github.event_name }}-${{ inputs.release || inputs.ref || github.ref }}-${{ inputs.version }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    if: inputs.mode != 'canary' && (inputs.mode || github.event_name != 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      result: ${{ steps.run.outputs.result || 'error' }}
+    steps:
+      - name: Accept only the modes this workflow has
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          case "${MODE:-check}" in
+            check) ;;
+            *) echo "::error::mode must be check or canary, not '$MODE'"; exit 1 ;;
+          esac
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check out the commit to build
+        if: ${{ !inputs.release }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: build
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: bash tools/lifecycle-check/fetch-release.sh "$RELEASE" "$RUNNER_TEMP/release"
+      - name: Run the lifecycle check
+        id: run
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          go build -o "$RUNNER_TEMP/lifecycle-check" ./tools/lifecycle-check
+          if [ -n "${BINARY:-}" ]; then target=(-binary "$BINARY"); else target=(-source build ${VERSION:+-version "$VERSION"}); fi
+          set +e
+          "$RUNNER_TEMP/lifecycle-check" "${target[@]}" -json "$RUNNER_TEMP/lifecycle-check.json" -summary "$GITHUB_STEP_SUMMARY"
+          code=$?
+          set -e
+          result="$(jq -r .result "$RUNNER_TEMP/lifecycle-check.json" 2>/dev/null || echo error)"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lifecycle-check
+          path: ${{ runner.temp }}/lifecycle-check.json
+          if-no-files-found: ignore
+          retention-days: 14
+  canary:
+    if: inputs.mode == 'canary' || (github.event_name == 'pull_request' && !inputs.mode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the pull request commit as the check job does
+        run: |
+          go build -o "$RUNNER_TEMP/lifecycle-check" ./tools/lifecycle-check
+          "$RUNNER_TEMP/lifecycle-check" -source . -build "$RUNNER_TEMP/taba-pr"
+          "$RUNNER_TEMP/taba-pr" --version
+      - name: Fetch v0.2.12-rc.7
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/lifecycle-check/fetch-release.sh v0.2.12-rc.7 "$RUNNER_TEMP/release"
+      - name: 'The check fails v0.2.12-rc.7 at #754 and #762'
+        run: |
+          set +e
+          "$RUNNER_TEMP/lifecycle-check" -binary "$BINARY" -json "$RUNNER_TEMP/rc7.json" -summary "$GITHUB_STEP_SUMMARY"
+          code=$?
+          set -e
+          result="$(jq -r .result "$RUNNER_TEMP/rc7.json")"
+          [ "$code" -eq 1 ] && [ "$result" = fail ] || { echo "::error::expected exit 1 and result fail, got $code and $result"; exit 1; }
+          for want in fresh/member-status:754 fresh/member-catch-up:754 attach-map/attach:762; do
+            step="${want%:*}" issue="${want#*:}"
+            jq -e --arg step "$step" --argjson issue "$issue" \
+              'any(.findings[]; .step == $step and .check == "known-failure" and (.issues | index($issue)))' \
+              "$RUNNER_TEMP/rc7.json" >/dev/null || { echo "::error::no #$issue finding at $step"; exit 1; }
+          done

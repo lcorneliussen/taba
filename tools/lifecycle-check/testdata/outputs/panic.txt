@@ -1,0 +1,2 @@
+goroutine 1 [running]:
+panic: runtime error: synthetic

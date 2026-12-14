@@ -1,0 +1,1 @@
+taba: this local project has its own configuration (.taba/config/.harness-repos), which would stop applying once the project repository's takes over; move it into the project repository first
