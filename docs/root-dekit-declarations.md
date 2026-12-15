@@ -92,10 +92,10 @@ There is no precedence and no overlay.
 `dekit.yaml` may itself load `.harness/dekit.tasks.yaml`. Loaded without `at`, the
 file is read once, as part of the `dekit.yaml` tree, with dekit's rules for paths
 and dependencies. Loaded at a mount, it is an error, because taba also reads that
-file at the repository root. dekit refuses `x-wtc` in any file it loads, so a
+file at the repository root. dekit refuses `x-taba` in any file it loads, so a
 harness file loaded this way cannot carry taba metadata.
 
-`x-wtc` is not a dekit field, and dekit refuses it in `dekit.yaml` and its
+`x-taba` is not a dekit field, and dekit refuses it in `dekit.yaml` and its
 fragments, so a natively declared task has no `port_env`, mark or tunnel
 metadata. Its URL comes only from a literal `ready.http` probe. No port is derived
 from environment variables.
@@ -133,7 +133,7 @@ nothing is added to it, so to keep a default file, list it.
   it, and a task without `cwd` runs there. Its tasks are still named under the
   repository, as `<repo>/<task>`.
 - Any other file is read as a taba task file, in the format of
-  `.harness/dekit.tasks.yaml`, with `x-wtc` and `resources`.
+  `.harness/dekit.tasks.yaml`, with `x-taba` and `resources`.
 - The collection's own `svc/<repo>.yaml` is always read as well and is not part
   of the list.
 - An entry must be a plain, clean, relative file path: no `..` or `.`, no `.git`,
@@ -148,7 +148,7 @@ nothing is added to it, so to keep a default file, list it.
   `svc rm` does not edit either.
 
 `health_path` is a URL path, such as `/health`, for services whose readiness
-taba makes itself: a task with `x-wtc` `port_env` and no `ready` of its own, or
+taba makes itself: a task with `x-taba` `port_env` and no `ready` of its own, or
 only a `ready.timeout`.
 
 - Such a task is ready when `http://127.0.0.1:<port><health_path>` answers,
@@ -156,7 +156,7 @@ only a `ready.timeout`.
 - `taba svc status` checks that same address for `answering`, and shows it as
   `health_url` when the task's URL is the port-derived one.
 - An explicit `ready` (`log`, `http`, `tcp` or any other) is never changed, and an
-  explicit `x-wtc` `url` or `url_env` keeps its own answering check.
+  explicit `x-taba` `url` or `url_env` keeps its own answering check.
 - A task declared natively in `dekit.yaml` has no `port_env`, so this setting
   does not affect it.
 - The value must start with `/` and contain only URL path characters. A scheme,

@@ -4,7 +4,7 @@ wtc is now taba. A project still depends on names from the wtc days: harness and
 
 > **taba 0.3 drops the wtc names.** 0.2.x supports them by default, and a project can [turn them off](#turn-the-old-names-off) to check that it no longer needs them. A later 0.2.x release turns them off by default, so a project that still needs them has to turn them on. See [the stages of the rename](https://taba.sh/wtc-is-now-taba/#the-timeline).
 
-Not every convention has a taba name yet. Those are marked "Old name only" below, and `taba doctor` reports them as *waiting* rather than asking you to migrate them.
+A few conventions have no taba name yet, all of them taba's own internal names and the OpenClaw plugin. Those are marked "Old name only" below, and `taba doctor` reports them as *waiting* rather than asking you to migrate them.
 
 ## Check a project
 
@@ -47,6 +47,7 @@ With the wtc names off:
 
 - `WTC_*` variables are no longer read, and `taba env setup` writes `.env.collection` and `.env.toolchain` with `TABA_*` names only.
 - `taba skills render` writes no `wtc-*` skill shims and removes the ones it wrote before.
+- Harness hooks run only from `hooks/taba/`, `taba browse` loads only `taba-browse.lua`, and a task that still declares `x-wtc` is refused with a message naming `x-taba`.
 - `taba doctor` fails while a convention is left to migrate.
 
 Other conventions follow the setting in later 0.2.x releases (#375). Leaving `wtc` unset means on during the current releases; a later 0.2.x release changes the default to off.
@@ -55,7 +56,7 @@ Other conventions follow the setting in later 0.2.x releases (#375). Leaving `wt
 
 The tables below are generated from the CLI (`taba conventions`). The "In 0.2.x" column says which names the current release reads:
 - *Both names; the old one wins if both exist:* taba reads either name, but never combines them. Keep only one.
-- *Both names; the new one wins:* environment variables. Generated files set both prefixes.
+- *Both names; the new one wins:* taba reads either name and uses the taba one when both exist. For environment variables, generated files set both prefixes.
 - *Old name only:* there is no taba name yet.
 - *New name written:* taba already writes the new name.
 - *Both ship:* both commands are installed and do the same.
@@ -70,8 +71,8 @@ The tables below are generated from the CLI (`taba conventions`). The "In 0.2.x"
 | `.wtc-cli-version` | `.taba-version` | Both names; the old one wins if both exist | you | yes | `git mv .wtc-cli-version .taba-version` in the harness, together with `taba.toml`. A harness with only `.taba-version` seeds new collections with `SCOPE.md`. |
 | `overlays/skills/<name>/.wtc-base.sha256` | `.taba-base.sha256` | Both names; the old one wins if both exist | you | yes | `git mv` each digest file to `.taba-base.sha256` in the same folder. |
 | `skills/wtc-<name>`, `overlays/skills/wtc-<name>` | `taba-<name>` | Both names; the old one wins if both exist | you | yes | Rename each folder to `taba-<name>` and update its `name:`; section patches and their base digest move with the folder. Until then the old-name override still wins and `taba-<name>` points to it. |
-| `hooks/wtc/` | `hooks/taba/` (planned) | Old name only | you | yes | No new name yet (#375). Keep `hooks/wtc/`. |
-| `overlays/browse/wtc-browse.lua` | `taba-browse.lua` (planned) | Old name only | you | yes | No new name yet (#375). Keep the old file name. |
+| `hooks/wtc/` | `hooks/taba/` | Both names; the new one wins | you | yes | `git mv hooks/wtc hooks/taba` in the harness, then commit and merge it as usual. Once `hooks/taba/` exists, nothing in `hooks/wtc/` runs. |
+| `overlays/browse/wtc-browse.lua` | `overlays/browse/taba-browse.lua` | Both names; the new one wins | you | yes | `git mv overlays/browse/wtc-browse.lua overlays/browse/taba-browse.lua` in the harness, then commit and merge it as usual. |
 | `WTC_*` variables, `wtc …` commands and `wtc-*` skill names in harness files | `TABA_*`, `taba …` and `taba-*` | Variables: both, the new one wins. Commands: both ship. Skill names: the old ones are shims | you | yes | Replace `WTC_X` with `TABA_X`, `wtc` with `taba`, and old skill names such as `/wtc-start` with `/taba-start` in hooks, scripts, skills and instructions, at the lines listed. Other mentions of wtc, such as "a wtc collection" or a link to `wtc-cli`, usually become taba too; a file with only those is marked *review*, and a sentence that explains the rename can stay. Generated environments set both prefixes and ship both commands during 0.2.x. A few variables have no `TABA_` form yet: `WTC_GATEWAY_GIT`, `WTC_RETIRE_*`, `WTC_REVIEW_STATS_FILE`, `WTC_AGENT_ENV` and `WTC_DEV_*` (except `WTC_DEV_BUILD`). |
 
 ### Collection
@@ -97,7 +98,7 @@ The tables below are generated from the CLI (`taba conventions`). The "In 0.2.x"
 | Old | New | In 0.2.x | Written by | `doctor` | Migrate |
 |---|---|---|---|---|---|
 | `WTC_*` variables, `wtc …` commands, `wtc-*` skill names and other mentions of wtc in a repository's docs, scripts, configuration and CI | `TABA_*`, `taba …`, `taba-*` and taba | Variables: both, the new one wins. Commands: both ship. Skill names: the old ones are shims | you | yes | Replace them at the lines listed and merge the change through the repository's normal review. Source code is not checked, nor are changelogs and release notes. A file with only other mentions of wtc is marked *review*; a sentence that explains the rename can stay. |
-| `x-wtc` in `.harness/dekit.tasks.yaml` | `x-taba` (planned) | Old name only | you | yes | No new name yet (#375). Keep `x-wtc`. |
+| `x-wtc` in `.harness/dekit.tasks.yaml` | `x-taba` | Both names; the new one wins | you | yes | Rename `x-wtc` to `x-taba` in `.harness/dekit.tasks.yaml` once everyone working on the repository runs taba 0.2.12 or later; earlier releases read only `x-wtc`. A task with both uses `x-taba`. |
 
 ### Command
 
