@@ -23,13 +23,6 @@ jobs:
         run: python3 -B -m unittest discover -s tools/ci -p '*_test.py'
       - name: Test upgrade rehearsal
         run: python3 -B -m unittest discover -s tools/upgrade-rehearsal -p '*_test.py'
-      # Each package's top-level tests run in four groups, each its own go
-      # test process with the 20-minute limit, so internal/taba no longer
-      # has to fit the limit in one process (#770). Together the groups run
-      # every listed test once; a listing, build or test failure, or missing
-      # or malformed output, fails the step. Node's path is assigned on its
-      # own line so that a failure to resolve it fails the step instead of
-      # letting the Node tests skip.
       - name: Go tests (all packages, four groups each)
         run: |
           node_path="$(node -p 'process.execPath')"
