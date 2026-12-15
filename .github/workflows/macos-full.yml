@@ -23,7 +23,7 @@ jobs:
         run: python3 -B -m unittest discover -s tools/ci -p '*_test.py'
       - name: Test upgrade rehearsal
         run: python3 -B -m unittest discover -s tools/upgrade-rehearsal -p '*_test.py'
-      - name: Go tests (all packages, four groups each)
+      - name: Go tests (all packages, up to four groups each)
         run: |
           node_path="$(node -p 'process.execPath')"
           WTC_TEST_NODE="$node_path" python3 tools/ci/test-timings.py --shards 4 -count=1 -timeout 20m ./...
