@@ -129,7 +129,7 @@ func TestDoctorSaysWhichHooksFolderIsUnused(t *testing.T) {
 	harness := t.TempDir()
 	fixtureFile(t, filepath.Join(harness, "hooks", "wtc", "env.pre.sh"), "", 0755) // taba:allow-wtc: the old name under test
 	fixtureFile(t, filepath.Join(harness, "hooks", "taba", "env.pre.sh"), "", 0755)
-	if got := ignoredBeside(filepath.Join(harness, "hooks", "taba"), "hooks/taba/"); got != "not used: hooks/taba/ exists" {
+	if got := ignoredBeside(filepath.Join(harness, "hooks", "taba"), "hooks/taba/"); got != "ignored because hooks/taba/ exists" {
 		t.Fatalf("detail %q", got)
 	}
 	if got := ignoredBeside(filepath.Join(harness, "missing"), "x"); got != "" {
@@ -151,4 +151,79 @@ func captureStderr(t *testing.T, run func()) string {
 	var b bytes.Buffer
 	_, _ = io.Copy(&b, r)
 	return b.String()
+}
+
+func TestAddServiceWritesTheTaskMetadataKeyTheSettingAllows(t *testing.T) {
+	for _, tc := range []struct {
+		setting, want, not string
+	}{
+		{"on", "x-wtc:", "x-taba:"},  // taba:allow-wtc: the old name under test
+		{"off", "x-taba:", "x-wtc:"}, // taba:allow-wtc: the old name under test
+	} {
+		t.Run(tc.setting, func(t *testing.T) {
+			t.Setenv(envcompat.SwitchName, tc.setting)
+			c := runtimeFixture(t)
+			fixtureFile(t, filepath.Join(c.Collection, ".env.collection.local"), "ECHO_PORT=43001\n", 0600)
+			if _, err := c.AddService(ServiceOptions{Service: "echo", PortEnv: "ECHO_PORT", Cmd: []string{"python3", "-m", "http.server"}, NoStart: true}); err != nil {
+				t.Fatal(err)
+			}
+			var written []string
+			_ = filepath.WalkDir(c.Collection, func(path string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() && (strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")) {
+					if data, err := os.ReadFile(path); err == nil && strings.Contains(string(data), "port_env: ECHO_PORT") {
+						written = append(written, string(data))
+					}
+				}
+				return nil
+			})
+			if len(written) != 1 || !strings.Contains(written[0], tc.want) || strings.Contains(written[0], tc.not) {
+				t.Fatalf("task file with the old names %s: %q", tc.setting, written)
+			}
+		})
+	}
+}
+
+func TestStatusBuildHookPrefersTheTabaFolder(t *testing.T) {
+	t.Setenv(envcompat.SwitchName, "")
+	c := fixture(t)
+	legacy := filepath.Join(c.Harness, "hooks", "wtc", "status.build.sh") // taba:allow-wtc: the old name under test
+	fixtureFile(t, legacy, "#!/bin/sh\n", 0755)
+	if got, err := c.statusBuildHookPath(); err != nil || got != legacy {
+		t.Fatalf("old folder alone: %q %v", got, err)
+	}
+	current := filepath.Join(c.Harness, "hooks", "taba", "status.build.sh")
+	fixtureFile(t, current, "#!/bin/sh\n", 0755)
+	if got, err := c.statusBuildHookPath(); err != nil || got != current {
+		t.Fatalf("both folders: %q %v", got, err)
+	}
+}
+
+func TestDekitLoaderRefusesEitherTaskMetadataKey(t *testing.T) {
+	for _, key := range []string{taskMetadataKey, legacyTaskMetadataKey} {
+		l := &runtimeDekitLoader{}
+		err := l.addTasks("/repo/dekit.yaml", "", map[string]any{"web/main": map[string]any{"cmd": "true", key: map[string]any{}}})
+		if err == nil || !strings.Contains(err.Error(), key+" is not a dekit task field") {
+			t.Fatalf("%s accepted in dekit.yaml: %v", key, err)
+		}
+	}
+}
+
+func TestDoctorNamesTheUnusedOldFolder(t *testing.T) {
+	t.Setenv(envcompat.SwitchName, "")
+	harness := t.TempDir()
+	fixtureFile(t, filepath.Join(harness, "hooks", "wtc", "env.pre.sh"), "", 0755) // taba:allow-wtc: the old name under test
+	fixtureFile(t, filepath.Join(harness, "hooks", "taba", "env.pre.sh"), "", 0755)
+	fixtureFile(t, filepath.Join(harness, "overlays", "browse", "wtc-browse.lua"), "", 0644) // taba:allow-wtc: the old name under test
+	fixtureFile(t, filepath.Join(harness, "overlays", "browse", "taba-browse.lua"), "", 0644)
+	findings, err := harnessConventionFindings(harness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	details := map[string]string{}
+	for _, f := range findings {
+		details[f.ID] = f.Detail
+	}
+	if details["harness-hooks"] != "ignored because hooks/taba/ exists" || details["browse-overlay"] != "ignored because taba-browse.lua exists" {
+		t.Fatalf("details: %v", details)
+	}
 }

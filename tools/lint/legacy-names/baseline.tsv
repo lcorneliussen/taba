@@ -231,7 +231,7 @@
 1	internal/taba/config_requirements_adapter_test.go
 3	internal/taba/context_test.go
 4	internal/taba/convention_names.go
-130	internal/taba/conventions.go
+129	internal/taba/conventions.go
 88	internal/taba/conventions_test.go
 4	internal/taba/defaults/agent-envrc
 4	internal/taba/defaults/bootstrap.md

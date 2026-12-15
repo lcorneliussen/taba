@@ -50,7 +50,7 @@ func normalizeTaskMetadata(task map[string]any, compat bool) error {
 
 func ignoredBeside(current, name string) string {
 	if conventionPathExists(current) {
-		return "not used: " + name + " exists"
+		return "ignored because " + name + " exists"
 	}
 	return ""
 }

@@ -426,8 +426,6 @@ func (r references) detail() string {
 
 // countMentions counts the word wtc, leaving out names a harness cannot
 // change yet because taba itself still writes or reads them:
-//   - `x-wtc` has no taba name yet; task-metadata reports it in
-//     `.harness/dekit.tasks.yaml`.
 //   - taba's status cache directory `wtc-status-<uid>` (#547).
 //   - dot-prefixed collection state such as `.wtc/` and `.wtc-status.json`,
 //     which taba moves itself (#375).
