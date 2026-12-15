@@ -16,7 +16,7 @@
 7	cmd/taba/doctor_conventions.go
 12	cmd/taba/doctor_conventions_test.go
 1	cmd/taba/doctor_named_tunnels.go
-7	cmd/taba/doctor_named_tunnels_test.go
+3	cmd/taba/doctor_named_tunnels_test.go
 7	cmd/taba/doctor_requirements_test.go
 10	cmd/taba/env_repair_test.go
 7	cmd/taba/env_sweep_test.go
@@ -464,7 +464,7 @@
 1	internal/taba/tunnel_derived.go
 5	internal/taba/tunnel_derived_test.go
 5	internal/taba/tunnel_doctor.go
-8	internal/taba/tunnel_doctor_test.go
+2	internal/taba/tunnel_doctor_test.go
 1	internal/taba/tunnel_host_recovery_test.go
 8	internal/taba/tunnel_old_client_test.go
 1	internal/taba/tunnel_owner581_test.go
