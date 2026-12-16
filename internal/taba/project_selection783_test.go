@@ -12,9 +12,6 @@ import (
 	"taba.sh/taba/internal/branding"
 )
 
-// selectionProject is a local project with members one and two, each with
-// one repository and neither with a harness checkout, and a standalone
-// collection solo beside them that is no member.
 func selectionProject(t *testing.T) (root string, one *Context) {
 	t.Helper()
 	adHocFixture(t)
@@ -73,8 +70,6 @@ func TestDiscoverSelectionAtProjectRoot783(t *testing.T) {
 	ctx := context.Background()
 	before := rootEntries(t, root)
 
-	// A bare root invocation never widens into a sweep: it stops with a
-	// working example, and creates nothing.
 	for _, req := range []SelectionRequest{
 		{Command: "status", Example: "--no-watch"},
 		{Command: "catch-up", Example: "--dry-run"},
@@ -91,7 +86,6 @@ func TestDiscoverSelectionAtProjectRoot783(t *testing.T) {
 		}
 	}
 
-	// Named members and --all run from a member, marked as started at the root.
 	for _, tc := range []struct {
 		req  SelectionRequest
 		want string
@@ -108,12 +102,10 @@ func TestDiscoverSelectionAtProjectRoot783(t *testing.T) {
 			t.Fatalf("%+v: selected %s at %q", tc.req, c.Collection, c.SelectedAtProjectRoot())
 		}
 	}
-	// A folder of the root that is no member selects like the root.
 	if _, err := DiscoverSelection(ctx, filepath.Join(root, ".taba"), SelectionRequest{Command: "status"}); err == nil || !strings.Contains(err.Error(), "needs a member collection or --all") {
 		t.Fatalf("a root folder: %v", err)
 	}
 
-	// Missing names and non-members are refused before anything is opened.
 	for name, want := range map[string]string{
 		"solo":    "solo: not a member collection",
 		"missing": "no member collection missing",
@@ -162,7 +154,6 @@ func TestDiscoverSelectionInsideAMemberKeepsItsScope783(t *testing.T) {
 			t.Fatalf("%+v: %+v %v", req, c, err)
 		}
 	}
-	// Outside every project, discovery answers as before.
 	if _, err := DiscoverSelection(context.Background(), t.TempDir(), SelectionRequest{Command: "status"}); err == nil || errors.Is(err, errNotProjectMember) {
 		t.Fatalf("outside a project: %v", err)
 	}
@@ -170,13 +161,11 @@ func TestDiscoverSelectionInsideAMemberKeepsItsScope783(t *testing.T) {
 
 func TestProjectSweepSelectsMembersOnly783(t *testing.T) {
 	root, one := selectionProject(t)
-	// A dot-folder with a descriptor is no member.
 	fixtureFile(t, filepath.Join(root, ".hidden", CollectionDescriptorFile), "schema_version = 1\nproject = '..'\n", 0644)
 	dirs, err := one.selectionSweepCollections()
 	if err != nil || !slices.Equal(selectionNames(dirs), []string{"one", "two"}) {
 		t.Fatalf("sweep: %v %v", selectionNames(dirs), err)
 	}
-	// Other workspace sweeps, such as env setup --all, keep their candidates.
 	if dirs, err := one.WorkspaceSweepCollections(); err != nil || len(dirs) != 0 {
 		t.Fatalf("workspace sweep changed: %v %v", selectionNames(dirs), err)
 	}
@@ -202,7 +191,6 @@ func TestProjectSweepSelectsMembersOnly783(t *testing.T) {
 		t.Fatalf("status --all inside a member: %v, unreadable %+v", rows, snapshot.Unreadable)
 	}
 
-	// The standalone sibling is refused by name, and reported, never acted on.
 	if _, err := one.OpenSelectedCollection(context.Background(), "solo"); !errors.Is(err, errNotProjectMember) {
 		t.Fatalf("named non-member opened: %v", err)
 	}
@@ -219,7 +207,6 @@ func TestProjectSweepSelectsMembersOnly783(t *testing.T) {
 	if rows := statusInventoryUnreadable(report); len(rows) != 1 || rows[0].Reason != unreadableNotMember {
 		t.Fatalf("non-member status row: %+v", rows)
 	}
-	// A missing name keeps its established row.
 	report, _, _ = one.CatchUpInventory(CatchUpOptions{Collections: []string{"missing"}, DryRun: true})
 	if len(report.Outcomes) != 1 || report.Outcomes[0].Reason != catchUpOpenFailurePrefix+unreadableNotCollection {
 		t.Fatalf("missing member row: %+v", report.Outcomes)
@@ -243,13 +230,10 @@ func TestRootSelectionIsNoCollectionOfTheCaller783(t *testing.T) {
 	if got := report.Outcomes[len(report.Outcomes)-1].CollectionPath; !sameCanonicalPath(got, filepath.Join(root, "two")) {
 		t.Fatalf("collection path %s", got)
 	}
-	// Without a selection the root context never falls back to its member.
 	if _, _, err := c.CatchUpInventory(CatchUpOptions{DryRun: true}); err == nil {
 		t.Fatal("a root context widened an empty selection to its member")
 	}
 
-	// Its member is not the caller's own collection: idle-only asks every
-	// member's agent, and nothing is enlisted automatically.
 	panes := &fakeCatchUpPanes{busy: map[string]string{"one": "working"}}
 	opt := CatchUpOptions{All: true, IdleOnly: true, DryRun: true, NoSkills: true, NoMCP: true, NoSecrets: true, NoEnv: true, Panes: panes}
 	report, _ = c.CatchUp(opt)

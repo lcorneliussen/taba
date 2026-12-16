@@ -147,10 +147,7 @@ type Context struct {
 	previewPortBase *int
 	// statusSweep marks a collection read by another collection's status
 	// sweep, which reads its services itself with its own trusted binary.
-	statusSweep bool
-	// selectedAtRoot is the project root a selection was made from: this
-	// member then only carries the run and is not the caller's own
-	// collection. See DiscoverSelection.
+	statusSweep    bool
 	selectedAtRoot string
 }
 

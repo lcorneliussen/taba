@@ -72,9 +72,6 @@ func fakeTaba(mode string, args []string) int {
 		_ = os.MkdirAll(filepath.Join(collection, ".taba"), 0o755)
 		_ = os.WriteFile(filepath.Join(collection, ".taba", "collection.toml"), []byte("schema_version = 1\nproject = \"..\"\n"), 0o644)
 	}
-	// rootSelection answers status or catch-up --all --json at a project
-	// root with its members, as a fixed build does; "leak" also selects a
-	// folder that is no member, "narrow" leaves one member out.
 	rootSelection := func() int {
 		var names []string
 		for _, m := range members(cwd) {
@@ -103,7 +100,6 @@ func fakeTaba(mode string, args []string) int {
 		say(`{%q:[%s]}`, key, strings.Join(rows, ","))
 		return 0
 	}
-	// fixed modes stand in for a build with every known issue fixed.
 	fixed := mode == "healthy" || mode == "warn" || mode == "leak" || mode == "narrow"
 	cmd := strings.Join(args, " ")
 	switch {

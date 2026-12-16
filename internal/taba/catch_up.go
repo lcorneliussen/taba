@@ -86,31 +86,27 @@ type CatchUpRow struct {
 }
 
 type CatchUpReport struct {
-	SchemaVersion int          `json:"schema_version"`
-	GeneratedAt   string       `json:"generated_at"`
-	Initiator     string       `json:"initiator"`
-	DryRun        bool         `json:"dry_run"`
-	ExitStatus    int          `json:"exit_status"`
-	Outcomes      []CatchUpRow `json:"outcomes"`
-	ReportError   string       `json:"report_error,omitempty"`
-	// collections is the folder the selected collections sit in, when the
-	// initiator is not one of them: a project root.
-	collections string
+	SchemaVersion  int          `json:"schema_version"`
+	GeneratedAt    string       `json:"generated_at"`
+	Initiator      string       `json:"initiator"`
+	DryRun         bool         `json:"dry_run"`
+	ExitStatus     int          `json:"exit_status"`
+	Outcomes       []CatchUpRow `json:"outcomes"`
+	ReportError    string       `json:"report_error,omitempty"`
+	collectionsDir string
 }
 
-// newCatchUpReport starts a report initiated from this collection, or from
-// the project root its selection was made at.
 func (c *Context) newCatchUpReport() CatchUpReport {
 	report := CatchUpReport{SchemaVersion: 1, Initiator: c.Collection, Outcomes: []CatchUpRow{}}
 	if c.selectedAtRoot != "" {
-		report.Initiator, report.collections = c.selectedAtRoot, c.selectedAtRoot
+		report.Initiator, report.collectionsDir = c.selectedAtRoot, c.selectedAtRoot
 	}
 	return report
 }
 
 func (r *CatchUpReport) workspace() string {
-	if r.collections != "" {
-		return r.collections
+	if r.collectionsDir != "" {
+		return r.collectionsDir
 	}
 	return filepath.Dir(r.Initiator)
 }
@@ -319,7 +315,6 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		}
 	} else if len(collections) == 0 {
 		if c.selectedAtRoot != "" {
-			// DiscoverSelection refuses this already; never widen it.
 			return report, nil, fmt.Errorf("select a member collection or --all at the project root")
 		}
 		collections = []string{filepath.Base(c.Collection)}
@@ -335,7 +330,6 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		}
 		target, err := c.OpenSelectedCollection(c.resourceContext(), name)
 		if errors.Is(err, errNotProjectMember) {
-			// Named beside the project's members, it is not acted on.
 			report.add("collection", name, "", "failed", unreadableNotMember, "", "", "")
 			continue
 		}

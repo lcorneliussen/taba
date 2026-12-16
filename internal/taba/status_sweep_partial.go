@@ -33,7 +33,7 @@ const (
 	unreadableRepoOwner     = "cannot find Git owner of"
 	unreadableWorktree      = "cannot read worktree of"
 	unreadableInventory     = "collection inventory could not be read"
-	unreadableNotMember     = "not a member collection of this project" // catch-up's row reason for a named non-member
+	unreadableNotMember     = "not a member collection of this project"
 )
 
 // collectionOpenFailure classifies an OpenCollectionContext error into one of

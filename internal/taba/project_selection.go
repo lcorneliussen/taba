@@ -11,14 +11,6 @@ import (
 	"taba.sh/taba/internal/branding"
 )
 
-// A project root is no collection, so a command that selects collections
-// (status, catch-up) needs a selection there: member names or --all. It then
-// runs from one selected member's context, marked as started at the root, so
-// nothing treats that member as the caller's own collection.
-
-// SelectionRequest is what a collection-selecting command was asked for.
-// Command is its name for messages, Example a selector-free tail of a working
-// invocation, such as "--dry-run" for catch-up.
 type SelectionRequest struct {
 	Command string
 	Names   []string
@@ -26,12 +18,6 @@ type SelectionRequest struct {
 	Example string
 }
 
-// DiscoverSelection returns the context a collection-selecting command runs
-// from. Inside a collection it is DiscoverContext's. At a project root, or
-// in one of its folders that is not a member, every name must be a member of
-// the project and --all selects every member; without either it stops, with
-// a working example, before anything is read or written: a bare root
-// invocation never widens into a sweep of every member.
 func DiscoverSelection(ctx context.Context, start string, req SelectionRequest) (*Context, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -61,8 +47,6 @@ func DiscoverSelection(ctx context.Context, start string, req SelectionRequest) 
 	} else if len(members) == 0 {
 		return nil, fmt.Errorf(branding.Text("%s --all at the project root %s: the project has no member collections yet; `{{command}} new <name>` creates one"), req.Command, root)
 	}
-	// Any selected member can carry the run: each one reads the same project.
-	// A named run starts from the first name, as it would inside it.
 	var firstErr error
 	for _, dir := range candidates {
 		c, err := OpenCollectionContext(ctx, dir)
@@ -80,8 +64,6 @@ func DiscoverSelection(ctx context.Context, start string, req SelectionRequest) 
 	return nil, firstErr
 }
 
-// SelectedAtProjectRoot is the project root a selection was made from, or
-// empty for a context discovered inside its collection.
 func (c *Context) SelectedAtProjectRoot() string { return c.selectedAtRoot }
 
 func projectSelectionRequired(req SelectionRequest, members []string) error {
@@ -105,8 +87,6 @@ func projectSelectionRequired(req SelectionRequest, members []string) error {
 		req.Command, listed, req.Command, name, tail, req.Command, tail)
 }
 
-// projectMemberByName returns the member folder name selects, refusing a
-// name that is not a member of the project at root before anything is opened.
 func projectMemberByName(ctx context.Context, root, name string, members []string) (string, error) {
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || !collectionNamePattern.MatchString(name) {
 		return "", fmt.Errorf("expected a collection name, got %q", name)
@@ -126,9 +106,6 @@ func projectMemberByName(ctx context.Context, root, name string, members []strin
 	return "", fmt.Errorf("%s: %w of the project at %s", name, errNotProjectMember, root)
 }
 
-// ProjectMemberCollections lists the member collections of the project at
-// root that discovery confirms: folders whose collection descriptor places
-// them in this project. Retired folders and dot-folders are not members.
 func ProjectMemberCollections(root string) ([]string, error) {
 	dirs, err := projectSweepCollections(root)
 	if err != nil {
@@ -143,8 +120,6 @@ func ProjectMemberCollections(root string) ([]string, error) {
 	return members, nil
 }
 
-// memberProject is the project whose members this context's selections are
-// restricted to: a local or harness project's, never a legacy workspace's.
 func (c *Context) memberProject() *ProjectContext {
 	if c.Project == nil || c.Project.Mode == "legacy" || c.Standalone || c.AdHoc {
 		return nil
@@ -152,10 +127,6 @@ func (c *Context) memberProject() *ProjectContext {
 	return c.Project
 }
 
-// OpenSelectedCollection opens the collection name selects in this context's
-// workspace. In a project only the project's members qualify: a collection
-// beside them that belongs elsewhere, such as a standalone one, is refused
-// before it is opened. A legacy workspace keeps opening its siblings.
 func (c *Context) OpenSelectedCollection(ctx context.Context, name string) (*Context, error) {
 	dir := filepath.Join(c.Workspace, name)
 	if p := c.memberProject(); p != nil {
@@ -167,6 +138,4 @@ func (c *Context) OpenSelectedCollection(ctx context.Context, name string) (*Con
 	return OpenCollectionContext(ctx, dir)
 }
 
-// errNotProjectMember refuses a named selection of a folder beside a
-// project's members that belongs elsewhere, such as a standalone collection.
 var errNotProjectMember = errors.New("not a member collection")

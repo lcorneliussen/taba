@@ -646,8 +646,6 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		return report, err
 	}
 	if opt.Report == "" && !opt.DryRun {
-		// The report stays where the run was started: in the initiating
-		// collection, or at the project root a selection was made at.
 		opt.Report = filepath.Join(report.Initiator, ".wtc-catch-up.json")
 	}
 	var err error
@@ -707,7 +705,6 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		report.add("fetch", t.collection, t.repo, state, reason, "", "", "")
 	}
 	// The initiating collection's own agent is the one running this sweep.
-	// From a project root no member's agent is: each one is checked.
 	self := filepath.Base(c.Collection)
 	if c.selectedAtRoot != "" {
 		self = ""
@@ -991,8 +988,7 @@ func (c *Context) refreshEnv() error {
 
 // catchUpMayEnlist allows automatic enlistment only for this
 // collection's own repositories in a catch-up that changes things: never in a
-// dry run, a workspace sweep, another collection, a standalone checkout or a
-// selection made at a project root.
+// dry run, a workspace sweep, another collection or a standalone checkout.
 func catchUpMayEnlist(c *Context, t catchUpTarget, opt CatchUpOptions) bool {
 	return !opt.DryRun && !opt.All && !c.Standalone && c.selectedAtRoot == "" && t.collection == filepath.Base(c.Collection)
 }

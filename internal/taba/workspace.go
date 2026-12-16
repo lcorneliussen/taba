@@ -60,13 +60,6 @@ func (c *Context) WorkspaceSweepCollections() ([]string, error) {
 	return collections, nil
 }
 
-// selectionSweepCollections is what status --all and catch-up --all select.
-// In a local or harness project that is the project's members: folders whose
-// collection descriptor places them in it, harness directory or not. A folder
-// beside them that discovery places elsewhere, such as a standalone
-// collection, is left out; one whose descriptor cannot be read stays a
-// candidate, so the sweep reports it. Elsewhere it is
-// WorkspaceSweepCollections.
 func (c *Context) selectionSweepCollections() ([]string, error) {
 	if p := c.memberProject(); p != nil {
 		return projectSweepCollections(p.Root)

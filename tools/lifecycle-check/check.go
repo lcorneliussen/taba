@@ -17,15 +17,13 @@ import (
 )
 
 type Step struct {
-	ID     string
-	Dir    string
-	Args   []string
-	Needs  []string
-	Doctor bool
-	Known  []Signature
-	Probe  func(s *Sandbox) []Finding
-	// Expect checks what a command that exited 0 did, beyond its exit and
-	// output signatures: which collections it selected, for instance.
+	ID       string
+	Dir      string
+	Args     []string
+	Needs    []string
+	Doctor   bool
+	Known    []Signature
+	Probe    func(s *Sandbox) []Finding
 	Expect   func(s *Sandbox, output string) []Finding
 	Severity string
 }

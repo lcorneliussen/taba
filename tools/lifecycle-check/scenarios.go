@@ -39,9 +39,6 @@ func scenarios(sb *Sandbox) []Step {
 	)
 	inspect("promote", "promoted", "promote/solo-a", []string{"promote/promote"})
 	inspect("promote", "joined", "promote/joiner", []string{"promote/join"})
-	// A project root is no collection: status and catch-up there need a
-	// member name or --all (#783). Both select every member here, and must
-	// select exactly the project's members.
 	rootSelection := sig(`select an explicit collection for this command`, "status or catch-up at the project root does not resolve a member name or --all", 783)
 	add(
 		Step{ID: "promote/root-status", Dir: "promote", Args: []string{"status", "--all", "--json"}, Needs: []string{"promote/promote"},
@@ -86,10 +83,6 @@ func scenarios(sb *Sandbox) []Step {
 	return steps
 }
 
-// selectsMembers checks the JSON of a status or catch-up run at the project
-// root: it read exactly the project's members, the folders there with a
-// collection descriptor, which include the named ones; a folder beside them
-// that is not a member, such as a standalone collection, is not selected.
 func selectsMembers(root string, include ...string) func(*Sandbox, string) []Finding {
 	return func(sb *Sandbox, output string) []Finding {
 		var want []string
@@ -117,9 +110,6 @@ func selectsMembers(root string, include ...string) func(*Sandbox, string) []Fin
 	}
 }
 
-// selectedCollections reads the collections a status (repository rows) or
-// catch-up (outcome rows) JSON result covers, sorted and without repeats. A
-// failed catch-up row is an error: a dry run plans every target.
 func selectedCollections(output string) ([]string, error) {
 	var result struct {
 		Repos    *[]struct{ Collection string } `json:"repos"`

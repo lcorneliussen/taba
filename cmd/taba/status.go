@@ -293,8 +293,6 @@ func addStatusCommand(root *cobra.Command, asJSON *bool) {
 	root.AddCommand(cmd)
 }
 
-// statusSelection is status's request for DiscoverSelection: at a project
-// root it needs a member name or --all.
 func statusSelection(args []string, all bool) taba.SelectionRequest {
 	return taba.SelectionRequest{Command: "status", Names: args, All: all, Example: "--no-watch"}
 }
