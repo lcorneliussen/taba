@@ -50,6 +50,7 @@ renamed or aliased by these commands.
 | `taba init --join` | shipped | Makes an ad-hoc collection in a local project's root a member collection, keeping its checkouts and local work; see [Joining a project](#joining-a-project). |
 | `taba new <slug>` in an ad-hoc collection | shipped | Offers the promotion first, then creates `<slug>` in the project; `--standalone <slug>` makes an ad-hoc sibling instead. |
 | `taba new --standalone [folder] [repo ...]` | shipped | One ad-hoc collection that belongs to no project. |
+| `taba status` / `taba catch-up` at a project root | shipped | A member name selects that member, `--all` every member. Without either they stop and name a working command, such as `taba catch-up --all --dry-run`: a project root is no collection, so nothing is selected for you. See [Selecting members](#selecting-members). |
 
 `taba harness init` is unchanged: it scaffolds the files of a new project
 repository and does nothing else.
@@ -384,6 +385,29 @@ Without a terminal it lists both and exits non-zero unless `--promote` or
 `--standalone` is given. With `--promote`, `--collection <name>` names the
 promoted collection when it moves one level down (default `main`). A name
 the parent already uses is refused before anything changes.
+
+## Selecting members
+
+A project root is not a collection, so `status` and `catch-up` there act only
+on the members you name:
+
+```sh
+taba status one --no-watch          # one member, from the root
+taba status --all --no-watch        # every member
+taba catch-up --all --dry-run       # plan a catch-up of every member
+```
+
+A member is a folder whose `.taba/collection.toml` places it in this project,
+whether or not it has a harness checkout. A name that is not a member, such as
+a missing folder or an ad-hoc collection beside the members, is refused before
+anything is read or written. Inside a member, `status` and `catch-up` still act
+on that member by default, take another member's name, and `--all` selects the
+same members; an ad-hoc collection beside them is never part of the sweep.
+Joining it with `taba init --join` makes it a member.
+
+From the root no member is the caller's own collection: `catch-up --idle-only`
+checks every member's agent, catch-up enlists no PR automatically, and a
+catch-up that writes keeps its report at the root.
 
 ## Read-only and local scope
 

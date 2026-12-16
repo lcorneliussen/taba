@@ -234,7 +234,7 @@ func (c *Context) StatusLiveSnapshotWithFetchAge(all, noFetch bool, maxAge time.
 		snapshot, err := c.statusForgePreviewFinalized(c.resourceContext(), StatusRefreshBackground, true, true, 0, c.statusFinalizePublication)
 		return snapshot, report, err
 	}
-	collections, err := c.WorkspaceSweepCollections()
+	collections, err := c.selectionSweepCollections()
 	if err != nil {
 		return StatusSnapshot{}, report, err
 	}
