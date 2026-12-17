@@ -148,6 +148,10 @@ type Context struct {
 	// statusSweep marks a collection read by another collection's status
 	// sweep, which reads its services itself with its own trusted binary.
 	statusSweep bool
+	// selectedAtRoot is the project root a selection was made from: this
+	// member then only carries the run and is not the caller's own
+	// collection. See DiscoverSelection.
+	selectedAtRoot string
 }
 
 var validRepoName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)

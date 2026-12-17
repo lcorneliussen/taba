@@ -93,6 +93,26 @@ type CatchUpReport struct {
 	ExitStatus    int          `json:"exit_status"`
 	Outcomes      []CatchUpRow `json:"outcomes"`
 	ReportError   string       `json:"report_error,omitempty"`
+	// collections is the folder the selected collections sit in, when the
+	// initiator is not one of them: a project root.
+	collections string
+}
+
+// newCatchUpReport starts a report initiated from this collection, or from
+// the project root its selection was made at.
+func (c *Context) newCatchUpReport() CatchUpReport {
+	report := CatchUpReport{SchemaVersion: 1, Initiator: c.Collection, Outcomes: []CatchUpRow{}}
+	if c.selectedAtRoot != "" {
+		report.Initiator, report.collections = c.selectedAtRoot, c.selectedAtRoot
+	}
+	return report
+}
+
+func (r *CatchUpReport) workspace() string {
+	if r.collections != "" {
+		return r.collections
+	}
+	return filepath.Dir(r.Initiator)
 }
 
 type catchUpTarget struct {
@@ -147,7 +167,7 @@ var catchUpSelector = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
 func (r *CatchUpReport) add(kind, collection, repo, outcome, reason, source, target, result string) {
 	row := CatchUpRow{Kind: kind, Collection: collection, Repo: repo, Outcome: outcome,
 		Reason: reason, SourceSHA: catchUpMaybeSHA(source), TargetSHA: catchUpMaybeSHA(target), ResultSHA: catchUpMaybeSHA(result),
-		CollectionPath: filepath.Join(filepath.Dir(r.Initiator), collection)}
+		CollectionPath: filepath.Join(r.workspace(), collection)}
 	if outcome == "needs-owner" {
 		row.NextActor = "owning agent for collection " + collection
 		row.Handoff = "needed; no notification sent"
@@ -268,8 +288,8 @@ func SaveCatchUpReport(report *CatchUpReport, path string) error {
 // Missing collections are reported independently, while selector typos stop
 // the entire sweep before any writes.
 func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUpTarget, error) {
-	report := CatchUpReport{SchemaVersion: 1, GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Initiator: c.Collection, DryRun: opt.DryRun, Outcomes: []CatchUpRow{}}
+	report := c.newCatchUpReport()
+	report.GeneratedAt, report.DryRun = time.Now().UTC().Format(time.RFC3339Nano), opt.DryRun
 	if opt.All && len(opt.Collections) != 0 {
 		return report, nil, fmt.Errorf("--all cannot be combined with collection names")
 	}
@@ -281,7 +301,7 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		selectors[name] = false
 	}
 	collections := append([]string(nil), opt.Collections...)
-	if opt.All || len(collections) > 1 || len(collections) == 1 && collections[0] != filepath.Base(c.Collection) {
+	if opt.All || len(collections) > 1 || len(collections) == 1 && collections[0] != filepath.Base(c.Collection) || c.selectedAtRoot != "" {
 		if err := c.RequireWorkspace("catch-up of other collections"); err != nil {
 			return report, nil, err
 		}
@@ -290,7 +310,7 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		return c.standaloneInventory(report)
 	}
 	if opt.All {
-		dirs, err := c.WorkspaceSweepCollections()
+		dirs, err := c.selectionSweepCollections()
 		if err != nil {
 			return report, nil, err
 		}
@@ -298,6 +318,10 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 			collections = append(collections, filepath.Base(dir))
 		}
 	} else if len(collections) == 0 {
+		if c.selectedAtRoot != "" {
+			// DiscoverSelection refuses this already; never widen it.
+			return report, nil, fmt.Errorf("select a member collection or --all at the project root")
+		}
 		collections = []string{filepath.Base(c.Collection)}
 	}
 	if len(collections) == 0 {
@@ -309,7 +333,12 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 			report.add("collection", name, "", "failed", "invalid collection name", "", "", "")
 			continue
 		}
-		target, err := OpenCollectionContext(c.resourceContext(), filepath.Join(c.Workspace, name))
+		target, err := c.OpenSelectedCollection(c.resourceContext(), name)
+		if errors.Is(err, errNotProjectMember) {
+			// Named beside the project's members, it is not acted on.
+			report.add("collection", name, "", "failed", unreadableNotMember, "", "", "")
+			continue
+		}
 		if err != nil && opt.RepairGeneratedRoots && collectionOpenFailure(err) == unreadableGeneratedRoot {
 			repaired := c.rolloutRepairGeneratedRoot(&report, name, opt)
 			if repaired == nil {

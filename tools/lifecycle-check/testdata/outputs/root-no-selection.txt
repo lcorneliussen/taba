@@ -1,0 +1,1 @@
+taba: status at a project root needs a member collection or --all (members: one, two); run `taba status one --no-watch` for one member or `taba status --all --no-watch` for every member

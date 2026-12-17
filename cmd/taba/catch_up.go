@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/openclaw"
 	"taba.sh/taba/internal/taba"
 )
@@ -16,7 +18,14 @@ func addCatchUpCommand(root *cobra.Command, asJSON *bool) {
 	var opt taba.CatchUpOptions
 	var repos, dest, from, finishRecovery, expectedHead string
 	var harnessOnly, cont bool
-	cmd := &cobra.Command{Use: "catch-up [collection ...]", Short: "Catch up selected worktree collections"}
+	cmd := &cobra.Command{Use: "catch-up [collection ...]", Short: "Catch up selected worktree collections",
+		Long: branding.Text(`Catch up selected worktree collections: this one by default, the named ones, or
+--all. At a project root, which is no collection, name a member or pass --all;
+without either, catch-up stops and names a working command, such as:
+
+  {{command}} catch-up --all --dry-run
+
+In a project, only its members can be named or swept.`)}
 	cmd.Flags().BoolVar(&opt.All, "all", false, "Select every collection in the workspace (clean only)")
 	cmd.Flags().StringVar(&repos, "repos", "", "Comma-separated sibling or registry names")
 	cmd.Flags().BoolVar(&harnessOnly, "harness-only", false, "Select only each collection's harness")
@@ -88,7 +97,10 @@ func addCatchUpCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		c, err := taba.Discover(cwd)
+		if opt.All && len(args) != 0 {
+			return fmt.Errorf("--all cannot be combined with collection names")
+		}
+		c, err := taba.DiscoverSelection(context.Background(), cwd, taba.SelectionRequest{Command: "catch-up", Names: args, All: opt.All, Example: "--dry-run"})
 		if err != nil {
 			return err
 		}

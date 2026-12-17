@@ -33,6 +33,7 @@ const (
 	unreadableRepoOwner     = "cannot find Git owner of"
 	unreadableWorktree      = "cannot read worktree of"
 	unreadableInventory     = "collection inventory could not be read"
+	unreadableNotMember     = "not a member collection of this project" // catch-up's row reason for a named non-member
 )
 
 // collectionOpenFailure classifies an OpenCollectionContext error into one of
@@ -83,8 +84,8 @@ func statusInventoryUnreadable(report CatchUpReport) []StatusUnreadable {
 		case row.Kind == "repo":
 			// Its sibling repositories are still read; this one has no owner.
 			reason = unreadableRepoOwner + " " + runtimeTextSafe(row.Repo)
-		case row.Reason == unreadableName:
-			reason = unreadableName
+		case row.Reason == unreadableName, row.Reason == unreadableNotMember:
+			reason = row.Reason
 		case strings.HasPrefix(row.Reason, catchUpOpenFailurePrefix):
 			reason = strings.TrimPrefix(row.Reason, catchUpOpenFailurePrefix)
 		}
