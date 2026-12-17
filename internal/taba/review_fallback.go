@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/envcompat"
@@ -187,11 +190,11 @@ func readReviewLeadResult(bundle string) (summary []byte, verdict string, err er
 	} else if len(special) > 0 {
 		return nil, "", fmt.Errorf("lead left a findings file that is not a regular file")
 	}
-	summary, err = os.ReadFile(filepath.Join(bundle, "summary.md"))
+	summary, _, err = readReviewResultFile(filepath.Join(bundle, "summary.md"))
 	if err != nil || len(bytes.TrimSpace(summary)) == 0 {
 		return nil, "", fmt.Errorf("lead wrote no summary.md")
 	}
-	data, err := os.ReadFile(filepath.Join(bundle, "verdict"))
+	data, _, err := readReviewResultFile(filepath.Join(bundle, "verdict"))
 	if err != nil {
 		return nil, "", fmt.Errorf("lead wrote no verdict")
 	}
@@ -205,6 +208,23 @@ func readReviewLeadResult(bundle string) (summary []byte, verdict string, err er
 		return nil, "", fmt.Errorf("lead left unreadable findings")
 	}
 	return summary, verdict, nil
+}
+
+func readReviewResultFile(path string) ([]byte, fs.FileMode, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("%s is not a regular file", filepath.Base(path))
+	}
+	data, err := io.ReadAll(file)
+	return data, info.Mode(), err
 }
 
 type reviewSavedFile struct {
@@ -255,15 +275,11 @@ func readReviewFindingFiles(bundle string) (map[string]reviewSavedFile, error) {
 	}
 	saved := map[string]reviewSavedFile{}
 	for _, name := range names {
-		info, err := os.Lstat(filepath.Join(bundle, name))
+		data, mode, err := readReviewResultFile(filepath.Join(bundle, name))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("could not read %s before the lead review", filepath.Base(name))
 		}
-		data, err := os.ReadFile(filepath.Join(bundle, name))
-		if err != nil {
-			return nil, err
-		}
-		saved[name] = reviewSavedFile{data, info.Mode().Perm()}
+		saved[name] = reviewSavedFile{data, mode.Perm()}
 	}
 	return saved, nil
 }

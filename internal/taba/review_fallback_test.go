@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const fallbackStubClient = `#!/bin/sh
@@ -368,6 +370,38 @@ func TestReviewRestoreReplacesWhatTheLeadLeft(t *testing.T) {
 	}
 	if got := readReviewFile(t, outside); got != "outside" {
 		t.Errorf("a file outside the bundle changed: %s", got)
+	}
+}
+
+func TestReviewResultReadsRefuseSpecialFiles(t *testing.T) {
+	report := []byte(`{"concern":"code","status":"ok","findings":[]}`)
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, report, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		create func(string) error
+		valid  bool
+	}{
+		{"regular", func(path string) error { return os.WriteFile(path, report, 0644) }, true},
+		{"link", func(path string) error { return os.Symlink(outside, path) }, false},
+		{"directory", func(path string) error { return os.Mkdir(path, 0755) }, false},
+		{"fifo", func(path string) error { return unix.Mkfifo(path, 0644) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "code.json")
+			if err := tc.create(path); err != nil {
+				t.Fatal(err)
+			}
+			_, _, countErr := countReviewFindings(dir)
+			for _, err := range []error{validateReviewFindings(path, "code"), countErr} {
+				if (err == nil) != tc.valid {
+					t.Errorf("read: %v", err)
+				}
+			}
+		})
 	}
 }
 

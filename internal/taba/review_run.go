@@ -770,7 +770,7 @@ func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, mani
 				return reviewConcernOutcome{log: "ERROR " + id + ": " + err.Error() + "\n"}
 			}
 		}
-		if written, err := os.ReadFile(findings); err == nil {
+		if written, _, err := readReviewResultFile(findings); err == nil {
 			_ = os.WriteFile(raw, written, 0644)
 		} else {
 			_ = os.WriteFile(raw, result.output, 0644)
@@ -821,7 +821,7 @@ func writeReviewStats(bundle, id string, stats reviewRunStats) error {
 }
 
 func validateReviewFindings(path, id string) error {
-	data, err := os.ReadFile(path)
+	data, _, err := readReviewResultFile(path)
 	if err != nil {
 		return fmt.Errorf("no findings file written")
 	}
@@ -859,7 +859,7 @@ func countReviewFindings(dir string) (blockers, errors int, err error) {
 		return 0, 0, err
 	}
 	for _, path := range paths {
-		data, e := os.ReadFile(path)
+		data, _, e := readReviewResultFile(path)
 		if e != nil {
 			return 0, 0, e
 		}
