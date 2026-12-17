@@ -98,11 +98,16 @@ func status455Track(t *testing.T, keys io.Writer, done <-chan status543Run, stop
 	program := &status455Program{keys: keys, done: done}
 	t.Cleanup(func() {
 		stop()
-		// The program's own context is not the model's: q ends it.
-		_, _ = keys.Write([]byte("q"))
 		if program.result != nil {
 			return
 		}
+		select {
+		case <-done:
+			return
+		default:
+		}
+		// The program's own context is not the model's: q ends it.
+		go func() { _, _ = keys.Write([]byte("q")) }()
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
@@ -441,5 +446,63 @@ func status455WaitFile(t *testing.T, terminal *status543Terminal, path string) {
 			t.Fatalf("%s never appeared; terminal:\n%q", filepath.Base(path), terminal.String())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestStatus455CleanupAfterResult(t *testing.T) {
+	for _, mode := range []string{"collected", "queued"} {
+		var keys strings.Builder
+		stops := 0
+		t.Run(mode, func(t *testing.T) {
+			done := make(chan status543Run, 1)
+			done <- status543Run{}
+			program := status455Track(t, &keys, done, func() { stops++ })
+			if mode == "collected" {
+				program.wait(t)
+			}
+		})
+		if stops != 1 || keys.Len() != 0 {
+			t.Errorf("%s cleanup called stop %d times and wrote %q", mode, stops, keys.String())
+		}
+	}
+}
+
+type status455ExitWriter struct {
+	done     chan<- status543Run
+	release  <-chan struct{}
+	finished chan<- bool
+}
+
+func (w status455ExitWriter) Write(b []byte) (int, error) {
+	w.done <- status543Run{}
+	select {
+	case <-w.release:
+		w.finished <- string(b) == "q"
+	case <-time.After(5 * time.Second):
+		w.finished <- false
+	}
+	return len(b), nil
+}
+
+func TestStatus455ExitDuringCleanup(t *testing.T) {
+	done := make(chan status543Run, 1)
+	release := make(chan struct{})
+	finished := make(chan bool, 1)
+	stops := 0
+	t.Run("exits before reading quit", func(t *testing.T) {
+		t.Cleanup(func() { close(release) })
+		keys := status455ExitWriter{done: done, release: release, finished: finished}
+		status455Track(t, keys, done, func() { stops++ })
+	})
+	if stops != 1 {
+		t.Errorf("cleanup called stop %d times", stops)
+	}
+	select {
+	case ok := <-finished:
+		if !ok {
+			t.Error("quit did not reach the writer or the write blocked cleanup")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("quit writer did not finish")
 	}
 }
