@@ -153,6 +153,13 @@ func TestCollectionOverridesOnlyAboveTheGeneratedFile789(t *testing.T) {
 	if s.Notices[0].Text != winner+" selects 0.2.13 for this collection only" || !strings.HasSuffix(s.Notices[1].Text, "also selects 0.2.11, but mise prefers "+winner) {
 		t.Fatalf("notices: %+v", s.Notices)
 	}
+	if want := "remove the entry from " + winner + " and " + filepath.Join(".config", "mise", "config.local.toml") + " to return to the pin"; s.Notices[0].Next != want || s.Notices[1].Next != "" {
+		t.Fatalf("next step with two overrides: %+v", s.Notices)
+	}
+	removePin789(t, f.in.collection, ".config/mise/config.local.toml")
+	if got := notice(t, observeVersionSelection(f.in), VersionLocalOverride); got.Next != "remove the entry from "+winner+" to return to the pin" {
+		t.Fatalf("next step with one override: %+v", got)
+	}
 }
 
 func TestFilesMiseDoesNotReadSelectNothing789(t *testing.T) {

@@ -367,19 +367,22 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 				s.Selected, s.SelectedBy = "", ""
 			}
 		}
+		var overriding []string
 		for _, o := range cliSelectionsIn(in.collection) {
 			if !slices.Contains(rootPinFiles[:slices.Index(rootPinFiles, "mise.toml")], filepath.ToSlash(o.File)) {
 				break
 			}
 			o.State = "override"
 			s.Overrides = append(s.Overrides, o)
-			text := fmt.Sprintf("%s selects %s for this collection only", o.File, o.Version)
-			if len(s.Overrides) == 1 {
-				s.Selected, s.SelectedBy = o.Version, o.File
-			} else {
-				text = fmt.Sprintf("%s also selects %s, but mise prefers %s", o.File, o.Version, s.SelectedBy)
+			overriding = append(overriding, o.File)
+		}
+		for i, o := range s.Overrides {
+			if i > 0 {
+				notice(VersionLocalOverride, fmt.Sprintf("%s also selects %s, but mise prefers %s", o.File, o.Version, s.SelectedBy), "")
+				continue
 			}
-			notice(VersionLocalOverride, text, "remove the entry from "+o.File+" to return to the pin")
+			s.Selected, s.SelectedBy = o.Version, o.File
+			notice(VersionLocalOverride, fmt.Sprintf("%s selects %s for this collection only", o.File, o.Version), "remove the entry from "+strings.Join(overriding, " and ")+" to return to the pin")
 		}
 		if inherited && s.SelectedBy == s.Authority.File {
 			if source, ok := nearestCLISelection(in.collection, in.globalFile); ok && !sameCanonicalPath(source.File, s.Authority.File) {
