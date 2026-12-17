@@ -218,24 +218,24 @@ func (c *Context) runtimePlanResolving(binary string, managed, resolveEnv bool) 
 				item.Declaration = &decl
 			}
 			item.nativeDeclaration = nativeTask[local]
-			if metadata, ok := task["x-wtc"].(map[string]any); ok {
+			if metadata, ok := task[taskMetadataKey].(map[string]any); ok {
 				for key := range metadata {
 					if key != "url" && key != "url_env" && key != "url_log" && key != "public" && key != "mark" && key != "tunnel" && key != "port_env" {
-						return nil, nil, fmt.Errorf("%s: unsupported x-wtc field %s", full, key)
+						return nil, nil, fmt.Errorf("%s: unsupported x-taba field %s", full, key)
 					}
 				}
 				item.URL, _ = metadata["url"].(string)
 				if value, set := metadata["mark"]; set {
 					mark, _ := value.(string)
 					if !regexp.MustCompile(`^[A-Za-z0-9]$`).MatchString(mark) {
-						return nil, nil, fmt.Errorf("%s: x-wtc mark must be one letter or digit", full)
+						return nil, nil, fmt.Errorf("%s: x-taba mark must be one letter or digit", full)
 					}
 					item.Mark = mark
 				}
 				if value, set := metadata["public"]; set {
 					public, ok := value.(bool)
 					if !ok {
-						return nil, nil, fmt.Errorf("%s: x-wtc public must be true or false", full)
+						return nil, nil, fmt.Errorf("%s: x-taba public must be true or false", full)
 					}
 					item.Exposure, item.ExposureBasis = ExposureProtected, ExposureDeclared
 					if public {
@@ -245,7 +245,7 @@ func (c *Context) runtimePlanResolving(binary string, managed, resolveEnv bool) 
 				if value, set := metadata["tunnel"]; set {
 					name, _ := value.(string)
 					if !runtimeTunnelNames.MatchString(name) {
-						return nil, nil, fmt.Errorf("%s: x-wtc tunnel must be one of %s", full, strings.Trim(strings.ReplaceAll(runtimeTunnelNames.String(), "|", ", "), "^()$"))
+						return nil, nil, fmt.Errorf("%s: x-taba tunnel must be one of %s", full, strings.Trim(strings.ReplaceAll(runtimeTunnelNames.String(), "|", ", "), "^()$"))
 					}
 					item.Provider = name
 				}
@@ -311,9 +311,9 @@ func (c *Context) runtimePlanResolving(binary string, managed, resolveEnv bool) 
 						return nil, nil, fmt.Errorf("%s: %w", full, err)
 					}
 				}
-				delete(task, "x-wtc")
-			} else if _, exists := task["x-wtc"]; exists {
-				return nil, nil, fmt.Errorf("%s: x-wtc must be an object", full)
+				delete(task, taskMetadataKey)
+			} else if _, exists := task[taskMetadataKey]; exists {
+				return nil, nil, fmt.Errorf("%s: x-taba must be an object", full)
 			}
 			if err := runtimeTags(&item.RuntimeItem, task); err != nil {
 				return nil, nil, err

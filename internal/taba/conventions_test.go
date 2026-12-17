@@ -115,11 +115,11 @@ func TestConventionFindingsInAnUnmigratedProject(t *testing.T) {
 			if !ok || f.Detail != want.detail || f.Review != want.review {
 				t.Fatalf("unexpected reference finding: %+v", f)
 			}
-		case "harness-hooks", "generated-state", "task-metadata":
+		case "generated-state":
 			if !f.Blocked {
-				t.Fatalf("%s has no taba name yet and should be waiting", f.ID)
+				t.Fatalf("%s is taba's to move and should be waiting", f.ID)
 			}
-		case "harness-config", "harness-pin", "scope-file", "skill-base-digest", "mise-tool-key":
+		case "harness-config", "harness-pin", "scope-file", "skill-base-digest", "mise-tool-key", "harness-hooks", "task-metadata":
 			if f.Blocked {
 				t.Fatalf("%s can be migrated now", f.ID)
 			}
