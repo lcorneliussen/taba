@@ -176,6 +176,14 @@ func TestReviewStatsTableUsesWallAndAgentTime(t *testing.T) {
 	}
 }
 
+func reviewTestSteps(reset func() error) reviewChainSteps {
+	pass := func() error { return nil }
+	if reset == nil {
+		reset = pass
+	}
+	return reviewChainSteps{audit: pass, check: pass, reset: reset, moved: func(string, string, string) {}}
+}
+
 func TestReviewFallbackAggregatesCurrentAttempts(t *testing.T) {
 	bundle := t.TempDir()
 	prompt := filepath.Join(bundle, "prompt.md")
@@ -197,7 +205,8 @@ printf 'complete\n'
 	}
 	t.Setenv("WTC_REVIEW_AGENT_CMD", launcher)
 	statsPath := filepath.Join(bundle, "stats.json")
-	agent, _, output, stats, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: bundle}, prompt, "first: second:", time.Minute, statsPath)
+	result, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: bundle}, prompt, "first: second:", time.Minute, statsPath, reviewTestSteps(nil))
+	agent, output, stats := result.agent, result.output, result.stats
 	if err != nil || agent != "second" || !strings.Contains(string(output), "complete") {
 		t.Fatalf("fallback failed: %s %s %v", agent, output, err)
 	}
@@ -228,9 +237,11 @@ echo '{"type":"turn.completed"}'
 		t.Fatal(err)
 	}
 	t.Setenv("WTC_REVIEW_AGENT_CMD", launcher)
-	agent, _, _, _, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: bundle}, prompt, "first: second:", time.Minute, filepath.Join(bundle, "stats.json"))
-	if err != nil || agent != "second" {
-		t.Fatalf("structured limit did not fallback: %s %v", agent, err)
+	result, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: bundle}, prompt, "first: second:", time.Minute, filepath.Join(bundle, "stats.json"), reviewTestSteps(func() error {
+		return removeReviewFiles(filepath.Join(bundle, "findings", "code.json"))
+	}))
+	if err != nil || result.agent != "second" {
+		t.Fatalf("structured limit did not fallback: %s %v", result.agent, err)
 	}
 	if _, err := os.Stat(filepath.Join(bundle, "findings", "code.json")); !os.IsNotExist(err) {
 		t.Fatalf("limited agent's output survived fallback: %v", err)
