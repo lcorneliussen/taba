@@ -327,6 +327,9 @@ launch:
 	if auditErr != nil {
 		return ReviewRunResult{}, auditErr
 	}
+	if err := removeSpecialReviewFindings(bundle); err != nil {
+		return ReviewRunResult{}, err
+	}
 	for _, path := range concernFiles {
 		id := strings.TrimSuffix(filepath.Base(path), ".md")
 		if err := validateReviewFindings(filepath.Join(bundle, "findings", id+".json"), id); err != nil {
@@ -361,7 +364,7 @@ launch:
 	}
 	var leadAuditErr error
 	discardLead := func() error {
-		if err := removeReviewFiles(filepath.Join(bundle, "summary.md"), filepath.Join(bundle, "verdict")); err != nil {
+		if err := removeReviewFiles(bundle, "summary.md", "verdict"); err != nil {
 			return err
 		}
 		if err := restoreReviewFindingFiles(bundle, findingsBeforeLead); err != nil {
@@ -387,7 +390,7 @@ launch:
 			return leadAuditErr
 		},
 		check: func() error {
-			_, _, err := readReviewLeadResult(bundle, findingsBeforeLead)
+			_, _, err := readReviewLeadResult(bundle)
 			return err
 		},
 		reset: discardLead,
@@ -436,7 +439,7 @@ launch:
 		return ReviewRunResult{}, fmt.Errorf("lead review failed: %w", err)
 	}
 	summaryPath := filepath.Join(bundle, "summary.md")
-	summary, verdict, err := readReviewLeadResult(bundle, findingsBeforeLead)
+	summary, verdict, err := readReviewLeadResult(bundle)
 	if err != nil {
 		return ReviewRunResult{}, err
 	}
@@ -719,6 +722,7 @@ func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, mani
 	prompt := filepath.Join(dirs.runner, ".prompts", id+".md")
 	findings := filepath.Join(bundle, "findings", id+".json")
 	raw := filepath.Join(bundle, "findings", id+".raw")
+	results := []string{filepath.Join("findings", id+".json"), filepath.Join("findings", id+".raw")}
 	_ = os.Remove(findings)
 	_ = os.Remove(raw)
 	if err := renderReviewPrompt(prompt, template, map[string]string{
@@ -728,6 +732,9 @@ func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, mani
 		return reviewConcernOutcome{log: reviewConcernError(dirs, id, err.Error())}
 	}
 	audit := func() error {
+		if err := checkReviewFindingsDir(bundle); err != nil {
+			return err
+		}
 		if dirs.exec == nil {
 			return nil
 		}
@@ -735,8 +742,13 @@ func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, mani
 	}
 	result, runErr := runReviewChain(ctx, dirs, prompt, spec, opt.Timeout, filepath.Join(dirs.runner, "stats", id+".json"), reviewChainSteps{
 		audit: audit,
-		check: func() error { return validateReviewFindings(findings, id) },
-		reset: func() error { return removeReviewFiles(findings, raw) },
+		check: func() error {
+			if err := refuseIrregularReviewFiles(findings); err != nil {
+				return err
+			}
+			return validateReviewFindings(findings, id)
+		},
+		reset: func() error { return removeReviewFiles(bundle, results...) },
 		moved: func(from, to, reason string) { note += noteReviewMove("concern "+id, from, to, reason) },
 	})
 	_ = os.WriteFile(filepath.Join(dirs.runner, ".logs", id+".out"), result.log, 0644)
@@ -753,6 +765,11 @@ func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, mani
 		return reviewConcernOutcome{log: "ERROR " + id + ": " + err.Error() + "\n"}
 	}
 	if runErr != nil {
+		if refuseIrregularReviewFiles(findings, raw) != nil {
+			if err := removeReviewFiles(bundle, results...); err != nil {
+				return reviewConcernOutcome{log: "ERROR " + id + ": " + err.Error() + "\n"}
+			}
+		}
 		if written, err := os.ReadFile(findings); err == nil {
 			_ = os.WriteFile(raw, written, 0644)
 		} else {

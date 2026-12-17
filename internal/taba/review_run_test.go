@@ -238,7 +238,7 @@ echo '{"type":"turn.completed"}'
 	}
 	t.Setenv("WTC_REVIEW_AGENT_CMD", launcher)
 	result, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: bundle}, prompt, "first: second:", time.Minute, filepath.Join(bundle, "stats.json"), reviewTestSteps(func() error {
-		return removeReviewFiles(filepath.Join(bundle, "findings", "code.json"))
+		return removeReviewFiles(bundle, "findings/code.json")
 	}))
 	if err != nil || result.agent != "second" {
 		t.Fatalf("structured limit did not fallback: %s %v", result.agent, err)

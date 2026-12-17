@@ -3,7 +3,6 @@ package taba
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +40,10 @@ case "$phase.$mode" in
   code.invalid) echo 'RAW-SENTINEL {' > findings/code.json ;;
   code.status) report RAW-SENTINEL ;;
   code.severity) printf '{"concern":"code","status":"issues","findings":[{"severity":"RAW-SENTINEL","title":"x"}]}\n' > findings/code.json ;;
+  code.link) report ok; mv findings/code.json "$FALLBACK_DIR/linked"; ln -s "$FALLBACK_DIR/linked" findings/code.json ;;
+  code.fifo) mkfifo findings/code.json ;;
+  code.directory) mkdir -p findings/code.json/child ;;
+  code.swap) rm -rf findings; ln -s "$FALLBACK_DIR/outside" findings ;;
   code.blocker) printf '{"concern":"code","status":"issues","findings":[{"severity":"blocker","title":"Breaks execution"}]}\n' > findings/code.json ;;
   code.straggler)
     ( while [ ! -e "$FALLBACK_DIR/go" ]; do sleep 0.05; done; report ok; touch "$FALLBACK_DIR/late" ) </dev/null >/dev/null 2>&1 & ;;
@@ -118,16 +121,19 @@ func (f fallbackFixture) file(t *testing.T, name string) string {
 
 func TestReviewPreferredAgentIsReplacedWhenUnusable(t *testing.T) {
 	for mode, reason := range map[string]string{
-		"exit":     "exit status 3",
-		"denied":   "no findings file written; the client denied a tool action",
-		"failed":   "agy reported a failed result",
-		"quota":    "exit status 1; its output mentions a usage limit",
-		"tokens":   "exit status 1",
-		"missing":  "no findings file written",
-		"empty":    "the findings file is empty",
-		"invalid":  "the findings file is not valid JSON",
-		"status":   "the findings file has an unknown status",
-		"severity": "a finding has an unknown severity",
+		"exit":      "exit status 3",
+		"denied":    "no findings file written; the client denied a tool action",
+		"failed":    "agy reported a failed result",
+		"quota":     "exit status 1; its output mentions a usage limit",
+		"tokens":    "exit status 1",
+		"missing":   "no findings file written",
+		"empty":     "the findings file is empty",
+		"invalid":   "the findings file is not valid JSON",
+		"status":    "the findings file has an unknown status",
+		"severity":  "a finding has an unknown severity",
+		"link":      "code.json is not a regular file",
+		"fifo":      "code.json is not a regular file",
+		"directory": "code.json is not a regular file",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFallbackFixture(t, map[string]string{"code.agy": mode})
@@ -332,67 +338,87 @@ func TestReviewLeadCannotLeaveSpecialFiles(t *testing.T) {
 	}
 }
 
-func TestReviewRestoreKeepsEarlierSpecialFindings(t *testing.T) {
-	bundle := t.TempDir()
-	link := filepath.Join(bundle, "findings", "code.json")
-	if err := os.Mkdir(filepath.Dir(link), 0755); err != nil {
+func TestReviewRestoreReplacesWhatTheLeadLeft(t *testing.T) {
+	bundle, outside := t.TempDir(), filepath.Join(t.TempDir(), "outside.json")
+	findings := filepath.Join(bundle, "findings")
+	want := map[string]string{"findings/a.json": "a", "findings/b.json": "b", "findings/c.json": "c"}
+	saved := map[string]reviewSavedFile{}
+	for name, data := range want {
+		saved[name] = reviewSavedFile{data: []byte(data), mode: 0600}
+	}
+	if err := errors.Join(
+		os.MkdirAll(filepath.Join(findings, "a.json", "child"), 0755),
+		os.WriteFile(outside, []byte("outside"), 0644),
+		os.Symlink(outside, filepath.Join(findings, "b.json")),
+		os.Symlink(outside, filepath.Join(findings, "added.json")),
+	); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("../target", link); err != nil {
+	if err := restoreReviewFindingFiles(bundle, saved); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := readReviewFindingFiles(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(refuseAddedSpecialFindings(bundle, saved), restoreReviewFindingFiles(bundle, saved)); err != nil {
-		t.Fatal(err)
-	}
-	if target, err := os.Readlink(link); err != nil || target != "../target" {
-		t.Fatalf("earlier link was not kept: %q %v", target, err)
-	}
-	var regular []string
-	for i := range 20 {
-		path := filepath.Join(filepath.Dir(link), fmt.Sprintf("regular%d.json", i))
-		saved[path] = reviewSavedFile{data: []byte("{}"), mode: 0644}
-		regular = append(regular, path)
-	}
-	for _, replace := range []func() error{
-		func() error { return nil },
-		func() error { return os.WriteFile(link, []byte("{}"), 0644) },
-		func() error { return os.Symlink("../other", link) },
-	} {
-		if err := errors.Join(os.Remove(link), replace()); err != nil {
-			t.Fatal(err)
+	for name, data := range want {
+		info, err := os.Lstat(filepath.Join(bundle, name))
+		if err != nil || info.Mode() != 0600 || readReviewFile(t, filepath.Join(bundle, name)) != data {
+			t.Errorf("%s was not restored: %v %v", name, info, err)
 		}
-		if err := restoreReviewFindingFiles(bundle, saved); err == nil || strings.Contains(err.Error(), bundle) {
-			t.Fatalf("a removed or replaced link was accepted: %v", err)
-		}
-		for _, path := range regular {
-			if got := readReviewFile(t, path); got != "{}" {
-				t.Fatalf("%s was not restored: %s", filepath.Base(path), got)
-			}
-		}
-		if err := errors.Join(os.RemoveAll(link), os.Symlink("../target", link)); err != nil {
-			t.Fatal(err)
-		}
+	}
+	if _, err := os.Lstat(filepath.Join(findings, "added.json")); !os.IsNotExist(err) {
+		t.Errorf("an added link is still there: %v", err)
+	}
+	if got := readReviewFile(t, outside); got != "outside" {
+		t.Errorf("a file outside the bundle changed: %s", got)
 	}
 }
 
-func TestReviewRestoreStaysInsideTheBundle(t *testing.T) {
+func TestReviewCleanupStaysInsideTheBundle(t *testing.T) {
 	bundle, outside := t.TempDir(), t.TempDir()
-	kept := filepath.Join(outside, "kept.json")
-	if err := os.WriteFile(kept, []byte("{}"), 0644); err != nil {
+	kept := filepath.Join(outside, "kept.json", "child")
+	if err := errors.Join(os.MkdirAll(kept, 0755), os.Symlink(outside, filepath.Join(bundle, "findings"))); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(bundle, "findings")); err != nil {
-		t.Fatal(err)
-	}
-	if err := restoreReviewFindingFiles(bundle, nil); err == nil || strings.Contains(err.Error(), bundle) {
-		t.Errorf("a replaced findings directory was accepted: %v", err)
+	for _, err := range []error{
+		restoreReviewFindingFiles(bundle, nil),
+		removeReviewFiles(bundle, "findings/kept.json"),
+	} {
+		if err == nil || strings.Contains(err.Error(), bundle) || strings.Contains(err.Error(), outside) {
+			t.Errorf("a replaced findings directory was accepted: %v", err)
+		}
 	}
 	if _, err := os.Stat(kept); err != nil {
 		t.Errorf("a file outside the bundle was removed: %v", err)
+	}
+}
+
+func TestReviewReplacedFindingsDirectoryStopsTheRun(t *testing.T) {
+	f := newFallbackFixture(t, map[string]string{"code.agy": "swap"})
+	kept := filepath.Join(f.dir, "outside", "code.json", "child")
+	if err := os.MkdirAll(kept, 0755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.c.RunReviewBundle(f.bundle.Dir, ReviewRunOptions{})
+	if err == nil || !strings.Contains(err.Error(), "findings directory is missing or was replaced") {
+		t.Errorf("a replaced findings directory was accepted: %v", err)
+	}
+	if launched := f.launched(t); launched != "code agy" {
+		t.Errorf("launched %s", launched)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("a file outside the bundle was removed: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(f.dir, "outside")); err != nil || len(entries) != 1 {
+		t.Errorf("files were written outside the bundle: %v %v", entries, err)
+	}
+}
+
+func TestReviewExhaustedChainDoesNotReadSpecialFindings(t *testing.T) {
+	f := newFallbackFixture(t, map[string]string{"code.agy": "fifo", "code.claude": "fifo"})
+	got, err := f.c.RunReviewBundle(f.bundle.Dir, ReviewRunOptions{})
+	if err != nil || got.Verdict != "error" {
+		t.Fatalf("special findings opened the gate: %+v %v", got, err)
+	}
+	if findings := f.file(t, "findings/code.json"); !strings.Contains(findings, "claude:sonnet (code.json is not a regular file)") {
+		t.Fatalf("findings: %s", findings)
 	}
 }
 
@@ -430,8 +456,8 @@ func TestReviewFallbackFileErrorsNameNoLocalPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, err := range []error{
-		removeReviewFiles(blocked),
-		restoreReviewFindingFiles(empty, map[string]reviewSavedFile{blocked: {mode: 0644}}),
+		removeReviewFiles(root, "findings/code.json"),
+		restoreReviewFindingFiles(empty, map[string]reviewSavedFile{"findings/absent/code.json": {mode: 0644}}),
 		reviewStartError(exec.Command(filepath.Join(root, "absent")).Run()),
 	} {
 		if err == nil || strings.Contains(err.Error(), root) {
