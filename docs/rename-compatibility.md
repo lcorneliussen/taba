@@ -10,7 +10,7 @@ For these settings, the CLI accepts the `TABA_` prefix as well as `WTC_`:
 | --- | --- |
 | `CONFIG_ROOT`, `DATA_HOME`, `HARNESS_REPO` | Control-root, per-user data-root and harness selection |
 | `COLLECTION` | Default managed worktree when resolving an OpenClaw command |
-| `AGENT_KIND`, `AGENT_ARGS`, `LAYOUT`, `LAYOUT_NARROW_AT`, `PANES` | Workspace and agent launch preferences |
+| `AGENT_KIND`, `AGENT_ARGS`, `LAYOUT`, `LAYOUT_NARROW_AT`, `MULTIPLEXER`, `PANES` | Workspace and agent launch preferences |
 | `STATUS_WATCH`, `STATUS_WATCH_BG`, `STATUS_NO_CLICK`, `STATUS_REPOS`, `STATUS_RETURN_MERGED` | Status preferences and merged-worktree opt-out |
 | `FORGE_CACHE_AGE`, `PR_ARCHIVE_HOURS` | Forge cache and archive timing |
 | `TWG_SITE` | Workspace tool identity emitted as `TWG_SITE` |
