@@ -162,6 +162,36 @@ func TestCollectionOverridesOnlyAboveTheGeneratedFile789(t *testing.T) {
 	}
 }
 
+func TestNextStepReturnsToTheInheritedPin789(t *testing.T) {
+	root, _, member := localProject789(t, "0.2.12")
+	writePinFile(t, root, "mise.toml", "0.2.12")
+	writePinFile(t, member.collection, "mise.local.toml", "0.2.11")
+	next := func() string {
+		t.Helper()
+		return notice(t, observeVersionSelection(member), VersionLocalOverride).Next
+	}
+	if got := next(); got != "remove the entry from mise.local.toml to return to the pin" {
+		t.Fatalf("one override: %q", got)
+	}
+	writePinFile(t, member.collection, ".tool-versions", "0.2.10")
+	if got := next(); got != "remove the entry from mise.local.toml and .tool-versions to return to the pin" {
+		t.Fatalf("a file below mise.toml: %q", got)
+	}
+	writePinFile(t, member.collection, "mise.toml", "0.2.12")
+	if got := next(); got != "remove the entry from mise.local.toml to return to the pin" {
+		t.Fatalf("mise.toml hides the file below it: %q", got)
+	}
+	for _, name := range []string{"mise.local.toml", "mise.toml", ".tool-versions"} {
+		removePin789(t, member.collection, name)
+	}
+	if s := observeVersionSelection(member); len(s.Notices) != 0 || s.SelectedBy != filepath.Join(root, "mise.toml") {
+		t.Fatalf("the root pin was not restored: %+v", s)
+	}
+	if got := offlineMise(t, member.collection, root); got != "" && got != "0.2.12" {
+		t.Fatalf("mise selects %s", got)
+	}
+}
+
 func TestFilesMiseDoesNotReadSelectNothing789(t *testing.T) {
 	root, atRoot, _ := localProject789(t, "0.2.12")
 	writePinFile(t, root, ".tool-versions", "0.2.12")
