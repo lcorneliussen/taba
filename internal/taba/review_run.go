@@ -428,9 +428,6 @@ launch:
 		if lead.exhausted {
 			ids := exhausted
 			if len(ids) == 0 {
-				ids = opt.Only
-			}
-			if len(ids) == 0 {
 				ids = ran[:1]
 			}
 			exhaustedTiers["lead"] = true

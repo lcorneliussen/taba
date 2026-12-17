@@ -301,7 +301,11 @@ func TestReviewFailedLeadCannotWeakenFindings(t *testing.T) {
 
 func TestReviewExhaustedLeadFailsTheRunSafely(t *testing.T) {
 	f := newFallbackFixture(t, map[string]string{"code.agy": "blocker", "lead.codex": "verdict", "lead.claude": "refute"})
-	_, err := f.c.RunReviewBundle(f.bundle.Dir, ReviewRunOptions{Lead: "codex:,claude:"})
+	skipped := "---\nid: downstream\nneeds: downstream\n---\nReview downstream.\n"
+	if err := os.WriteFile(filepath.Join(f.bundle.Dir, "concerns", "downstream.md"), []byte(skipped), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.c.RunReviewBundle(f.bundle.Dir, ReviewRunOptions{Lead: "codex:,claude:", Only: []string{"code", "downstream"}})
 	if err == nil || err.Error() != "lead review failed: no usable result from codex (the lead's verdict file must contain pass, pass-with-notes, changes-requested or error), claude (exit status 1)" {
 		t.Fatalf("exhausted lead: %v", err)
 	}
