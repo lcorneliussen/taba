@@ -71,7 +71,7 @@ const (
 	statusUsageRateLimited
 )
 
-func statusForgeUsagePath(forge string) string {
+func statusForgeUsageQuotaPath(forge string) string {
 	return statusForgeStatePath("usage", forge)
 }
 
@@ -142,7 +142,7 @@ func statusForgeUsageQuota(forge string, remaining, limit, requestCount *int) {
 	if remaining == nil && limit == nil && requestCount == nil {
 		return
 	}
-	statusForgeUsageUpdate(forge, statusForgeUsagePath, func(usage *statusForgeUsage, now time.Time) {
+	statusForgeUsageUpdate(forge, statusForgeUsageQuotaPath, func(usage *statusForgeUsage, now time.Time) {
 		if remaining != nil || limit != nil {
 			usage.Remaining, usage.Limit = remaining, limit
 		}
@@ -170,7 +170,7 @@ func StatusForgeUsages() []StatusForgeUsageSummary {
 					summary.RateLimited += minute.RateLimited
 				}
 			}
-			usage := statusReadForgeUsage(statusForgeUsagePath(forge))
+			usage := statusReadForgeUsage(statusForgeUsageQuotaPath(forge))
 			summary.Remaining, summary.Limit, summary.RequestCount = usage.Remaining, usage.Limit, usage.RequestCount
 			if usage.QuotaAt > 0 {
 				summary.QuotaAge = now.Sub(time.Unix(usage.QuotaAt, 0))

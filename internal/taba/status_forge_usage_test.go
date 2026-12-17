@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -183,7 +184,7 @@ func TestStatusForgeUsageSharesOnlyCountsAcrossConfigurations(t *testing.T) {
 func TestStatusForgeUsageKeepsCountsOfOlderReleases(t *testing.T) {
 	github, _, _ := usage786Fixture(t)
 	github[0].use(t)
-	path := statusForgeUsagePath("github.com")
+	path := statusForgeUsageQuotaPath("github.com")
 	if !statusSecureCacheDir(statusForgeCacheDir()) {
 		t.Fatal("cache directory")
 	}
@@ -213,6 +214,14 @@ func TestStatusForgeUsageConcurrentConfigurationsLoseNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		statusForgeNow = func() time.Time { return time.Unix(at, 0) }
+		ready := os.NewFile(3, "ready")
+		if _, err := ready.Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+		ready.Close()
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			t.Fatal(err)
+		}
 		for i := range rounds {
 			statusForgeUsageNote(forge, statusUsageAdmitted)
 			statusForgeUsageNote(forge, statusUsageRefused)
@@ -224,6 +233,18 @@ func TestStatusForgeUsageConcurrentConfigurationsLoseNothing(t *testing.T) {
 	github, _, now := usage786Fixture(t)
 	t.Setenv("TABA_TEST_786_WRITER", "1")
 	t.Setenv("TABA_TEST_786_CLOCK", strconv.FormatInt(now.Unix(), 10))
+	gate, openGate, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+	defer openGate.Close()
+	ready, signalReady, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ready.Close()
+	defer signalReady.Close()
 	var children []*exec.Cmd
 	var outputs []*strings.Builder
 	for i := range processes {
@@ -231,11 +252,17 @@ func TestStatusForgeUsageConcurrentConfigurationsLoseNothing(t *testing.T) {
 		child := exec.Command(os.Args[0], "-test.run=^TestStatusForgeUsageConcurrentConfigurationsLoseNothing$")
 		output := &strings.Builder{}
 		child.Stdout, child.Stderr = output, output
+		child.Stdin, child.ExtraFiles = gate, []*os.File{signalReady}
 		if err := child.Start(); err != nil {
 			t.Fatal(err)
 		}
 		children, outputs = append(children, child), append(outputs, output)
 	}
+	signalReady.Close()
+	if _, err := io.ReadFull(ready, make([]byte, processes)); err != nil {
+		t.Errorf("writers did not all get ready: %v", err)
+	}
+	openGate.Close()
 	for i, child := range children {
 		if err := child.Wait(); err != nil {
 			t.Errorf("writer %d: %v\n%s", i, err, outputs[i])
