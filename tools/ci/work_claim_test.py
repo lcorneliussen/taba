@@ -179,6 +179,26 @@ class WorkClaimTest(unittest.TestCase):
         with self.assertRaises(claim.Conflict):
             self.command("claim", "--checked-owner")
 
+    def test_issue_and_pull_request_lifecycle_edits_one_record(self):
+        create = (ITEM + "/comments", "POST")
+        edit = (BASE + "/issues/comments/60", "PATCH")
+        label = (ITEM + "/labels", "POST")
+        for kind, expected in (("issue", [create, label, edit, edit]), ("pr", [create, edit, edit])):
+            self.comments.clear()
+            self.writes.clear()
+            self.issue["labels"] = [{"name": "other"}]
+            if kind == "pr":
+                self.issue["pull_request"] = {}
+            with self.subTest(kind=kind):
+                for run, operation, args, state in (("10", "claim", ["--checked-owner"], "claimed"),
+                                                    ("11", "renew", ["--lease", "10"], "claimed"),
+                                                    ("12", "release", ["--lease", "10"], "released")):
+                    result = self.execute(self.command(operation, *args)["inputs"], run)
+                    self.assertEqual((result["kind"], result["lease"], result["revision"], result["state"], result["comment"]),
+                                     (kind, "10", run, state, "60"))
+                self.assertEqual([(path, method) for path, method, _ in self.writes], expected)
+                self.assertEqual(len(self.comments), 1)
+
     def test_edit_reservation_excludes_other_writers_without_starting_work(self):
         self.execute(self.command("edit")["inputs"], "10")
         self.assertEqual(self.command("--lease", "10")["purpose"], "edit")
