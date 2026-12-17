@@ -1,0 +1,459 @@
+{
+  "repo": "example/widget",
+  "observed_at": "2026-01-25T00:00:00Z",
+  "releases": [
+    "v0.1.0",
+    "v0.2.0-rc.1",
+    "v0.2.0-rc.2",
+    "v0.2.0",
+    "v0.3.0-rc.1"
+  ],
+  "issues": [
+    {
+      "issue": 10,
+      "title": "First thing",
+      "state": "closed",
+      "state_reason": "completed",
+      "milestone": "0.1.0",
+      "labels": [],
+      "version": "0.1.0",
+      "release": "v0.1.0",
+      "delivery": "shipped",
+      "notes": {
+        "version": "0.1.0",
+        "release": "0.1.0",
+        "files": [
+          "0.1.0.md"
+        ]
+      },
+      "forge": {
+        "version": "0.1.0",
+        "release": "v0.1.0",
+        "pulls": [
+          1
+        ]
+      },
+      "slices": [
+        {
+          "pull": 1,
+          "link": "closes",
+          "branch": "10-first",
+          "commit": "27d01b3419957076dc26f32bb4d57eca67af73d6",
+          "merged_at": "2026-01-02T00:00:00Z",
+          "release": "v0.1.0"
+        }
+      ]
+    },
+    {
+      "issue": 11,
+      "title": "Branch-only change",
+      "state": "closed",
+      "state_reason": "completed",
+      "milestone": "0.2.0",
+      "labels": [],
+      "version": "0.2.0",
+      "release": "v0.2.0-rc.1",
+      "delivery": "shipped",
+      "notes": {
+        "version": "0.2.0",
+        "release": "0.2.0-rc.1",
+        "files": [
+          "0.2.0-rc.1.md",
+          "0.2.0.md"
+        ]
+      },
+      "forge": {
+        "version": "0.2.0",
+        "release": "v0.2.0-rc.1",
+        "pulls": [
+          2
+        ]
+      },
+      "slices": [
+        {
+          "pull": 2,
+          "link": "branch",
+          "branch": "11-branch-only",
+          "commit": "8b65dc7b7b8a9ee74beab36c350097076254c46e",
+          "merged_at": "2026-01-05T00:00:00Z",
+          "release": "v0.2.0-rc.1"
+        }
+      ],
+      "flags": [
+        "branch-only"
+      ]
+    },
+    {
+      "issue": 12,
+      "title": "Larger change in parts",
+      "state": "open",
+      "milestone": "0.2.0",
+      "labels": [
+        "planning:human",
+        "status:in-progress"
+      ],
+      "version": "0.2.0",
+      "release": "v0.2.0-rc.1",
+      "delivery": "partial",
+      "notes": {
+        "version": "0.2.0",
+        "release": "0.2.0-rc.1",
+        "files": [
+          "0.2.0-rc.1.md",
+          "0.2.0.md",
+          "unreleased/12-part-two.md"
+        ]
+      },
+      "forge": {
+        "version": "0.2.0",
+        "release": "v0.2.0-rc.1",
+        "pulls": [
+          3
+        ]
+      },
+      "slices": [
+        {
+          "pull": 3,
+          "link": "closes",
+          "branch": "12-part-one",
+          "commit": "c4709524682c8e68adfff7fdab439a822bb7e238",
+          "merged_at": "2026-01-06T00:00:00Z",
+          "release": "v0.2.0-rc.1"
+        }
+      ]
+    },
+    {
+      "issue": 13,
+      "title": "Thirteen",
+      "state": "closed",
+      "state_reason": "completed",
+      "milestone": "0.2.0",
+      "labels": [],
+      "version": "0.2.0",
+      "release": "v0.2.0-rc.2",
+      "delivery": "shipped",
+      "notes": {
+        "version": "0.2.0",
+        "release": "0.2.0-rc.2",
+        "files": [
+          "0.2.0-rc.2.md",
+          "0.2.0.md"
+        ]
+      },
+      "forge": {
+        "version": "0.2.0",
+        "release": "v0.2.0-rc.2",
+        "pulls": [
+          4
+        ]
+      },
+      "slices": [
+        {
+          "pull": 4,
+          "link": "closes",
+          "branch": "feature/13-thing",
+          "commit": "ac76d116cc8b5b9daee0b7aa5fc31eed6fcb6a08",
+          "merged_at": "2026-01-08T00:00:00Z",
+          "release": "v0.2.0-rc.2"
+        },
+        {
+          "pull": 10,
+          "link": "closes",
+          "branch": "13-follow-up",
+          "commit": "0000000000000000000000000000000000000001",
+          "merged_at": "2026-01-09T00:00:00Z",
+          "release": ""
+        }
+      ],
+      "flags": [
+        "missing-commit"
+      ]
+    },
+    {
+      "issue": 14,
+      "title": "Fourteen",
+      "state": "closed",
+      "state_reason": "completed",
+      "milestone": "0.2.0",
+      "labels": [],
+      "version": "0.2.0",
+      "release": "v0.2.0",
+      "delivery": "shipped",
+      "notes": {
+        "version": "0.1.0",
+        "release": "0.1.0",
+        "files": [
+          "0.1.0.md",
+          "0.2.0.md"
+        ]
+      },
+      "forge": {
+        "version": "0.2.0",
+        "release": "v0.2.0",
+        "pulls": [
+          5
+        ]
+      },
+      "slices": [
+        {
+          "pull": 5,
+          "link": "closes",
+          "branch": "issue-14-x",
+          "commit": "76a45fc38b8d1b85a28baad949f765f9eb945d4f",
+          "merged_at": "2026-01-10T00:00:00Z",
+          "release": "v0.2.0"
+        }
+      ],
+      "disagreement": "release notes say 0.1.0, merged PRs are first in v0.2.0"
+    },
+    {
+      "issue": 15,
+      "title": "Fifteen",
+      "state": "open",
+      "milestone": "0.3.0",
+      "labels": [
+        "status:awaiting-release"
+      ],
+      "version": "0.3.0",
+      "release": "v0.3.0-rc.1",
+      "delivery": "awaiting-release",
+      "notes": {
+        "version": "0.3.0",
+        "release": "0.3.0-rc.1",
+        "files": [
+          "0.3.0-rc.1.md",
+          "unreleased/15-await.md"
+        ]
+      },
+      "forge": {
+        "version": "0.3.0",
+        "release": "v0.3.0-rc.1",
+        "pulls": [
+          6
+        ]
+      },
+      "slices": [
+        {
+          "pull": 6,
+          "link": "closes",
+          "branch": "15-await",
+          "commit": "1ce43f599770556ad6d4a8a3034625d7949a854c",
+          "merged_at": "2026-01-12T00:00:00Z",
+          "release": "v0.3.0-rc.1"
+        }
+      ]
+    },
+    {
+      "issue": 16,
+      "title": "Sixteen, in progress",
+      "state": "open",
+      "labels": [
+        "status:in-progress"
+      ],
+      "delivery": "none"
+    },
+    {
+      "issue": 17,
+      "title": "Closed without a PR",
+      "state": "closed",
+      "state_reason": "completed",
+      "labels": [],
+      "delivery": "closed-unlinked",
+      "flags": [
+        "closed-without-pr"
+      ]
+    },
+    {
+      "issue": 18,
+      "title": "Reopened after its release",
+      "state": "open",
+      "milestone": "0.1.0",
+      "labels": [],
+      "version": "0.1.0",
+      "release": "v0.1.0",
+      "delivery": "partial",
+      "forge": {
+        "version": "0.1.0",
+        "release": "v0.1.0",
+        "pulls": [
+          9
+        ]
+      },
+      "slices": [
+        {
+          "pull": 9,
+          "link": "closes",
+          "branch": "fix-eighteen",
+          "commit": "f2dbc86c84dfa7fbed612ded58271b9d66c098d5",
+          "merged_at": "2026-01-03T00:00:00Z",
+          "release": "v0.1.0"
+        }
+      ],
+      "flags": [
+        "reopened",
+        "reopened-after-release"
+      ]
+    },
+    {
+      "issue": 19,
+      "title": "Not planned",
+      "state": "closed",
+      "state_reason": "not_planned",
+      "labels": [],
+      "delivery": "not-planned",
+      "flags": [
+        "closed-without-pr"
+      ]
+    },
+    {
+      "issue": 20,
+      "title": "Filed by execution",
+      "state": "open",
+      "labels": [
+        "bug"
+      ],
+      "delivery": "none"
+    },
+    {
+      "issue": 21,
+      "title": "Closed before its stable release",
+      "state": "closed",
+      "state_reason": "completed",
+      "milestone": "0.3.0",
+      "labels": [],
+      "version": "unreleased",
+      "release": "unreleased",
+      "delivery": "closed-unreleased",
+      "forge": {
+        "version": "unreleased",
+        "release": "unreleased",
+        "pulls": [
+          12
+        ]
+      },
+      "slices": [
+        {
+          "pull": 12,
+          "link": "closes",
+          "branch": "21-early",
+          "commit": "cb0ab8830476ec178bc19420da2f493a8f2a2d25",
+          "merged_at": "2026-01-16T00:00:00Z",
+          "release": "unreleased"
+        }
+      ]
+    },
+    {
+      "issue": 22,
+      "title": "In a release candidate",
+      "state": "open",
+      "milestone": "0.3.0",
+      "labels": [
+        "status:prereleased"
+      ],
+      "version": "0.3.0",
+      "release": "v0.3.0-rc.1",
+      "delivery": "prereleased",
+      "notes": {
+        "version": "0.3.0",
+        "release": "0.3.0-rc.1",
+        "files": [
+          "0.3.0-rc.1.md"
+        ]
+      },
+      "forge": {
+        "version": "0.3.0",
+        "release": "v0.3.0-rc.1",
+        "pulls": [
+          13
+        ]
+      },
+      "slices": [
+        {
+          "pull": 13,
+          "link": "closes",
+          "branch": "22-rc",
+          "commit": "1ce43f599770556ad6d4a8a3034625d7949a854c",
+          "merged_at": "2026-01-12T00:00:00Z",
+          "release": "v0.3.0-rc.1"
+        }
+      ]
+    },
+    {
+      "issue": 23,
+      "title": "Known only from the release notes",
+      "state": "closed",
+      "state_reason": "completed",
+      "milestone": "0.1.0",
+      "labels": [],
+      "version": "0.1.0",
+      "release": "v0.1.0",
+      "delivery": "shipped",
+      "notes": {
+        "version": "0.1.0",
+        "release": "0.1.0",
+        "files": [
+          "0.1.0.md"
+        ]
+      },
+      "flags": [
+        "closed-without-pr"
+      ]
+    },
+    {
+      "issue": 24,
+      "title": "Merged from a commit the checkout lacks",
+      "state": "closed",
+      "state_reason": "completed",
+      "milestone": "0.2.0",
+      "labels": [],
+      "delivery": "closed-unreleased",
+      "slices": [
+        {
+          "pull": 14,
+          "link": "closes",
+          "branch": "24-elsewhere",
+          "commit": "0000000000000000000000000000000000000002",
+          "merged_at": "2026-01-09T00:00:00Z",
+          "release": ""
+        }
+      ],
+      "flags": [
+        "missing-commit"
+      ]
+    },
+    {
+      "issue": 25,
+      "title": "A slice in a release candidate",
+      "state": "open",
+      "labels": [
+        "status:in-progress"
+      ],
+      "version": "0.3.0",
+      "release": "v0.3.0-rc.1",
+      "delivery": "partial",
+      "forge": {
+        "version": "0.3.0",
+        "release": "v0.3.0-rc.1",
+        "pulls": [
+          15
+        ]
+      },
+      "slices": [
+        {
+          "pull": 15,
+          "link": "branch",
+          "branch": "25-slice",
+          "commit": "1ce43f599770556ad6d4a8a3034625d7949a854c",
+          "merged_at": "2026-01-12T00:00:00Z",
+          "release": "v0.3.0-rc.1"
+        }
+      ],
+      "flags": [
+        "branch-only"
+      ]
+    }
+  ],
+  "unknown": [
+    99
+  ]
+}

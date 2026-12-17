@@ -1,0 +1,333 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const defaultRepo = "lcorneliussen/taba"
+
+const notesDir = "internal/taba/release-notes"
+
+func main() {
+	err := run(os.Args[1:], os.Stdout, time.Now)
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "forge-triage:", err)
+		os.Exit(1)
+	}
+}
+
+type env struct {
+	api    GraphQL
+	now    func() time.Time
+	repo   string
+	writer ForgeWriter
+}
+
+func run(args []string, stdout io.Writer, now func() time.Time) error {
+	return runEnv(args, stdout, env{api: ghGraphQL{}, now: now})
+}
+
+const usage = "usage: forge-triage snapshot|release-map|delta|report|lint|aftermath [flags]; -h after a command lists its flags"
+
+func runEnv(args []string, stdout io.Writer, e env) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	cmd, args := args[0], args[1:]
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	gitDir := fs.String("git", ".", "the repository checkout whose tags and history to read")
+	notes := fs.String("notes", "", "release-notes directory (default <git>/"+notesDir+")")
+	snapshot := fs.String("snapshot", "", "snapshot file to read")
+	switch cmd {
+	case "snapshot":
+		repo := fs.String("repo", defaultRepo, "forge repository, owner/name")
+		out := fs.String("o", "", "write the snapshot here instead of stdout")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		s, err := TakeSnapshot(e.api, Git{Dir: *gitDir}, *repo, e.now())
+		if err != nil {
+			return err
+		}
+		return writeJSON(stdout, *out, s)
+	case "release-map":
+		asJSON := fs.Bool("json", false, "write JSON instead of a Markdown table")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		_, m, err := load(*snapshot, *gitDir, *notes)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return writeJSON(stdout, "", m)
+		}
+		WriteReleaseMapText(stdout, m)
+		return nil
+	case "delta":
+		since := fs.String("since", "", "the last triage: an RFC 3339 time or an earlier snapshot file")
+		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		s, err := readSnapshot(*snapshot)
+		if err != nil {
+			return err
+		}
+		cutoff, before, err := parseSince(*since)
+		if err != nil {
+			return err
+		}
+		d := ComputeDelta(s, cutoff, before)
+		if *asJSON {
+			return writeJSON(stdout, "", d)
+		}
+		WriteDelta(stdout, d)
+		return nil
+	case "lint":
+		config := fs.String("config", filepath.Join("tools", "forge-triage", "lint.json"), "exclusions file")
+		release := fs.String("release", "", "gate one release tag (vX.Y.Z or vX.Y.Z-rc.N)")
+		offline := fs.Bool("offline", false, "check only the release-note files in the checkout, without the forge (-snapshot optional)")
+		staged := fs.Bool("staged", false, "with -offline: check only the release-note files staged for commit (their working-tree content), in the default notes directory")
+		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
+		repo := fs.String("repo", defaultRepo, "with -offline and no -snapshot: the repository whose issue links count")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		path, required := *config, false
+		fs.Visit(func(f *flag.Flag) { required = required || f.Name == "config" })
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(*gitDir, path)
+		}
+		cfg, err := ReadLintConfig(path, required)
+		if err != nil {
+			return err
+		}
+		r, err := lint(*snapshot, *gitDir, *notes, *release, *repo, *offline, *staged, cfg)
+		if err != nil || r == nil {
+			return err
+		}
+		if *asJSON {
+			if err := writeJSON(stdout, "", r); err != nil {
+				return err
+			}
+		} else {
+			WriteLint(stdout, r)
+		}
+		if n := r.Errors(); n > 0 {
+			return fmt.Errorf("%d error(s)", n)
+		}
+		return nil
+	case "aftermath":
+		repo := fs.String("repo", defaultRepo, "forge repository, owner/name, when no -snapshot is given")
+		apply := fs.Bool("apply", false, "write to the forge: close released issues and the milestone (needs release authorization)")
+		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return errors.New("usage: forge-triage aftermath [-snapshot FILE] [-apply] X.Y.Z")
+		}
+		e.repo = *repo
+		return aftermath(stdout, e, *snapshot, *gitDir, *notes, fs.Arg(0), *apply, *asJSON)
+	case "report":
+		milestone := fs.String("milestone", "", "only this milestone")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		s, m, err := load(*snapshot, *gitDir, *notes)
+		if err != nil {
+			return err
+		}
+		if *milestone != "" {
+			s = s.OnlyMilestone(*milestone)
+		}
+		WriteReport(stdout, s, m)
+		return nil
+	}
+	return errors.New(usage)
+}
+
+func lint(snapshot, gitDir, notes, release, repo string, offline, staged bool, cfg *LintConfig) (*LintResult, error) {
+	if notes == "" {
+		notes = filepath.Join(gitDir, notesDir)
+	}
+	if offline {
+		var only []string
+		if staged {
+			files, err := stagedNotes(gitDir)
+			if err != nil {
+				return nil, err
+			}
+			if len(files) == 0 {
+				return nil, nil
+			}
+			only = files
+		}
+		var s *Snapshot
+		if snapshot != "" {
+			var err error
+			if s, err = ReadSnapshot(snapshot); err != nil {
+				return nil, err
+			}
+		}
+		if s != nil {
+			repo = s.Repo
+		}
+		return LintOffline(os.DirFS(notes), repo, only, s, cfg)
+	}
+	s, m, err := load(snapshot, gitDir, notes)
+	if err != nil {
+		return nil, err
+	}
+	if release == "" {
+		return Lint(s, m, cfg), nil
+	}
+	refs, err := ReadNotes(os.DirFS(notes), s.Repo)
+	if err != nil {
+		return nil, err
+	}
+	return LintRelease(s, m, refs, release, cfg)
+}
+
+func stagedNotes(gitDir string) ([]string, error) {
+	out, err := Git{Dir: gitDir}.run("diff", "--cached", "--name-only", "--diff-filter=ACMR", "--", notesDir)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, f := range strings.Fields(out) {
+		files = append(files, strings.TrimPrefix(f, notesDir+"/"))
+	}
+	return files, nil
+}
+
+func aftermath(stdout io.Writer, e env, snapshot, gitDir, notes, version string, apply, asJSON bool) error {
+	if apply && snapshot != "" {
+		return errors.New("-apply plans from a fresh snapshot; leave out -snapshot")
+	}
+	if snapshot == "" {
+		dir, err := os.MkdirTemp("", "forge-triage-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		repo := defaultRepo
+		if e.repo != "" {
+			repo = e.repo
+		}
+		s, err := TakeSnapshot(e.api, Git{Dir: gitDir}, repo, e.now())
+		if err != nil {
+			return err
+		}
+		snapshot = filepath.Join(dir, "snapshot.json")
+		if err := writeJSON(nil, snapshot, s); err != nil {
+			return err
+		}
+	}
+	s, m, err := load(snapshot, gitDir, notes)
+	if err != nil {
+		return err
+	}
+	a, err := PlanAftermath(s, m, version, os.DirFS(gitDir))
+	if err != nil {
+		return err
+	}
+	if apply {
+		w := e.writer
+		if w == nil {
+			w = ghWriter{repo: s.Repo}
+		}
+		n, err := ApplyAftermath(a, w)
+		fmt.Fprintf(os.Stderr, "aftermath: %d write(s)\n", n)
+		if err != nil {
+			return err
+		}
+	}
+	if asJSON {
+		return writeJSON(stdout, "", a)
+	}
+	WriteAftermath(stdout, a, apply)
+	return nil
+}
+
+func readSnapshot(path string) (*Snapshot, error) {
+	if path == "" {
+		return nil, errors.New("-snapshot is required; write one with `forge-triage snapshot -o FILE`")
+	}
+	return ReadSnapshot(path)
+}
+
+func load(snapshot, gitDir, notes string) (*Snapshot, *ReleaseMap, error) {
+	s, err := readSnapshot(snapshot)
+	if err != nil {
+		return nil, nil, err
+	}
+	if notes == "" {
+		notes = filepath.Join(gitDir, notesDir)
+	}
+	refs, err := ReadNotes(os.DirFS(notes), s.Repo)
+	if err != nil {
+		return nil, nil, fmt.Errorf("release notes %s: %w", notes, err)
+	}
+	m, err := BuildReleaseMap(s, refs, Git{Dir: gitDir})
+	if err != nil {
+		return nil, nil, err
+	}
+	return s, m, nil
+}
+
+func parseSince(since string) (time.Time, *Snapshot, error) {
+	if since == "" {
+		return time.Time{}, nil, errors.New("-since is required: the last triage's cutoff time or snapshot file")
+	}
+	if t, err := time.Parse(time.RFC3339, since); err == nil {
+		return t, nil, nil
+	}
+	before, err := ReadSnapshot(since)
+	if err != nil {
+		return time.Time{}, nil, fmt.Errorf("-since %q is neither an RFC 3339 time nor a snapshot: %w", since, err)
+	}
+	return before.ObservedAt, before, nil
+}
+
+func writeJSON(stdout io.Writer, path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if path == "" {
+		_, err = stdout.Write(data)
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func (s *Snapshot) OnlyMilestone(title string) *Snapshot {
+	c := *s
+	c.Issues = nil
+	for _, i := range s.Issues {
+		if i.Milestone == title {
+			c.Issues = append(c.Issues, i)
+		}
+	}
+	c.Milestones = nil
+	for _, ms := range s.Milestones {
+		if ms.Title == title {
+			c.Milestones = append(c.Milestones, ms)
+		}
+	}
+	return &c
+}
