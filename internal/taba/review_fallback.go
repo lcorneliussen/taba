@@ -191,7 +191,7 @@ func readReviewLeadResult(bundle string) (summary []byte, verdict string, err er
 	switch verdict {
 	case "pass", "pass-with-notes", "changes-requested", "error":
 	default:
-		return nil, "", fmt.Errorf("invalid lead verdict")
+		return nil, "", fmt.Errorf("the lead's verdict file must contain pass, pass-with-notes, changes-requested or error")
 	}
 	if _, _, err := countReviewFindings(filepath.Join(bundle, "findings")); err != nil {
 		return nil, "", fmt.Errorf("lead left unreadable findings")
