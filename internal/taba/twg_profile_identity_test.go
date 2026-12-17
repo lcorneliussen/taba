@@ -16,7 +16,7 @@ import (
 
 type syntheticTWGProfile struct {
 	id, name, user, site, env, auth, orgID string
-	bitbucket                              bool
+	bitbucket, orgDefault, orgPending      bool
 }
 
 var (
@@ -50,7 +50,12 @@ func twgProfilesReply(defaultID string, profiles ...syntheticTWGProfile) string 
 			"cloudId": "11111111-1111-4111-8111-" + p.id[len(p.id)-12:], "userId": "synthetic-user-" + p.name, "environment": env,
 			"createdAt": "2026-01-01T00:00:00.000Z", "revision": 1, "bitbucket": p.bitbucket, "authMethod": auth}
 		if p.orgID != "" {
-			entry["orgId"] = p.orgID
+			entry["orgId"], entry["orgDefault"] = p.orgID, p.orgDefault
+			status := "valid"
+			if p.orgPending {
+				status = "deletion_pending"
+			}
+			entry["mappingCheck"] = map[string]any{"checkedAt": "2026-01-01T00:00:00.000Z", "status": status}
 		}
 		entries = append(entries, entry)
 	}
@@ -202,8 +207,8 @@ func TestTWGProfileContextsIsolateIdentities(t *testing.T) {
 func TestStatusRefusesATWGProfileItCannotIdentify(t *testing.T) {
 	noBitbucket := twgWorkProfile
 	noBitbucket.bitbucket = false
-	org := twgWorkProfile
-	org.orgID = "synthetic-org"
+	org, orgDefault := twgWorkProfile, twgOtherProfile
+	org.orgID, orgDefault.orgID, orgDefault.orgDefault = "synthetic-org", "synthetic-org", true
 	for _, tc := range []struct {
 		name, reply, reason string
 		env                 map[string]string
@@ -218,7 +223,7 @@ func TestStatusRefusesATWGProfileItCannotIdentify(t *testing.T) {
 		{name: "no bitbucket login", reply: twgProfilesReply(noBitbucket.id, noBitbucket), reason: twgProfileNoBitbucket},
 		{name: "named profile missing", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_PROFILE": "absent"}, reason: twgProfileNamedMissing},
 		{name: "site unmatched", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_SITE": "example-unknown"}, reason: twgProfileSiteUnresolved},
-		{name: "site with organization", reply: twgProfilesReply(org.id, org), env: map[string]string{"TWG_SITE": "example-site"}, reason: twgProfileSiteUnresolved},
+		{name: "site routed to another profile of its organization", reply: twgProfilesReply(org.id, org, orgDefault), env: map[string]string{"TWG_SITE": "example-site"}, reason: twgProfileSiteUnresolved},
 		{name: "outbound auth", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_OUTBOUND_AUTH": "1"}, reason: twgProfileReplaced},
 		{name: "auth disabled", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_AUTH_DISABLED": "true"}, reason: twgProfileReplaced},
 	} {
@@ -277,6 +282,22 @@ func TestTWGProfileSiteRouting(t *testing.T) {
 		if !got.known || got != named || got == wrong {
 			t.Fatalf("TWG_SITE=%s did not select the matching profile", site)
 		}
+	}
+}
+
+func TestStatusReadsThroughASiteMatchedOrganizationProfile(t *testing.T) {
+	h := newNoBBHost(t)
+	org := twgWorkProfile
+	org.orgID, org.orgDefault = "synthetic-org", true
+	useTWGProfiles(t, twgProfilesReply(org.id, org))
+	t.Setenv("TWG_SITE", "example-site")
+	if _, err := bitbucketReadPR(statusAuthOperation(context.Background()), "acme/alpha", "7"); err != nil || profileReads(t, h) != 1 {
+		t.Fatalf("read = %v after %d twg reads", err, profileReads(t, h))
+	}
+	bySite := twgProfileScope(t)
+	t.Setenv("TWG_PROFILE", "work")
+	if named := twgProfileScope(t); !bySite.known || bySite != named {
+		t.Fatalf("by site %+v; by name %+v", bySite, named)
 	}
 }
 
@@ -368,11 +389,15 @@ func TestBitbucketClientReportFlagsAProfileStatusRefuses(t *testing.T) {
 	}
 	noBitbucket := twgWorkProfile
 	noBitbucket.bitbucket = false
+	org, orgDefault := twgWorkProfile, twgOtherProfile
+	org.orgID, orgDefault.orgID, orgDefault.orgDefault = "synthetic-org", "synthetic-org", true
 	for _, tc := range []struct {
-		name, reply, token string
-		ok                 bool
-		want               string
+		name, reply, token, site string
+		ok                       bool
+		want                     string
 	}{
+		{name: "site-matched organization profile", reply: twgProfilesReply(org.id, org), site: "example-site", ok: true, want: "status reads Bitbucket through the twg profile login"},
+		{name: "site routed to another profile of its organization", reply: twgProfilesReply(org.id, org, orgDefault), site: "example-site", want: twgProfileSiteUnresolved},
 		{name: "identified profile", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), ok: true, want: "status reads Bitbucket through the twg profile login"},
 		{name: "profile without bitbucket", reply: twgProfilesReply(noBitbucket.id, noBitbucket), want: "status will refuse its Bitbucket reads: status cannot identify the twg profile login (" + twgProfileNoBitbucket},
 		{name: "no profile", reply: twgProfilesReply(""), want: twgProfileNoDefault},
@@ -389,6 +414,7 @@ func TestBitbucketClientReportFlagsAProfileStatusRefuses(t *testing.T) {
 				t.Setenv("FAKE_TWG_PROFILES", path)
 			}
 			t.Setenv("TWG_BBC_TOKEN", tc.token)
+			t.Setenv("TWG_SITE", tc.site)
 			ok, detail := BitbucketClientReport(t.TempDir())
 			if ok != tc.ok || !strings.Contains(detail, tc.want) {
 				t.Fatalf("report = %v %q; want %v containing %q", ok, detail, tc.ok, tc.want)
@@ -414,8 +440,24 @@ func TestSelectTWGProfile(t *testing.T) {
 	stg := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000003", name: "staging", user: "dana@example.com", site: "example-site", env: "stg", auth: "pat", bitbucket: true}
 	basic := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000004", name: "basic", user: "erin@example.com", site: "example-other", auth: "pat", bitbucket: true}
 	twin := syntheticTWGProfile{id: "00000000-0000-4000-8000-000000000005", name: "twin", user: "frank@example.com", site: "example-other", bitbucket: true}
-	org := twgOtherProfile
-	org.orgID = "synthetic-org"
+	inOrg := func(p syntheticTWGProfile, orgID string) syntheticTWGProfile {
+		p.orgID = orgID
+		return p
+	}
+	orgDefault := func(p syntheticTWGProfile) syntheticTWGProfile {
+		p.orgDefault = true
+		return p
+	}
+	pending := func(p syntheticTWGProfile) syntheticTWGProfile {
+		p.orgPending = true
+		return p
+	}
+	pat := func(p syntheticTWGProfile) syntheticTWGProfile {
+		p.auth = "pat"
+		return p
+	}
+	work, org, stgOrg := inOrg(twgWorkProfile, "synthetic-org"), inOrg(twgOtherProfile, "synthetic-org"), inOrg(stg, "synthetic-org")
+	twinOrg, foreign := inOrg(twin, "synthetic-org"), inOrg(twgWorkProfile, "synthetic-org-two")
 	catalog := func(defaultID string, profiles ...syntheticTWGProfile) twgProfileCatalog {
 		t.Helper()
 		var c twgProfileCatalog
@@ -450,7 +492,27 @@ func TestSelectTWGProfile(t *testing.T) {
 		{name: "only oauth among site matches", catalog: catalog(twgWorkProfile.id, twgWorkProfile, basic, twgOtherProfile), site: "example-other", want: "other"},
 		{name: "ambiguous site matches", catalog: catalog(twgWorkProfile.id, twgWorkProfile, twgOtherProfile, twin), site: "example-other", reason: twgProfileSiteUnresolved},
 		{name: "site in two environments", catalog: catalog(twgWorkProfile.id, twgWorkProfile, stg), site: "example-site", reason: twgProfileSiteUnresolved},
-		{name: "site with organization", catalog: catalog(twgWorkProfile.id, twgWorkProfile, org), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site of the only organization profile", catalog: catalog(org.id, org), site: "example-other", want: "other"},
+		{name: "site of an organization profile without a saved default", catalog: catalog("", orgDefault(org)), site: "example-other", want: "other"},
+		{name: "site of an organization profile beside an unmapped default", catalog: catalog(twgWorkProfile.id, twgWorkProfile, org), site: "example-other", want: "other"},
+		{name: "site of an organization profile beside another organization's default", catalog: catalog(foreign.id, orgDefault(foreign), org), site: "example-other", want: "other"},
+		{name: "cloud id of an organization profile", catalog: catalog(foreign.id, orgDefault(foreign), org), site: "11111111-1111-4111-8111-000000000002", want: "other"},
+		{name: "site of the organization's default", catalog: catalog(work.id, work, orgDefault(org)), site: "example-other", want: "other"},
+		{name: "site of the organization's only oauth profile", catalog: catalog(work.id, pat(work), org), site: "example-other", want: "other"},
+		{name: "site beside a retired organization default", catalog: catalog(work.id, pending(orgDefault(work)), org), site: "example-other", want: "other"},
+		{name: "site beside the organization's default in another environment", catalog: catalog(org.id, orgDefault(stgOrg), org), site: "example-other", want: "other"},
+		{name: "site routed to the organization's default", catalog: catalog(org.id, orgDefault(work), org), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site routed to the organization's only oauth profile", catalog: catalog(org.id, work, pat(org)), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site in an organization without a default", catalog: catalog(org.id, work, org), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site of a retired organization profile", catalog: catalog(org.id, pending(orgDefault(org))), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site of a retired organization profile with a sibling", catalog: catalog(org.id, work, pending(orgDefault(org))), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site of an organization profile and an unmapped default", catalog: catalog(twin.id, orgDefault(org), twin), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site of two profiles in one organization", catalog: catalog(org.id, org, orgDefault(twinOrg)), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "site of two organizations", catalog: catalog(org.id, orgDefault(org), orgDefault(inOrg(twin, "synthetic-org-two"))), site: "example-other", reason: twgProfileSiteUnresolved},
+		{name: "unmatched site beside an organization profile", catalog: catalog(org.id, orgDefault(org)), site: "example-unknown", reason: twgProfileSiteUnresolved},
+		{name: "default organization profile", catalog: catalog(org.id, work, org), want: "other"},
+		{name: "only organization profile without a saved default", catalog: catalog("", orgDefault(org)), reason: twgProfileNoDefault},
+		{name: "named over the organization's default", catalog: catalog(work.id, orgDefault(work), org), profile: "other", site: "example-other", want: "other"},
 		{name: "site unmatched", catalog: catalog(twgWorkProfile.id, twgWorkProfile), site: "example-unknown", reason: twgProfileSiteUnresolved},
 		{name: "site ari", catalog: catalog(twgWorkProfile.id, twgWorkProfile), site: "ari:cloud:platform::site/11111111-1111-4111-8111-000000000001", reason: twgProfileSiteUnresolved},
 		{name: "site with path", catalog: catalog(twgWorkProfile.id, twgWorkProfile), site: "https://example-site.atlassian.net/wiki", reason: twgProfileSiteUnresolved},
