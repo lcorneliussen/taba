@@ -3,6 +3,7 @@ package taba
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,7 @@ case "$phase.$mode" in
     printf '{"concern":"extra","status":"issues","findings":[{"severity":"blocker","title":"Added"}]}\n' > "$FALLBACK_DIR/extra"
     ln -s "$FALLBACK_DIR/extra" findings/extra.json; lead pass ;;
   lead.fifo) mkfifo findings/extra.json; lead pass ;;
+  lead.directory) mkdir -p findings/extra.json/child; lead pass ;;
   lead.summary) mkfifo summary.md; printf 'pass\n' > verdict ;;
   lead.missing) echo RAW-SENTINEL ;;
   lead.verdict) lead RAW-SENTINEL ;;
@@ -306,9 +308,10 @@ func TestReviewFailedLeadCannotWeakenFindings(t *testing.T) {
 
 func TestReviewLeadCannotLeaveSpecialFiles(t *testing.T) {
 	for mode, reason := range map[string]string{
-		"link":    "lead left a findings file that is not a regular file",
-		"fifo":    "lead left a findings file that is not a regular file",
-		"summary": "summary.md is not a regular file",
+		"link":      "lead left a findings file that is not a regular file",
+		"fifo":      "lead left a findings file that is not a regular file",
+		"directory": "lead left a findings file that is not a regular file",
+		"summary":   "summary.md is not a regular file",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFallbackFixture(t, map[string]string{"lead.codex": mode})
@@ -348,14 +351,48 @@ func TestReviewRestoreKeepsEarlierSpecialFindings(t *testing.T) {
 	if target, err := os.Readlink(link); err != nil || target != "../target" {
 		t.Fatalf("earlier link was not kept: %q %v", target, err)
 	}
-	if err := os.Remove(link); err != nil {
+	var regular []string
+	for i := range 20 {
+		path := filepath.Join(filepath.Dir(link), fmt.Sprintf("regular%d.json", i))
+		saved[path] = reviewSavedFile{data: []byte("{}"), mode: 0644}
+		regular = append(regular, path)
+	}
+	for _, replace := range []func() error{
+		func() error { return nil },
+		func() error { return os.WriteFile(link, []byte("{}"), 0644) },
+		func() error { return os.Symlink("../other", link) },
+	} {
+		if err := errors.Join(os.Remove(link), replace()); err != nil {
+			t.Fatal(err)
+		}
+		if err := restoreReviewFindingFiles(bundle, saved); err == nil || strings.Contains(err.Error(), bundle) {
+			t.Fatalf("a removed or replaced link was accepted: %v", err)
+		}
+		for _, path := range regular {
+			if got := readReviewFile(t, path); got != "{}" {
+				t.Fatalf("%s was not restored: %s", filepath.Base(path), got)
+			}
+		}
+		if err := errors.Join(os.RemoveAll(link), os.Symlink("../target", link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReviewRestoreStaysInsideTheBundle(t *testing.T) {
+	bundle, outside := t.TempDir(), t.TempDir()
+	kept := filepath.Join(outside, "kept.json")
+	if err := os.WriteFile(kept, []byte("{}"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(link, []byte("{}"), 0644); err != nil {
+	if err := os.Symlink(outside, filepath.Join(bundle, "findings")); err != nil {
 		t.Fatal(err)
 	}
-	if err := restoreReviewFindingFiles(bundle, saved); err == nil || strings.Contains(err.Error(), bundle) {
-		t.Fatalf("a replaced link was accepted: %v", err)
+	if err := restoreReviewFindingFiles(bundle, nil); err == nil || strings.Contains(err.Error(), bundle) {
+		t.Errorf("a replaced findings directory was accepted: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Errorf("a file outside the bundle was removed: %v", err)
 	}
 }
 
@@ -385,12 +422,16 @@ func TestReviewExhaustedLeadFailsTheRunSafely(t *testing.T) {
 func TestReviewFallbackFileErrorsNameNoLocalPath(t *testing.T) {
 	root := t.TempDir()
 	blocked := filepath.Join(root, "findings", "code.json")
-	if err := os.MkdirAll(filepath.Join(blocked, "child"), 0755); err != nil {
+	if err := os.WriteFile(filepath.Dir(blocked), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	empty := t.TempDir()
+	if err := os.Mkdir(filepath.Join(empty, "findings"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	for _, err := range []error{
 		removeReviewFiles(blocked),
-		restoreReviewFindingFiles(t.TempDir(), map[string]reviewSavedFile{blocked: {mode: 0644}}),
+		restoreReviewFindingFiles(empty, map[string]reviewSavedFile{blocked: {mode: 0644}}),
 		reviewStartError(exec.Command(filepath.Join(root, "absent")).Run()),
 	} {
 		if err == nil || strings.Contains(err.Error(), root) {

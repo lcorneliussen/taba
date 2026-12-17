@@ -206,22 +206,37 @@ func readReviewLeadResult(bundle string, before map[string]reviewSavedFile) (sum
 }
 
 type reviewSavedFile struct {
-	data    []byte
-	mode    fs.FileMode
-	special fs.FileInfo
+	data []byte
+	mode fs.FileMode
+	link string
 }
 
-func (f reviewSavedFile) isSpecial(info fs.FileInfo) bool {
-	return f.special != nil && os.SameFile(f.special, info)
+func (f reviewSavedFile) isSpecial(path string, info fs.FileInfo) bool {
+	if f.mode.IsRegular() || f.mode.Type() != info.Mode().Type() {
+		return false
+	}
+	if f.mode&fs.ModeSymlink == 0 {
+		return true
+	}
+	link, err := os.Readlink(path)
+	return err == nil && link == f.link
+}
+
+func reviewFindingPaths(bundle string) ([]string, error) {
+	dir := filepath.Join(bundle, "findings")
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("the bundle's findings directory is missing or was replaced")
+	}
+	return filepath.Glob(filepath.Join(dir, "*.json"))
 }
 
 func refuseAddedSpecialFindings(bundle string, before map[string]reviewSavedFile) error {
-	paths, err := filepath.Glob(filepath.Join(bundle, "findings", "*.json"))
+	paths, err := reviewFindingPaths(bundle)
 	if err != nil {
 		return err
 	}
 	for _, path := range paths {
-		if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() && !before[path].isSpecial(info) {
+		if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() && !before[path].isSpecial(path, info) {
 			return fmt.Errorf("lead left a findings file that is not a regular file")
 		}
 	}
@@ -230,7 +245,7 @@ func refuseAddedSpecialFindings(bundle string, before map[string]reviewSavedFile
 
 func readReviewFindingFiles(bundle string) (map[string]reviewSavedFile, error) {
 	saved := map[string]reviewSavedFile{}
-	paths, err := filepath.Glob(filepath.Join(bundle, "findings", "*.json"))
+	paths, err := reviewFindingPaths(bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -239,53 +254,54 @@ func readReviewFindingFiles(bundle string) (map[string]reviewSavedFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !info.Mode().IsRegular() {
-			saved[path] = reviewSavedFile{special: info}
-			continue
+		file := reviewSavedFile{mode: info.Mode()}
+		switch {
+		case info.Mode().IsRegular():
+			file.data, err = os.ReadFile(path)
+		case info.Mode()&fs.ModeSymlink != 0:
+			file.link, err = os.Readlink(path)
 		}
-		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		saved[path] = reviewSavedFile{data: data, mode: info.Mode().Perm()}
+		saved[path] = file
 	}
 	return saved, nil
 }
 
 func restoreReviewFindingFiles(bundle string, saved map[string]reviewSavedFile) error {
-	paths, err := filepath.Glob(filepath.Join(bundle, "findings", "*.json"))
+	paths, err := reviewFindingPaths(bundle)
 	if err != nil {
 		return err
 	}
+	var failed error
 	for _, path := range paths {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if saved[path].isSpecial(info) {
+		if info, err := os.Lstat(path); err == nil && saved[path].isSpecial(path, info) {
 			continue
 		}
-		if err := removeReviewFiles(path); err != nil {
-			return err
-		}
+		failed = errors.Join(failed, removeReviewFiles(path))
 	}
 	for path, file := range saved {
-		var err error
-		if file.special != nil {
-			_, err = os.Lstat(path)
-		} else if err = os.WriteFile(path, file.data, file.mode); err == nil {
-			err = os.Chmod(path, file.mode)
+		info, err := os.Lstat(path)
+		if err == nil && file.isSpecial(path, info) {
+			continue
 		}
-		if err != nil {
-			return fmt.Errorf("could not restore %s after a failed lead", filepath.Base(path))
+		if file.mode.IsRegular() && (err != nil || info.Mode().IsRegular()) {
+			if err = os.WriteFile(path, file.data, file.mode.Perm()); err == nil {
+				err = os.Chmod(path, file.mode.Perm())
+			}
+			if err == nil {
+				continue
+			}
 		}
+		failed = errors.Join(failed, fmt.Errorf("could not restore %s after a failed lead", filepath.Base(path)))
 	}
-	return nil
+	return failed
 }
 
 func removeReviewFiles(paths ...string) error {
 	for _, path := range paths {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.RemoveAll(path); err != nil {
 			return fmt.Errorf("could not remove the earlier %s", filepath.Base(path))
 		}
 	}
