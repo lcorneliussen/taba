@@ -387,7 +387,7 @@ launch:
 			return leadAuditErr
 		},
 		check: func() error {
-			_, _, err := readReviewLeadResult(bundle)
+			_, _, err := readReviewLeadResult(bundle, findingsBeforeLead)
 			return err
 		},
 		reset: discardLead,
@@ -436,7 +436,7 @@ launch:
 		return ReviewRunResult{}, fmt.Errorf("lead review failed: %w", err)
 	}
 	summaryPath := filepath.Join(bundle, "summary.md")
-	summary, verdict, err := readReviewLeadResult(bundle)
+	summary, verdict, err := readReviewLeadResult(bundle, findingsBeforeLead)
 	if err != nil {
 		return ReviewRunResult{}, err
 	}

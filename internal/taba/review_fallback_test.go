@@ -51,6 +51,11 @@ case "$phase.$mode" in
   lead.refute)
     printf '{"concern":"code","status":"issues","findings":[{"severity":"nit","title":"Breaks execution","prior":"addressed"}]}\n' > findings/code.json
     lead pass; exit 1 ;;
+  lead.link)
+    printf '{"concern":"extra","status":"issues","findings":[{"severity":"blocker","title":"Added"}]}\n' > "$FALLBACK_DIR/extra"
+    ln -s "$FALLBACK_DIR/extra" findings/extra.json; lead pass ;;
+  lead.fifo) mkfifo findings/extra.json; lead pass ;;
+  lead.summary) mkfifo summary.md; printf 'pass\n' > verdict ;;
   lead.missing) echo RAW-SENTINEL ;;
   lead.verdict) lead RAW-SENTINEL ;;
 esac
@@ -296,6 +301,61 @@ func TestReviewFailedLeadCannotWeakenFindings(t *testing.T) {
 	}
 	if log := f.file(t, "run.log"); !strings.Contains(log, "note lead: moved from codex to claude: exit status 1 (its output is in .logs/lead.out in the bundle)\ndone lead with claude\n") {
 		t.Fatalf("run.log: %s", log)
+	}
+}
+
+func TestReviewLeadCannotLeaveSpecialFiles(t *testing.T) {
+	for mode, reason := range map[string]string{
+		"link":    "lead left a findings file that is not a regular file",
+		"fifo":    "lead left a findings file that is not a regular file",
+		"summary": "summary.md is not a regular file",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFallbackFixture(t, map[string]string{"lead.codex": mode})
+			got, err := f.c.RunReviewBundle(f.bundle.Dir, ReviewRunOptions{Lead: "codex:,claude:"})
+			if err != nil || got.Verdict != "pass" || got.Blockers != 0 {
+				t.Fatalf("a failed lead's special file was read: %+v %v", got, err)
+			}
+			if launched := f.launched(t); launched != "code agy, lead codex, lead claude" {
+				t.Fatalf("launched %s", launched)
+			}
+			if _, err := os.Lstat(filepath.Join(f.bundle.Dir, "findings", "extra.json")); !os.IsNotExist(err) {
+				t.Errorf("the special file is still there: %v", err)
+			}
+			if log := f.file(t, "run.log"); !strings.Contains(log, "note lead: moved from codex to claude: "+reason+" (") {
+				t.Errorf("run.log: %s", log)
+			}
+		})
+	}
+}
+
+func TestReviewRestoreKeepsEarlierSpecialFindings(t *testing.T) {
+	bundle := t.TempDir()
+	link := filepath.Join(bundle, "findings", "code.json")
+	if err := os.Mkdir(filepath.Dir(link), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../target", link); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := readReviewFindingFiles(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(refuseAddedSpecialFindings(bundle, saved), restoreReviewFindingFiles(bundle, saved)); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(link); err != nil || target != "../target" {
+		t.Fatalf("earlier link was not kept: %q %v", target, err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreReviewFindingFiles(bundle, saved); err == nil || strings.Contains(err.Error(), bundle) {
+		t.Fatalf("a replaced link was accepted: %v", err)
 	}
 }
 

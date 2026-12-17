@@ -178,7 +178,13 @@ func reportReviewRetry(collection, bundle string, public bool, runLog []byte, fl
 	}
 }
 
-func readReviewLeadResult(bundle string) (summary []byte, verdict string, err error) {
+func readReviewLeadResult(bundle string, before map[string]reviewSavedFile) (summary []byte, verdict string, err error) {
+	if err := refuseIrregularReviewFiles(filepath.Join(bundle, "summary.md"), filepath.Join(bundle, "verdict")); err != nil {
+		return nil, "", err
+	}
+	if err := refuseAddedSpecialFindings(bundle, before); err != nil {
+		return nil, "", err
+	}
 	summary, err = os.ReadFile(filepath.Join(bundle, "summary.md"))
 	if err != nil || len(bytes.TrimSpace(summary)) == 0 {
 		return nil, "", fmt.Errorf("lead wrote no summary.md")
@@ -200,8 +206,26 @@ func readReviewLeadResult(bundle string) (summary []byte, verdict string, err er
 }
 
 type reviewSavedFile struct {
-	data []byte
-	mode fs.FileMode
+	data    []byte
+	mode    fs.FileMode
+	special fs.FileInfo
+}
+
+func (f reviewSavedFile) isSpecial(info fs.FileInfo) bool {
+	return f.special != nil && os.SameFile(f.special, info)
+}
+
+func refuseAddedSpecialFindings(bundle string, before map[string]reviewSavedFile) error {
+	paths, err := filepath.Glob(filepath.Join(bundle, "findings", "*.json"))
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() && !before[path].isSpecial(info) {
+			return fmt.Errorf("lead left a findings file that is not a regular file")
+		}
+	}
+	return nil
 }
 
 func readReviewFindingFiles(bundle string) (map[string]reviewSavedFile, error) {
@@ -216,13 +240,14 @@ func readReviewFindingFiles(bundle string) (map[string]reviewSavedFile, error) {
 			return nil, err
 		}
 		if !info.Mode().IsRegular() {
+			saved[path] = reviewSavedFile{special: info}
 			continue
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		saved[path] = reviewSavedFile{data, info.Mode().Perm()}
+		saved[path] = reviewSavedFile{data: data, mode: info.Mode().Perm()}
 	}
 	return saved, nil
 }
@@ -237,7 +262,7 @@ func restoreReviewFindingFiles(bundle string, saved map[string]reviewSavedFile) 
 		if err != nil {
 			return err
 		}
-		if _, known := saved[path]; !known && !info.Mode().IsRegular() {
+		if saved[path].isSpecial(info) {
 			continue
 		}
 		if err := removeReviewFiles(path); err != nil {
@@ -245,8 +270,10 @@ func restoreReviewFindingFiles(bundle string, saved map[string]reviewSavedFile) 
 		}
 	}
 	for path, file := range saved {
-		err := os.WriteFile(path, file.data, file.mode)
-		if err == nil {
+		var err error
+		if file.special != nil {
+			_, err = os.Lstat(path)
+		} else if err = os.WriteFile(path, file.data, file.mode); err == nil {
 			err = os.Chmod(path, file.mode)
 		}
 		if err != nil {
