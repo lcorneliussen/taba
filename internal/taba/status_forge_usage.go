@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -32,9 +33,6 @@ func StatusForgeStrategy() string {
 	return StatusForgeStrategyShared
 }
 
-// statusForgeUsage is one forge's machine-wide request record, shared by
-// every status process: admitted, refused and rate-limited reads per minute
-// over the last hour, and the last quota the forge reported.
 type statusForgeUsage struct {
 	Minutes      map[string]statusForgeMinute `json:"minutes"`
 	Remaining    *int                         `json:"remaining,omitempty"`
@@ -77,16 +75,20 @@ func statusForgeUsagePath(forge string) string {
 	return statusForgeStatePath("usage", forge)
 }
 
+func statusForgeUsageCountsPath(forge string) string {
+	return filepath.Join(statusForgeCacheDir(), "usage-counts-"+forge+".json")
+}
+
 // statusForgeUsageUpdate changes forge's usage record under its lock. Usage
 // is a display aid: a failure to record it never affects a read.
-func statusForgeUsageUpdate(forge string, change func(*statusForgeUsage, time.Time)) {
+func statusForgeUsageUpdate(forge string, recordPath func(string) string, change func(*statusForgeUsage, time.Time)) {
 	if forge != "github.com" && forge != "bitbucket.org" {
 		return
 	}
 	if !statusSecureCacheDir(statusForgeCacheDir()) {
 		return
 	}
-	path := statusForgeUsagePath(forge)
+	path := recordPath(forge)
 	unlock, err := statusLockCacheContext(context.Background(), path)
 	if err != nil {
 		return
@@ -120,7 +122,7 @@ func statusReadForgeUsage(path string) statusForgeUsage {
 }
 
 func statusForgeUsageNote(forge string, event statusUsageEvent) {
-	statusForgeUsageUpdate(forge, func(usage *statusForgeUsage, now time.Time) {
+	statusForgeUsageUpdate(forge, statusForgeUsageCountsPath, func(usage *statusForgeUsage, now time.Time) {
 		key := now.UTC().Truncate(time.Minute).Format(time.RFC3339)
 		minute := usage.Minutes[key]
 		switch event {
@@ -140,7 +142,7 @@ func statusForgeUsageQuota(forge string, remaining, limit, requestCount *int) {
 	if remaining == nil && limit == nil && requestCount == nil {
 		return
 	}
-	statusForgeUsageUpdate(forge, func(usage *statusForgeUsage, now time.Time) {
+	statusForgeUsageUpdate(forge, statusForgeUsagePath, func(usage *statusForgeUsage, now time.Time) {
 		if remaining != nil || limit != nil {
 			usage.Remaining, usage.Limit = remaining, limit
 		}
@@ -159,15 +161,16 @@ func StatusForgeUsages() []StatusForgeUsageSummary {
 	for _, forge := range []string{"bitbucket.org", "github.com"} {
 		summary := StatusForgeUsageSummary{Forge: forge, Strategy: strategy}
 		if statusSecureCacheDir(statusForgeCacheDir()) {
-			usage := statusReadForgeUsage(statusForgeUsagePath(forge))
+			counts := statusReadForgeUsage(statusForgeUsageCountsPath(forge))
 			cutoff := now.Add(-time.Hour)
-			for key, minute := range usage.Minutes {
+			for key, minute := range counts.Minutes {
 				if at, err := time.Parse(time.RFC3339, key); err == nil && !at.Before(cutoff.Truncate(time.Minute)) {
 					summary.Admitted += minute.Admitted
 					summary.Refused += minute.Refused
 					summary.RateLimited += minute.RateLimited
 				}
 			}
+			usage := statusReadForgeUsage(statusForgeUsagePath(forge))
 			summary.Remaining, summary.Limit, summary.RequestCount = usage.Remaining, usage.Limit, usage.RequestCount
 			if usage.QuotaAt > 0 {
 				summary.QuotaAge = now.Sub(time.Unix(usage.QuotaAt, 0))
