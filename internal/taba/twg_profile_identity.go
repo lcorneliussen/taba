@@ -70,6 +70,7 @@ type twgProfileEntry struct {
 	Domain      string `json:"domain"`
 	CloudID     string `json:"cloudId"`
 	OrgID       string `json:"orgId"`
+	OrgDefault  bool   `json:"orgDefault"`
 	Environment string `json:"environment"`
 	AuthMethod  string `json:"authMethod"`
 	Bitbucket   *bool  `json:"bitbucket"`
@@ -77,6 +78,9 @@ type twgProfileEntry struct {
 		Site    string `json:"site"`
 		CloudID string `json:"cloudId"`
 	} `json:"sites"`
+	MappingCheck struct {
+		Status string `json:"status"`
+	} `json:"mappingCheck"`
 }
 
 // Value-free reasons a twg profile cannot be identified.
@@ -355,11 +359,6 @@ var twgSitePrefix = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
 // twgCloudID is a bare cloud id.
 var twgCloudID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// selectTWGProfileBySite models twg's local site routing (TWG 1.4.8): the saved
-// profiles whose site, domain or saved sites match, in one environment, none
-// mapped to an organization; then that environment's default among them, the
-// only one, or the only OAuth one. Whatever twg would resolve over the
-// network (an unmatched site, an organization mapping, an ARI) is not found.
 func selectTWGProfileBySite(profiles []twgProfileEntry, defaults map[string]string, site string) (twgProfileEntry, bool) {
 	var hosts []string
 	cloudID := ""
@@ -406,19 +405,29 @@ func selectTWGProfileBySite(profiles []twgProfileEntry, defaults map[string]stri
 		return false
 	}
 	var candidates, oauth []twgProfileEntry
-	environment := ""
+	environment, organization := "", ""
 	for _, entry := range profiles {
 		if !matches(entry) {
 			continue
 		}
-		if entry.OrgID != "" || (environment != "" && entry.Environment != environment) {
+		if environment != "" && entry.Environment != environment {
 			return twgProfileEntry{}, false
 		}
 		environment = entry.Environment
+		if entry.OrgID != "" {
+			organization = entry.OrgID
+		}
 		candidates = append(candidates, entry)
 		if entry.AuthMethod == "oauth" {
 			oauth = append(oauth, entry)
 		}
+	}
+	if organization != "" {
+		routed, found := twgOrganizationProfile(profiles, environment, organization)
+		if !found || len(candidates) != 1 || routed.ID != candidates[0].ID {
+			return twgProfileEntry{}, false
+		}
+		return routed, true
 	}
 	for _, entry := range candidates {
 		if entry.ID == defaults[environment] {
@@ -428,6 +437,29 @@ func selectTWGProfileBySite(profiles []twgProfileEntry, defaults map[string]stri
 	switch {
 	case len(candidates) == 1:
 		return candidates[0], true
+	case len(oauth) == 1:
+		return oauth[0], true
+	}
+	return twgProfileEntry{}, false
+}
+
+func twgOrganizationProfile(profiles []twgProfileEntry, environment, organization string) (twgProfileEntry, bool) {
+	var members, oauth []twgProfileEntry
+	for _, entry := range profiles {
+		if entry.Environment != environment || entry.OrgID != organization || entry.MappingCheck.Status == "deletion_pending" {
+			continue
+		}
+		if entry.OrgDefault {
+			return entry, true
+		}
+		members = append(members, entry)
+		if entry.AuthMethod == "oauth" {
+			oauth = append(oauth, entry)
+		}
+	}
+	switch {
+	case len(members) == 1:
+		return members[0], true
 	case len(oauth) == 1:
 		return oauth[0], true
 	}
