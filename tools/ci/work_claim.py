@@ -221,14 +221,17 @@ def dispatch(repo, inputs):
     print(f"Watching {url}", file=sys.stderr, flush=True)
     lease = run if inputs["operation"] in START + ("take-over",) else inputs["lease"]
     advice = f"Check status after it finishes. If successful, the lease ID for this request is {lease}."
-    waiting = "Still waiting for"
+    waiting = "Still waiting for {}."
     deadline = time.monotonic() + 240
     while time.monotonic() < deadline:
         try:
             status = api(f"{base}/actions/runs/{run}")
         except Missing:
-            waiting = "Could not find"
-        except (RuntimeError, subprocess.SubprocessError) as exc:
+            waiting = "GitHub still reports {} as not found."
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"GitHub did not answer within {exc.timeout:g} seconds while checking the run. "
+                               f"Run: {url}. {advice}") from exc
+        except RuntimeError as exc:
             raise RuntimeError(f"{exc} Run: {url}. {advice}") from exc
         else:
             if status["status"] == "completed":
@@ -236,9 +239,9 @@ def dispatch(repo, inputs):
                     raise Conflict(f"Run did not succeed. See {url} and recheck status.")
                 state = "released" if inputs["operation"] == "release" else "claimed"
                 return confirm(repo, inputs["item"], run, state)
-            waiting = "Still waiting for"
+            waiting = "Still waiting for {}."
         time.sleep(5)
-    raise RuntimeError(f"{waiting} {url}. {advice}")
+    raise RuntimeError(f"{waiting.format(url)} {advice}")
 
 
 def client(argv):
