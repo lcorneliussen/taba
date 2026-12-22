@@ -24,12 +24,21 @@ ACTIONS = {
     "success": "No rerun is needed.",
     "active": "Wait. This run or a retry of it is in progress. Do not request another.",
     "duplicate_active": "Wait. Another run of this workflow is in progress for the same commit.",
-    "failure": "Fix the failed job. This is not a capacity failure.",
+    "failure": "Fix the failed or timed-out jobs first. Do not treat this run as a capacity failure.",
     "unknown": "Inspect the job. The evidence does not establish a cause, so do not retry it as a capacity failure.",
     "user_cancelled": "Someone cancelled this run. Ask before any rerun.",
     "superseded": "Do not rerun. Follow the newer run.",
-    "capacity": "If you are authorized, request one rerun of the failed jobs. Run this check again right before.",
+    "capacity": "If you are authorized, run this check once more, then request one rerun of the failed jobs.",
     "capacity_repeated": "Stop retrying. Tell the CI owner and wait until hosted runners are available.",
+}
+EDGE_ACTIONS = {
+    "missing": "CI passed, but no Edge build of this commit was found. Wait for an Edge run in progress. "
+               "If there is none, see \"Produce an edge build\" in docs/edge-builds.md.",
+    "packaged": "CI passed and Edge packaged this commit, but did not publish it. Inspect the listed Edge run.",
+    "incomplete": "CI passed, but the Edge release is a draft or its files are not as expected. Inspect the release.",
+    "wrong_commit": "CI passed, but the Edge release targets another commit. Inspect the release.",
+    "unknown": "CI passed, but there are more Edge runs than this check reads. Look for this commit's build in Actions.",
+    "published": "CI passed. Do not rerun it. Inspect what is listed as pending.",
 }
 
 
@@ -76,9 +85,6 @@ def classify(job, annotations):
             return "user_cancelled"
         if any(SUPERSEDED.search(m) for m in messages):
             return "superseded"
-    # Both signals are required. A step can print any annotation, and a run
-    # cancelled while it waits also has no steps. GitHub's "capacity
-    # constraints" notice is on every macOS job, so it proves nothing.
     refused = any(a["annotation_level"] == "failure" and CAPACITY.search(a["message"] or "") for a in annotations)
     if refused and not ran and not job["runner_id"]:
         return "capacity"
@@ -115,7 +121,6 @@ def related_runs(base, run):
     """Other runs for the same commit, and the newest run of a later PR head."""
     path = f"{base}/actions/workflows/{run['workflow_id']}/runs?per_page=100&event={run['event']}"
     same = [brief(r) for r in many(f"{path}&head_sha={run['head_sha']}", "workflow_runs") if r["id"] != run["id"]]
-    # A later commit replaces a PR head. On main every commit needs its own evidence.
     if run["event"] != "pull_request":
         return same, None
     source = (run["head_repository"] or {}).get("id")
@@ -179,16 +184,20 @@ def edge_state(base, run):
             if r["event"] in ("workflow_run", "workflow_dispatch")]
     runs.sort(key=lambda r: r["id"])
     artifact = re.compile("taba-edge-" + EDGE_TAG + sha[:12])
+    skipped = [r for r in runs if r["conclusion"] == "skipped"]
+    started = [r for r in runs if r["conclusion"] != "skipped"]
     built, other = [], []
-    for candidate in runs[:EDGE_RUN_LIMIT]:
-        names = [] if candidate["conclusion"] == "skipped" else [
-            a["name"] for a in many(f"{base}/actions/runs/{candidate['id']}/artifacts?per_page=100", "artifacts")]
+    for candidate in started[:EDGE_RUN_LIMIT]:
+        names = [a["name"] for a in many(
+            f"{base}/actions/runs/{candidate['id']}/artifacts?per_page=100", "artifacts")]
         if any(artifact.fullmatch(name) for name in names):
             built.append(brief(candidate))
         elif not names:
             other.append(brief(candidate))
-    return {"state": "packaged" if built else "missing", "runs": built,
-            "unattributed_runs": other, "unchecked_runs": max(0, len(runs) - EDGE_RUN_LIMIT)}
+    unchecked = max(0, len(started) - EDGE_RUN_LIMIT)
+    return {"state": "packaged" if built else "unknown" if unchecked else "missing", "runs": built,
+            "unattributed_runs": other, "skipped_runs": [brief(r) for r in skipped[:EDGE_RUN_LIMIT]],
+            "unchecked_runs": unchecked}
 
 
 def delivery(result, on_main):
@@ -225,7 +234,8 @@ def inspect(repo, run_id):
     result.update(attempts=attempts, other_runs=same, newer_run=newer,
                   edge=edge_state(base, run) if on_main else {"state": "not_applicable"})
     result["pending"] = delivery(result, on_main)
-    # A retry that starts during the reads would make the advice wrong.
+    if result["verdict"] == "success" and result["pending"]:
+        result["action"] = EDGE_ACTIONS[result["edge"]["state"]]
     again = one(f"{base}/actions/runs/{run_id}")
     if any(again[k] != run[k] for k in ("run_attempt", "status", "conclusion")):
         raise Changed("The run changed during the check. Run the check again.")

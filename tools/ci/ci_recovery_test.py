@@ -73,7 +73,6 @@ class Forge:
         return self
 
     def edge(self, ident, *artifacts, conclusion="success", status="completed", sha=LATER, event="workflow_run"):
-        # Like GitHub, an automatic Edge run names main's tip, not the built commit.
         self.edge_runs.append(self.run(ident, 1, status, conclusion, sha, event, path=".github/workflows/edge.yml"))
         self.artifacts[ident] = artifacts
 
@@ -84,7 +83,6 @@ class Forge:
         parts = url.path[len(BASE) + 1:].split("/")
 
         def pages(key, rows):
-            # Two pages, so a reader that stops after the first one is caught.
             return [{"total_count": len(rows), key: rows[:1]}, {"total_count": len(rows), key: rows[1:]}]
 
         def matching(rows):
@@ -150,8 +148,7 @@ class CauseTest(unittest.TestCase):
                          ("timeout", "failure"))
         self.assertEqual(self.cause(job(conclusion="timed_out")), ("timeout", "failure"))
 
-    def test_user_cancellation_while_waiting_or_running(self):
-        # A waiting macOS job has no steps and carries the capacity notice too.
+    def test_user_cancellation_while_waiting_with_capacity_notice_or_running(self):
         self.assertEqual(self.cause(job(notes=(BY_USER, QUEUES))), ("user_cancelled", "user_cancelled"))
         self.assertEqual(self.cause(job(notes=(BY_USER,), steps=("success", "cancelled"), runner=7)),
                          ("user_cancelled", "user_cancelled"))
@@ -247,14 +244,17 @@ class DeliveryTest(unittest.TestCase):
                          ("published", 6, 201))
 
     def test_green_ci_without_edge_stays_pending(self):
+        result = Forge(attempt(passed())).inspect()
+        self.assertEqual((result["pending"], result["action"]), (["Edge: missing"], ci.EDGE_ACTIONS["missing"]))
+
+    def test_edge_runs_of_other_commits_do_not_count(self):
         forge = Forge(attempt(passed()))
-        self.assertEqual(forge.inspect()["pending"], ["Edge: missing"])
-        # These look right by commit or by artifact, but neither built this commit.
         forge.edge(201, conclusion="skipped", sha=SHA)
         forge.edge(202, "taba-edge-" + VERSION.replace(SHA[:12], LATER[:12]), sha=SHA)
         forge.edge(203, conclusion=None, status="in_progress")
         edge = forge.inspect()["edge"]
-        self.assertEqual((edge["state"], [r["id"] for r in edge["unattributed_runs"]]), ("missing", [201, 203]))
+        self.assertEqual((edge["state"], [r["id"] for r in edge["unattributed_runs"]],
+                          [r["id"] for r in edge["skipped_runs"]]), ("missing", [203], [201]))
 
     def test_packaged_build_is_not_published(self):
         forge = Forge(attempt(passed()))
@@ -262,11 +262,22 @@ class DeliveryTest(unittest.TestCase):
         result = forge.inspect()
         self.assertEqual((result["pending"], result["edge"]["runs"][0]["id"]), (["Edge: packaged"], 201))
 
-    def test_edge_run_limit_is_reported(self):
+    def test_skipped_edge_runs_do_not_hide_a_later_build(self):
         forge = Forge(attempt(passed()))
         for ident in range(201, 201 + ci.EDGE_RUN_LIMIT + 2):
             forge.edge(ident, conclusion="skipped")
-        self.assertEqual(forge.inspect()["edge"]["unchecked_runs"], 2)
+        self.assertEqual(forge.inspect()["edge"]["state"], "missing")
+        forge.edge(300, "taba-edge-" + VERSION)
+        self.assertEqual(forge.inspect()["edge"]["state"], "packaged")
+
+    def test_build_beyond_the_run_limit_is_unknown_not_missing(self):
+        forge = Forge(attempt(passed()))
+        for ident in range(201, 201 + ci.EDGE_RUN_LIMIT):
+            forge.edge(ident, "taba-edge-" + VERSION.replace(SHA[:12], LATER[:12]))
+        forge.edge(300, "taba-edge-" + VERSION)
+        result = forge.inspect()
+        self.assertEqual((result["edge"]["state"], result["edge"]["unchecked_runs"]), ("unknown", 1))
+        self.assertEqual((result["pending"], result["action"]), (["Edge: unknown"], ci.EDGE_ACTIONS["unknown"]))
 
     def test_defective_release_stays_pending(self):
         assets = [{"name": "checksums.txt", "state": "uploaded"}, {"name": "edge.json", "state": "starter"}]
@@ -274,13 +285,15 @@ class DeliveryTest(unittest.TestCase):
                                ({"target_commitish": LATER}, "wrong_commit")):
             with self.subTest(changes=changes):
                 result = Forge(attempt(passed())).publish(**changes).inspect()
-                self.assertEqual(result["pending"], [f"Edge: {state}"])
+                self.assertEqual((result["pending"], result["action"]), ([f"Edge: {state}"], ci.EDGE_ACTIONS[state]))
         self.assertIn("edge.json", Forge(attempt(passed())).publish(assets=assets).inspect()["edge"]["missing_assets"])
 
     def test_failed_edge_run_stays_pending(self):
         forge = Forge(attempt(passed())).publish()
         forge.edge_runs[0]["conclusion"] = "failure"
-        self.assertEqual(forge.inspect()["pending"], ["Edge: no successful run for the published build"])
+        result = forge.inspect()
+        self.assertEqual((result["pending"], result["action"]),
+                         (["Edge: no successful run for the published build"], ci.EDGE_ACTIONS["published"]))
 
     def test_published_edge_does_not_hide_missing_ci(self):
         self.assertEqual(Forge(attempt(refused())).publish().inspect()["pending"], ["hosted CI: capacity"])
