@@ -97,7 +97,7 @@ When CI passed but Edge is still pending, `edge.state` says why:
 | `missing` | No build of this commit was found. Wait for an Edge run in progress, or see "Produce an edge build" in `docs/edge-builds.md` |
 | `packaged` | A run built the commit but has not published it. It may be waiting, failed or have publication turned off |
 | `incomplete`, `wrong_commit` | The release is a draft, has unexpected files or targets another commit |
-| `unknown` | More Edge runs started since than the check reads |
+| `unknown` | Too many Edge runs have started since this CI run for the check to read them all, so it may have missed a build. Look for it in Actions |
 
 Edge starts on its own after CI passes. An automatic Edge run shows the tip of
 `main` as its commit, which can differ from the commit it builds. The check

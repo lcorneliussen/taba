@@ -32,13 +32,13 @@ ACTIONS = {
     "capacity_repeated": "Stop retrying. Tell the CI owner and wait until hosted runners are available.",
 }
 EDGE_ACTIONS = {
-    "missing": "CI passed, but no Edge build of this commit was found. Wait for an Edge run in progress. "
+    "missing": "This run passed, but no Edge build of this commit was found. Wait for an Edge run in progress. "
                "If there is none, see \"Produce an edge build\" in docs/edge-builds.md.",
-    "packaged": "CI passed and Edge packaged this commit, but did not publish it. Inspect the listed Edge run.",
-    "incomplete": "CI passed, but the Edge release is a draft or its files are not as expected. Inspect the release.",
-    "wrong_commit": "CI passed, but the Edge release targets another commit. Inspect the release.",
-    "unknown": "CI passed, but there are more Edge runs than this check reads. Look for this commit's build in Actions.",
-    "published": "CI passed. Do not rerun it. Inspect what is listed as pending.",
+    "packaged": "This run passed and Edge packaged this commit, but has not published it. Inspect the listed Edge run.",
+    "incomplete": "This run passed, but the Edge release is a draft or its files are not as expected. Inspect the release.",
+    "wrong_commit": "This run passed, but the Edge release targets another commit. Inspect the release.",
+    "unknown": "This run passed, but there are more Edge runs than this check reads. Look for this commit's build in Actions.",
+    "published": "This run passed. Do not rerun it. Inspect what is listed as pending.",
 }
 
 
