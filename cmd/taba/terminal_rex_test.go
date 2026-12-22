@@ -910,7 +910,7 @@ func TestMultiplexerSelection(t *testing.T) {
 }
 
 func TestMultiplexerSettingAppliesEverywhere(t *testing.T) {
-	c, root, bin, _, _ := openTestFixture(t)
+	c, _, bin, _, _ := openTestFixture(t)
 	rexTestSetup(t, bin)
 	t.Setenv("PATH", bin)
 	if err := os.WriteFile(filepath.Join(bin, "herdr"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
@@ -935,11 +935,13 @@ func TestMultiplexerSettingAppliesEverywhere(t *testing.T) {
 	if host, err := statusNextHost(c, statusNextRunner{}); err != nil || host.Kind() != "rex" {
 		t.Fatalf("status next ignores the machine setting: %v %v", host, err)
 	}
-	if err := os.WriteFile(path, []byte("WTC_MULTIPLEXER=screen\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := browseCallerIsAgent(c); err == nil {
-		t.Fatal("an unknown multiplexer setting was ignored")
+	for _, name := range []string{"TABA_MULTIPLEXER", "WTC_MULTIPLEXER"} { // taba:allow-wtc: the diagnostic must cover the legacy setting too
+		if err := os.WriteFile(path, []byte(name+"=screen\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := browseCallerIsAgent(c); err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), `"screen"`) {
+			t.Fatalf("expected %s and its invalid value in the error, got %v", name, err)
+		}
 	}
 
 	outside := t.TempDir()
@@ -965,7 +967,11 @@ func TestMultiplexerSettingAppliesEverywhere(t *testing.T) {
 	if host, _ := hostName(); host != "terminal" {
 		t.Fatalf("taba host ignores WTC_MULTIPLEXER=herdr: %q", host)
 	}
-	_ = root
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("TABA_MULTIPLEXER", "rex")
+	if host, err := hostName(); host != "rex" || err != nil {
+		t.Fatalf("TABA_MULTIPLEXER should override the legacy setting: %q %v", host, err)
+	}
 }
 
 // The suite must not reach a real herdr or Rex server, whatever multiplexer
