@@ -360,7 +360,7 @@ func lintIssue(l *linter, s *Snapshot, m *ReleaseMap, issue *Issue, e *Entry, st
 	lintPlanning(l, issue, tooling)
 
 	if !issue.Open() {
-		lintClosed(l, issue, e, completion, released)
+		lintClosed(l, issue, e, completion, released, stable)
 		return
 	}
 
@@ -412,7 +412,7 @@ func lintPlanning(l *linter, issue *Issue, tooling bool) {
 	}
 }
 
-func lintClosed(l *linter, issue *Issue, e *Entry, completion Release, released bool) {
+func lintClosed(l *linter, issue *Issue, e *Entry, completion Release, released bool, stable func(string) bool) {
 	n := issue.Number
 	awaiting, pre := issue.HasLabel(labelAwaitingRelease), issue.HasLabel(labelPrereleased)
 	completedClose := issue.StateReason == "completed" || issue.StateReason == ""
@@ -440,11 +440,11 @@ func lintClosed(l *linter, issue *Issue, e *Entry, completion Release, released 
 	if e.Delivery == DeliveryClosedUnlinked || unknown || (!released && len(e.Slices) == 0) {
 		return
 	}
-	stableDone := released && completion.Stable()
+	stableDone := released && stable(completion.Version)
 	rcOfMilestone := released && !completion.Stable() && completion.Version == issue.Milestone
 	switch {
 	case stableDone && (awaiting || pre):
-		l.add(Finding{Check: "release-label", Issue: n, Message: completion.Name + " contains its work, but it still carries " + strings.Join(deliveryLabels(issue), ", "), Fix: "remove the label (the release update, #712)"})
+		l.add(Finding{Check: "release-label", Issue: n, Message: "v" + completion.Version + " is published and contains its work, but it still carries " + strings.Join(deliveryLabels(issue), ", "), Fix: "remove the label (the release update, #712)"})
 	case !stableDone && !awaiting && !pre:
 		want := labelAwaitingRelease
 		if rcOfMilestone {

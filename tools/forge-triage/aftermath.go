@@ -81,7 +81,7 @@ func PlanAftermath(s *Snapshot, m *ReleaseMap, version string, docs fs.FS) (*Aft
 	closing := map[int]bool{}
 	for i := range s.Issues {
 		issue := &s.Issues[i]
-		if !issue.Open() && issue.StateReason != "completed" {
+		if !issue.Open() && issue.StateReason != "completed" && issue.StateReason != "" {
 			continue
 		}
 		label := ""

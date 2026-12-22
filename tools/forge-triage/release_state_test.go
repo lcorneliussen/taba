@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func reviewReleaseMap(t *testing.T, w *world) *ReleaseMap {
+func stateReleaseMap(t *testing.T, w *world) *ReleaseMap {
 	t.Helper()
 	w.s.normalize()
 	m, err := BuildReleaseMap(w.s, w.notes, fakeContainment(w.releases))
@@ -15,7 +15,7 @@ func reviewReleaseMap(t *testing.T, w *world) *ReleaseMap {
 	return m
 }
 
-func TestReviewIncompleteMergeEvidence(t *testing.T) {
+func TestIncompleteMergeEvidenceIsNotACompletion(t *testing.T) {
 	for _, tc := range []struct {
 		name, tag, substitute string
 		complete              bool
@@ -35,12 +35,12 @@ func TestReviewIncompleteMergeEvidence(t *testing.T) {
 			} else if tc.substitute != "" {
 				w.s.Pulls[1].MergeCommit = tc.substitute
 			}
-			m := reviewReleaseMap(t, w)
+			m := stateReleaseMap(t, w)
 			if _, ok := Completion(m.Entry(1)); ok != tc.complete {
 				t.Errorf("completion = %t, want %t", ok, tc.complete)
 			}
 			w.s.Issue(1).Labels = []string{labelAwaitingRelease}
-			plan, err := PlanAftermath(w.s, reviewReleaseMap(t, w), "1.0.0", nil)
+			plan, err := PlanAftermath(w.s, stateReleaseMap(t, w), "1.0.0", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -51,7 +51,7 @@ func TestReviewIncompleteMergeEvidence(t *testing.T) {
 	}
 }
 
-func TestReviewEmptyMilestoneBeforeStable(t *testing.T) {
+func TestClosedEmptyMilestoneBeforeStable(t *testing.T) {
 	w := newWorld()
 	if has(w.lint(t), "milestone-state") != nil {
 		t.Fatal("stable closed and pending open milestones are valid")
@@ -62,11 +62,11 @@ func TestReviewEmptyMilestoneBeforeStable(t *testing.T) {
 	}
 }
 
-func TestReviewGeneratedDeliveryInDelta(t *testing.T) {
+func TestAftermathCommentIsNotARequest(t *testing.T) {
 	w := newWorld()
 	w.issue(1, "closed", "1.0.0", labelAwaitingRelease)
 	w.pr(11, 1, "v1.0.0", 2)
-	a, err := PlanAftermath(w.s, reviewReleaseMap(t, w), "1.0.0", nil)
+	a, err := PlanAftermath(w.s, stateReleaseMap(t, w), "1.0.0", nil)
 	if err != nil || len(a.Close) != 1 {
 		t.Fatalf("expected one delivery note, plan = %+v, error = %v", a, err)
 	}
@@ -96,7 +96,7 @@ func TestClosedIssueWaitingForStable(t *testing.T) {
 			if i.ActiveClaim() != nil || i.LastDeliveryNote() == nil {
 				t.Fatal("invalid released claim")
 			}
-			if got := reviewReleaseMap(t, w).Entry(1).Delivery; got != tc.label[len("status:"):] {
+			if got := stateReleaseMap(t, w).Entry(1).Delivery; got != tc.label[len("status:"):] {
 				t.Errorf("delivery = %s, want %s", got, tc.label)
 			}
 			for _, f := range w.lint(t).Findings {
@@ -153,7 +153,7 @@ func TestStackedMergeIsNotOnMain(t *testing.T) {
 	w.pr(21, 1, Unreleased, 11)
 	w.s.Pulls[0].BaseRef = "7-base"
 	w.s.Pulls = append(w.s.Pulls, Pull{Number: 20, State: "merged", HeadRef: "7-base", BaseRef: "6-base"}, Pull{Number: 19, State: "open", HeadRef: "6-base", BaseRef: "main"})
-	if e := reviewReleaseMap(t, w).Entry(1); len(e.Slices) != 0 {
+	if e := stateReleaseMap(t, w).Entry(1); len(e.Slices) != 0 {
 		t.Errorf("a PR merged into an open PR's branch counted as merged on main: %+v", e.Slices)
 	}
 	if has(w.lint(t), "looks-finished") != nil {
@@ -164,7 +164,26 @@ func TestStackedMergeIsNotOnMain(t *testing.T) {
 			w.s.Pulls[i].State = "merged"
 		}
 	}
-	if e := reviewReleaseMap(t, w).Entry(1); len(e.Slices) != 1 {
+	if e := stateReleaseMap(t, w).Entry(1); len(e.Slices) != 1 {
 		t.Errorf("once the base PR merged, the slice is on main: %+v", e.Slices)
+	}
+}
+
+func TestRCDeliveredIssueAfterTheStableRelease(t *testing.T) {
+	for _, tc := range []struct {
+		labels []string
+		want   bool
+	}{
+		{nil, false},
+		{[]string{labelPrereleased}, true},
+	} {
+		w := newWorld()
+		w.s.Tags = append(w.s.Tags, Tag{Name: "v1.1.0", Commit: "t3", Date: day(15)})
+		w.releases["stable"] = Release{Name: "v1.1.0", Version: "1.1.0"}
+		w.issue(1, "closed", "1.1.0", tc.labels...)
+		w.pr(11, 1, "v1.1.0-rc.1", 8)
+		if got := has(w.lint(t), "release-label") != nil; got != tc.want {
+			t.Errorf("labels %v: release-label = %t, want %t", tc.labels, got, tc.want)
+		}
 	}
 }
