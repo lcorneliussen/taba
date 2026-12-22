@@ -118,7 +118,7 @@ timelineItems(first:50,itemTypes:[CLOSED_EVENT,REOPENED_EVENT]){nodes{__typename
 const commentsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id author{login} body createdAt updatedAt}}}}}`
 
 const pullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
-number title state isDraft author{login} createdAt updatedAt mergedAt headRefName baseRefName mergeCommit{oid}
+number title state isDraft author{login} createdAt updatedAt mergedAt headRefName baseRefName isCrossRepository mergeCommit{oid}
 closingIssuesReferences(first:25){nodes{number}}
 }}}}`
 
@@ -183,6 +183,7 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 						MergedAt    *time.Time `json:"mergedAt"`
 						HeadRefName string     `json:"headRefName"`
 						BaseRefName string     `json:"baseRefName"`
+						CrossRepo   bool       `json:"isCrossRepository"`
 						MergeCommit *struct {
 							OID string `json:"oid"`
 						} `json:"mergeCommit"`
@@ -202,7 +203,7 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 			p := Pull{
 				Number: n.Number, Title: n.Title, State: strings.ToLower(n.State), Draft: n.IsDraft,
 				Author: login(n.Author), CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, MergedAt: n.MergedAt,
-				HeadRef: n.HeadRefName, BaseRef: n.BaseRefName,
+				HeadRef: n.HeadRefName, BaseRef: n.BaseRefName, CrossRepo: n.CrossRepo,
 			}
 			if n.MergeCommit != nil {
 				p.MergeCommit = n.MergeCommit.OID

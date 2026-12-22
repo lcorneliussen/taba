@@ -105,15 +105,25 @@ func BuildReleaseMap(s *Snapshot, notes []NoteRef, git Containment) (*ReleaseMap
 
 	byHead := map[string][]Pull{}
 	for _, p := range s.Pulls {
-		if p.HeadRef != "" && p.State != "closed" {
+		if p.HeadRef != "" && p.State != "closed" && !p.CrossRepo && p.HeadRef != p.BaseRef {
 			byHead[p.HeadRef] = append(byHead[p.HeadRef], p)
 		}
 	}
-	var offMain func(base string, depth int) bool
-	offMain = func(base string, depth int) bool {
-		for _, p := range byHead[base] {
-			if p.State == "open" || (depth < 20 && offMain(p.BaseRef, depth+1)) {
-				return true
+	offMain := func(base string) bool {
+		seen := map[string]bool{}
+		queue := []string{base}
+		for len(queue) > 0 {
+			b := queue[0]
+			queue = queue[1:]
+			if seen[b] {
+				continue
+			}
+			seen[b] = true
+			for _, p := range byHead[b] {
+				if p.State == "open" {
+					return true
+				}
+				queue = append(queue, p.BaseRef)
 			}
 		}
 		return false
@@ -123,7 +133,7 @@ func BuildReleaseMap(s *Snapshot, notes []NoteRef, git Containment) (*ReleaseMap
 		if p.State != "merged" {
 			continue
 		}
-		if _, tagged := first[p.MergeCommit]; !tagged && offMain(p.BaseRef, 0) {
+		if _, tagged := first[p.MergeCommit]; !tagged && offMain(p.BaseRef) {
 			continue
 		}
 		linked := map[int]string{}

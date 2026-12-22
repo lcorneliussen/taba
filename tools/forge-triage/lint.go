@@ -316,7 +316,7 @@ func Lint(s *Snapshot, m *ReleaseMap, cfg *LintConfig) *LintResult {
 		}
 		switch {
 		case stable(ms.Title) && ms.State == "open":
-			l.add(Finding{Check: "released-milestone", Milestone: ms.Title, Message: fmt.Sprintf("v%s is published but its milestone is open", ms.Title), Fix: "close the open issues it still holds or move them out (the release aftermath, #712), then close the milestone"})
+			l.add(Finding{Check: "released-milestone", Milestone: ms.Title, Message: fmt.Sprintf("v%s is published but its milestone is open", ms.Title), Fix: "close the open issues it still holds or move them out (`forge-triage aftermath " + ms.Title + "` proposes where), then close the milestone"})
 		case !stable(ms.Title) && ms.State == "closed":
 			l.add(Finding{Check: "milestone-state", Milestone: ms.Title, Message: fmt.Sprintf("milestone is closed but v%s is not published", ms.Title), Fix: "reopen it until the stable tag is published"})
 		}
@@ -444,7 +444,7 @@ func lintClosed(l *linter, issue *Issue, e *Entry, completion Release, released 
 	rcOfMilestone := released && !completion.Stable() && completion.Version == issue.Milestone
 	switch {
 	case stableDone && (awaiting || pre):
-		l.add(Finding{Check: "release-label", Issue: n, Message: "v" + completion.Version + " is published and contains its work, but it still carries " + strings.Join(deliveryLabels(issue), ", "), Fix: "remove the label (the release update, #712)"})
+		l.add(Finding{Check: "release-label", Issue: n, Message: "v" + completion.Version + " is published and contains its work, but it still carries " + strings.Join(deliveryLabels(issue), ", "), Fix: "remove the label: `forge-triage aftermath -apply " + completion.Version + "` (needs release authorization)"})
 	case !stableDone && !awaiting && !pre:
 		want := labelAwaitingRelease
 		if rcOfMilestone {

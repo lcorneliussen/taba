@@ -313,7 +313,13 @@ func ApplyAftermath(a *Aftermath, w ForgeWriter) (int, error) {
 		for _, body := range comments {
 			commented = commented || strings.Contains(body, marker)
 		}
-		if !commented && (open || containsString(labels, c.Label)) {
+		var release []string
+		for _, l := range []string{labelAwaitingRelease, labelPrereleased} {
+			if containsString(labels, l) {
+				release = append(release, l)
+			}
+		}
+		if !commented && (open || len(release) > 0) {
 			if err := w.Comment(c.Issue, c.Comment); err != nil {
 				errs = append(errs, fmt.Errorf("#%d comment: %w", c.Issue, err))
 				continue
@@ -327,10 +333,10 @@ func ApplyAftermath(a *Aftermath, w ForgeWriter) (int, error) {
 			}
 			writes++
 		}
-		if containsString(labels, c.Label) {
-			if err := w.RemoveLabel(c.Issue, c.Label); err != nil {
+		for _, l := range release {
+			if err := w.RemoveLabel(c.Issue, l); err != nil {
 				errs = append(errs, fmt.Errorf("#%d label: %w", c.Issue, err))
-				continue
+				break
 			}
 			writes++
 		}

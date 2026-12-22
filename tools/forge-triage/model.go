@@ -64,6 +64,7 @@ type Pull struct {
 	MergedAt      *time.Time `json:"merged_at,omitempty"`
 	HeadRef       string     `json:"head_ref"`
 	BaseRef       string     `json:"base_ref"`
+	CrossRepo     bool       `json:"cross_repository,omitempty"`
 	MergeCommit   string     `json:"merge_commit,omitempty"`
 	ClosingIssues []int      `json:"closing_issues,omitempty"`
 }

@@ -187,3 +187,39 @@ func TestRCDeliveredIssueAfterTheStableRelease(t *testing.T) {
 		}
 	}
 }
+
+func TestForkMainIsNotAStackedBase(t *testing.T) {
+	for _, fork := range []Pull{
+		{Number: 30, State: "open", HeadRef: "main", BaseRef: "main", CrossRepo: true},
+		{Number: 30, State: "open", HeadRef: "main", BaseRef: "main"},
+	} {
+		w := newWorld()
+		w.issue(1, "open", "1.1.0", labelInProgress)
+		w.pr(11, 1, "v1.0.0", 4)
+		w.pr(12, 1, Unreleased, 11)
+		for i := range w.s.Pulls {
+			w.s.Pulls[i].BaseRef = "main"
+		}
+		w.s.Pulls = append(w.s.Pulls, fork)
+		for n := 40; n < 45; n++ {
+			w.s.Pulls = append(w.s.Pulls, Pull{Number: n, State: "merged", HeadRef: "main", BaseRef: "main", MergeCommit: "m"})
+		}
+		if e := stateReleaseMap(t, w).Entry(1); len(e.Slices) != 2 {
+			t.Errorf("cross repo %t: an open PR from a fork's main hid merged work: %+v", fork.CrossRepo, e.Slices)
+		}
+	}
+}
+
+func TestAftermathRemovesBothReleaseLabels(t *testing.T) {
+	s, _, repo := aftermathFixture(t)
+	i := s.Issue(15)
+	i.State, i.StateReason, i.ClosedAt = "closed", "completed", dayp(12)
+	i.Labels = append(i.Labels, labelPrereleased)
+	w := &fakeForge{s: s}
+	if _, err := ApplyAftermath(planFixture(t, s, repo, "0.3.0"), w); err != nil {
+		t.Fatal(err)
+	}
+	if s.Issue(15).HasLabel(labelAwaitingRelease) || s.Issue(15).HasLabel(labelPrereleased) {
+		t.Errorf("labels left after one apply: %v (%v)", s.Issue(15).Labels, w.calls)
+	}
+}
