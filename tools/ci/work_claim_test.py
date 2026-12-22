@@ -404,12 +404,14 @@ class WorkClaimTest(unittest.TestCase):
 
     def test_run_lookup_keeps_rejections_and_reports_the_run_on_access_errors(self):
         done = dict(status="completed", conclusion="success")
-        for reads, revision, state, error in (
-                (["HTTP 404", dict(status="completed", conclusion="failure")], "41", "claimed", f"See https://github.com/{REPO}/actions/runs/41"),
-                (["HTTP 404", done], "40", "claimed", "Could not verify"),
-                ([done], "41", "released", "Could not verify")):
+        for reads, revision, state, error, counts in (
+                (["HTTP 404", dict(status="completed", conclusion="failure")], "41", "claimed",
+                 f"See https://github.com/{REPO}/actions/runs/41", (2, 1)),
+                (["HTTP 404", done], "40", "claimed", "Could not verify", (2, 1)),
+                ([done], "41", "released", "Could not verify", (1, 0))):
             with self.subTest(error=error, revision=revision, state=state):
-                outcome, _, _ = self.watch(reads, revision, state)
+                outcome, *seen = self.watch(reads, revision, state)
+                self.assertEqual(tuple(seen), counts)
                 self.assertIsInstance(outcome, claim.Conflict)
                 self.assertIn(error, str(outcome))
         for cause, hint in (("HTTP 403", "permissions"), ("HTTP 401", "sign in"), ("HTTP 429", "rate limit")):
