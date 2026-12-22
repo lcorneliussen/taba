@@ -550,7 +550,7 @@ func statusRuntimeExposure(item taba.RuntimeItem) string {
 		if item.ManagedTunnel {
 			return what + ", exposure unknown (treated as public; declare its access in the tunnel policy)"
 		}
-		return what + ", exposure unknown (treated as public; set x-wtc public: false if it is protected)"
+		return what + ", exposure unknown (treated as public; set x-taba public: false if it is protected)"
 	}
 	how := map[string]string{
 		taba.ExposureVerified: "checked with the provider",

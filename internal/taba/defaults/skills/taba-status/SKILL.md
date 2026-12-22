@@ -91,7 +91,7 @@ in `$WTC_CONFIG_ROOT/wtc.env`.
 - TEST and PROD cells show the newest build of the receiving effective base
   (`repo base show`; see `docs/repository-bases.md`) and registry-owned
   `production_ref` (or `release_ref`), from GitHub checks or Bitbucket
-  Pipelines by default, or from a harness `hooks/wtc/status.build.sh`. A
+  Pipelines by default, or from a harness `hooks/taba/status.build.sh`. A
   column appears only when some repository has a build in that tier. `○`
   means the row's HEAD is not in that build. The cells are terminal links,
   and, with `--mouse`, also ordinary mouse targets unless `--no-click` is set.

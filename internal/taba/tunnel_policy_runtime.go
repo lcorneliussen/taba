@@ -399,7 +399,7 @@ func (c *Context) tunnelDefinitionFor(e tunnelEffectiveEntry, plan *runtimeManif
 		case portEnv != "":
 			return d, fmt.Errorf("named tunnel service needs an explicit local URL/port: set %s to a port number in the collection env", portEnv)
 		default:
-			return d, fmt.Errorf("named tunnel service needs an explicit local URL/port: declare x-wtc.port_env or x-wtc.url")
+			return d, fmt.Errorf("named tunnel service needs an explicit local URL/port: declare x-taba.port_env or x-taba.url")
 		}
 	}
 	local, err := url.Parse(d.Target)

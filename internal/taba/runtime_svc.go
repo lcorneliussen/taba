@@ -270,7 +270,11 @@ func (c *Context) AddService(opt ServiceOptions) (RuntimeResult, error) {
 		}
 	}
 	if len(meta) > 0 {
-		task["x-wtc"] = meta
+		key := taskMetadataKey
+		if c.WTCCompat() {
+			key = legacyTaskMetadataKey
+		}
+		task[key] = meta
 	}
 	timeout := opt.ReadyTimeout
 	if timeout == 0 {

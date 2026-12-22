@@ -83,7 +83,7 @@ tasks:
     ready:
       cmd: [sh, -c, 'curl -fsS "http://127.0.0.1:${PORT:?}/health" >/dev/null']
       timeout: 60s
-    x-wtc:
+    x-taba:
       url_env: WEB_LOCAL_URL
   web/tunnel:
     label: named development tunnel
@@ -94,7 +94,7 @@ tasks:
     ready:
       cmd: [sh, -c, 'curl -fsS "${WEB_PUBLIC_URL:?}/health" >/dev/null']
       timeout: 60s
-    x-wtc:
+    x-taba:
       url_env: WEB_PUBLIC_URL
 ```
 
@@ -121,8 +121,10 @@ WEB_PUBLIC_URL='https://widget-demo.example.test'
 
 Do not put credentials in endpoint URLs. WTC accepts HTTP(S) endpoint metadata
 without user information, a query or a fragment, and stores that public address
-in the manifest for read-only status. `x-wtc.url` can instead hold a literal
-address. `x-wtc` also takes `port_env` (the variable holding a service's port:
+in the manifest for read-only status. `x-wtc` is the older name of `x-taba`:
+taba reads it while the old names are on, and uses `x-taba` when a task has
+both. Releases before 0.2.12 read only `x-wtc`. `x-taba.url` can instead hold a literal
+address. `x-taba` also takes `port_env` (the variable holding a service's port:
 status shows `http://127.0.0.1:<port>`, readiness defaults to that port
 accepting connections, the resolved value is put in the env of the service and
 its tunnels, and named tunnel targets resolve from it), `url_log` (a

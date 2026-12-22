@@ -96,9 +96,9 @@ or in a collection override.
 ## Derived listener port
 
 The port is the one the service's local target uses: the value of its
-`x-wtc.port_env` variable in the collection env, or the port in its `x-wtc.url`
-or `x-wtc.url_env`. Collections get their own port ranges and keep them, so with
-`port_env` two collections never share a listener. A literal `x-wtc.url` port
+`x-taba.port_env` variable in the collection env, or the port in its `x-taba.url`
+or `x-taba.url_env`. Collections get their own port ranges and keep them, so with
+`port_env` two collections never share a listener. A literal `x-taba.url` port
 is the same in every collection; give such a service a collection override with
 its own `listener_port`. When two collections ask for the same Tailscale
 listener and path, the second is refused with the entry that holds it, for
