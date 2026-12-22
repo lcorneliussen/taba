@@ -95,6 +95,7 @@ const (
 	labelAwaitingRelease = "status:awaiting-release"
 	labelPrereleased     = "status:prereleased"
 	planningPrefix       = "planning:"
+	labelInternalTooling = "internal-tooling"
 )
 
 func ReadSnapshot(path string) (*Snapshot, error) {
@@ -196,6 +197,7 @@ var (
 	planningComment = regexp.MustCompile(`^\s*Planning:`)
 	claimComment    = regexp.MustCompile(`(?i)^\s*(?:Work\s+)?claim\b`)
 	claimReleased   = regexp.MustCompile(`(?i)^\s*(?:Work\s+)?claim\s+released\b`)
+	claimStateDone  = regexp.MustCompile(`(?i)\bState:\s*released\b`)
 	claimExpiry     = regexp.MustCompile(`(?i)\bExpires:\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)`)
 	deliveryNote    = regexp.MustCompile(`(?i)^\s*(?:<!--\s*(?:delivery-checkpoint[^>]*|release-aftermath:v\d+\.\d+\.\d+\s*)-->\s*)?(?:Delivery\s+(?:checkpoint|note)|Delivered\b|Work\s+claim\s+released\b)`)
 	remainingList   = regexp.MustCompile(`(?m)^\s*#{1,6}\s*Remaining\b|\bRemaining:|\*\*Remaining\*\*|\*\*Remaining:\*\*`)
@@ -221,7 +223,7 @@ func (i *Issue) ActiveClaim() *Claim {
 	var claim *Claim
 	for _, c := range i.Comments {
 		switch {
-		case claimReleased.MatchString(c.Body):
+		case claimReleased.MatchString(c.Body), claimComment.MatchString(c.Body) && claimStateDone.MatchString(c.Body):
 			claim = nil
 		case claimComment.MatchString(c.Body):
 			claim = &Claim{Active: true, At: c.CreatedAt}

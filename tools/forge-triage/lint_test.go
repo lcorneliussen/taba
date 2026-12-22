@@ -133,8 +133,8 @@ var lintCases = []struct {
 	{"milestone-version",
 		func(w *world) { w.issue(1, "closed", "1.0.0"); w.pr(1, 1, "v1.0.0", 4) },
 		func(w *world) { w.issue(1, "closed", "1.1.0"); w.pr(1, 1, "v1.0.0", 4) }},
-	{"closed-before-stable",
-		func(w *world) { w.issue(1, "closed", "1.0.0"); w.pr(1, 1, "v1.0.0", 4) },
+	{"release-label",
+		func(w *world) { w.issue(1, "closed", "1.1.0", labelPrereleased); w.pr(1, 1, "v1.1.0-rc.1", 9) },
 		func(w *world) { w.issue(1, "closed", "1.1.0"); w.pr(1, 1, "v1.1.0-rc.1", 9) }},
 	{"closed-unlinked",
 		func(w *world) { w.issue(1, "closed", "1.0.0"); w.pr(1, 1, "v1.0.0", 4) },
@@ -143,14 +143,14 @@ var lintCases = []struct {
 		func(w *world) { w.issue(1, "open", "1.1.0", labelInProgress) },
 		func(w *world) { w.issue(1, "open", "1.1.0", labelInProgress, labelAwaitingRelease) }},
 	{"awaiting-release-tagged",
-		func(w *world) { w.issue(1, "open", "1.1.0", labelAwaitingRelease); w.pr(1, 1, Unreleased, 11) },
-		func(w *world) { w.issue(1, "open", "1.1.0", labelAwaitingRelease); w.pr(1, 1, "v1.1.0-rc.1", 9) }},
-	{"delivery-label-open",
-		func(w *world) { w.issue(1, "open", "1.1.0", labelAwaitingRelease); w.pr(1, 1, Unreleased, 11) },
-		func(w *world) { w.issue(1, "open", "", labelAwaitingRelease); w.pr(1, 1, Unreleased, 11) }},
+		func(w *world) { w.issue(1, "closed", "1.1.0", labelAwaitingRelease); w.pr(1, 1, Unreleased, 11) },
+		func(w *world) { w.issue(1, "closed", "1.1.0", labelAwaitingRelease); w.pr(1, 1, "v1.1.0-rc.1", 9) }},
+	{"delivery-label-state",
+		func(w *world) { w.issue(1, "closed", "1.1.0", labelAwaitingRelease); w.pr(1, 1, Unreleased, 11) },
+		func(w *world) { w.issue(1, "open", "1.1.0", labelAwaitingRelease); w.pr(1, 1, Unreleased, 11) }},
 	{"prereleased-rc",
-		func(w *world) { w.issue(1, "open", "1.1.0", labelPrereleased); w.pr(1, 1, "v1.1.0-rc.1", 9) },
-		func(w *world) { w.issue(1, "open", "1.1.0", labelPrereleased); w.pr(1, 1, Unreleased, 11) }},
+		func(w *world) { w.issue(1, "closed", "1.1.0", labelPrereleased); w.pr(1, 1, "v1.1.0-rc.1", 9) },
+		func(w *world) { w.issue(1, "closed", "1.1.0", labelPrereleased); w.pr(1, 1, Unreleased, 11) }},
 	{"released-milestone",
 		func(w *world) { w.issue(1, "closed", "1.0.0"); w.pr(1, 1, "v1.0.0", 4) },
 		func(w *world) { w.issue(1, "open", "1.0.0", labelInProgress) }},
@@ -160,7 +160,11 @@ var lintCases = []struct {
 			w.pr(1, 1, Unreleased, 11)
 			comment(i, 12, "Slice one merged.\n\nRemaining:\n- docs")
 		},
-		func(w *world) { w.issue(1, "open", "1.1.0", labelInProgress); w.pr(1, 1, Unreleased, 11) }},
+		func(w *world) {
+			i := w.issue(1, "open", "1.1.0", labelInProgress)
+			w.pr(1, 1, Unreleased, 11)
+			comment(i, 13, "Work claim: issue-1-x. Expires: 2026-03-30T00:00:00Z")
+		}},
 	{"delivery-note-remaining",
 		func(w *world) {
 			i := w.issue(1, "open", "1.1.0", labelInProgress)
@@ -180,8 +184,14 @@ var lintCases = []struct {
 		},
 		func(w *world) { w.issue(1, "open", "1.1.0", labelInProgress); w.pr(1, 1, "v1.1.0-rc.1", 9) }},
 	{"planning-milestone",
-		func(w *world) { w.issue(1, "open", "1.1.0", "planning:human") },
+		func(w *world) {
+			w.issue(1, "open", "1.1.0", "planning:human")
+			w.issue(2, "open", "", "planning:human", labelInternalTooling)
+		},
 		func(w *world) { w.issue(1, "open", "", "planning:human") }},
+	{"internal-tooling-milestone",
+		func(w *world) { w.issue(1, "open", "", labelInternalTooling) },
+		func(w *world) { w.issue(1, "open", "1.1.0", labelInternalTooling) }},
 	{"planning-comment",
 		func(w *world) { i := w.issue(1, "open", "1.1.0"); comment(i, 2, "Planning: target `1.1.0`") },
 		func(w *world) {
@@ -293,11 +303,17 @@ func TestPassingWorldIsClean(t *testing.T) {
 	w := newWorld()
 	w.issue(1, "closed", "1.0.0")
 	w.pr(1, 1, "v1.0.0", 4)
-	i := w.issue(2, "open", "1.1.0", labelPrereleased, "planning:human")
+	i := w.issue(2, "closed", "1.1.0", labelPrereleased, "planning:human")
 	w.pr(2, 2, "v1.1.0-rc.1", 9)
 	comment(i, 3, "Planning: target `1.1.0`")
-	w.issue(3, "open", "1.1.0", labelAwaitingRelease)
+	w.issue(3, "closed", "1.1.0", labelAwaitingRelease)
 	w.pr(3, 3, Unreleased, 15)
+	j := w.issue(4, "open", "1.1.0", labelInProgress)
+	w.pr(4, 4, "v1.1.0-rc.1", 9)
+	comment(j, 14, "Delivery checkpoint: the first slice is merged.\n\nRemaining:\n- docs")
+	k := w.issue(5, "closed", "1.1.0", labelAwaitingRelease)
+	w.pr(5, 5, Unreleased, 16)
+	comment(k, 17, "Claim: device-1. State: released. Expires: 2026-03-18T00:00:00Z")
 	if r := w.lint(t); len(r.Findings) != 0 {
 		t.Errorf("findings in a world that keeps the contract: %+v", r.Findings)
 	}
@@ -404,12 +420,27 @@ func TestMoreFailingBranches(t *testing.T) {
 		fail  func(*world)
 	}{
 		"open released milestone": {"released-milestone", func(w *world) { w.s.Milestones[0].State, w.s.Milestones[0].ClosedAt = "open", nil }},
-		"closed with a release-wait label": {"delivery-label-open", func(w *world) {
+		"released with a release label": {"release-label", func(w *world) {
 			w.issue(1, "closed", "1.0.0", labelAwaitingRelease)
 			w.pr(1, 1, "v1.0.0", 4)
 		}},
+		"closed in no tag without a label": {"release-label", func(w *world) {
+			w.issue(1, "closed", "1.1.0")
+			w.pr(1, 1, Unreleased, 11)
+		}},
+		"closed with status:in-progress": {"delivery-label-state", func(w *world) {
+			w.issue(1, "closed", "1.1.0", labelInProgress)
+			w.pr(1, 1, Unreleased, 11)
+		}},
+		"release label without a milestone": {"delivery-label-state", func(w *world) {
+			w.issue(1, "closed", "", labelAwaitingRelease)
+			w.pr(1, 1, Unreleased, 11)
+		}},
+		"release label on a not planned issue": {"delivery-label-state", func(w *world) {
+			w.issue(1, "closed", "1.1.0", labelAwaitingRelease).StateReason = "not_planned"
+		}},
 		"prereleased but complete only in a later version's rc": {"prereleased-rc", func(w *world) {
-			w.issue(1, "open", "1.0.0", labelPrereleased)
+			w.issue(1, "closed", "1.0.0", labelPrereleased)
 			w.pr(1, 1, "v1.1.0-rc.1", 9)
 		}},
 	} {

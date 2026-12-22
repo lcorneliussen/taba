@@ -54,10 +54,10 @@ Each entry also has a `delivery`:
 |---|---|
 | `none` | open, no merged work |
 | `partial` | open with merged work: a slice, with acceptance remaining |
-| `awaiting-release` | open, `status:awaiting-release`, merged work |
-| `prereleased` | open, `status:prereleased`, merged work |
+| `awaiting-release` | `status:awaiting-release`, merged work, no stable tag contains it |
+| `prereleased` | `status:prereleased`, merged work, no stable tag contains it |
 | `shipped` | closed as completed, its version has a stable tag |
-| `closed-unreleased` | closed as completed, no stable tag contains it yet |
+| `closed-unreleased` | closed as completed, no stable tag contains it and no release label |
 | `closed-unlinked` | closed as completed with no linked PR or note |
 | `not-planned` | closed as not planned or duplicate |
 
@@ -65,8 +65,9 @@ and `flags` for the cases manual triage kept tripping over: `branch-only` (a
 PR linked only by its branch name), `closed-without-pr`, `reopened`,
 `reopened-after-release` (reopened after the stable release that contained
 its work) and `missing-commit` (a merge commit the checkout does not have).
-An open issue is never `shipped`: work on it is a slice until a delivery label
-says the acceptance is complete. `-json` writes the full map.
+An open issue is never `shipped`. A closed issue is `awaiting-release` or
+`prereleased` by its label until a stable tag contains its work (#709 rule 4);
+an open issue with one of those labels breaks that rule, and lint reports it. `-json` writes the full map.
 
 **`delta -since <time|snapshot>`** lists issues and PRs that are new or
 changed since the cutoff, with who filed them. Given the previous snapshot it
@@ -92,11 +93,13 @@ go run ./tools/forge-triage aftermath -snapshot "$now" 0.2.12   # dry run
 go run ./tools/forge-triage aftermath -apply 0.2.12              # writes; takes a fresh snapshot
 ```
 
-- **Close**: open issues labelled `status:awaiting-release` or
+- **Close**: issues labelled `status:awaiting-release` or
   `status:prereleased` whose work the stable release contains (every slice is
-  first in this version or earlier). `-apply` posts a delivery comment naming
-  the version, closes the issue as completed, then removes the label. A closed
-  issue that still carries the label is unlabelled on the next run.
+  first in this version or earlier). Under #709 these are closed already;
+  `-apply` posts one delivery comment naming the version and removes the
+  label. An open issue with such a label (it breaks rule 4) is also closed as
+  completed, between the comment and the label removal, so a rerun after a
+  failed write finishes the job.
 - **Still open in the milestone**: each with a proposal, the next open version
   milestone or none. Nothing is moved; an issue labelled `planning:human`
   needs a human decision.
@@ -153,33 +156,41 @@ It runs in three places:
 |---|---|---|---|
 | `milestone-title` | 1 | error | A milestone names a release version X.Y.Z; no rc milestones. |
 | `milestone-version` | 2 | error | An issue whose completed work is in a published tag has that version's milestone. |
-| `closed-before-stable` | 3 | error | An issue closes as completed only when a stable release contains its work. |
 | `closed-unlinked` | 3 | warning | An issue closed as completed has a merged PR or a release note. |
-| `one-delivery-label` | 3 | error | An open issue carries at most one delivery label. |
-| `awaiting-release-tagged` | 3 | error | status:awaiting-release means the work is in no published tag. |
-| `delivery-label-open` | 4 | error | status:awaiting-release and status:prereleased only on open issues with a milestone. |
-| `prereleased-rc` | 4 | error | status:prereleased needs a published rc of the milestone's version that contains the work. |
-| `released-milestone` | 5 | error | A released milestone is closed and holds no open issues. |
-| `remaining-stated` | 6 | warning | An open issue with merged slices states what remains, or carries a delivery label. |
-| `delivery-note-remaining` | 6 | warning | A delivery note that keeps an issue open contains a Remaining: list. |
-| `looks-finished` | 6 | warning | An open issue whose merged slices are all released, with no claim and nothing remaining, looks finished. |
-| `planning-milestone` | 7 | warning | planning:* labels need a milestone. |
+| `remaining-stated` | 3 | warning | An open issue with merged slices states what remains in a Remaining: list. |
+| `delivery-note-remaining` | 3 | warning | A delivery note that keeps an issue open contains a Remaining: list. |
+| `looks-finished` | 3 | warning | An open issue whose merged slices are all on main, with no claim and nothing remaining, looks finished. |
+| `in-progress-label` | 3 | warning | An open issue with a claim or merged slices carries status:in-progress. |
+| `release-label` | 4 | error | A closed, completed issue with a milestone carries status:awaiting-release or status:prereleased until a stable release contains its work, and neither after. |
+| `one-delivery-label` | 4 | error | An issue carries at most one delivery label. |
+| `delivery-label-state` | 5 | error | status:in-progress only on open issues; status:awaiting-release and status:prereleased only on closed, completed issues with a milestone. |
+| `awaiting-release-tagged` | 5 | error | status:awaiting-release means the work is in no published tag. |
+| `prereleased-rc` | 5 | error | status:prereleased needs a published rc of the milestone's version that contains the work. |
+| `released-milestone` | 6 | error | A released milestone is closed and holds no open issues. |
+| `planning-milestone` | 7 | warning | planning:* labels need a milestone, except on internal-tooling issues. |
 | `planning-comment` | 7 | warning | An issue has at most one planning comment. |
-| `in-progress-label` | 8 | warning | An issue with a claim or merged slices carries status:in-progress until its acceptance is merged. |
 | `claim-expired` | 8 | warning | A work claim is not expired. |
 | `milestone-state` | 9 | error | A version's milestone is open until its stable tag is published. |
-| `milestone-description` | 9 | error | A prereleased milestone's description names its latest prerelease. |
+| `milestone-description` | 10 | warning | A prereleased milestone's description names its latest prerelease. |
+| `internal-tooling-milestone` | 12 | warning | An internal-tooling issue carries no version milestone. |
 | `release-milestone` | 2 | error | Every issue the tag's release notes name has the tag's version as milestone (an rc warns). |
 | `release-unaccounted` | 5 | error | Every delivered issue in the tag's milestone is named by its release notes (an rc warns). |
 | `fragment-issue` | offline | error | An unreleased fragment is named <issue>-<slug>.md and links that issue. |
 | `fragment-unknown` | offline | error | An unreleased fragment names an existing issue (only with -snapshot). |
 | `notes-one-version` | offline | error | Release notes and fragments do not name the same issue for two versions. |
 
-Rules are the numbered expectations in #709. Rules 1–5 and 9 are errors and
-6–8 warnings, as #711 proposed, with two exceptions: `closed-unlinked` (rule 3)
-is a warning, because an issue closed without code (documentation, process)
-cannot be proven delivered or not; and the offline checks are errors, because
-they only look at the files being committed.
+Rules are the numbered expectations in #709 as revised on 2026-12-11: an
+issue closes when its whole acceptance is on main, and `status:awaiting-release`
+or `status:prereleased` then tracks the closed issue until the stable release.
+Rules 1, 2 and 4–6 and 9 are errors, and 3, 7, 8, 10 and 12 warnings, as #711
+proposed. Rule 3's checks are warnings because whether the acceptance is
+complete needs a person: `closed-unlinked` cannot prove an issue closed without
+code (documentation, process) delivered or not, and `looks-finished` only
+suggests closing. The offline checks are errors, because they only look at the
+files being committed. A closed issue whose merge commit the checkout lacks is
+not judged by `release-label`: the evidence is incomplete. Rules 11, 13 and 14
+belong to the release workflows (#747, #712), PR milestones (#752) and the
+tooling path allowlist (#753).
 
 Rule 2 compares the milestone with the release that *completed* the issue: the
 latest of its slices' first releases. An issue whose first slice shipped in an

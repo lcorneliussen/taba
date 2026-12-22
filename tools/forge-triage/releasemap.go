@@ -103,9 +103,27 @@ func BuildReleaseMap(s *Snapshot, notes []NoteRef, git Containment) (*ReleaseMap
 		m.tags[t.Name] = t
 	}
 
+	byHead := map[string][]Pull{}
+	for _, p := range s.Pulls {
+		if p.HeadRef != "" && p.State != "closed" {
+			byHead[p.HeadRef] = append(byHead[p.HeadRef], p)
+		}
+	}
+	var offMain func(base string, depth int) bool
+	offMain = func(base string, depth int) bool {
+		for _, p := range byHead[base] {
+			if p.State == "open" || (depth < 20 && offMain(p.BaseRef, depth+1)) {
+				return true
+			}
+		}
+		return false
+	}
 	slices := map[int][]Slice{}
 	for _, p := range s.Pulls {
 		if p.State != "merged" {
+			continue
+		}
+		if _, tagged := first[p.MergeCommit]; !tagged && offMain(p.BaseRef, 0) {
 			continue
 		}
 		linked := map[int]string{}
@@ -249,9 +267,14 @@ func (m *ReleaseMap) resolve(e *Entry, issue *Issue) {
 	case !issue.Open() && !hasWork:
 		e.Delivery = DeliveryClosedUnlinked
 	case !issue.Open():
-		if m.InStable(e) {
+		switch {
+		case m.InStable(e):
 			e.Delivery = DeliveryShipped
-		} else {
+		case issue.HasLabel(labelPrereleased):
+			e.Delivery = DeliveryPrereleased
+		case issue.HasLabel(labelAwaitingRelease):
+			e.Delivery = DeliveryAwaitingRelease
+		default:
 			e.Delivery = DeliveryClosedEarly
 		}
 	case !hasWork:

@@ -31,22 +31,23 @@ type Check struct {
 var Checks = []Check{
 	{"milestone-title", "1", Error, "A milestone names a release version X.Y.Z; no rc milestones."},
 	{"milestone-version", "2", Error, "An issue whose completed work is in a published tag has that version's milestone."},
-	{"closed-before-stable", "3", Error, "An issue closes as completed only when a stable release contains its work."},
 	{"closed-unlinked", "3", Warning, "An issue closed as completed has a merged PR or a release note."},
-	{"one-delivery-label", "3", Error, "An open issue carries at most one delivery label."},
-	{"awaiting-release-tagged", "3", Error, "status:awaiting-release means the work is in no published tag."},
-	{"delivery-label-open", "4", Error, "status:awaiting-release and status:prereleased only on open issues with a milestone."},
-	{"prereleased-rc", "4", Error, "status:prereleased needs a published rc of the milestone's version that contains the work."},
-	{"released-milestone", "5", Error, "A released milestone is closed and holds no open issues."},
-	{"remaining-stated", "6", Warning, "An open issue with merged slices states what remains, or carries a delivery label."},
-	{"delivery-note-remaining", "6", Warning, "A delivery note that keeps an issue open contains a Remaining: list."},
-	{"looks-finished", "6", Warning, "An open issue whose merged slices are all released, with no claim and nothing remaining, looks finished."},
-	{"planning-milestone", "7", Warning, "planning:* labels need a milestone."},
+	{"remaining-stated", "3", Warning, "An open issue with merged slices states what remains in a Remaining: list."},
+	{"delivery-note-remaining", "3", Warning, "A delivery note that keeps an issue open contains a Remaining: list."},
+	{"looks-finished", "3", Warning, "An open issue whose merged slices are all on main, with no claim and nothing remaining, looks finished."},
+	{"in-progress-label", "3", Warning, "An open issue with a claim or merged slices carries status:in-progress."},
+	{"release-label", "4", Error, "A closed, completed issue with a milestone carries status:awaiting-release or status:prereleased until a stable release contains its work, and neither after."},
+	{"one-delivery-label", "4", Error, "An issue carries at most one delivery label."},
+	{"delivery-label-state", "5", Error, "status:in-progress only on open issues; status:awaiting-release and status:prereleased only on closed, completed issues with a milestone."},
+	{"awaiting-release-tagged", "5", Error, "status:awaiting-release means the work is in no published tag."},
+	{"prereleased-rc", "5", Error, "status:prereleased needs a published rc of the milestone's version that contains the work."},
+	{"released-milestone", "6", Error, "A released milestone is closed and holds no open issues."},
+	{"planning-milestone", "7", Warning, "planning:* labels need a milestone, except on internal-tooling issues."},
 	{"planning-comment", "7", Warning, "An issue has at most one planning comment."},
-	{"in-progress-label", "8", Warning, "An issue with a claim or merged slices carries status:in-progress until its acceptance is merged."},
 	{"claim-expired", "8", Warning, "A work claim is not expired."},
 	{"milestone-state", "9", Error, "A version's milestone is open until its stable tag is published."},
-	{"milestone-description", "9", Error, "A prereleased milestone's description names its latest prerelease."},
+	{"milestone-description", "10", Warning, "A prereleased milestone's description names its latest prerelease."},
+	{"internal-tooling-milestone", "12", Warning, "An internal-tooling issue carries no version milestone."},
 
 	{"release-milestone", "2", Error, "Every issue the tag's release notes name has the tag's version as milestone (an rc warns)."},
 	{"release-unaccounted", "5", Error, "Every delivered issue in the tag's milestone is named by its release notes (an rc warns)."},
@@ -344,48 +345,33 @@ func lintIssue(l *linter, s *Snapshot, m *ReleaseMap, issue *Issue, e *Entry, st
 	completion, released := Completion(e)
 	merged := len(e.Slices) > 0
 	claim := issue.ActiveClaim()
+	tooling := issue.HasLabel(labelInternalTooling)
 
-	completed := e.Delivery == DeliveryShipped || e.Delivery == DeliveryClosedEarly || awaiting || pre
-	if completed && released && issue.Milestone != completion.Version {
+	completed := !issue.Open() && e.Delivery != DeliveryNotPlanned && e.Delivery != DeliveryClosedUnlinked
+	if completed && released && !tooling && issue.Milestone != completion.Version {
 		l.add(Finding{Check: "milestone-version", Issue: n, Message: fmt.Sprintf("work completed in %s, milestone is %s", completion.Name, orNone(issue.Milestone)), Fix: "set milestone " + completion.Version})
 	}
-
-	if !issue.Open() {
-		if issue.StateReason == "completed" || issue.StateReason == "" {
-			switch e.Delivery {
-			case DeliveryClosedEarly:
-				l.add(Finding{Check: "closed-before-stable", Issue: n, Message: fmt.Sprintf("closed as completed, but its work (%s) is in no stable release", orDash(e.Release)), Fix: "reopen it with status:awaiting-release or status:prereleased until the stable release"})
-			case DeliveryClosedUnlinked:
-				l.add(Finding{Check: "closed-unlinked", Issue: n, Message: "closed as completed with no merged PR or release note", Fix: "link the delivering PR, or close it as not planned"})
-			}
-		}
-		if awaiting || pre {
-			l.add(Finding{Check: "delivery-label-open", Issue: n, Message: "a closed issue carries a release-wait label", Fix: "remove status:awaiting-release / status:prereleased"})
-		}
-		return
-	}
-
 	if delivery > 1 {
 		l.add(Finding{Check: "one-delivery-label", Issue: n, Message: "carries " + strings.Join(deliveryLabels(issue), ", "), Fix: "keep the one label that matches its state"})
 	}
-	if (awaiting || pre) && issue.Milestone == "" {
-		l.add(Finding{Check: "delivery-label-open", Issue: n, Message: "a release-wait label without a milestone", Fix: "set the milestone of the version that will ship it"})
+	if tooling && issue.Milestone != "" {
+		l.add(Finding{Check: "internal-tooling-milestone", Issue: n, Milestone: issue.Milestone, Message: "an internal-tooling issue in milestone " + issue.Milestone, Fix: "remove the milestone; internal tooling is ordered in its own view (#722)"})
 	}
-	if awaiting && released {
-		l.add(Finding{Check: "awaiting-release-tagged", Issue: n, Message: "status:awaiting-release, but its work is in " + completion.Name, Fix: "relabel status:prereleased (rc) or close it (stable)"})
-	}
-	if pre && !(released && completion.Stable()) && !(released && completion.Version == issue.Milestone) {
-		why := "its work is in no published rc"
-		if released {
-			why = fmt.Sprintf("its work is complete in %s, not in an rc of %s", completion.Name, orNone(issue.Milestone))
-		}
-		l.add(Finding{Check: "prereleased-rc", Issue: n, Message: "status:prereleased, but " + why, Fix: "use status:awaiting-release until an rc of the milestone's version contains it"})
-	}
-	if issue.Milestone != "" && stable(issue.Milestone) {
-		l.add(Finding{Check: "released-milestone", Issue: n, Milestone: issue.Milestone, Message: fmt.Sprintf("open in released milestone %s", issue.Milestone), Fix: "close it if v" + issue.Milestone + " contains its whole acceptance; otherwise state what remains and move it out"})
+	lintPlanning(l, issue, tooling)
+
+	if !issue.Open() {
+		lintClosed(l, issue, e, completion, released)
+		return
 	}
 
-	if merged && !awaiting && !pre {
+	if awaiting || pre {
+		l.add(Finding{Check: "delivery-label-state", Issue: n, Message: "an open issue carries " + strings.Join(deliveryLabels(issue), ", "), Fix: "close it if its whole acceptance is on main; otherwise label status:in-progress and state what remains"})
+	}
+	if issue.Milestone != "" && stable(issue.Milestone) {
+		l.add(Finding{Check: "released-milestone", Issue: n, Milestone: issue.Milestone, Message: fmt.Sprintf("open in released milestone %s", issue.Milestone), Fix: "close it if its whole acceptance is on main; otherwise state what remains and move it out"})
+	}
+
+	if merged {
 		lastMerge := lastMerged(e)
 		remaining := false
 		for _, c := range issue.Comments {
@@ -394,39 +380,87 @@ func lintIssue(l *linter, s *Snapshot, m *ReleaseMap, issue *Issue, e *Entry, st
 			}
 		}
 		note := issue.LastDeliveryNote()
-		allReleased := released
-		for _, sl := range e.Slices {
-			if sl.Release == Unreleased {
-				allReleased = false
-			}
-		}
 		switch {
 		case remaining:
 		case note != nil && IsDeliveryNote(note.Body) && note.CreatedAt.After(lastMerge):
-			l.add(Finding{Check: "delivery-note-remaining", Issue: n, Message: fmt.Sprintf("the delivery note of %s keeps it open without a Remaining: list", note.CreatedAt.Format("2006-01-02")), Fix: "add a Remaining: list (linked issues where scope moved), or close it with the stable release"})
-		case allReleased && claim == nil:
-			l.add(Finding{Check: "looks-finished", Issue: n, Message: fmt.Sprintf("all merged slices are in %s or earlier, no active claim, nothing stated as remaining", completion.Name), Fix: "verify and close, or state what remains"})
+			l.add(Finding{Check: "delivery-note-remaining", Issue: n, Message: fmt.Sprintf("the delivery note of %s keeps it open without a Remaining: list", note.CreatedAt.Format("2006-01-02")), Fix: "add a Remaining: list (linked issues where scope moved), or close it if its whole acceptance is on main"})
+		case claim == nil:
+			l.add(Finding{Check: "looks-finished", Issue: n, Message: "all merged slices are on main, no active claim, nothing stated as remaining", Fix: "verify and close (it then carries status:awaiting-release or status:prereleased), or state what remains"})
 		default:
-			l.add(Finding{Check: "remaining-stated", Issue: n, Message: "merged slices, but no comment since the last one states what remains", Fix: "add a Remaining: list, or label status:awaiting-release if the acceptance is complete"})
+			l.add(Finding{Check: "remaining-stated", Issue: n, Message: "merged slices, but no comment since the last one states what remains", Fix: "add a Remaining: list, or close it if its whole acceptance is on main"})
 		}
 	}
 
+	if (claim != nil || merged) && !issue.HasLabel(labelInProgress) {
+		l.add(Finding{Check: "in-progress-label", Issue: n, Message: "work has started (a claim or merged slice) but it lacks status:in-progress", Fix: "label status:in-progress"})
+	}
+	if claim != nil && claim.Expires != nil && claim.Expires.Before(s.ObservedAt) {
+		l.add(Finding{Check: "claim-expired", Issue: n, Message: "its work claim expired " + claim.Expires.Format(time.RFC3339), Fix: "renew or release the claim (ask its owner)"})
+	}
+}
+
+func lintPlanning(l *linter, issue *Issue, tooling bool) {
 	hasPlanning := false
 	for _, label := range issue.Labels {
 		hasPlanning = hasPlanning || strings.HasPrefix(label, planningPrefix)
 	}
-	if hasPlanning && issue.Milestone == "" {
-		l.add(Finding{Check: "planning-milestone", Issue: n, Message: "a planning label without a milestone", Fix: "the planner sets the milestone or removes the label"})
+	if hasPlanning && issue.Milestone == "" && !tooling {
+		l.add(Finding{Check: "planning-milestone", Issue: issue.Number, Message: "a planning label without a milestone", Fix: "the planner sets the milestone or removes the label"})
 	}
 	if pc := issue.PlanningComments(); len(pc) > 1 {
-		l.add(Finding{Check: "planning-comment", Issue: n, Message: fmt.Sprintf("%d planning comments", len(pc)), Fix: "keep one planning comment and edit it"})
+		l.add(Finding{Check: "planning-comment", Issue: issue.Number, Message: fmt.Sprintf("%d planning comments", len(pc)), Fix: "keep one planning comment and edit it"})
 	}
+}
 
-	if (claim != nil || merged) && delivery == 0 {
-		l.add(Finding{Check: "in-progress-label", Issue: n, Message: "work has started (a claim or merged slice) but it has no delivery label", Fix: "label status:in-progress"})
+func lintClosed(l *linter, issue *Issue, e *Entry, completion Release, released bool) {
+	n := issue.Number
+	awaiting, pre := issue.HasLabel(labelAwaitingRelease), issue.HasLabel(labelPrereleased)
+	completedClose := issue.StateReason == "completed" || issue.StateReason == ""
+	if completedClose && e.Delivery == DeliveryClosedUnlinked {
+		l.add(Finding{Check: "closed-unlinked", Issue: n, Message: "closed as completed with no merged PR or release note", Fix: "link the delivering PR, or close it as not planned"})
 	}
-	if claim != nil && claim.Expires != nil && claim.Expires.Before(s.ObservedAt) {
-		l.add(Finding{Check: "claim-expired", Issue: n, Message: "its work claim expired " + claim.Expires.Format(time.RFC3339), Fix: "renew or release the claim (ask its owner)"})
+	if issue.HasLabel(labelInProgress) {
+		l.add(Finding{Check: "delivery-label-state", Issue: n, Message: "a closed issue carries status:in-progress", Fix: "replace it with the release label that matches, or remove it"})
+	}
+	if (awaiting || pre) && (!completedClose || issue.Milestone == "") {
+		why := "closed as " + issue.StateReason
+		if completedClose {
+			why = "no milestone"
+		}
+		l.add(Finding{Check: "delivery-label-state", Issue: n, Message: "a release label on a closed issue with " + why, Fix: "set the milestone of the version that ships it, or remove the label"})
+		return
+	}
+	if !completedClose || issue.Milestone == "" {
+		return
+	}
+	unknown := false
+	for _, sl := range e.Slices {
+		unknown = unknown || sl.Release == ""
+	}
+	if e.Delivery == DeliveryClosedUnlinked || unknown || (!released && len(e.Slices) == 0) {
+		return
+	}
+	stableDone := released && completion.Stable()
+	rcOfMilestone := released && !completion.Stable() && completion.Version == issue.Milestone
+	switch {
+	case stableDone && (awaiting || pre):
+		l.add(Finding{Check: "release-label", Issue: n, Message: completion.Name + " contains its work, but it still carries " + strings.Join(deliveryLabels(issue), ", "), Fix: "remove the label (the release update, #712)"})
+	case !stableDone && !awaiting && !pre:
+		want := labelAwaitingRelease
+		if rcOfMilestone {
+			want = labelPrereleased
+		}
+		l.add(Finding{Check: "release-label", Issue: n, Message: "closed as completed, not yet in a stable release, without a release label", Fix: "label " + want})
+	}
+	if awaiting && released && !stableDone {
+		l.add(Finding{Check: "awaiting-release-tagged", Issue: n, Message: "status:awaiting-release, but its work is in " + completion.Name, Fix: "relabel status:prereleased"})
+	}
+	if pre && !stableDone && !rcOfMilestone {
+		why := "its work is in no published rc"
+		if released {
+			why = fmt.Sprintf("its work is complete in %s, not in an rc of %s", completion.Name, issue.Milestone)
+		}
+		l.add(Finding{Check: "prereleased-rc", Issue: n, Message: "status:prereleased, but " + why, Fix: "use status:awaiting-release until an rc of the milestone's version contains it"})
 	}
 }
 

@@ -265,3 +265,28 @@ func (f *fakeForge) CloseMilestone(number int, due time.Time) error {
 	}
 	return nil
 }
+
+func TestAftermathCommentsAndUnlabelsAClosedIssue(t *testing.T) {
+	s, _, repo := aftermathFixture(t)
+	for _, n := range []int{15, 22} {
+		i := s.Issue(n)
+		i.State, i.StateReason, i.ClosedAt = "closed", "completed", dayp(12)
+	}
+	w := &fakeForge{s: s}
+	a := planFixture(t, s, repo, "0.3.0")
+	if _, err := ApplyAftermath(a, w); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"comment #15", "unlabel #15 status:awaiting-release",
+		"comment #22", "unlabel #22 status:prereleased",
+		"close milestone 3 due 2026-01-16",
+	}
+	if strings.Join(w.calls, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("calls:\n%s", strings.Join(w.calls, "\n"))
+	}
+	w.calls = nil
+	if n, err := ApplyAftermath(planFixture(t, s, repo, "0.3.0"), w); err != nil || n != 0 {
+		t.Fatalf("second apply wrote %d: %v (%v)", n, w.calls, err)
+	}
+}

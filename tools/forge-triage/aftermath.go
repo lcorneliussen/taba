@@ -100,7 +100,7 @@ func PlanAftermath(s *Snapshot, m *ReleaseMap, version string, docs fs.FS) (*Aft
 		closing[issue.Number] = true
 		a.Close = append(a.Close, AftermathClose{
 			Issue: issue.Number, Title: issue.Title, Label: label, Release: done.Name, Closed: !issue.Open(),
-			Comment: fmt.Sprintf(aftermathMarker+"\nDelivered in [%s](https://github.com/%s/releases/tag/%s): the stable release contains this issue's work (first complete in %s). Closed by the release aftermath.", tag, tag, s.Repo, tag, done.Name),
+			Comment: fmt.Sprintf(aftermathMarker+"\nDelivered in [%s](https://github.com/%s/releases/tag/%s): the stable release contains this issue's work (first complete in %s).", tag, tag, s.Repo, tag, done.Name),
 		})
 	}
 
@@ -242,7 +242,7 @@ func WriteAftermath(w io.Writer, a *Aftermath, applied bool) {
 	}
 	for _, c := range a.Close {
 		if c.Closed {
-			fmt.Fprintf(w, "- #%d %s: complete in %s, already closed; remove `%s`\n", c.Issue, c.Title, c.Release, c.Label)
+			fmt.Fprintf(w, "- #%d %s: complete in %s, closed; comment, remove `%s`\n", c.Issue, c.Title, c.Release, c.Label)
 			continue
 		}
 		fmt.Fprintf(w, "- #%d %s: complete in %s; comment, close as completed, remove `%s`\n", c.Issue, c.Title, c.Release, c.Label)
@@ -313,7 +313,7 @@ func ApplyAftermath(a *Aftermath, w ForgeWriter) (int, error) {
 		for _, body := range comments {
 			commented = commented || strings.Contains(body, marker)
 		}
-		if !commented && open {
+		if !commented && (open || containsString(labels, c.Label)) {
 			if err := w.Comment(c.Issue, c.Comment); err != nil {
 				errs = append(errs, fmt.Errorf("#%d comment: %w", c.Issue, err))
 				continue
