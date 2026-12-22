@@ -197,7 +197,7 @@ var (
 	claimComment    = regexp.MustCompile(`(?i)^\s*(?:Work\s+)?claim\b`)
 	claimReleased   = regexp.MustCompile(`(?i)^\s*(?:Work\s+)?claim\s+released\b`)
 	claimExpiry     = regexp.MustCompile(`(?i)\bExpires:\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)`)
-	deliveryNote    = regexp.MustCompile(`(?i)^\s*(?:<!--\s*delivery-checkpoint[^>]*-->\s*)?(?:Delivery\s+(?:checkpoint|note)|Delivered\b|Work\s+claim\s+released\b)`)
+	deliveryNote    = regexp.MustCompile(`(?i)^\s*(?:<!--\s*(?:delivery-checkpoint[^>]*|release-aftermath:v\d+\.\d+\.\d+\s*)-->\s*)?(?:Delivery\s+(?:checkpoint|note)|Delivered\b|Work\s+claim\s+released\b)`)
 	remainingList   = regexp.MustCompile(`(?m)^\s*#{1,6}\s*Remaining\b|\bRemaining:|\*\*Remaining\*\*|\*\*Remaining:\*\*`)
 )
 

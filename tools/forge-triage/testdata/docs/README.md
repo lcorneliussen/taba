@@ -1,3 +1,3 @@
 # widget
 
-Install a pinned release: `mise use -g github:lcorneliussen/taba@0.2.0`.
+Pin the CLI for this project with `mise use github:lcorneliussen/taba@0.2.0`.

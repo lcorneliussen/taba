@@ -271,9 +271,6 @@ var versionTitle = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 func Completion(e *Entry) (Release, bool) {
 	var last *Release
 	for _, sl := range e.Slices {
-		if sl.Release == "" {
-			continue
-		}
 		r, ok := ParseReleaseTag(sl.Release)
 		if !ok {
 			return Release{}, false
@@ -320,9 +317,7 @@ func Lint(s *Snapshot, m *ReleaseMap, cfg *LintConfig) *LintResult {
 		case stable(ms.Title) && ms.State == "open":
 			l.add(Finding{Check: "released-milestone", Milestone: ms.Title, Message: fmt.Sprintf("v%s is published but its milestone is open", ms.Title), Fix: "close the open issues it still holds or move them out (the release aftermath, #712), then close the milestone"})
 		case !stable(ms.Title) && ms.State == "closed":
-			if _, rc := latestRC[ms.Title]; rc || ms.OpenIssues > 0 {
-				l.add(Finding{Check: "milestone-state", Milestone: ms.Title, Message: fmt.Sprintf("milestone is closed but v%s is not published", ms.Title), Fix: "reopen it until the stable tag is published"})
-			}
+			l.add(Finding{Check: "milestone-state", Milestone: ms.Title, Message: fmt.Sprintf("milestone is closed but v%s is not published", ms.Title), Fix: "reopen it until the stable tag is published"})
 		}
 		if rc, ok := latestRC[ms.Title]; ok && !stable(ms.Title) && !strings.Contains(ms.Description, strings.TrimPrefix(rc.Name, "v")) {
 			l.add(Finding{Check: "milestone-description", Milestone: ms.Title, Message: fmt.Sprintf("the description does not name the latest prerelease %s", rc.Name), Fix: "update the milestone description to name " + rc.Name})
