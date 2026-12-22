@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+notes=internal/taba/release-notes
+if git diff --cached --quiet --diff-filter=ACMR -- "$notes"; then
+	exit 0
+fi
+exec go run ./tools/forge-triage lint -offline -staged

@@ -1,0 +1,8 @@
+{
+  "history_cutoff": {
+    "date": "2026-11-27",
+    "version": "0.2.12",
+    "reason": "the issue-state contract (#709) applies from the 0.2.12 cycle (v0.2.12-rc.1); earlier issues and milestones were never kept to it"
+  },
+  "exclusions": []
+}
