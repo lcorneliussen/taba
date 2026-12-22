@@ -25,6 +25,10 @@ class Conflict(Exception):
     pass
 
 
+class Missing(RuntimeError):
+    pass
+
+
 def number(value, field="ID", zero_hint=""):
     if not (re.fullmatch(r"[1-9][0-9]{0,18}", value) or (zero_hint and value == "0")):
         message = f"Invalid {field}. Use 1 to 19 digits (0-9) without leading zeros."
@@ -33,6 +37,7 @@ def number(value, field="ID", zero_hint=""):
 
 
 def failure(path, stderr):
+    kind = RuntimeError
     reason = "Check your network connection and gh auth status."
     message = stderr.lower()
     if "rate limit" in message or "http 429" in message:
@@ -45,8 +50,9 @@ def failure(path, stderr):
         if path.endswith("/labels/" + PROGRESS):
             reason = f"An administrator must make the {PROGRESS} label available first."
         else:
+            kind = Missing
             reason = "Check the repository, item or workflow name and your access."
-    return RuntimeError(f"GitHub request failed for {path}. {reason} Check status before repeating a write.")
+    return kind(f"GitHub request failed for {path}. {reason} Check status before repeating a write.")
 
 
 def api(path, body=None, method="POST", pages=False):
@@ -213,18 +219,26 @@ def dispatch(repo, inputs):
     run = number(str(result["workflow_run_id"]))
     url = f"https://github.com/{repo}/actions/runs/{run}"
     print(f"Watching {url}", file=sys.stderr, flush=True)
+    lease = run if inputs["operation"] in START + ("take-over",) else inputs["lease"]
+    advice = f"Check status after it finishes. If successful, the lease ID for this request is {lease}."
+    waiting = "Still waiting for"
     deadline = time.monotonic() + 240
     while time.monotonic() < deadline:
-        status = api(f"{base}/actions/runs/{run}")
-        if status["status"] == "completed":
-            if status["conclusion"] != "success":
-                raise Conflict(f"Run did not succeed. See {url} and recheck status.")
-            state = "released" if inputs["operation"] == "release" else "claimed"
-            return confirm(repo, inputs["item"], run, state)
+        try:
+            status = api(f"{base}/actions/runs/{run}")
+        except Missing:
+            waiting = "Could not find"
+        except (RuntimeError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"{exc} Run: {url}. {advice}") from exc
+        else:
+            if status["status"] == "completed":
+                if status["conclusion"] != "success":
+                    raise Conflict(f"Run did not succeed. See {url} and recheck status.")
+                state = "released" if inputs["operation"] == "release" else "claimed"
+                return confirm(repo, inputs["item"], run, state)
+            waiting = "Still waiting for"
         time.sleep(5)
-    lease = run if inputs["operation"] in START + ("take-over",) else inputs["lease"]
-    raise RuntimeError(f"Still waiting for {url}. Check status after it finishes. "
-                       f"If successful, the lease ID for this request is {lease}.")
+    raise RuntimeError(f"{waiting} {url}. {advice}")
 
 
 def client(argv):
