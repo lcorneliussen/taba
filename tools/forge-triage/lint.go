@@ -513,7 +513,7 @@ func LintRelease(s *Snapshot, m *ReleaseMap, notes []NoteRef, tag string, cfg *L
 			l.add(Finding{Check: "release-milestone", Severity: severity, Issue: n, File: file, Message: fmt.Sprintf("%s names #%d, which is not an issue", file, n), Fix: "link the issue the change belongs to"})
 			continue
 		}
-		if issue.Milestone != rel.Version {
+		if issue.Milestone != rel.Version && !issue.HasLabel(labelInternalTooling) {
 			l.add(Finding{Check: "release-milestone", Severity: severity, Issue: n, File: file, Message: fmt.Sprintf("%s names it, milestone is %s", file, orNone(issue.Milestone)), Fix: "set milestone " + rel.Version + " (the first containing version)"})
 		}
 	}

@@ -131,7 +131,7 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 		return nil
 	case "aftermath":
 		repo := fs.String("repo", defaultRepo, "forge repository, owner/name, when no -snapshot is given")
-		apply := fs.Bool("apply", false, "write to the forge: close released issues and the milestone (needs release authorization)")
+		apply := fs.Bool("apply", false, "write to the forge: post a delivery comment on each released issue, remove its release labels, close it if still open, and close the milestone (needs release authorization)")
 		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
 		if err := fs.Parse(args); err != nil {
 			return err

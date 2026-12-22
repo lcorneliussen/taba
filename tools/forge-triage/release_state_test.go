@@ -223,3 +223,32 @@ func TestAftermathRemovesBothReleaseLabels(t *testing.T) {
 		t.Errorf("labels left after one apply: %v (%v)", s.Issue(15).Labels, w.calls)
 	}
 }
+
+func TestStackDetectionEdges(t *testing.T) {
+	for name, extra := range map[string][]Pull{
+		"fork head named like the base": {{Number: 30, State: "open", HeadRef: "7-base", BaseRef: "main", CrossRepo: true}},
+		"cycle between two branches": {
+			{Number: 31, State: "merged", HeadRef: "7-base", BaseRef: "dev"},
+			{Number: 32, State: "merged", HeadRef: "dev", BaseRef: "7-base"},
+		},
+	} {
+		w := newWorld()
+		w.issue(1, "open", "1.1.0", labelInProgress)
+		w.pr(21, 1, Unreleased, 11)
+		w.s.Pulls[0].BaseRef = "7-base"
+		w.s.Pulls = append(w.s.Pulls, extra...)
+		if e := stateReleaseMap(t, w).Entry(1); len(e.Slices) != 1 {
+			t.Errorf("%s: merged work was hidden: %+v", name, e.Slices)
+		}
+	}
+}
+
+func TestReleaseGateSkipsInternalToolingMilestone(t *testing.T) {
+	w := newWorld()
+	w.release = "v1.1.0"
+	w.issue(1, "closed", "", labelInternalTooling)
+	w.notes = []NoteRef{{Issue: 1, File: "1.1.0.md", Release: "1.1.0", Version: "1.1.0"}}
+	if f := has(w.lint(t), "release-milestone"); f != nil {
+		t.Errorf("the release gate asks an internal-tooling issue for a milestone: %+v", *f)
+	}
+}
