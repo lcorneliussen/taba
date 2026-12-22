@@ -334,7 +334,7 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 	}
 	rejected := rejectedMiseFiles(start, in.globalFile)
 	for _, path := range rejected {
-		notice(VersionConfigUnreadable, fmt.Sprintf("mise cannot read %s, so it selects no CLI release", relativeTo(in.collection, path)), "repair or remove that file, then run "+command+" env version again")
+		notice(VersionConfigUnreadable, fmt.Sprintf("mise cannot read %s, so it selects no CLI release", relativeTo(in.collection, path)), "run `mise ls --current` to see why, then repair or remove that file")
 	}
 	resolves := len(rejected) == 0
 	pin := ""

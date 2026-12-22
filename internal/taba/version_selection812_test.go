@@ -149,7 +149,7 @@ func TestHarnessCollectionReportsAnUnreadableFile812(t *testing.T) {
 			t.Fatalf("%s: %+v", name, s)
 		}
 		outcome, reason, next := resolvedCLIRow(s, nil, false)
-		if outcome != "needs-owner" || !strings.Contains(reason, "mise cannot read "+name) || !strings.HasPrefix(next, "repair or remove") {
+		if outcome != "needs-owner" || !strings.Contains(reason, "mise cannot read "+name) || !strings.HasSuffix(next, "repair or remove that file") {
 			t.Fatalf("%s: rollout row %s %q %q", name, outcome, reason, next)
 		}
 	}

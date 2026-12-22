@@ -23,6 +23,7 @@ func TestDoctorAndEnvVersionNameAMalformedOverride812(t *testing.T) {
 	}
 	member := filepath.Join(root, "one")
 	const marker = "synthetic-content-marker"
+	const next = " → run `mise ls --current` to see why, then repair or remove that file"
 	malformed := "[tools\n# " + marker + "\n"
 	unchanged := func(run func()) {
 		t.Helper()
@@ -53,14 +54,14 @@ func TestDoctorAndEnvVersionNameAMalformedOverride812(t *testing.T) {
 	unchanged(func() {
 		text := "mise cannot read " + override + ", so it selects no CLI release"
 		rows, _ := doctorJSON(t, root)
-		if row := doctorRow(t, rows, "version"); row["ok"] != false || !strings.HasPrefix(row["detail"].(string), text) {
+		if row := doctorRow(t, rows, "version"); row["ok"] != false || row["detail"] != text+next {
 			t.Fatalf("root doctor: %+v", row)
 		}
 		if row := doctorRow(t, rows, "member one"); row["ok"] != false || !strings.Contains(row["detail"].(string), text) {
 			t.Fatalf("member row at the root: %+v", row)
 		}
 		rows, _ = doctorJSON(t, member)
-		if row := doctorRow(t, rows, "version"); row["ok"] != false || row["detail"] != text {
+		if row := doctorRow(t, rows, "version"); row["ok"] != false || row["detail"] != text+next {
 			t.Fatalf("member doctor: %+v", row)
 		}
 		s := envVersion(t, member)
@@ -99,4 +100,35 @@ func TestDoctorAndEnvVersionNameAMalformedOverride812(t *testing.T) {
 			t.Fatalf("member row: %+v", row)
 		}
 	})
+}
+
+func TestRootDoctorChecksTheGlobalMiseFile812(t *testing.T) {
+	base := initEnv(t)
+	version = "0.2.13"
+	root := filepath.Join(base, "project")
+	global := filepath.Join(base, "global", "config.toml")
+	t.Setenv("MISE_GLOBAL_CONFIG_FILE", global)
+	writeFile(t, filepath.Join(root, "mise.toml"), rootPin)
+	if _, _, err := initCLI(t, root, "init", "--local", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, global, "[tools\n")
+	rows, _ := doctorJSON(t, root)
+	if row := doctorRow(t, rows, "version"); row["ok"] != false || !strings.HasPrefix(row["detail"].(string), "mise cannot read "+global+", ") {
+		t.Fatalf("malformed global file: %+v", row)
+	}
+	writeFile(t, global, strings.Replace(rootPin, "0.2.13", "0.2.12", 1))
+	rows, _ = doctorJSON(t, root)
+	if row := doctorRow(t, rows, "version"); row["ok"] != true {
+		t.Fatalf("a readable global file: %+v", row)
+	}
+	if err := os.Remove(filepath.Join(root, "mise.toml")); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = doctorJSON(t, root)
+	row := doctorRow(t, rows, "version")
+	selection, _ := row["selection"].(map[string]any)
+	if row["ok"] != false || selection == nil || selection["selected"] != nil || selection["global"] != nil {
+		t.Fatalf("the root selects from the global file: %+v", row)
+	}
 }

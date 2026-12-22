@@ -44,6 +44,14 @@ func versionSelectionSummary(s taba.VersionSelection) string {
 	return fmt.Sprintf("running %s, selected by %s", s.Running, s.SelectedBy)
 }
 
+func collectionVersionCheck(s taba.VersionSelection) map[string]any {
+	drift, detail := s.Drift(), versionSelectionSummary(s)
+	if len(drift) > 0 && drift[0].Kind == taba.VersionConfigUnreadable {
+		detail += " → " + drift[0].Next
+	}
+	return map[string]any{"name": "version", "ok": len(drift) == 0, "detail": detail}
+}
+
 func versionValue(src taba.VersionSource) string {
 	switch {
 	case src.Version != "" && src.State != "" && src.State != "current":
