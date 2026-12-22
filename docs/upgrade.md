@@ -71,6 +71,7 @@ stable `kind` and a next action:
 
 | Kind | Meaning | Next action |
 |---|---|---|
+| `config_unreadable` | mise cannot read the named configuration file, so it selects no release; the report shows none either | repair or remove that file |
 | `pin_missing` | the harness pins no release; whatever is on `PATH` runs | `taba upgrade --version <release>` |
 | `pin_invalid` | the pin file does not hold a release version | write one release version |
 | `legacy_pin_conflict` | the legacy pin file and `.taba-version` disagree | keep one pin file |

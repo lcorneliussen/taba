@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
 	"github.com/Masterminds/semver/v3"
@@ -14,6 +15,7 @@ import (
 )
 
 const (
+	VersionConfigUnreadable    = "config_unreadable"
 	VersionPinMissing          = "pin_missing"
 	VersionPinInvalid          = "pin_invalid"
 	VersionLegacyPinConflict   = "legacy_pin_conflict"
@@ -132,6 +134,70 @@ func cliToolSelection(path string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func miseRejects(path string) bool {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	if filepath.Base(path) == ".tool-versions" {
+		return !utf8.Valid(data)
+	}
+	var doc map[string]any
+	if _, err := toml.Decode(string(data), &doc); err != nil {
+		return true
+	}
+	tools, isTable := doc["tools"].(map[string]any)
+	if _, set := doc["tools"]; set && !isTable {
+		return true
+	}
+	for _, value := range tools {
+		if !miseToolValue(value) {
+			return true
+		}
+	}
+	return false
+}
+
+func miseToolValue(value any) bool {
+	switch v := value.(type) {
+	case string, map[string]any, []map[string]any:
+		return true
+	case []any:
+		return !slices.ContainsFunc(v, func(item any) bool { return !miseToolValue(item) })
+	}
+	return false
+}
+
+func rejectedMiseFilesIn(dir string) []string {
+	files, _ := pinFilesIn(dir)
+	var rejected []string
+	for _, name := range files {
+		if path := filepath.Join(dir, filepath.FromSlash(name)); miseRejects(path) {
+			rejected = append(rejected, path)
+		}
+	}
+	return rejected
+}
+
+func rejectedMiseFiles(dir, global string) []string {
+	var rejected []string
+	for dir != "" {
+		rejected = append(rejected, rejectedMiseFilesIn(dir)...)
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	if global != "" && miseRejects(global) && !slices.ContainsFunc(rejected, func(path string) bool { return sameCanonicalPath(path, global) }) {
+		rejected = append(rejected, global)
+	}
+	return rejected
 }
 
 func cliSelectionsIn(dir string) []VersionSource {
@@ -262,6 +328,15 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 	notice := func(kind, text, next string) {
 		s.Notices = append(s.Notices, VersionNotice{Kind: kind, Text: runtimeTextSafe(text), Next: runtimeTextSafe(next)})
 	}
+	start := in.collection
+	if start == "" {
+		start = in.projectRoot
+	}
+	rejected := rejectedMiseFiles(start, in.globalFile)
+	for _, path := range rejected {
+		notice(VersionConfigUnreadable, fmt.Sprintf("mise cannot read %s, so it selects no CLI release", relativeTo(in.collection, path)), "repair or remove that file, then run "+command+" env version again")
+	}
+	resolves := len(rejected) == 0
 	pin := ""
 	if in.harness == "" {
 		s.Authority = VersionSource{State: "none"}
@@ -273,6 +348,10 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 		case err != nil || readErr != nil && !os.IsNotExist(readErr):
 			s.Authority.State = "unreadable"
 		case os.IsNotExist(readErr) && in.projectRoot != "":
+			if atRoot := rejectedMiseFilesIn(in.projectRoot); len(atRoot) > 0 {
+				s.Authority = VersionSource{File: atRoot[0], State: "unreadable"}
+				break
+			}
 			root, ok := rootCLISelection(in.projectRoot)
 			if !ok {
 				s.Authority.State = "missing"
@@ -332,11 +411,11 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 			}
 		}
 	}
-	if pin != "" {
+	if resolves && pin != "" {
 		s.Selected, s.SelectedBy = pin, s.Authority.File
 	}
 	inherited := s.Authority.State == "inherited"
-	if in.collection != "" && in.harness != "" {
+	if resolves && in.collection != "" && in.harness != "" {
 		generated := filepath.Join(in.collection, "mise.toml")
 		s.Generated = VersionSource{File: "mise.toml"}
 		if version, ok := cliToolSelection(generated); ok {
@@ -394,13 +473,13 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 			}
 		}
 	}
-	if s.Selected == "" && in.collection != "" {
+	if resolves && s.Selected == "" && in.collection != "" {
 		if source, ok := nearestCLISelection(in.collection, in.globalFile); ok {
 			s.Inherited = &source
 			s.Selected, s.SelectedBy = source.Version, source.File
 		}
 	}
-	if in.globalFile != "" {
+	if resolves && in.collection != "" && in.globalFile != "" {
 		if version, ok := cliToolSelection(in.globalFile); ok {
 			s.Global = &VersionSource{File: in.globalFile, Version: version, State: "global"}
 			if s.Selected == "" {
