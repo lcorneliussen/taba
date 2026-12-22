@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -37,8 +39,18 @@ func scenarios(sb *Sandbox) []Step {
 	)
 	inspect("promote", "promoted", "promote/solo-a", []string{"promote/promote"})
 	inspect("promote", "joined", "promote/joiner", []string{"promote/join"})
-	inspect("promote", "root", "promote", []string{"promote/promote"},
-		sig(`not inside a worktree collection`, "doctor at the project root does not recognise the project", 755))
+	// A project root is no collection: status and catch-up there need a
+	// member name or --all (#783). Both select every member here, and must
+	// select exactly the project's members.
+	rootSelection := sig(`select an explicit collection for this command`, "status or catch-up at the project root does not resolve a member name or --all", 783)
+	add(
+		Step{ID: "promote/root-status", Dir: "promote", Args: []string{"status", "--all", "--json"}, Needs: []string{"promote/promote"},
+			Known: []Signature{rootSelection}, Expect: selectsMembers("promote", "solo-a", "solo-b")},
+		Step{ID: "promote/root-catch-up", Dir: "promote", Args: []string{"catch-up", "--all", "--dry-run", "--json"}, Needs: []string{"promote/promote"},
+			Known: []Signature{rootSelection}, Expect: selectsMembers("promote", "solo-a", "solo-b")},
+		Step{ID: "promote/root-doctor", Dir: "promote", Args: []string{"doctor"}, Needs: []string{"promote/promote"}, Doctor: true,
+			Known: []Signature{sig(`not inside a worktree collection`, "doctor at the project root does not recognise the project", 755)}},
+	)
 
 	add(
 		Step{ID: "attach-map/init", Dir: "attach-map", Args: []string{"init", "--local", "--yes"}},
@@ -72,6 +84,70 @@ func scenarios(sb *Sandbox) []Step {
 		)
 	}
 	return steps
+}
+
+// selectsMembers checks the JSON of a status or catch-up run at the project
+// root: it read exactly the project's members, the folders there with a
+// collection descriptor, which include the named ones; a folder beside them
+// that is not a member, such as a standalone collection, is not selected.
+func selectsMembers(root string, include ...string) func(*Sandbox, string) []Finding {
+	return func(sb *Sandbox, output string) []Finding {
+		var want []string
+		entries, _ := os.ReadDir(filepath.Join(sb.WS, root))
+		for _, e := range entries {
+			if _, err := os.Stat(filepath.Join(sb.WS, root, e.Name(), ".taba", "collection.toml")); err == nil && e.IsDir() {
+				want = append(want, e.Name())
+			}
+		}
+		for _, name := range include {
+			if !slices.Contains(want, name) {
+				return []Finding{{Check: "selection", Issues: []int{783}, Message: fmt.Sprintf("%s is not a member of the project, so the selection cannot be checked", name)}}
+			}
+		}
+		got, err := selectedCollections(output)
+		if err != nil {
+			return []Finding{{Check: "selection", Issues: []int{783}, Message: "the output names no selected collections", Evidence: err.Error()}}
+		}
+		if !slices.Equal(got, want) {
+			return []Finding{{Check: "selection", Issues: []int{783},
+				Message:  fmt.Sprintf("selected %s, expected the project's members %s", strings.Join(got, ", "), strings.Join(want, ", ")),
+				Evidence: strings.Join(got, ", ")}}
+		}
+		return nil
+	}
+}
+
+// selectedCollections reads the collections a status (repository rows) or
+// catch-up (outcome rows) JSON result covers, sorted and without repeats. A
+// failed catch-up row is an error: a dry run plans every target.
+func selectedCollections(output string) ([]string, error) {
+	var result struct {
+		Repos    *[]struct{ Collection string } `json:"repos"`
+		Outcomes *[]struct {
+			Collection, Outcome, Reason string
+		} `json:"outcomes"`
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return nil, err
+	}
+	var got []string
+	switch {
+	case result.Repos != nil:
+		for _, r := range *result.Repos {
+			got = append(got, r.Collection)
+		}
+	case result.Outcomes != nil:
+		for _, o := range *result.Outcomes {
+			if o.Outcome == "failed" {
+				return nil, fmt.Errorf("%s: %s", o.Collection, o.Reason)
+			}
+			got = append(got, o.Collection)
+		}
+	default:
+		return nil, fmt.Errorf("neither repository nor outcome rows")
+	}
+	slices.Sort(got)
+	return slices.Compact(got), nil
 }
 
 func fileExists(rel, message string) func(*Sandbox) []Finding {

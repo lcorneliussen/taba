@@ -68,6 +68,43 @@ func fakeTaba(mode string, args []string) int {
 		return out
 	}
 	has := func(dir, name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+	describe := func(collection string) {
+		_ = os.MkdirAll(filepath.Join(collection, ".taba"), 0o755)
+		_ = os.WriteFile(filepath.Join(collection, ".taba", "collection.toml"), []byte("schema_version = 1\nproject = \"..\"\n"), 0o644)
+	}
+	// rootSelection answers status or catch-up --all --json at a project
+	// root with its members, as a fixed build does; "leak" also selects a
+	// folder that is no member, "narrow" leaves one member out.
+	rootSelection := func() int {
+		var names []string
+		for _, m := range members(cwd) {
+			if has(m, ".taba/collection.toml") {
+				names = append(names, filepath.Base(m))
+			}
+		}
+		switch mode {
+		case "leak":
+			names = append(names, "stray")
+		case "narrow":
+			names = names[:len(names)-1]
+		}
+		var rows []string
+		for _, n := range names {
+			if args[0] == "status" {
+				rows = append(rows, fmt.Sprintf(`{"collection":%q,"name":"alpha"}`, n))
+			} else {
+				rows = append(rows, fmt.Sprintf(`{"kind":"repo","collection":%q,"repo":"alpha","outcome":"planned"}`, n))
+			}
+		}
+		key := "outcomes"
+		if args[0] == "status" {
+			key = "repos"
+		}
+		say(`{%q:[%s]}`, key, strings.Join(rows, ","))
+		return 0
+	}
+	// fixed modes stand in for a build with every known issue fixed.
+	fixed := mode == "healthy" || mode == "warn" || mode == "leak" || mode == "narrow"
 	cmd := strings.Join(args, " ")
 	switch {
 	case cmd == "--version":
@@ -94,14 +131,20 @@ func fakeTaba(mode string, args []string) int {
 		}
 	case cmd == "init --promote --yes":
 		_ = os.MkdirAll(filepath.Join(filepath.Dir(cwd), ".taba", "config"), 0o755)
+		for _, m := range members(filepath.Dir(cwd)) {
+			describe(m)
+		}
 	case cmd == "init --join --yes":
 		if mode == "rc7" {
 			return fail("unknown flag: --join")
 		}
+		for _, m := range members(cwd) {
+			describe(m)
+		}
 	case cmd == "registry refresh":
 		_ = os.WriteFile(filepath.Join(filepath.Dir(cwd), ".taba", "config", ".harness-repos"), []byte("# synthetic\n"), 0o644)
 	case len(args) == 4 && args[0] == "init" && args[1] == "--remote":
-		if mode != "healthy" && mode != "warn" && has(cwd, ".taba/config/.harness-repos") {
+		if !fixed && has(cwd, ".taba/config/.harness-repos") {
 			return fail("this local project has its own configuration (.taba/config/.harness-repos), which would stop applying once the project repository's takes over; move it into the project repository first")
 		}
 		for _, m := range members(cwd) {
@@ -125,8 +168,10 @@ func fakeTaba(mode string, args []string) int {
 			}
 			_ = os.WriteFile(filepath.Join(os.Getenv("HOME"), "hung"), []byte(strconv.Itoa(child.Process.Pid)), 0o644)
 			_ = child.Wait()
-		case root && mode != "healthy" && mode != "warn":
+		case root && (mode == "rc7" || mode == "rc8"):
 			return fail("not inside a worktree collection (harness/.harness-repos.yml not found); select an explicit collection for this command")
+		case root && args[0] != "doctor":
+			return rootSelection()
 		case mode == "rc7" && args[0] == "status":
 			return fail("cannot read status worktree inventory")
 		case mode == "rc7" && args[0] == "catch-up":
@@ -244,6 +289,35 @@ func TestFakeRC8Failures(t *testing.T) {
 		if got := stepStatus(rep, step); got != "pass" {
 			t.Errorf("%s is %s, want pass", step, got)
 		}
+	}
+}
+
+func TestFakeRootSelection(t *testing.T) {
+	steps := []string{"promote/root-status", "promote/root-catch-up"}
+	t.Run("rc8", func(t *testing.T) {
+		rep, _, _, _ := runFake(t, "rc8")
+		for _, step := range steps {
+			if f := findingsFor(rep, step); len(f) != 1 || f[0].Check != "known-failure" || !slices.Equal(f[0].Issues, []int{783}) {
+				t.Errorf("%s: want the known #783 failure, got %+v", step, f)
+			}
+		}
+	})
+	for mode, want := range map[string]string{"leak": "selected joiner, solo-a, solo-b, stray,", "narrow": "selected joiner, solo-a,"} {
+		t.Run(mode, func(t *testing.T) {
+			rep, code, _, _ := runFake(t, mode)
+			if code != exitFindings {
+				t.Errorf("exit %d", code)
+			}
+			for _, step := range steps {
+				f := findingsFor(rep, step)
+				if len(f) != 1 || f[0].Check != "selection" || !slices.Equal(f[0].Issues, []int{783}) || !strings.HasPrefix(f[0].Message, want) || stepStatus(rep, step) != "fail" {
+					t.Errorf("%s: want a #783 selection finding %q, got %+v", step, want, f)
+				}
+			}
+			if len(rep.Findings) != len(steps) {
+				t.Errorf("only the root steps should fail: %+v", rep.Findings)
+			}
+		})
 	}
 }
 

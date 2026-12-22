@@ -17,13 +17,16 @@ import (
 )
 
 type Step struct {
-	ID       string
-	Dir      string
-	Args     []string
-	Needs    []string
-	Doctor   bool
-	Known    []Signature
-	Probe    func(s *Sandbox) []Finding
+	ID     string
+	Dir    string
+	Args   []string
+	Needs  []string
+	Doctor bool
+	Known  []Signature
+	Probe  func(s *Sandbox) []Finding
+	// Expect checks what a command that exited 0 did, beyond its exit and
+	// output signatures: which collections it selected, for instance.
+	Expect   func(s *Sandbox, output string) []Finding
 	Severity string
 }
 
@@ -182,6 +185,14 @@ func Execute(ctx context.Context, sb *Sandbox, steps []Step, stepTimeout time.Du
 				default:
 					res.ExitCode = &exit
 					findings = Evaluate(step, exit, output)
+					if exit == 0 && step.Expect != nil {
+						for _, f := range step.Expect(sb, output) {
+							f.Scenario, f.Step = step.Scenario(), step.ID
+							f.Message, f.Evidence = sb.Redact(f.Message), sb.Redact(f.Evidence)
+							f.Severity = cmp.Or(f.Severity, "error")
+							findings = append(findings, f)
+						}
+					}
 				}
 			}
 			res.Duration = time.Since(began).Milliseconds()
