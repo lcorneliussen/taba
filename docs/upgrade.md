@@ -14,7 +14,7 @@ maintain. It holds one exact release, such as `0.2.12` or a release candidate
 During the rename window a harness may still carry the legacy pin file. When
 both files exist, the legacy file wins, and `taba env version` reports
 `.taba-version` as `ignored`, with a `legacy_pin_conflict` notice if their versions
-differ. Keep one file. See [rename configuration inputs](rename-config-inputs.md).
+differ. Keep one file.
 
 The `[compatibility] requires` range in `taba.toml` is not a second pin. It
 says which releases may run this harness. `taba upgrade` writes it together
