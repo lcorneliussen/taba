@@ -93,6 +93,7 @@ const (
 	twgProfileNamedMissing   = "TWG_PROFILE names no saved twg profile"
 	twgProfileSiteUnresolved = "TWG_SITE does not select exactly one saved twg profile locally; set TWG_PROFILE as well"
 	twgProfileNoBitbucket    = "the selected twg profile has no Bitbucket login"
+	twgProfileRetired        = "twg refuses the selected profile because its organization mapping is no longer valid; find its name with twg auth profile list, remove it with twg logout --profile <name> and log in again"
 	twgProfileReplaced       = "TWG_OUTBOUND_AUTH or TWG_AUTH_DISABLED replaces the twg profile login"
 )
 
@@ -346,6 +347,9 @@ func selectTWGProfile(catalog twgProfileCatalog, profile, site string) (twgProfi
 		if selected, found = byID(data.Defaults[active]); !found {
 			return twgProfileEntry{}, "", &twgProfileError{reason: twgProfileNoDefault}
 		}
+	}
+	if selected.MappingCheck.Status == "deletion_pending" {
+		return twgProfileEntry{}, "", &twgProfileError{reason: twgProfileRetired}
 	}
 	if !*selected.Bitbucket {
 		return twgProfileEntry{}, "", &twgProfileError{reason: twgProfileNoBitbucket}
