@@ -50,7 +50,7 @@ func TestInitPromotesAFolderOfAdHocCollectionsTogether(t *testing.T) {
 	}
 	loadGeneratedEnv(t, other)
 	text, _, err := initCLI(t, other, "init", "--promote", "--dry-run")
-	if err != nil || !strings.Contains(text, "join ") || !strings.Contains(text, "becomes a member collection of the project") {
+	if err != nil || !strings.Contains(text, "Promote 2 ad-hoc collections into a project at "+workspace) || !strings.Contains(text, "other and source, each staying in place") {
 		t.Fatalf("the plan from inside a sibling is not the group plan: %v\n%s", err, text)
 	}
 	if out, _, err = initCLI(t, other, "init", "--promote", "--yes"); err != nil || !strings.Contains(out, "joined: ") {

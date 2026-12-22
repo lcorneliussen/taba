@@ -459,9 +459,13 @@ shared.
 ### Forge usage
 
 Every status process that takes a forge read through admission counts it in a
-machine-wide usage record per forge: reads that went through, reads the budget
-or a cooldown held back, and 429 answers, per minute over the last hour. It
-also keeps the quota a forge last reported: GitHub's remaining and hourly limit
+usage record per forge: reads that went through, reads the budget
+or a cooldown held back, and 429 answers, per minute over the last hour. All
+your status processes that share a temporary directory share these counts,
+whichever forge account or configuration (`GH_CONFIG_DIR`, for example) they
+use, so held-back reads and 429s stay visible in every pane for the hour, also
+after the pause ends. The record holds only the counts. Separately, for each
+forge login, status keeps the quota a forge last reported: GitHub's remaining and hourly limit
 from the batch query, and Bitbucket's `X-RateLimit-Limit` where it is sent
 (only for access tokens). Bitbucket's undocumented `X-Request-Count` is
 recorded but not shown, since it jumps between responses. The status pane
@@ -470,7 +474,8 @@ shows this under its header after each refresh, for example
 turns it to a warning while a forge is paused, or when reads were held back
 or answered 429 in the last hour.
 `taba status --profile` prints the same line. Only releases with this record
-count, so on a machine that also runs older panes the numbers are low.
+count, so on a machine that also runs older panes, or ran them within the last
+hour, the numbers are low.
 
 Background reads go through one scheduled reader per forge account instead of
 racing each other for the budget. A pane registers each read that the shared

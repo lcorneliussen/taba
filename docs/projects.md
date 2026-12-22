@@ -73,7 +73,23 @@ A folder holding only a version-manager file (`mise.toml`, `.mise.toml` or
 `.tool-versions`), such as the one `mise use` writes to install taba, counts as
 empty, as does macOS Finder's `.DS_Store`. The file is kept; an ad-hoc project reuses the taba release it selects
 instead of pinning another, and otherwise pins the running release in
-`.taba/config/.taba-version`.
+`.taba/config/.taba-version`. Its collections inherit the release the root's
+file selects: `taba doctor` and `taba env version` in them report that file as
+the pin, and drift only when the running release differs from it.
+
+Promotion and join check the CLI pin at the project root that the project's
+collections reuse. The plan reads it the way mise does: `mise.local.toml`
+before `mise.toml`, and both before `.tool-versions`. If that file selects a
+release before 0.2.12-rc.8, the first that can run a local project, the plan
+names the file and both versions and updates the pin to the running release,
+or to 0.2.12-rc.8 when the running CLI is not a release. Only the version
+changes; comments, other tools and settings stay, and a linked file stays
+linked. The file is read again before it is written, and a change since the
+plan stops the update. A pin the plan cannot compare, such as `latest`, a
+version prefix or a file mise cannot read, stops the plan with the step to
+take. Attaching a project repository still asks you to remove any CLI pin at
+the root, and the refusal says which file mise uses and whether its release
+is too old.
 
 Every choice shows its plan, what gets created, moved or cloned, and asks
 before writing. Without a terminal (scripts, agents, `--json`) nothing is
@@ -180,7 +196,21 @@ root gets its CLI selection, and the local registry, pin and descriptors are
 removed: the project then reads the project repository's registry, and the
 adopted owner, worktree and local work stay as they are. Local configuration
 in `.taba/config` other than the registry and pin is refused rather than
-dropped.
+dropped. The bare-owner map `.harness-repos` that `taba registry refresh`
+writes there is not configuration: attaching removes it, and `taba registry
+refresh` in a collection writes it again. A map that is a link, lacks the
+generated header or names an owner outside `.bare/` is refused, since its
+paths would override owners.
+
+A collection that already has the project repository checked out under its
+own name keeps that one checkout: it becomes `harness`, on its branch or
+commit, rather than getting a second checkout beside it. Before anything is
+written, every such checkout is checked, and attaching stops, naming each one
+that has uncommitted changes, commits no remote has (on a branch or
+detached), a Git operation or lock in progress, or another owner than the
+project repository's. Where `harness` already is a checkout, the second one
+is removed instead, if it is clean, has every commit on a remote and holds
+no ignored files; its branch stays in the owner.
 
 ## Promoting an ad-hoc collection
 
@@ -228,10 +258,40 @@ it and why; promotion run inside any of them makes the same choice. Each
 configuration file another collection has must be in it, the same, but
 settings are merged: a setting that no other collection sets to a different value, such
 as an extra `[mise.tools]` pin, joins the project's settings, and the plan
-lists it as `merge  mise.tools.<tool> = "x.y.z" (from <collection>)`. Only a
+lists it as `merge  mise.tools.<tool> = "x.y.z" (from <collection>)` with
+`--verbose`. Only a
 setting two collections give different values is refused; the refusal names
 both collections, both values and both files, so that one of them is changed
 or the setting removed from one.
+
+The plan starts with a summary that fits on one screen for a folder of six
+collections:
+
+```text
+Promote 6 ad-hoc collections into a project at ~/Code/ws
+  settings  from alpha (tied for the most settings, first by name); merged in: review.max_rounds from beta
+  secrets   .config for all 6, holding 2 secrets; delta's ~/vault is copied in; gamma's own .config merges in
+            all 6 get secrets from it that they lack now
+            GH_CONFIG_DIR is then set for alpha, beta, delta, epsilon and zeta
+            delta/.config is left over and no longer used
+  owners    2 repositories into .bare/ (2 copied from ~/.local/share/taba/bare/example.com/org)
+  members   alpha, beta, delta, epsilon, gamma and zeta, each staying in place; 12 worktrees re-pointed
+            1 with uncommitted work, which stays as it is: epsilon/api (1 path)
+Guarantees: nothing is re-cloned or reset; branches only move forward; uncommitted work stays as it is; if interrupted, the same command completes it.
+Details: --verbose lists every step.
+```
+
+`settings` names the collection whose configuration becomes the project's,
+why, and the settings merged in from the others. `secrets` names the
+project's secrets root, the members whose secrets move, merge or are copied
+into it, the members that get secrets from it they do not have now and those
+for which `GH_CONFIG_DIR` is then set because the root holds `gh/`, and a
+`.config` inside a member that it no longer uses. `owners` counts each owner
+in the project's `.bare/` once, however many members share it. On a terminal
+labels, warnings and anything in the way are colored, unless `NO_COLOR` is
+set or `TERM` is `dumb`; lines wrap at the terminal's width, or at `COLUMNS`
+when it is set. `--verbose` lists every step instead, each owner copied or merged once,
+and `--json` carries both the steps and the summary.
 
 ```text
 Parent fits:                     Moves down:
@@ -259,7 +319,10 @@ or cloned from its remote on first use.
 The collection's registry, settings (`taba.toml`) and hooks become the
 project's `.taba/config/`, with recorded owners dropped from the registry;
 its secrets root becomes the project's `.config/`, and links in its worktrees
-follow. Nothing is asked again.
+follow. Nothing is asked again. Settings under the name from before the rename
+become `taba.toml`. Backup and editor files in the configuration folder, such
+as `*.bak`, `*~` and swap files, stay where they are in the collection; the
+plan lists each as `keep`.
 
 Before anything moves, promotion refuses what it cannot carry over, naming
 it: a merge, rebase or other operation in progress, a Git lock file,
@@ -301,6 +364,8 @@ Before anything changes, joining refuses, naming the conflict:
   value, or a file of the collection's configuration folder, such as a hook,
   that the project's lacks; a setting only the collection has is merged into
   the project's settings instead;
+- a backup or editor file in the collection's configuration folder, which
+  joining would remove with that folder;
 - a branch or tag that moved apart between the owners, a branch checked out
   in two worktrees, or an owner hook that differs;
 - what promotion refuses, such as an operation in progress or a lock file.

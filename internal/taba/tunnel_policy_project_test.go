@@ -164,6 +164,7 @@ func TestTunnelRemoteHarnessProjectOwnsLocalDesiredPolicy(t *testing.T) {
 func TestTunnelCollectionSelectionPreservesInheritedDefinitionAndRegistrationConsent(t *testing.T) {
 	p := localProject(t)
 	c := tunnelProjectMember(t, p.Root, "task")
+	fixtureGit(t, "init", "-q", filepath.Join(c.Collection, "widget"))
 	entry := testTunnelDefinition().Entry.Policy
 	if err := c.SetTunnelPolicy("widget", "web", "preview", entry, true); err != nil {
 		t.Fatal(err)

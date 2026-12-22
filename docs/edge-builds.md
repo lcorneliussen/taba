@@ -9,17 +9,32 @@ version.
 ## Names and contents
 
 ```text
-0.2.12-edge.20261127151200.g5f525fa5abcd
-└─┬──┘      └─────┬──────┘ └─────┬─────┘
-next patch  commit time (UTC)    12 characters of the source commit
+0.2.12-rc.7.edge.20261127151200.g5f525fa5abcd
+└────┬────┘      └─────┬──────┘ └─────┬─────┘
+ published       commit time (UTC)    12 characters of the source commit
+ release
 ```
 
-The base is the version after the newest numbered release notes in the
-source. That is the patch of a release candidate, or the next patch after a
-stable release. Edge builds of the same base sort by commit time and below
-that base's candidates and release. The version is also the tag. It has no
-`v` prefix, so it never matches the release workflow's `v*` tags or the
-`v<version>` lookup in `taba upgrade --version`.
+The name starts with the latest published release in the commit's history:
+the highest `v*` tag that is an ancestor of the commit and whose GitHub
+release is published. A tag or numbered release notes alone do not count. A
+commit built while its own release candidate is still being published is
+placed after the previous candidate.
+
+- After a release candidate, an edge build sorts above it and below the next
+  candidate and the release. `0.2.12-rc.7.edge.…` lies between `0.2.12-rc.7`
+  and `0.2.12-rc.8`.
+- After a release, it is a prerelease of the next patch, below every
+  candidate of that patch. After `0.2.12` comes `0.2.13-0.edge.…`.
+
+Edge builds with the same base sort by commit time. The version is also the
+tag. It has no `v` prefix, so it never matches the release workflow's `v*`
+tags or the `v<version>` lookup in `taba upgrade --version`.
+
+Earlier edge builds are named `<next patch>-edge.<time>.g<commit>`, such as
+`0.2.12-edge.20261127151200.g5f525fa5abcd`. They stay published and are
+still recognized as edge builds. They sort below every candidate of their
+version.
 
 Each edge build is a GitHub prerelease that holds:
 
@@ -32,9 +47,9 @@ Each edge build is a GitHub prerelease that holds:
   archive with its checksum.
 - A build provenance attestation for every archive.
 
-An edge build is never replaced. A second publication of the same version is
-refused. Each commit has its own version, so builds of different commits
-never collide.
+An edge build is never replaced, and each commit has one. Publishing a
+second edge build of a commit is refused, also when a release published since
+would give it a different name. Builds of different commits never collide.
 
 ## What edge never changes
 
@@ -58,7 +73,7 @@ cd <collection>
 cat > mise.local.toml <<'EOF'
 # Local edge selection. Delete this file to return to the harness pin.
 [tools]
-"github:lcorneliussen/taba" = "0.2.12-edge.20261127151200.g5f525fa5abcd"
+"github:lcorneliussen/taba" = "0.2.12-rc.7.edge.20261127151200.g5f525fa5abcd"
 EOF
 mise trust mise.local.toml
 mise install
@@ -77,16 +92,17 @@ no edge install to find, so run `taba agent-env --write` after installing.
 Processes that are already running keep the binary they started with.
 Restart the status pane and agents to run the edge build (see
 [CLI version in status](status-version.md)). The harness compatibility range
-still applies, and edge versions count like other prereleases. Like dev
-builds, a prerelease of the next minor (`0.3.0-edge.…`) still satisfies a
-`<0.3` range, because it sorts below `0.3.0`. Read the unreleased notes
+still applies. An edge build after `rc.7` satisfies `>=0.2.12-rc.7` and ranges
+from earlier candidates, but not `>=0.2.12-rc.8`. Like dev builds, an edge
+build after a candidate of the next minor (`0.3.0-rc.1.edge.…`) still
+satisfies a `<0.3` range, because it sorts below `0.3.0`. Read the unreleased notes
 before you try one. A collection dev build (`taba dev status`) follows its
 own handover rules and can stand in for the edge build.
 
 ## Verify it
 
 ```sh
-v=0.2.12-edge.20261127151200.g5f525fa5abcd
+v=0.2.12-rc.7.edge.20261127151200.g5f525fa5abcd
 dir="$(mktemp -d)"
 gh release download "$v" --repo lcorneliussen/taba --dir "$dir"
 (cd "$dir" && shasum -a 256 --check checksums.txt)     # sha256sum on Linux
@@ -132,19 +148,22 @@ gh workflow run edge.yml --ref main -f sha=<full commit SHA>
    push run on `main` for exactly that commit. Every such run must have
    completed successfully. A missing, running, failed or mismatched run stops
    the workflow (`tools/edge-release evidence`). A rerun of CI completes again
-   for a commit; when that commit already has an edge build, the automatic run
-   stops here without packaging and notes the existing version. A manual run
-   for such a commit packages it, and then fails at the tag check when
-   publication is on.
-2. **Package.** The workflow checks out the commit, names it (`tools/edge-release
-   version`) and builds it with `.goreleaser.edge.yaml` in snapshot mode. Nothing
+   for a commit; when that commit already has an edge build under either
+   naming, the automatic run stops here without packaging and notes the
+   existing version. A manual run for such a commit packages it, and then fails
+   at the tag check when publication is on.
+2. **Package.** The workflow checks out the commit with its tags, names it
+   after the latest published release in its history (`tools/edge-release
+   version`, from the release tags in the history and the published releases)
+   and builds it with `.goreleaser.edge.yaml` in snapshot mode. Nothing
    is published at this step. It then verifies the platforms, checksums and
    both executables and runs them on the build host (`tools/edge-release
    verify`). The result is a workflow artifact.
 3. **Publish.** Publication is off until a maintainer enables it. It runs
    only when the repository variable `TABA_EDGE_PUBLISH` is `true`, the run
    is on `main`, and the protected `edge` environment approves it. It
-   re-checks the artifact against the evidence and refuses an existing tag.
+   re-checks the artifact against the evidence and refuses the build when the
+   commit already has an edge tag.
    Then it attests the archives and creates the prerelease with
    `--latest=false`. GitHub creates a missing environment without
    protection rules when a job names it. So create the `edge` environment,
@@ -166,7 +185,11 @@ provenance hooks reject modifications even in snapshot mode.
 
 ```sh
 sha="$(git rev-parse HEAD)"
-v="$(go run ./tools/edge-release version -sha "$sha" -time "$(git show -s --format=%ct HEAD)")"
+tags="$(mktemp -d)"
+git tag --list --merged HEAD 'v*' > "$tags/ancestors"
+gh api --paginate repos/lcorneliussen/taba/releases --jq '.[] | select(.draft | not) | .tag_name' > "$tags/published"
+v="$(go run ./tools/edge-release version -sha "$sha" -time "$(git show -s --format=%ct HEAD)" \
+  -ancestors "$tags/ancestors" -published "$tags/published")"
 TABA_EDGE_VERSION="$v" goreleaser release --snapshot --clean --config .goreleaser.edge.yaml
 go run ./tools/edge-release verify -dist dist -version "$v" -sha "$sha" \
   -manifest dist/edge.json -notes dist/edge-notes.md

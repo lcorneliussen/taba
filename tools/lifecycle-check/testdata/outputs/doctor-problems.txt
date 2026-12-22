@@ -1,0 +1,3 @@
+registry        ok       2 repositories
+version         drift    the selected release differs from the running one
+named-tunnels   problem  1 configured, 1 with problems

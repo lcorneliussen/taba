@@ -77,7 +77,8 @@ type InitPlan struct {
 	Kept []string `json:"kept,omitempty"`
 	// KeptVersion is the CLI release a kept file selects, reused instead of
 	// pinning another.
-	KeptVersion string `json:"kept_version,omitempty"`
+	KeptVersion string   `json:"kept_version,omitempty"`
+	RootPin     *RootPin `json:"root_pin,omitempty"`
 	// Blocking names what stops setup here; Reason explains it.
 	Blocking []string   `json:"blocking,omitempty"`
 	Reason   string     `json:"reason,omitempty"`
@@ -278,6 +279,10 @@ func folderContents(dir string) (kept, blocking []string, err error) {
 
 // keptCLIVersion is the CLI release a kept version-manager file selects.
 func keptCLIVersion(dir string, kept []string) string {
+	kept = slices.Clone(kept)
+	slices.SortStableFunc(kept, func(a, b string) int {
+		return slices.Index(rootPinFiles, a) - slices.Index(rootPinFiles, b)
+	})
 	for _, name := range kept {
 		path := filepath.Join(dir, name)
 		if name == ".tool-versions" {
@@ -740,6 +745,9 @@ func ApplyInit(plan InitPlan) (InitPlan, error) {
 			return plan, JoinSecretRefusal(fmt.Errorf("the project at %s is set up with %s, but not every ad-hoc collection beside it joined: %w", plan.Promote.Root, plan.Promote.Name, err), refused)
 		}
 	case InitJoin:
+		if err := updateRootPin(plan.Directory, plan.RootPin); err != nil {
+			return plan, err
+		}
 		if err := deferSecretRefusal(applyJoins(plan.Joins), &refused); err != nil {
 			return plan, JoinSecretRefusal(err, refused)
 		}

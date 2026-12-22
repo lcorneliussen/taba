@@ -32,24 +32,28 @@ const (
 )
 
 type PromotePlan struct {
-	Layout        PromoteLayout  `json:"layout"`
-	Root          string         `json:"root"`
-	Source        string         `json:"source"`
-	Collection    string         `json:"collection"`
-	Name          string         `json:"name"`
-	Config        string         `json:"config"`
-	Repos         []PromoteRepo  `json:"repos"`
-	Siblings      []string       `json:"siblings,omitempty"`
-	Kept          []string       `json:"kept,omitempty"`
-	KeptVersion   string         `json:"kept_version,omitempty"`
-	Secrets       bool           `json:"secrets,omitempty"`
-	SharedSecrets bool           `json:"shared_secrets,omitempty"`
-	Along         []PromoteEntry `json:"along,omitempty"`
-	InTheWay      []PromoteEntry `json:"in_the_way,omitempty"`
-	GroupBlocking []string       `json:"group_blocking,omitempty"`
-	ConfigReason  string         `json:"config_reason,omitempty"`
-	joins         []*JoinPlan
-	stray         map[string]bool
+	Layout         PromoteLayout   `json:"layout"`
+	Root           string          `json:"root"`
+	Source         string          `json:"source"`
+	Collection     string          `json:"collection"`
+	Name           string          `json:"name"`
+	Config         string          `json:"config"`
+	Repos          []PromoteRepo   `json:"repos"`
+	Siblings       []string        `json:"siblings,omitempty"`
+	Kept           []string        `json:"kept,omitempty"`
+	KeptVersion    string          `json:"kept_version,omitempty"`
+	Secrets        bool            `json:"secrets,omitempty"`
+	SharedSecrets  bool            `json:"shared_secrets,omitempty"`
+	Along          []PromoteEntry  `json:"along,omitempty"`
+	InTheWay       []PromoteEntry  `json:"in_the_way,omitempty"`
+	GroupBlocking  []string        `json:"group_blocking,omitempty"`
+	ConfigReason   string          `json:"config_reason,omitempty"`
+	Summary        *PromoteSummary `json:"summary,omitempty"`
+	joins          []*JoinPlan
+	stray          map[string]bool
+	configWhy      string
+	sourceSecrets  string
+	projectSecrets string
 }
 
 type PromoteEntry struct {
@@ -239,7 +243,7 @@ func promoteParentFits(parent, collection string) (siblings, kept []string, alon
 	return siblings, kept, along, inTheWay, nil
 }
 
-func groupSource(root string, members []string) (source, reason string) {
+func groupSource(root string, members []string) (source, reason, why string) {
 	type weight struct{ files, settings int }
 	best, most := members[0], weight{-1, -1}
 	weights := map[string]weight{}
@@ -259,7 +263,7 @@ func groupSource(root string, members []string) (source, reason string) {
 		}
 	}
 	if len(members) < 2 {
-		return best, ""
+		return best, "", ""
 	}
 	var sameFiles, same []string
 	for _, name := range slices.Sorted(maps.Keys(weights)) {
@@ -275,13 +279,13 @@ func groupSource(root string, members []string) (source, reason string) {
 	n := len(members)
 	switch {
 	case len(same) > 0:
-		return best, fmt.Sprintf("it has as many configuration files (%d) and settings (%d) as %s, the most of the %d collections here, and comes first by name", most.files, most.settings, strings.Join(same, ", "), n)
+		return best, fmt.Sprintf("it has as many configuration files (%d) and settings (%d) as %s, the most of the %d collections here, and comes first by name", most.files, most.settings, strings.Join(same, ", "), n), "tied for the most settings, first by name"
 	case len(sameFiles) == 0:
-		return best, fmt.Sprintf("it has the most configuration files, such as hooks, of the %d collections here (%d), and they must include every such file the others have", n, most.files)
+		return best, fmt.Sprintf("it has the most configuration files, such as hooks, of the %d collections here (%d), and they must include every such file the others have", n, most.files), "the most configuration files"
 	case most.files == 0:
-		return best, fmt.Sprintf("none of the %d collections here has configuration files such as hooks, and it has the most settings (%d)", n, most.settings)
+		return best, fmt.Sprintf("none of the %d collections here has configuration files such as hooks, and it has the most settings (%d)", n, most.settings), "the most settings"
 	}
-	return best, fmt.Sprintf("it has as many configuration files as %s (%d), the most of the %d collections here, and more settings (%d); its files must include every such file the others have", strings.Join(sameFiles, ", "), most.files, n, most.settings)
+	return best, fmt.Sprintf("it has as many configuration files as %s (%d), the most of the %d collections here, and more settings (%d); its files must include every such file the others have", strings.Join(sameFiles, ", "), most.files, n, most.settings), "the most configuration files and settings"
 }
 
 func isCollectionFolder(dir string) bool {
@@ -505,6 +509,7 @@ func inspectPromotion(source, name string, inPlace bool) (*PromotePlan, []string
 		}
 	}
 	p.Secrets = exists(scope.Root) && withinPath(c.Collection, scope.Root)
+	p.sourceSecrets, p.projectSecrets = scope.Root, newSecrets
 	for _, r := range c.Registry.Repos {
 		repo := PromoteRepo{Name: r.Name, Remote: r.Remote, DefaultRef: r.DefaultRef, Owner: filepath.Join(p.Root, ".bare", r.Name+".git")}
 		if from, err := c.bareFor(r.Name); err == nil {
@@ -663,6 +668,13 @@ func planPromote(plan *InitPlan, opt InitOptions) error {
 		}
 	}
 	plan.Promote = p
+	if p.Layout == PromoteParent {
+		pin, err := checkRootPin(p.Root)
+		if err != nil {
+			blocking = append(blocking, err.Error())
+		}
+		plan.RootPin = pin
+	}
 	if folder && len(p.InTheWay) > 0 {
 		for _, e := range p.InTheWay {
 			plan.Blocking = append(plan.Blocking, e.Entry+": "+e.Detail)
@@ -675,6 +687,7 @@ func planPromote(plan *InitPlan, opt InitOptions) error {
 		return fmt.Errorf("this collection cannot be promoted: %s. Nothing was changed", strings.Join(blocking, "; "))
 	}
 	plan.Directory, plan.Target, plan.Joins = p.Root, p.Collection, p.joins
+	p.Summary = summarizePromotion(p)
 	promoteSteps(plan, p)
 	return nil
 }
@@ -684,13 +697,13 @@ func inspectGroup(source, name string, inPlace bool) (*PromotePlan, []string, er
 	if err != nil || p.Layout != PromoteParent {
 		return p, blocking, err
 	}
-	richest, reason := groupSource(p.Root, append([]string{p.Name}, p.Siblings...))
+	richest, reason, why := groupSource(p.Root, append([]string{p.Name}, p.Siblings...))
 	if richest != p.Name {
 		if p, blocking, err = inspectPromotion(filepath.Join(p.Root, richest), "", inPlace); err != nil {
 			return nil, nil, err
 		}
 	}
-	p.ConfigReason = reason
+	p.ConfigReason, p.configWhy = reason, why
 	return p, blocking, nil
 }
 
@@ -716,6 +729,12 @@ func planResumedPromote(plan *InitPlan, opt InitOptions) error {
 	}
 	plan.Promote, plan.Directory, plan.Target = p, root, p.Collection
 	if p.Layout == PromoteParent {
+		pin, err := checkRootPin(root)
+		plan.RootPin = pin
+		if err != nil {
+			plan.Blocking = []string{err.Error()}
+			return fmt.Errorf("the promotion cannot be completed: %w. Nothing was changed", err)
+		}
 		for _, name := range joinableCollections(root) {
 			if collection := filepath.Join(root, name); !sameCanonicalPath(collection, p.Collection) {
 				plan.Joins = append(plan.Joins, &JoinPlan{Root: root, Collection: collection, Name: name, Pending: true})
@@ -735,9 +754,16 @@ func promoteSteps(plan *InitPlan, p *PromotePlan) {
 		for _, a := range p.Along {
 			steps = append(steps, InitStep{Action: "keep", Path: filepath.Join(p.Root, a.Entry), Detail: a.Detail})
 		}
+		steps = append(steps, rootPinSteps(plan)...)
 		for _, k := range p.Kept {
+			if plan.RootPin.Outdated() != "" && k == plan.RootPin.File {
+				continue
+			}
 			detail := "left as it is"
-			if p.KeptVersion != "" {
+			switch pin := plan.RootPin; {
+			case pin != nil && slices.Contains(pin.Shadowed, k):
+				detail = fmt.Sprintf("left as it is; it names %s too, but mise prefers %s", branding.Name(), pin.File)
+			case p.KeptVersion != "":
 				detail = fmt.Sprintf("left as it is; it selects %s %s, which the project's collections reuse instead of a second pin", branding.Name(), p.KeptVersion)
 			}
 			steps = append(steps, InitStep{Action: "keep", Path: filepath.Join(p.Root, k), Detail: detail})
@@ -745,9 +771,13 @@ func promoteSteps(plan *InitPlan, p *PromotePlan) {
 	case PromoteMoveDown:
 		steps = append(steps, InitStep{Action: "move", Path: p.Collection, Detail: fmt.Sprintf("everything in the collection moves one level down into %s/, by renaming, not copying; %s becomes the project root", p.Name, p.Root), Done: exists(filepath.Join(p.Collection, p.Config)) || exists(filepath.Join(p.Collection, CollectionDescriptorFile))})
 	}
+	taken := map[string]bool{}
 	for _, r := range p.Repos {
 		if r.Note != "" {
 			steps = append(steps, InitStep{Action: "note", Path: r.Worktree, Detail: r.Note})
+		}
+		if r.From != "" {
+			taken[ownerSourceKey(r.Owner, r.From)] = true
 		}
 		switch {
 		case r.From == "" && !r.Along:
@@ -783,6 +813,7 @@ func promoteSteps(plan *InitPlan, p *PromotePlan) {
 		detail = fmt.Sprintf("%s's registry, settings and hooks from %s become the project's, because %s; settings of the others that it lacks are merged in, and nothing is re-asked", p.Name, p.Config, p.ConfigReason)
 	}
 	steps = append(steps, InitStep{Action: "move", Path: config, Detail: detail, Done: exists(filepath.Join(config, "repos.yml"))})
+	steps = append(steps, promoteConfigSteps(p, config)...)
 	if p.Layout == PromoteParent && p.Secrets && p.SharedSecrets {
 		steps = append(steps, InitStep{Action: "merge", Path: filepath.Join(p.Root, ".config"), Detail: "the collection's secrets join the shared folder, which becomes the project's secrets root; identical ones are skipped, links in its worktrees follow, and its own secrets root is removed"})
 	} else if p.Layout == PromoteParent && p.Secrets {
@@ -802,7 +833,7 @@ func promoteSteps(plan *InitPlan, p *PromotePlan) {
 		InitStep{Action: "check", Path: p.Collection, Detail: "each worktree's HEAD, git status, refs and stashes match what they were before; until they do, " + promoteStaging + " keeps the journal a rerun completes from"},
 		InitStep{Action: "run", Path: p.Collection, Detail: "collection setup: environment, secrets links, skills, MCP configuration and the repositories' init hooks; a rerun repeats it"},
 	)
-	plan.Steps = append(steps, joinSteps(plan.Joins)...)
+	plan.Steps = append(steps, joinSteps(plan.Joins, taken)...)
 	next := []string{}
 	if p.Layout == PromoteMoveDown {
 		next = append(next, "cd "+p.Collection+" — the same collection, one level down",
@@ -822,12 +853,19 @@ func applyPromote(plan InitPlan) error {
 		return errors.New("no promotion planned")
 	}
 	root := p.Root
+	pinWrite, err := prepareRootPin(root, plan.RootPin)
+	if err != nil {
+		return err
+	}
 	j, err := readPromoteJournal(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		if j, err = startPromotion(plan); err != nil {
 			return err
 		}
 	} else if err != nil {
+		return err
+	}
+	if err := pinWrite.write(); err != nil {
 		return err
 	}
 	staging := filepath.Join(root, promoteStaging)
@@ -948,13 +986,20 @@ func applyPromote(plan InitPlan) error {
 		}
 	}
 	config := filepath.Join(root, ".taba", "config")
-	if from := filepath.Join(collection, filepath.FromSlash(j.Config)); exists(from) {
+	from := filepath.Join(collection, filepath.FromSlash(j.Config))
+	if exists(from) && !(exists(config) && onlyBackups(from)) {
 		if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
 			return err
 		}
 		if err := move(from, config); err != nil {
 			return err
 		}
+	}
+	if err := leaveBackupsBehind(config, from); err != nil {
+		return err
+	}
+	if err := adoptTabaConfigName(config); err != nil {
+		return err
 	}
 	if err := rewritePromotedRegistry(config); err != nil {
 		return err

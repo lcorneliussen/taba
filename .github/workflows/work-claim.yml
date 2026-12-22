@@ -1,0 +1,56 @@
+name: Work claim
+
+on:
+  workflow_dispatch:
+    inputs:
+      item:
+        description: Issue or pull request number in this repository
+        required: true
+        type: string
+      operation:
+        description: Claim work for 4 hours or reserve an edit for 15 minutes. Take over only after expiry and an owner check.
+        required: true
+        type: choice
+        options: [claim, edit, renew, release, take-over]
+      lease:
+        description: Enter 0 for a new claim or edit. Otherwise enter the existing lease ID, even after renewal.
+        required: true
+        type: string
+      revision:
+        description: Enter the revision from python3 tools/ci/work_claim.py OWNER/REPO NUMBER status. Enter 0 if no workflow record exists.
+        required: true
+        type: string
+      checked_owner:
+        description: I checked linked work and confirmed there is no competing writer
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: work-claim-${{ inputs.item }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require a new dispatch on the default branch
+        env:
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_REF" != "$DEFAULT_REF" ] || [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::Check the current claim and start a new run on the default branch."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check and update this item
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/ci/work_claim.py --workflow

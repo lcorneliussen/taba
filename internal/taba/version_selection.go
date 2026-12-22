@@ -67,6 +67,7 @@ type versionSelectionInputs struct {
 	devBuild    *DevBuild
 	globalFile  string
 	installsDir string
+	projectRoot string
 }
 
 var requiresValue = regexp.MustCompile(`^\s*requires\s*=\s*"([^"]*)"`)
@@ -105,10 +106,16 @@ func cliToolSelection(path string) (string, bool) {
 		return "", false
 	}
 	if filepath.Base(path) == ".tool-versions" {
+		tools := map[string]string{}
 		for _, line := range strings.Split(string(data), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) > 1 && (fields[0] == cliMiseTool || fields[0] == legacyCLIMiseTool) {
-				return fields[1], true
+			line, _, _ = strings.Cut(line, "#")
+			if fields := strings.Fields(line); len(fields) > 1 {
+				tools[fields[0]] = fields[1]
+			}
+		}
+		for _, tool := range []string{cliMiseTool, legacyCLIMiseTool} {
+			if version, ok := tools[tool]; ok {
+				return version, true
 			}
 		}
 		return "", false
@@ -127,19 +134,22 @@ func cliToolSelection(path string) (string, bool) {
 	return "", false
 }
 
-var miseConfigNames = []string{
-	".mise.local.toml", "mise.local.toml", filepath.Join(".config", "mise.local.toml"),
-	".mise.toml", "mise.toml", filepath.Join(".mise", "config.toml"), filepath.Join("mise", "config.toml"),
-	filepath.Join(".config", "mise.toml"), filepath.Join(".config", "mise", "config.toml"), ".tool-versions",
+func cliSelectionsIn(dir string) []VersionSource {
+	files, _ := pinFilesIn(dir)
+	var found []VersionSource
+	for _, name := range files {
+		name = filepath.FromSlash(name)
+		if version, ok := cliToolSelection(filepath.Join(dir, name)); ok {
+			found = append(found, VersionSource{File: name, Version: version})
+		}
+	}
+	return found
 }
 
 func nearestCLISelection(dir, global string) (VersionSource, bool) {
 	for {
-		for _, name := range miseConfigNames {
-			path := filepath.Join(dir, name)
-			if version, ok := cliToolSelection(path); ok && !sameCanonicalPath(path, global) {
-				return VersionSource{File: path, Version: version, State: "inherited"}, true
-			}
+		if source, ok := rootCLISelection(dir); ok {
+			return source, !sameCanonicalPath(source.File, global)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -147,6 +157,14 @@ func nearestCLISelection(dir, global string) (VersionSource, bool) {
 		}
 		dir = parent
 	}
+}
+
+func rootCLISelection(root string) (VersionSource, bool) {
+	found := cliSelectionsIn(root)
+	if len(found) == 0 {
+		return VersionSource{}, false
+	}
+	return VersionSource{File: filepath.Join(root, found[0].File), Version: found[0].Version, State: "inherited"}, true
 }
 
 func toolVersion(value any) string {
@@ -225,6 +243,9 @@ func (c *Context) VersionSelection() VersionSelection {
 	if c.AdHoc {
 		in.harness = ""
 	}
+	if c.LocalProject() {
+		in.projectRoot = c.Project.Root
+	}
 	return observeVersionSelection(in)
 }
 
@@ -251,6 +272,20 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 		switch {
 		case err != nil || readErr != nil && !os.IsNotExist(readErr):
 			s.Authority.State = "unreadable"
+		case os.IsNotExist(readErr) && in.projectRoot != "":
+			root, ok := rootCLISelection(in.projectRoot)
+			if !ok {
+				s.Authority.State = "missing"
+				notice(VersionPinMissing, "the project pins no CLI release; whatever is on PATH runs", "select one in "+filepath.Join(in.projectRoot, "mise.toml")+" or write it to "+s.Authority.File)
+				break
+			}
+			s.Authority = VersionSource{File: root.File, Version: root.Version, State: root.State}
+			if v, err := releaseVersion(root.Version); err != nil {
+				s.Authority.State = "invalid"
+				notice(VersionPinInvalid, fmt.Sprintf("%s selects %q, not a release version", root.File, root.Version), "select one release version such as 0.2.12 there")
+			} else {
+				pin = v.String()
+			}
 		case os.IsNotExist(readErr):
 			s.Authority.State = "missing"
 			notice(VersionPinMissing, "the harness pins no CLI release; whatever is on PATH runs", command+" upgrade --version <release>")
@@ -277,11 +312,20 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 			other := VersionSource{File: relativeTo(in.collection, path), Version: strings.TrimSpace(string(data)), State: "ignored"}
 			s.Legacy = append(s.Legacy, other)
 			if other.Version != s.Authority.Version {
+				where := " in a harness commit"
+				if in.projectRoot != "" {
+					where = " from the project configuration"
+				}
 				notice(VersionLegacyPinConflict, fmt.Sprintf("%s selects %s; %s (%s) is ignored", s.Authority.File, s.Authority.Version, other.File, other.Version),
-					"keep one pin file: remove "+filepath.Base(file)+" or "+name+" in a harness commit")
+					"keep one pin file: remove "+filepath.Base(file)+" or "+name+where)
 			}
 		}
-		if pin != "" && in.requires != "" {
+		if pin != "" && in.requires != "" && in.projectRoot != "" {
+			if admits, known := rangeAdmits(in.requires, pin); known && !admits {
+				notice(VersionRangeExcludesPin, fmt.Sprintf("%s selects %s, outside [compatibility] requires %q in the project configuration", s.Authority.File, pin, in.requires),
+					"select a release in that range there, or set requires to match it")
+			}
+		} else if pin != "" && in.requires != "" {
 			if admits, known := rangeAdmits(in.requires, pin); known && !admits {
 				notice(VersionRangeExcludesPin, fmt.Sprintf("pin %s is outside [compatibility] requires %q; the upgrade was interrupted or edited by hand", pin, in.requires),
 					command+" upgrade --version "+pin+" after restoring the harness files, or set requires to match the pin")
@@ -291,6 +335,7 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 	if pin != "" {
 		s.Selected, s.SelectedBy = pin, s.Authority.File
 	}
+	inherited := s.Authority.State == "inherited"
 	if in.collection != "" && in.harness != "" {
 		generated := filepath.Join(in.collection, "mise.toml")
 		s.Generated = VersionSource{File: "mise.toml"}
@@ -300,15 +345,21 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 				s.Generated.State = "current"
 			} else {
 				s.Generated.State = "stale"
-				notice(VersionGeneratedStale, fmt.Sprintf("mise.toml selects %s, the harness pins %s", version, pin), command+" env setup")
+				pinner := "the harness"
+				if in.projectRoot != "" {
+					pinner = "the project"
+				}
+				notice(VersionGeneratedStale, fmt.Sprintf("mise.toml selects %s, %s pins %s", version, pinner, pin), command+" env setup")
 			}
 			s.Selected, s.SelectedBy = version, "mise.toml"
 		} else if _, err := os.Stat(generated); err != nil {
 			s.Generated.State = "missing"
-			if pin != "" {
+			if pin != "" && !inherited {
 				notice(VersionGeneratedMissing, "this collection has no generated mise.toml, so nothing selects the pin here", command+" env setup")
 				s.Selected, s.SelectedBy = "", ""
 			}
+		} else if inherited {
+			s.Generated.State = "inherits"
 		} else {
 			s.Generated.State = "unselected"
 			if pin != "" {
@@ -316,14 +367,31 @@ func observeVersionSelection(in versionSelectionInputs) VersionSelection {
 				s.Selected, s.SelectedBy = "", ""
 			}
 		}
-		for _, name := range []string{"mise.local.toml", ".mise.local.toml"} {
-			version, ok := cliToolSelection(filepath.Join(in.collection, name))
-			if !ok {
+		var beforePin []string
+		for _, o := range cliSelectionsIn(in.collection) {
+			overrides := slices.Contains(rootPinFiles[:slices.Index(rootPinFiles, "mise.toml")], filepath.ToSlash(o.File))
+			if !overrides && (!inherited || o.File == "mise.toml") {
+				break
+			}
+			beforePin = append(beforePin, o.File)
+			if overrides {
+				o.State = "override"
+				s.Overrides = append(s.Overrides, o)
+			}
+		}
+		for i, o := range s.Overrides {
+			if i > 0 {
+				notice(VersionLocalOverride, fmt.Sprintf("%s also selects %s, but mise prefers %s", o.File, o.Version, s.SelectedBy), "")
 				continue
 			}
-			s.Overrides = append(s.Overrides, VersionSource{File: name, Version: version, State: "override"})
-			s.Selected, s.SelectedBy = version, name
-			notice(VersionLocalOverride, fmt.Sprintf("%s selects %s for this collection only", name, version), "remove the entry from "+name+" to return to the pin")
+			s.Selected, s.SelectedBy = o.Version, o.File
+			notice(VersionLocalOverride, fmt.Sprintf("%s selects %s for this collection only", o.File, o.Version), "remove the entry from "+strings.Join(beforePin, " and ")+" to return to the pin")
+		}
+		if inherited && s.SelectedBy == s.Authority.File {
+			if source, ok := nearestCLISelection(in.collection, in.globalFile); ok && !sameCanonicalPath(source.File, s.Authority.File) {
+				s.Inherited = &source
+				s.Selected, s.SelectedBy = source.Version, source.File
+			}
 		}
 	}
 	if s.Selected == "" && in.collection != "" {

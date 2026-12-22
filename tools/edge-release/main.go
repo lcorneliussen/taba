@@ -1,14 +1,3 @@
-// Command edge-release names, gates and verifies edge builds of the CLI from
-// the repository root (docs/edge-builds.md):
-//
-//	go run ./tools/edge-release version  -sha <commit> -time <unix seconds>
-//	go run ./tools/edge-release evidence -sha <commit> -repo <owner/name> -runs <runs.json>
-//	go run ./tools/edge-release verify   -dist dist -version <v> -sha <commit> -manifest <edge.json> -notes <notes.md>
-//
-// Edge builds are not releases. Their version is a prerelease of the
-// upcoming release (see Version) carrying the source commit, and is also the tag: it has no "v" prefix,
-// so the stable/RC tag workflow, `upgrade` and its release lookups never
-// select one.
 package main
 
 import (
@@ -22,20 +11,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	iofs "io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
 )
-
-const notesDir = "internal/taba/release-notes"
 
 // ciWorkflow is the workflow whose successful push run on main is the check
 // evidence for an edge build of the same commit.
@@ -47,7 +35,7 @@ var (
 	platforms   = []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"}
 	executables = []string{"taba", "wtc"}
 	fullSHA     = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	edgeVersion = regexp.MustCompile(`^\d+\.\d+\.\d+-edge\.\d{14}\.g[0-9a-f]{12}$`)
+	edgeVersion = regexp.MustCompile(`^\d+\.\d+\.\d+-([0-9A-Za-z-]+\.)+edge\.\d{14}\.g[0-9a-f]{12}$`)
 )
 
 func main() {
@@ -66,11 +54,20 @@ func run(args []string, stdout io.Writer) error {
 	switch args[0] {
 	case "version":
 		when := fs.Int64("time", 0, "source commit time, unix seconds")
-		notes := fs.String("notes", notesDir, "numbered release notes directory")
+		ancestors := fs.String("ancestors", "", "file listing the release tags in the source commit's history")
+		published := fs.String("published", "", "file listing the tags of published releases")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		v, err := Version(os.DirFS(*notes), *sha, time.Unix(*when, 0))
+		inHistory, err := readTags(*ancestors)
+		if err != nil {
+			return err
+		}
+		released, err := readTags(*published)
+		if err != nil {
+			return err
+		}
+		v, err := Version(inHistory, released, *sha, time.Unix(*when, 0))
 		if err != nil {
 			return err
 		}
@@ -110,41 +107,65 @@ func run(args []string, stdout io.Writer) error {
 	return fmt.Errorf("unknown command %q", args[0])
 }
 
-// Version names the edge build of sha committed at when:
-// <next>-edge.<UTC commit time>.g<12 hex>. <next> follows the newest
-// numbered release notes in the source: the patch of a release candidate, or
-// the next patch after a stable release. Edge builds of one base order by
-// commit time and below that base's release candidates and release.
-func Version(notes iofs.FS, sha string, when time.Time) (string, error) {
+func Version(ancestors, published []string, sha string, when time.Time) (string, error) {
 	if !fullSHA.MatchString(sha) {
 		return "", fmt.Errorf("source commit %q is not a full lowercase SHA", sha)
 	}
 	if when.Unix() <= 0 {
 		return "", errors.New("source commit time is required")
 	}
-	entries, err := iofs.ReadDir(notes, ".")
+	released := map[string]bool{}
+	for _, tag := range published {
+		released[tag] = true
+	}
+	var base *semver.Version
+	for _, tag := range ancestors {
+		v, ok := releaseTag(tag)
+		if ok && released[tag] && (base == nil || v.GreaterThan(base)) {
+			base = v
+		}
+	}
+	if base == nil {
+		return "", fmt.Errorf("no published release in the history of %s to place the edge build after", sha)
+	}
+	next, pre := base.IncPatch(), "0"
+	if base.Prerelease() != "" {
+		next, pre = *semver.New(base.Major(), base.Minor(), base.Patch(), "", ""), base.Prerelease()
+		ids := strings.Split(pre, ".")
+		if _, err := strconv.ParseUint(ids[len(ids)-1], 10, 64); err != nil {
+			pre += ".0"
+		}
+	}
+	return fmt.Sprintf("%s-%s.edge.%s.g%s", next.String(), pre, when.UTC().Format("20060102150405"), sha[:12]), nil
+}
+
+func releaseTag(tag string) (*semver.Version, bool) {
+	rest, ok := strings.CutPrefix(tag, "v")
+	if !ok {
+		return nil, false
+	}
+	v, err := semver.StrictNewVersion(rest)
+	if err != nil || v.Metadata() != "" || slices.Contains(strings.Split(v.Prerelease(), "."), "edge") {
+		return nil, false
+	}
+	return v, true
+}
+
+func readTags(path string) ([]string, error) {
+	if path == "" {
+		return nil, errors.New("-ancestors and -published are required")
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("read numbered release notes: %w", err)
+		return nil, err
 	}
-	var newest *semver.Version
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".md") {
-			continue
-		}
-		v, err := semver.StrictNewVersion(strings.TrimSuffix(name, ".md"))
-		if err == nil && (newest == nil || v.GreaterThan(newest)) {
-			newest = v
+	var tags []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if tag := strings.TrimSpace(line); tag != "" {
+			tags = append(tags, tag)
 		}
 	}
-	if newest == nil {
-		return "", errors.New("no numbered release notes to derive the edge base from")
-	}
-	base := newest.IncPatch()
-	if newest.Prerelease() != "" {
-		base = *semver.New(newest.Major(), newest.Minor(), newest.Patch(), "", "")
-	}
-	return fmt.Sprintf("%s-edge.%s.g%s", base.String(), when.UTC().Format("20060102150405"), sha[:12]), nil
+	return tags, nil
 }
 
 type workflowRun struct {
@@ -230,7 +251,7 @@ type Artifact struct {
 func Verify(dist, version, sha, evidence, host string) (Manifest, error) {
 	m := Manifest{Schema: "taba-edge/v1", Channel: "edge", Version: version, Tag: version, SourceSHA: sha,
 		Evidence: evidence, Executables: executables, Checksums: "checksums.txt"}
-	if !edgeVersion.MatchString(version) {
+	if _, err := semver.StrictNewVersion(version); err != nil || !edgeVersion.MatchString(version) {
 		return m, fmt.Errorf("%q is not an edge version", version)
 	}
 	if !fullSHA.MatchString(sha) || !strings.HasSuffix(version, ".g"+sha[:12]) {

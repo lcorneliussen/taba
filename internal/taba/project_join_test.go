@@ -688,7 +688,7 @@ func TestGroupSourceSaysWhatDecided(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			c.setup(t, root)
-			if source, reason := groupSource(root, []string{"b", "a"}); source != c.source || reason != c.want {
+			if source, reason, _ := groupSource(root, []string{"b", "a"}); source != c.source || reason != c.want {
 				t.Fatalf("got %s, %q", source, reason)
 			}
 		})
