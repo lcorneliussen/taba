@@ -51,6 +51,8 @@ func twgProfilesReply(defaultID string, profiles ...syntheticTWGProfile) string 
 			"createdAt": "2026-01-01T00:00:00.000Z", "revision": 1, "bitbucket": p.bitbucket, "authMethod": auth}
 		if p.orgID != "" {
 			entry["orgId"], entry["orgDefault"] = p.orgID, p.orgDefault
+		}
+		if p.orgID != "" || p.orgPending {
 			status := "valid"
 			if p.orgPending {
 				status = "deletion_pending"
@@ -209,6 +211,8 @@ func TestStatusRefusesATWGProfileItCannotIdentify(t *testing.T) {
 	noBitbucket.bitbucket = false
 	org, orgDefault := twgWorkProfile, twgOtherProfile
 	org.orgID, orgDefault.orgID, orgDefault.orgDefault = "synthetic-org", "synthetic-org", true
+	retired := org
+	retired.orgPending = true
 	for _, tc := range []struct {
 		name, reply, reason string
 		env                 map[string]string
@@ -224,6 +228,9 @@ func TestStatusRefusesATWGProfileItCannotIdentify(t *testing.T) {
 		{name: "named profile missing", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_PROFILE": "absent"}, reason: twgProfileNamedMissing},
 		{name: "site unmatched", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_SITE": "example-unknown"}, reason: twgProfileSiteUnresolved},
 		{name: "site routed to another profile of its organization", reply: twgProfilesReply(org.id, org, orgDefault), env: map[string]string{"TWG_SITE": "example-site"}, reason: twgProfileSiteUnresolved},
+		{name: "retired default", reply: twgProfilesReply(retired.id, retired, orgDefault), reason: twgProfileRetired},
+		{name: "retired default by name", reply: twgProfilesReply(retired.id, retired, orgDefault), env: map[string]string{"TWG_PROFILE": "default"}, reason: twgProfileRetired},
+		{name: "retired named profile", reply: twgProfilesReply(orgDefault.id, retired, orgDefault), env: map[string]string{"TWG_PROFILE": "work"}, reason: twgProfileRetired},
 		{name: "outbound auth", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_OUTBOUND_AUTH": "1"}, reason: twgProfileReplaced},
 		{name: "auth disabled", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), env: map[string]string{"TWG_AUTH_DISABLED": "true"}, reason: twgProfileReplaced},
 	} {
@@ -391,15 +398,23 @@ func TestBitbucketClientReportFlagsAProfileStatusRefuses(t *testing.T) {
 	noBitbucket.bitbucket = false
 	org, orgDefault := twgWorkProfile, twgOtherProfile
 	org.orgID, orgDefault.orgID, orgDefault.orgDefault = "synthetic-org", "synthetic-org", true
+	retired := org
+	retired.orgPending = true
 	for _, tc := range []struct {
-		name, reply, token, site string
-		ok                       bool
-		want                     string
+		name, reply, token, profile, site string
+		ok                                bool
+		want                              string
 	}{
 		{name: "site-matched organization profile", reply: twgProfilesReply(org.id, org), site: "example-site", ok: true, want: "status reads Bitbucket through the twg profile login"},
 		{name: "site routed to another profile of its organization", reply: twgProfilesReply(org.id, org, orgDefault), site: "example-site", want: twgProfileSiteUnresolved},
 		{name: "identified profile", reply: twgProfilesReply(twgWorkProfile.id, twgWorkProfile), ok: true, want: "status reads Bitbucket through the twg profile login"},
 		{name: "profile without bitbucket", reply: twgProfilesReply(noBitbucket.id, noBitbucket), want: "status will refuse its Bitbucket reads: status cannot identify the twg profile login (" + twgProfileNoBitbucket},
+		{name: "default organization profile", reply: twgProfilesReply(org.id, org), ok: true, want: "status reads Bitbucket through the twg profile login"},
+		{name: "default organization profile by name", reply: twgProfilesReply(org.id, org), profile: "default", ok: true, want: "status reads Bitbucket through the twg profile login"},
+		{name: "retired default", reply: twgProfilesReply(retired.id, retired, orgDefault), want: "status will refuse its Bitbucket reads: status cannot identify the twg profile login (" + twgProfileRetired},
+		{name: "retired default by name", reply: twgProfilesReply(retired.id, retired, orgDefault), profile: "default", want: twgProfileRetired},
+		{name: "retired named profile", reply: twgProfilesReply(orgDefault.id, retired, orgDefault), profile: "work", want: twgProfileRetired},
+		{name: "named profile beside a retired default", reply: twgProfilesReply(retired.id, retired, orgDefault), profile: "other", ok: true, want: "status reads Bitbucket through the twg profile login"},
 		{name: "no profile", reply: twgProfilesReply(""), want: twgProfileNoDefault},
 		{name: "probe fails", want: twgProfileProbeFailed},
 		{name: "environment token", token: "synthetic-twg-token", ok: true, want: "with TWG_BBC_TOKEN from the environment"},
@@ -414,6 +429,7 @@ func TestBitbucketClientReportFlagsAProfileStatusRefuses(t *testing.T) {
 				t.Setenv("FAKE_TWG_PROFILES", path)
 			}
 			t.Setenv("TWG_BBC_TOKEN", tc.token)
+			t.Setenv("TWG_PROFILE", tc.profile)
 			t.Setenv("TWG_SITE", tc.site)
 			ok, detail := BitbucketClientReport(t.TempDir())
 			if ok != tc.ok || !strings.Contains(detail, tc.want) {
@@ -450,6 +466,10 @@ func TestSelectTWGProfile(t *testing.T) {
 	}
 	pending := func(p syntheticTWGProfile) syntheticTWGProfile {
 		p.orgPending = true
+		return p
+	}
+	withoutBitbucket := func(p syntheticTWGProfile) syntheticTWGProfile {
+		p.bitbucket = false
 		return p
 	}
 	pat := func(p syntheticTWGProfile) syntheticTWGProfile {
@@ -511,6 +531,18 @@ func TestSelectTWGProfile(t *testing.T) {
 		{name: "site of two organizations", catalog: catalog(org.id, orgDefault(org), orgDefault(inOrg(twin, "synthetic-org-two"))), site: "example-other", reason: twgProfileSiteUnresolved},
 		{name: "unmatched site beside an organization profile", catalog: catalog(org.id, orgDefault(org)), site: "example-unknown", reason: twgProfileSiteUnresolved},
 		{name: "default organization profile", catalog: catalog(org.id, work, org), want: "other"},
+		{name: "default organization profile by name", catalog: catalog(org.id, work, org), profile: "default", want: "other"},
+		{name: "retired default", catalog: catalog(org.id, pending(orgDefault(org))), reason: twgProfileRetired},
+		{name: "retired default by name", catalog: catalog(org.id, pending(orgDefault(org))), profile: "default", reason: twgProfileRetired},
+		{name: "retired default by name over site", catalog: catalog(org.id, twgWorkProfile, pending(org)), profile: "default", site: "example-site", reason: twgProfileRetired},
+		{name: "retired default beside its organization's default", catalog: catalog(org.id, orgDefault(work), pending(org)), reason: twgProfileRetired},
+		{name: "retired default beside an unmapped profile", catalog: catalog(org.id, twgWorkProfile, pending(org)), reason: twgProfileRetired},
+		{name: "retired default without an organization", catalog: catalog(twgOtherProfile.id, pending(twgOtherProfile)), reason: twgProfileRetired},
+		{name: "retired default without a bitbucket login", catalog: catalog(org.id, withoutBitbucket(pending(org))), reason: twgProfileRetired},
+		{name: "retired named profile", catalog: catalog(work.id, orgDefault(work), pending(org)), profile: "other", reason: twgProfileRetired},
+		{name: "named beside a retired default", catalog: catalog(org.id, work, pending(orgDefault(org))), profile: "work", want: "work"},
+		{name: "site beside a retired default", catalog: catalog(org.id, twgWorkProfile, pending(org)), site: "example-site", want: "work"},
+		{name: "site of a retired profile without an organization", catalog: catalog(twgWorkProfile.id, twgWorkProfile, pending(twgOtherProfile)), site: "example-other", reason: twgProfileRetired},
 		{name: "only organization profile without a saved default", catalog: catalog("", orgDefault(org)), reason: twgProfileNoDefault},
 		{name: "named over the organization's default", catalog: catalog(work.id, orgDefault(work), org), profile: "other", site: "example-other", want: "other"},
 		{name: "site unmatched", catalog: catalog(twgWorkProfile.id, twgWorkProfile), site: "example-unknown", reason: twgProfileSiteUnresolved},
