@@ -274,7 +274,8 @@ func statusRuntimeElideSharedPrefixes(names []statusRuntimeTunnelName) {
 			}
 			start = max(start, strings.LastIndexAny(task[:at], "-_./")+1)
 		}
-		if start < 2 || start == len(task) {
+		const ellipsisWidth = 1
+		if start <= ellipsisWidth || start == len(task) {
 			return task
 		}
 		return "…" + task[start:]
@@ -289,10 +290,12 @@ var statusRuntimeTunnelForms = []statusRuntimeTunnelForm{{provider: true}, {prov
 
 func (g statusRuntimeGroup) tunnelLabels(form statusRuntimeTunnelForm) []statusRuntimeTunnelLabel {
 	names := g.tunnelNames()
-	providerShown := map[string]bool{}
+	oneProvider, providerNamed := true, false
 	for _, n := range names {
-		providerShown[n.provider] = providerShown[n.provider] || n.selfNamed
+		oneProvider = oneProvider && n.peerOf(names[0])
+		providerNamed = providerNamed || n.selfNamed
 	}
+	providerShown := oneProvider && providerNamed
 	if form.elide {
 		statusRuntimeElideSharedPrefixes(names)
 	}
@@ -309,7 +312,7 @@ func (g statusRuntimeGroup) tunnelLabels(form statusRuntimeTunnelForm) []statusR
 		name := n.task
 		if !n.shared || n.selfNamed {
 			name = n.provider
-		} else if ambiguous(n) || form.provider && !providerShown[n.provider] && (i == 0 || !n.peerOf(names[i-1])) {
+		} else if ambiguous(n) || form.provider && !providerShown && (i == 0 || !n.peerOf(names[i-1])) {
 			name = n.provider + "/" + n.task
 		}
 		labels[i] = statusRuntimeTunnelLabel{name: name, state: g.tunnelState(g.tunnels[i]), exposure: statusRuntimeTunnelExposure(g.tunnels[i])}
@@ -333,22 +336,27 @@ func (g statusRuntimeGroup) hiddenTunnels(shown int) (string, string) {
 	if shown == len(g.tunnels) {
 		return "", ""
 	}
-	problem, tone := "", ""
+	problem, problems, tone := "", 0, ""
 	exposures := map[string]bool{}
 	for _, item := range g.tunnels[shown:] {
 		itemTone := statusRuntimeTunnelTone(item)
 		if statusRuntimeToneRank[itemTone] > statusRuntimeToneRank[tone] {
 			tone = itemTone
 		}
-		if state := g.tunnelState(item); itemTone == statusToneFailure && state != "" && state != problem {
-			if problem != "" {
+		if state := g.tunnelState(item); itemTone == statusToneFailure && state != "" {
+			problems++
+			if problem != "" && state != problem {
 				state = "problems"
 			}
 			problem = state
 		}
 		exposures[statusRuntimeTunnelExposure(item)] = true
 	}
-	text := "+" + strconv.Itoa(len(g.tunnels)-shown)
+	hidden := len(g.tunnels) - shown
+	text := "+" + strconv.Itoa(hidden)
+	if problems > 0 && problems < hidden {
+		text += ": " + strconv.Itoa(problems)
+	}
 	if problem != "" {
 		text += " " + problem
 	}
@@ -360,7 +368,6 @@ func (g statusRuntimeGroup) hiddenTunnels(shown int) (string, string) {
 	return text, tone
 }
 
-// statusRuntimeTunnelSpan is where one tunnel label is drawn on its line.
 type statusRuntimeTunnelSpan struct {
 	item         taba.RuntimeItem
 	text, tone   string
@@ -414,9 +421,9 @@ func (l statusRuntimeLayout) tunnelTexts(g statusRuntimeGroup) statusRuntimeTunn
 		}
 		return statusRuntimeTunnelTextFit{visible: []string{text}}
 	}
-	const recognizableName = 4
+	const minRecognizableName = 4
 	hidden, tone := g.hiddenTunnels(1)
-	if text, ok := first.clipName(l.tunnels-runewidth.StringWidth(statusRuntimeTunnelsSeparator+hidden), recognizableName); ok {
+	if text, ok := first.clipName(l.tunnels-runewidth.StringWidth(statusRuntimeTunnelsSeparator+hidden), minRecognizableName); ok {
 		return statusRuntimeTunnelTextFit{[]string{text}, hidden, tone}
 	}
 	hidden, tone = g.hiddenTunnels(0)
@@ -478,10 +485,6 @@ func statusRuntimeTrouble(item taba.RuntimeItem) bool {
 	return item.Lifecycle != "" || running && (item.Answering == "no" || item.Login != "")
 }
 
-// statusTUIRuntimeLines draws one line per service in the style of the PR
-// list: the LOCAL marks of the service and its tunnels, repo, name, the state
-// that most needs attention, the local URL, then its tunnels in one TUNNELS
-// column, each named by its provider; hover and click give the full address.
 func statusTUIRuntimeLines(snapshot taba.StatusSnapshot, width int, styled bool, position ...func(int, statusRuntimeGroup)) []string {
 	if len(snapshot.Runtime) == 0 {
 		return nil

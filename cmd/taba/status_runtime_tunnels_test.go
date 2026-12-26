@@ -392,6 +392,10 @@ func TestStatusRuntimeTunnelLabels800(t *testing.T) {
 		{"hidden failure and unknown exposure", []tunnel800{eastWest[0], with(eastWest[1], "failed", taba.ExposureUnknown)}, 27, "…east, +1 failed [public?]"},
 		{"hidden stop is no warning", []tunnel800{eastWest[0], eastWest[1], with(ready("docs", "cloudflare"), "stopped", taba.ExposureTailnet)}, 23, "…east, …west, +1"},
 		{"different hidden warnings", []tunnel800{ready("a", "ngrok"), with(ready("b", "ngrok"), "failed", taba.ExposurePublic), with(ready("c", "ngrok"), "unknown", taba.ExposureUnknown)}, 38, "a, +2 problems [public?] [public]"},
+		{"one hidden failure among healthy tunnels", []tunnel800{ready("docs", "ngrok"), ready("storybook", "ngrok"), with(ready("console", "ngrok"), "failed", taba.ExposureTailnet)}, 20, "docs, +2: 1 failed"},
+		{"different failures among healthy tunnels", []tunnel800{ready("docs", "ngrok"), ready("storybook", "ngrok"), with(ready("console", "ngrok"), "failed", taba.ExposureTailnet), with(ready("api", "ngrok"), "unknown", taba.ExposureTailnet)}, 22, "docs, +3: 2 problems"},
+		{"self-named tunnel after another provider", []tunnel800{ready("a", "ngrok"), ready("b", "ngrok"), ready("docs", "tailscale"), ready("tailscale", "tailscale")}, wide, "ngrok/a, b, tailscale/docs, tailscale"},
+		{"self-named tunnel before another provider", []tunnel800{ready("tailscale", "tailscale"), ready("docs", "tailscale"), ready("tunnel", "ngrok"), ready("tailnet", "tailscale")}, wide, "tailscale, docs, ngrok, tailscale/tailnet"},
 		{"clipped name keeps its own warnings", []tunnel800{with(ready("a", "synthetic-provider"), "ready", taba.ExposureUnknown)}, 16, "synth… [public?]"},
 		{"nothing but the count fits", []tunnel800{with(eastWest[0], "ready", taba.ExposurePublic), eastWest[1]}, 12, "+2 [public]"},
 	} {
@@ -423,8 +427,9 @@ func TestStatusRuntimeSharedProviderRow800(t *testing.T) {
 		{"unknown", unknown, 72, "tailscale unknown, tailnet unknown", 0},
 		{"unknown", unknown, 80, "tailscale unknown, tailnet unknown", 0},
 		{"unknown", unknown, 160, "tailscale unknown, tailnet unknown", 0},
-		{"live", live, 72, "+4 failed [public?] [public]", 0},
-		{"live", live, 80, "…east [public], +3 failed [public?] [public]", 1},
+		{"live", live, 72, "+4: 1 failed [public?] [public]", 0},
+		{"live", live, 80, "+4: 1 failed [public?] [public]", 0},
+		{"live", live, 84, "…east [public], +3: 1 failed [public?] [public]", 1},
 		{"live", live, 160, "cloudflare/preview-east [public], preview-west [public?], docs failed, ngrok [public]", 3},
 	} {
 		for _, mode := range []struct {
@@ -499,7 +504,7 @@ func TestStatusRuntimeEveryTunnelIsNamedOrCounted800(t *testing.T) {
 		tunnel800{"tailscale", "tailscale", "ready", taba.ExposureTailnet},
 		tunnel800{"tunnel-tailnet", "tailscale", "unknown", taba.ExposureTailnet})
 	tunnels := snapshot.Runtime[1:]
-	const wholeCount = len("+4 problems [public?] [public]")
+	const wholeCount = len("+4: 2 problems [public?] [public]")
 	for column := 1; column <= 120; column++ {
 		cell, spans := tunnelCell800(t, snapshot, column)
 		named := 0
@@ -525,5 +530,29 @@ func TestStatusRuntimeEveryTunnelIsNamedOrCounted800(t *testing.T) {
 		if column < wholeCount && !strings.HasSuffix(cell, "…") {
 			t.Fatalf("%d: cut without a sign: %q", column, cell)
 		}
+	}
+}
+
+func TestStatusRuntimeHiddenTunnelCountTone800(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "")
+	for _, tc := range []struct {
+		name, state, exposure, count, tone string
+	}{
+		{"failed", "failed", taba.ExposureUnknown, "+2: 1 failed [public?]", statusToneFailure},
+		{"unknown exposure", "ready", taba.ExposureUnknown, "+2 [public?]", statusToneWarning},
+		{"healthy", "ready", taba.ExposureTailnet, "+2", statusToneSuccess},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			long := strings.Repeat("x", 60)
+			snapshot := tunnelSnapshot800(
+				tunnel800{"docs", "cloudflare", "ready", taba.ExposureTailnet},
+				tunnel800{"a" + long, "cloudflare", "ready", taba.ExposureTailnet},
+				tunnel800{"b" + long, "cloudflare", tc.state, tc.exposure})
+			line := statusTUIRuntimeLines(snapshot, 80, true)[3]
+			if want := ", " + statusTUIStyle(tc.count, tc.tone); !strings.Contains(line, want) {
+				t.Fatalf("missing %q in %q", want, line)
+			}
+		})
 	}
 }
