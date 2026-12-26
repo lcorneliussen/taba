@@ -2,9 +2,11 @@ package main
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/mattn/go-runewidth"
 	"taba.sh/taba/internal/taba"
 )
 
@@ -70,13 +72,14 @@ func (g statusRuntimeGroup) state() (string, string) {
 	return state, tone
 }
 
+var statusRuntimeToneRank = map[string]int{statusToneDim: 1, statusToneLabel: 2, statusToneSuccess: 2, statusToneWarning: 3, statusToneFailure: 4}
+
 // attention is the first member whose state most needs attention, or -1,
 // with that state and its tone.
 func (g statusRuntimeGroup) attention() (int, string, string) {
-	rank := map[string]int{statusToneDim: 1, statusToneLabel: 2, statusToneSuccess: 2, statusToneWarning: 3, statusToneFailure: 4}
 	at, state, tone := -1, "", ""
 	for i, item := range g.members {
-		if _, t := statusRuntimeMark(item); rank[t] > rank[tone] {
+		if _, t := statusRuntimeMark(item); statusRuntimeToneRank[t] > statusRuntimeToneRank[tone] {
 			at, state, tone = i, statusRuntimeState(item), t
 		}
 	}
@@ -138,96 +141,286 @@ func (l statusRuntimeLayout) tunnelsStart() int {
 // statusRuntimeTunnelsSeparator joins the tunnels of one service.
 const statusRuntimeTunnelsSeparator = ", "
 
-// tunnelLabel names a tunnel by its provider, such as devtunnel or tailscale,
-// else by its URL label, else as tunnel:
-// its address is in hover and click, and the local port in URL. Tunnels of one
-// service through the same provider add their task names, as in
-// cloudflare/preview. A tunnel that is not serving, or is in trouble, adds
-// its state, unless it is the service's only tunnel and the member STATE
-// shows. Public exposure is labeled [public]; unknown exposure, which is
-// treated as public, [public?].
-func (g statusRuntimeGroup) tunnelLabel(item taba.RuntimeItem) string {
-	name := func(item taba.RuntimeItem) string {
-		if item.Provider != "" {
-			return item.Provider
-		}
-		if label := statusRuntimeURLLabel(item.URL); label != "" {
-			return label
-		}
-		return "tunnel"
-	}
-	label, same := name(item), 0
-	for _, other := range g.tunnels {
-		if name(other) == label {
-			same++
+type statusRuntimeTunnelLabel struct {
+	name, state, exposure string
+}
+
+func (label statusRuntimeTunnelLabel) notes() string {
+	notes := ""
+	for _, note := range []string{label.state, label.exposure} {
+		if note != "" {
+			notes += " " + note
 		}
 	}
-	if same > 1 {
-		label += "/" + item.Path[strings.LastIndex(item.Path, "/")+1:]
+	return notes
+}
+
+func (label statusRuntimeTunnelLabel) clipName(width, minName int) (string, bool) {
+	room := width - runewidth.StringWidth(label.notes())
+	if room < minName {
+		return "", false
 	}
-	if state := strings.TrimPrefix(statusRuntimeState(item), "tunnel "); state != "" && (!statusRuntimeLive(item) || statusRuntimeTrouble(item)) {
-		if at, _, _ := g.attention(); len(g.tunnels) != 1 || at < 0 || g.members[at].Path != item.Path {
-			label += " " + state
+	return strings.TrimRight(statusTUIFit(label.name, room), " ") + label.notes(), true
+}
+
+func statusRuntimeTunnelProvider(item taba.RuntimeItem) string {
+	if item.Provider != "" {
+		return statusTUISafe(item.Provider)
+	}
+	if label := statusRuntimeURLLabel(item.URL); label != "" {
+		return statusTUISafe(label)
+	}
+	return "tunnel"
+}
+
+func (g statusRuntimeGroup) tunnelState(item taba.RuntimeItem) string {
+	if statusRuntimeLive(item) && !statusRuntimeTrouble(item) {
+		return ""
+	}
+	if at, _, _ := g.attention(); len(g.tunnels) == 1 && at >= 0 && g.members[at].Path == item.Path {
+		return ""
+	}
+	return statusTUISafe(strings.TrimPrefix(statusRuntimeState(item), "tunnel "))
+}
+
+func statusRuntimeTunnelExposure(item taba.RuntimeItem) string {
+	switch {
+	case item.Exposure == taba.ExposurePublic:
+		return "[public]"
+	case statusRuntimeExposed(item):
+		return "[public?]"
+	}
+	return ""
+}
+
+func statusRuntimeTunnelTone(item taba.RuntimeItem) string {
+	_, tone := statusRuntimeMark(item)
+	// Unknown exposure needs attention; public exposure is labeled.
+	// Known exposure follows the task's health color.
+	if item.Exposure != taba.ExposurePublic && statusRuntimeExposed(item) && statusRuntimeLive(item) && !statusRuntimeTrouble(item) {
+		return statusToneWarning
+	}
+	return tone
+}
+
+type statusRuntimeTunnelName struct {
+	provider, task    string
+	shared, selfNamed bool
+}
+
+func (n statusRuntimeTunnelName) peerOf(other statusRuntimeTunnelName) bool {
+	return n.provider == other.provider
+}
+
+func (g statusRuntimeGroup) tunnelNames() []statusRuntimeTunnelName {
+	names := make([]statusRuntimeTunnelName, len(g.tunnels))
+	uses := map[statusRuntimeTunnelName]int{}
+	for i, item := range g.tunnels {
+		names[i] = statusRuntimeTunnelName{provider: statusRuntimeTunnelProvider(item), task: statusTUISafe(item.Path[strings.LastIndex(item.Path, "/")+1:])}
+		uses[names[i]]++
+	}
+	for i, item := range g.tunnels {
+		if uses[names[i]] > 1 {
+			names[i].task = statusTUISafe(strings.TrimPrefix(item.Path, item.Group+"/"))
 		}
 	}
-	if item.Exposure == taba.ExposurePublic {
-		return label + " [public]"
+	statusRuntimeShortenTasks(names, func(i int) string { return strings.TrimPrefix(names[i].task, "tunnel-") })
+	for i := range names {
+		for j := range names {
+			names[i].shared = names[i].shared || i != j && names[i].peerOf(names[j])
+		}
+		names[i].selfNamed = names[i].task == names[i].provider
 	}
-	if statusRuntimeExposed(item) {
-		return label + " [public?]"
+	return names
+}
+
+func statusRuntimeShortenTasks(names []statusRuntimeTunnelName, shorten func(int) string) {
+	short := make([]string, len(names))
+	for i := range names {
+		short[i] = shorten(i)
 	}
-	return label
+	unique := func(i int) bool {
+		for j := range names {
+			if i != j && names[i].peerOf(names[j]) && (short[i] == short[j] || short[i] == names[j].task) {
+				return false
+			}
+		}
+		return short[i] != ""
+	}
+	keep := make([]bool, len(names))
+	for i := range names {
+		keep[i] = unique(i)
+	}
+	for i := range names {
+		if keep[i] {
+			names[i].task = short[i]
+		}
+	}
+}
+
+func statusRuntimeElideSharedPrefixes(names []statusRuntimeTunnelName) {
+	statusRuntimeShortenTasks(names, func(i int) string {
+		task, start := names[i].task, 0
+		if names[i].selfNamed {
+			return task
+		}
+		for j := range names {
+			if i == j || !names[i].peerOf(names[j]) || names[j].selfNamed {
+				continue
+			}
+			at := 0
+			for at < min(len(task), len(names[j].task)) && task[at] == names[j].task[at] {
+				at++
+			}
+			start = max(start, strings.LastIndexAny(task[:at], "-_./")+1)
+		}
+		if start < 2 || start == len(task) {
+			return task
+		}
+		return "…" + task[start:]
+	})
+}
+
+type statusRuntimeTunnelForm struct {
+	provider, elide bool
+}
+
+var statusRuntimeTunnelForms = []statusRuntimeTunnelForm{{provider: true}, {provider: true, elide: true}, {elide: true}}
+
+func (g statusRuntimeGroup) tunnelLabels(form statusRuntimeTunnelForm) []statusRuntimeTunnelLabel {
+	names := g.tunnelNames()
+	providerShown := map[string]bool{}
+	for _, n := range names {
+		providerShown[n.provider] = providerShown[n.provider] || n.selfNamed
+	}
+	if form.elide {
+		statusRuntimeElideSharedPrefixes(names)
+	}
+	ambiguous := func(n statusRuntimeTunnelName) bool {
+		for _, other := range names {
+			if !n.peerOf(other) && (n.task == other.provider || other.shared && n.task == other.task) {
+				return true
+			}
+		}
+		return false
+	}
+	labels := make([]statusRuntimeTunnelLabel, len(names))
+	for i, n := range names {
+		name := n.task
+		if !n.shared || n.selfNamed {
+			name = n.provider
+		} else if ambiguous(n) || form.provider && !providerShown[n.provider] && (i == 0 || !n.peerOf(names[i-1])) {
+			name = n.provider + "/" + n.task
+		}
+		labels[i] = statusRuntimeTunnelLabel{name: name, state: g.tunnelState(g.tunnels[i]), exposure: statusRuntimeTunnelExposure(g.tunnels[i])}
+	}
+	return labels
+}
+
+func statusRuntimeTunnelTexts(labels []statusRuntimeTunnelLabel) []string {
+	texts := make([]string, len(labels))
+	for i, label := range labels {
+		texts[i] = label.name + label.notes()
+	}
+	return texts
 }
 
 func (g statusRuntimeGroup) tunnelsWidth() int {
-	width := 0
-	for i, item := range g.tunnels {
-		if i > 0 {
-			width += len(statusRuntimeTunnelsSeparator)
-		}
-		width += len([]rune(statusTUISafe(g.tunnelLabel(item))))
+	return runewidth.StringWidth(strings.Join(statusRuntimeTunnelTexts(g.tunnelLabels(statusRuntimeTunnelForms[0])), statusRuntimeTunnelsSeparator))
+}
+
+func (g statusRuntimeGroup) hiddenTunnels(shown int) (string, string) {
+	if shown == len(g.tunnels) {
+		return "", ""
 	}
-	return width
+	problem, tone := "", ""
+	exposures := map[string]bool{}
+	for _, item := range g.tunnels[shown:] {
+		itemTone := statusRuntimeTunnelTone(item)
+		if statusRuntimeToneRank[itemTone] > statusRuntimeToneRank[tone] {
+			tone = itemTone
+		}
+		if state := g.tunnelState(item); itemTone == statusToneFailure && state != "" && state != problem {
+			if problem != "" {
+				state = "problems"
+			}
+			problem = state
+		}
+		exposures[statusRuntimeTunnelExposure(item)] = true
+	}
+	text := "+" + strconv.Itoa(len(g.tunnels)-shown)
+	if problem != "" {
+		text += " " + problem
+	}
+	for _, exposure := range []string{"[public?]", "[public]"} {
+		if exposures[exposure] {
+			text += " " + exposure
+		}
+	}
+	return text, tone
 }
 
 // statusRuntimeTunnelSpan is where one tunnel label is drawn on its line.
 type statusRuntimeTunnelSpan struct {
 	item         taba.RuntimeItem
-	label, text  string // text is what is drawn: the label, or its start and …
+	text, tone   string
 	start, width int
 }
 
-// tunnelSpans lays out a service's tunnel labels in task order within the
-// TUNNELS column. When the rest does not fit, the last label drawn ends in …,
-// so a tunnel is never left off without a sign.
 func (l statusRuntimeLayout) tunnelSpans(g statusRuntimeGroup) []statusRuntimeTunnelSpan {
-	var spans []statusRuntimeTunnelSpan
-	at, end := l.tunnelsStart(), l.tunnelsStart()+l.tunnels
-	cut := func() {
-		last := &spans[len(spans)-1]
-		runes := []rune(last.label)
-		last.text = string(runes[:min(len(runes), last.width)-1]) + "…"
+	if len(g.tunnels) == 0 {
+		return nil
 	}
-	for i, item := range g.tunnels {
-		if i > 0 {
-			at += len(statusRuntimeTunnelsSeparator)
-		}
-		if at >= end {
-			if len(spans) > 0 {
-				cut()
-			}
-			break
-		}
-		label := statusTUISafe(g.tunnelLabel(item))
-		width := min(len([]rune(label)), end-at)
-		spans = append(spans, statusRuntimeTunnelSpan{item: item, label: label, text: label, start: at, width: width})
-		at += width
-		if width < len([]rune(label)) {
-			cut()
-			break
-		}
+	texts := l.tunnelTexts(g)
+	spans := make([]statusRuntimeTunnelSpan, len(texts.visible))
+	at := l.tunnelsStart()
+	for i, text := range texts.visible {
+		spans[i] = statusRuntimeTunnelSpan{item: g.tunnels[i], text: text, tone: statusRuntimeTunnelTone(g.tunnels[i]), start: at, width: runewidth.StringWidth(text)}
+		at += spans[i].width + len(statusRuntimeTunnelsSeparator)
+	}
+	if texts.hidden != "" {
+		spans = append(spans, statusRuntimeTunnelSpan{text: texts.hidden, tone: texts.hiddenTone, start: at, width: runewidth.StringWidth(texts.hidden)})
 	}
 	return spans
+}
+
+type statusRuntimeTunnelTextFit struct {
+	visible            []string
+	hidden, hiddenTone string
+}
+
+func (l statusRuntimeLayout) tunnelTexts(g statusRuntimeGroup) statusRuntimeTunnelTextFit {
+	forms := make([][]statusRuntimeTunnelLabel, len(statusRuntimeTunnelForms))
+	for i, form := range statusRuntimeTunnelForms {
+		forms[i] = g.tunnelLabels(form)
+	}
+	for shown := len(g.tunnels); shown > 0; shown-- {
+		hidden, tone := g.hiddenTunnels(shown)
+		room := l.tunnels
+		if hidden != "" {
+			room -= runewidth.StringWidth(statusRuntimeTunnelsSeparator + hidden)
+		}
+		for _, labels := range forms {
+			if texts := statusRuntimeTunnelTexts(labels[:shown]); runewidth.StringWidth(strings.Join(texts, statusRuntimeTunnelsSeparator)) <= room {
+				return statusRuntimeTunnelTextFit{texts, hidden, tone}
+			}
+		}
+	}
+	first := forms[len(forms)-1][0]
+	if len(g.tunnels) == 1 {
+		text, ok := first.clipName(l.tunnels, 1)
+		if !ok {
+			text = strings.TrimRight(statusTUIFit(first.name+first.notes(), l.tunnels), " ")
+		}
+		return statusRuntimeTunnelTextFit{visible: []string{text}}
+	}
+	const recognizableName = 4
+	hidden, tone := g.hiddenTunnels(1)
+	if text, ok := first.clipName(l.tunnels-runewidth.StringWidth(statusRuntimeTunnelsSeparator+hidden), recognizableName); ok {
+		return statusRuntimeTunnelTextFit{[]string{text}, hidden, tone}
+	}
+	hidden, tone = g.hiddenTunnels(0)
+	return statusRuntimeTunnelTextFit{hidden: strings.TrimRight(statusTUIFit(hidden, l.tunnels), " "), hiddenTone: tone}
 }
 
 // urlAt is the URL drawn at a column of a group's line.
@@ -338,17 +531,10 @@ func statusTUIRuntimeLines(snapshot taba.StatusSnapshot, width int, styled bool,
 					tail += statusRuntimeTunnelsSeparator
 				}
 				text := span.text
-				// Unknown exposure needs attention; public exposure is labeled.
-				// Known exposure follows the task's health color.
-				item := span.item
-				_, tone := statusRuntimeMark(item)
-				if item.Exposure != taba.ExposurePublic && statusRuntimeExposed(item) && statusRuntimeLive(item) && !statusRuntimeTrouble(item) {
-					tone = statusToneWarning
-				}
-				if styled && statusTUIURL(item.URL) != "" && statusRuntimeLive(item) {
-					text = statusTUILinkTone(text, item.URL, tone)
+				if styled && statusTUIURL(span.item.URL) != "" && statusRuntimeLive(span.item) {
+					text = statusTUILinkTone(text, span.item.URL, span.tone)
 				} else if styled {
-					text = statusTUIStyle(text, tone)
+					text = statusTUIStyle(text, span.tone)
 				}
 				tail += text
 				used = span.start + span.width - l.tunnelsStart()

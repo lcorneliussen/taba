@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -116,8 +117,8 @@ func TestStatusRuntimeMixedProviderTunnelsFitOneLine(t *testing.T) {
 			want := make([]string, width)
 			for _, span := range layout.tunnelSpans(*row.service) {
 				drawn := string(plain[span.start : span.start+span.width])
-				if drawn != span.text || !strings.HasPrefix(span.label, strings.TrimSuffix(drawn, "…")) {
-					t.Fatalf("%d: %q drawn as %q", width, span.label, drawn)
+				if drawn != span.text {
+					t.Fatalf("%d: %q drawn as %q", width, span.text, drawn)
 				}
 				for x := span.start; x < span.start+span.width; x++ {
 					if statusRuntimeLive(span.item) {
@@ -156,45 +157,39 @@ func TestStatusRuntimeMixedProviderTunnelsFitOneLine(t *testing.T) {
 	}
 }
 
-// A narrow terminal cuts the TUNNELS cell short rather than the line before
-// it, and a tunnel left off is signaled by … on the last one drawn, also when
-// the column ends exactly after a label or inside the separator.
-func TestStatusRuntimeNarrowTunnelsCutShortInTheirColumn(t *testing.T) {
+func TestStatusRuntimeNarrowTunnelsCountTheHiddenOnes(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	snapshot := statusMixedTunnelSnapshot()
-	lines := statusTUIRuntimeLines(snapshot, 56, false)
-	for _, line := range lines[3:] {
-		if len([]rune(line)) > 56 {
-			t.Fatalf("too wide: %q", line)
-		}
-		if strings.HasPrefix(line, "w/t/T") && !strings.Contains(line, ":42002 tailscale, devt…") {
-			t.Fatalf("tunnels not cut short within their column: %q", line)
-		}
-	}
-	var web statusRuntimeGroup
-	for _, g := range statusRuntimeGroups(snapshot) {
-		if g.name == "web" {
-			web = g
-		}
-	}
-	for width := 46; width <= 58; width++ {
-		layout := statusTUIRuntimeLayout(snapshot, width)
-		spans := layout.tunnelSpans(web)
-		if len(spans) == 0 {
-			t.Fatalf("%d: no tunnel drawn", width)
-		}
-		last := spans[len(spans)-1]
-		if hidden := len(spans) < len(web.tunnels) || last.width < len([]rune(last.label)); hidden != strings.HasSuffix(last.text, "…") {
-			t.Fatalf("%d: %d of %d tunnels drawn, last %q", width, len(spans), len(web.tunnels), last.text)
-		}
-		var row string
-		for _, line := range statusTUIRuntimeLines(snapshot, width, false)[3:] {
-			if strings.HasPrefix(line, "w/t/T") {
-				row = line
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{70, "tailscale, devtunnel [public?]"},
+		{69, "tailscale, +1 [public?]"},
+		{63, "tailscale, +1 [public?]"},
+		{62, "tailsca…, +1 [public?]"},
+		{58, "tai…, +1 [public?]"},
+		{57, "+2 [public?]"},
+		{52, "+2 [public?]"},
+		{51, "+2 [public…"},
+		{41, "…"},
+	} {
+		layout := statusTUIRuntimeLayout(snapshot, tc.width)
+		found := false
+		for _, line := range statusTUIRuntimeLines(snapshot, tc.width, false)[3:] {
+			if len([]rune(line)) > tc.width {
+				t.Fatalf("%d: too wide: %q", tc.width, line)
+			}
+			if !strings.HasPrefix(line, "w/t/T") {
+				continue
+			}
+			found = true
+			if got := strings.TrimRight(string([]rune(line)[layout.tunnelsStart():]), " "); got != tc.want {
+				t.Errorf("%d: drawn %q, want %q", tc.width, got, tc.want)
 			}
 		}
-		if got := strings.TrimRight(string([]rune(row)[layout.tunnelsStart():]), " "); !strings.HasSuffix(got, last.text) || len([]rune(row)) > width {
-			t.Fatalf("%d: drawn %q, want it to end with %q", width, got, last.text)
+		if !found {
+			t.Fatalf("%d: web row missing", tc.width)
 		}
 	}
 }
@@ -311,12 +306,224 @@ func TestStatusRuntimeTunnelsShareOneColumn(t *testing.T) {
 	// Tunnels through the same provider are told apart by their task names.
 	snapshot.Runtime[2] = item("preview", "endpoint", "cloudflare", "https://calm-river.trycloudflare.com", true)
 	snapshot.Runtime = append(snapshot.Runtime, item("docs", "endpoint", "cloudflare", "https://quiet-lake.trycloudflare.com", true))
-	if plain := render(); !strings.Contains(plain, "tailscale, cloudflare/preview [public], cloudflare/docs [public]") {
+	if plain := render(); !strings.Contains(plain, "tailscale, cloudflare/preview [public], docs [public]") {
 		t.Fatalf("same-provider tunnels not told apart: %s", plain)
 	}
 	// No tunnels, no TUNNELS column.
 	snapshot.Runtime = snapshot.Runtime[:1]
 	if plain := render(); strings.Contains(plain, "TUNNELS") {
 		t.Fatalf("empty TUNNELS column: %s", plain)
+	}
+}
+
+type tunnel800 struct {
+	task, provider, state, exposure string
+}
+
+func tunnelSnapshot800(tunnels ...tunnel800) taba.StatusSnapshot {
+	item := func(name, kind string) taba.RuntimeItem {
+		return taba.RuntimeItem{Collection: "fixture", Repo: "widget", Dir: "widget", Group: "widget/web", Path: "widget/web/" + name, Kind: kind, State: "ready"}
+	}
+	service := item("server", "service")
+	service.URL = "http://127.0.0.1:42002"
+	snapshot := taba.StatusSnapshot{Collection: "fixture",
+		Repos:   []taba.StatusRepo{{Collection: "fixture", Repo: "widget", Dir: "widget", BranchDisplay: "feature", Tree: "clean"}},
+		Runtime: []taba.RuntimeItem{service}}
+	for _, tunnel := range tunnels {
+		endpoint := item(tunnel.task, "endpoint")
+		endpoint.Provider, endpoint.State, endpoint.Exposure = tunnel.provider, tunnel.state, tunnel.exposure
+		endpoint.URL = "https://" + strings.ReplaceAll(tunnel.task, "/", "-") + ".example.com"
+		snapshot.Runtime = append(snapshot.Runtime, endpoint)
+	}
+	return snapshot
+}
+
+func tunnelCell800(t *testing.T, snapshot taba.StatusSnapshot, column int) (string, []statusRuntimeTunnelSpan) {
+	t.Helper()
+	layout := statusTUIRuntimeLayout(snapshot, 400)
+	layout.tunnels = min(layout.tunnels, column)
+	spans := layout.tunnelSpans(statusRuntimeGroups(snapshot)[0])
+	var texts []string
+	for _, span := range spans {
+		texts = append(texts, span.text)
+	}
+	cell := strings.Join(texts, ", ")
+	if ansi.StringWidth(cell) > layout.tunnels {
+		t.Fatalf("%q is wider than %d cells", cell, layout.tunnels)
+	}
+	return cell, spans
+}
+
+func TestStatusRuntimeTunnelLabels800(t *testing.T) {
+	const wide = 400
+	ready := func(task, provider string) tunnel800 {
+		return tunnel800{task, provider, "ready", taba.ExposureTailnet}
+	}
+	with := func(tunnel tunnel800, state, exposure string) tunnel800 {
+		tunnel.state, tunnel.exposure = state, exposure
+		return tunnel
+	}
+	eastWest := []tunnel800{ready("preview-east", "cloudflare"), ready("preview-west", "cloudflare")}
+	long := []tunnel800{ready("preview-customer-portal-east", "cloudflare"), ready("preview-customer-portal-west", "cloudflare")}
+	for _, tc := range []struct {
+		name    string
+		tunnels []tunnel800
+		column  int
+		want    string
+	}{
+		{"short unambiguous label", []tunnel800{ready("tunnel-preview", "ngrok")}, wide, "ngrok"},
+		{"provider shown once", eastWest, wide, "cloudflare/preview-east, preview-west"},
+		{"shared prefix elided", eastWest, 36, "cloudflare/…east, …west"},
+		{"provider dropped last", eastWest, 22, "…east, …west"},
+		{"long shared prefix, wide", long, wide, "cloudflare/preview-customer-portal-east, preview-customer-portal-west"},
+		{"long shared prefix", long, 39, "cloudflare/…east, …west"},
+		{"self-named tunnel shows the provider", []tunnel800{ready("tunnel-tailnet", "tailscale"), ready("tailscale", "tailscale")}, wide, "tailnet, tailscale"},
+		{"generated prefix kept on collision", []tunnel800{ready("preview", "cloudflare"), ready("tunnel-preview", "cloudflare")}, wide, "cloudflare/preview, tunnel-preview"},
+		{"generated prefix kept beside a self-named task", []tunnel800{ready("tailscale", "tailscale"), ready("tunnel-tailscale", "tailscale")}, wide, "tailscale, tunnel-tailscale"},
+		{"elided names would collide", []tunnel800{ready("a-east", "ngrok"), ready("a-west", "ngrok"), ready("b-east", "ngrok"), ready("b-west", "ngrok")}, 34, "a-east, a-west, b-east, b-west"},
+		{"one name is the prefix of another", []tunnel800{ready("preview", "ngrok"), ready("preview-east", "ngrok")}, 25, "preview, preview-east"},
+		{"nested tasks with the same last name", []tunnel800{ready("east/share", "ngrok"), ready("west/share", "ngrok")}, wide, "ngrok/east/share, west/share"},
+		{"task named like another provider", []tunnel800{ready("docs", "cloudflare"), ready("tunnel-ngrok", "cloudflare"), ready("tunnel", "ngrok")}, wide, "cloudflare/docs, cloudflare/ngrok, ngrok"},
+		{"same task names through two providers", []tunnel800{ready("a", "cloudflare"), ready("docs", "cloudflare"), ready("b", "ngrok"), ready("docs", "ngrok")}, wide, "cloudflare/a, cloudflare/docs, ngrok/b, ngrok/docs"},
+		{"provider repeated after another", []tunnel800{ready("a", "cloudflare"), ready("tunnel", "ngrok"), ready("b", "cloudflare")}, wide, "cloudflare/a, ngrok, cloudflare/b"},
+		{"exposure and failure stay with their tunnel", []tunnel800{with(eastWest[0], "ready", taba.ExposurePublic), with(eastWest[1], "failed", taba.ExposureUnknown)}, 39, "…east [public], …west failed [public?]"},
+		{"unknown state is not unknown exposure", []tunnel800{with(eastWest[0], "unknown", taba.ExposureTailnet), with(eastWest[1], "ready", taba.ExposureUnknown)}, wide, "cloudflare/preview-east unknown, preview-west [public?]"},
+		{"hidden exposure", []tunnel800{eastWest[0], with(eastWest[1], "ready", taba.ExposurePublic)}, 20, "…east, +1 [public]"},
+		{"hidden failure and unknown exposure", []tunnel800{eastWest[0], with(eastWest[1], "failed", taba.ExposureUnknown)}, 27, "…east, +1 failed [public?]"},
+		{"hidden stop is no warning", []tunnel800{eastWest[0], eastWest[1], with(ready("docs", "cloudflare"), "stopped", taba.ExposureTailnet)}, 23, "…east, …west, +1"},
+		{"different hidden warnings", []tunnel800{ready("a", "ngrok"), with(ready("b", "ngrok"), "failed", taba.ExposurePublic), with(ready("c", "ngrok"), "unknown", taba.ExposureUnknown)}, 38, "a, +2 problems [public?] [public]"},
+		{"clipped name keeps its own warnings", []tunnel800{with(ready("a", "synthetic-provider"), "ready", taba.ExposureUnknown)}, 16, "synth… [public?]"},
+		{"nothing but the count fits", []tunnel800{with(eastWest[0], "ready", taba.ExposurePublic), eastWest[1]}, 12, "+2 [public]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot := tunnelSnapshot800(tc.tunnels...)
+			if got, _ := tunnelCell800(t, snapshot, tc.column); got != tc.want {
+				t.Fatalf("%d cells: %q, want %q", tc.column, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStatusRuntimeSharedProviderRow800(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	unknown := tunnelSnapshot800(tunnel800{"tailscale", "tailscale", "unknown", taba.ExposureTailnet}, tunnel800{"tunnel-tailnet", "tailscale", "unknown", taba.ExposureTailnet})
+	unknown.Runtime[0].State = "unknown"
+	live := tunnelSnapshot800(
+		tunnel800{"preview-east", "cloudflare", "ready", taba.ExposurePublic},
+		tunnel800{"preview-west", "cloudflare", "ready", taba.ExposureUnknown},
+		tunnel800{"docs", "cloudflare", "failed", taba.ExposureTailnet},
+		tunnel800{"tunnel", "ngrok", "ready", taba.ExposurePublic})
+	for _, tc := range []struct {
+		name     string
+		snapshot taba.StatusSnapshot
+		width    int
+		want     string
+		links    int
+	}{
+		{"unknown", unknown, 72, "tailscale unknown, tailnet unknown", 0},
+		{"unknown", unknown, 80, "tailscale unknown, tailnet unknown", 0},
+		{"unknown", unknown, 160, "tailscale unknown, tailnet unknown", 0},
+		{"live", live, 72, "+4 failed [public?] [public]", 0},
+		{"live", live, 80, "…east [public], +3 failed [public?] [public]", 1},
+		{"live", live, 160, "cloudflare/preview-east [public], preview-west [public?], docs failed, ngrok [public]", 3},
+	} {
+		for _, mode := range []struct {
+			name, noColor string
+			styled        bool
+		}{{"plain", "", false}, {"styled", "", true}, {"no-color", "1", true}} {
+			t.Run(tc.name+"/"+strconv.Itoa(tc.width)+"/"+mode.name, func(t *testing.T) {
+				t.Setenv("NO_COLOR", mode.noColor)
+				line := statusTUIRuntimeLines(tc.snapshot, tc.width, mode.styled)[3]
+				layout := statusTUIRuntimeLayout(tc.snapshot, tc.width)
+				plain := []rune(ansi.Strip(line))
+				if got := strings.TrimRight(string(plain[layout.tunnelsStart():]), " "); got != tc.want {
+					t.Fatalf("drawn %q, want %q", got, tc.want)
+				}
+				if ansi.StringWidth(line) > tc.width {
+					t.Fatalf("too wide: %q", string(plain))
+				}
+				if colored := strings.Contains(line, "\x1b["); colored != (mode.name == "styled") {
+					t.Fatalf("colored %v: %q", colored, line)
+				}
+				if !mode.styled {
+					return
+				}
+				cell := line[strings.LastIndex(line, ":42002"):]
+				if got := strings.Count(cell, "\x1b]8;;https://"); got != tc.links {
+					t.Fatalf("%d links, want %d: %q", got, tc.links, line)
+				}
+				model := statusTUIModel{width: tc.width, height: 80, snapshot: tc.snapshot}
+				for y := range model.contentLines() {
+					row, ok := model.visibleRow(1, y)
+					if !ok || row.service == nil {
+						continue
+					}
+					want := make([]string, tc.width)
+					for _, span := range layout.tunnelSpans(*row.service) {
+						if span.item.State == "ready" {
+							for x := span.start; x < span.start+span.width; x++ {
+								want[x] = span.item.URL
+							}
+						}
+					}
+					targets := map[string]bool{}
+					for x := layout.tunnelsStart() - 1; x < tc.width; x++ {
+						got := model.buildClickTarget(x, y)
+						if got != want[x] {
+							t.Fatalf("x=%d opened %q, want %q in %q", x, got, want[x], string(plain))
+						}
+						if got != "" {
+							targets[got] = true
+						}
+					}
+					if len(targets) != tc.links {
+						t.Fatalf("%d click targets, want %d", len(targets), tc.links)
+					}
+					return
+				}
+				t.Fatal("service row missing")
+			})
+		}
+	}
+	for _, item := range live.Runtime[1:] {
+		if hover := statusRuntimeHover(item); !strings.Contains(hover, item.Path) || !strings.Contains(hover, item.URL) {
+			t.Errorf("hover shortened: %q", hover)
+		}
+	}
+}
+
+func TestStatusRuntimeEveryTunnelIsNamedOrCounted800(t *testing.T) {
+	snapshot := tunnelSnapshot800(
+		tunnel800{"preview-east", "cloudflare", "ready", taba.ExposurePublic},
+		tunnel800{"preview-west", "cloudflare", "failed", taba.ExposureUnknown},
+		tunnel800{"tailscale", "tailscale", "ready", taba.ExposureTailnet},
+		tunnel800{"tunnel-tailnet", "tailscale", "unknown", taba.ExposureTailnet})
+	tunnels := snapshot.Runtime[1:]
+	const wholeCount = len("+4 problems [public?] [public]")
+	for column := 1; column <= 120; column++ {
+		cell, spans := tunnelCell800(t, snapshot, column)
+		named := 0
+		for _, span := range spans {
+			if span.item.Path != "" {
+				if span.item.Path != tunnels[named].Path {
+					t.Fatalf("%d: %q is not tunnel %d", column, span.text, named)
+				}
+				named++
+			}
+		}
+		if hidden := len(tunnels) - named; column >= wholeCount && hidden > 0 && !strings.Contains(cell, "+"+strconv.Itoa(hidden)) {
+			t.Fatalf("%d: %d tunnels not counted in %q", column, hidden, cell)
+		}
+		for _, warning := range []string{"[public]", "[public?]"} {
+			if column >= wholeCount && !strings.Contains(cell, warning) {
+				t.Fatalf("%d: %s lost in %q", column, warning, cell)
+			}
+		}
+		if column >= wholeCount && !strings.Contains(cell, "failed") && !strings.Contains(cell, "problems") {
+			t.Fatalf("%d: failure lost in %q", column, cell)
+		}
+		if column < wholeCount && !strings.HasSuffix(cell, "…") {
+			t.Fatalf("%d: cut without a sign: %q", column, cell)
+		}
 	}
 }
