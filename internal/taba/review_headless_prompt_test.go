@@ -37,6 +37,7 @@ if [ "$(cat "$FALLBACK_DIR/mode")" = unread ]; then
   has 'You could not read evidence this concern needs, for example because a call was denied → status: "error"'
   status=error notes='Not read: feature.go in the repository.'
 else
+  has 'A build or test you did not run is not unread evidence'
   status=issues notes='Read the diff and feature.go. Did not run the tests.'
 fi
 printf '{"concern":"code","status":"%s","notes":"%s","findings":[{"severity":"minor","file":"feature.go","line":1,"title":"Synthetic finding","detail":"Synthetic evidence"}]}\n' "$status" "$notes" > "$findings"
