@@ -132,13 +132,14 @@ func TestDiscoverSelectionAtProjectRoot783(t *testing.T) {
 func TestDiscoverSelectionWithoutMembers783(t *testing.T) {
 	adHocFixture(t)
 	project := localProject(t)
-	_, err := DiscoverSelection(context.Background(), project.Root, SelectionRequest{Command: "status"})
-	if err == nil || !strings.Contains(err.Error(), "members: none yet") || !strings.Contains(err.Error(), "`"+branding.Name()+" status <member>`") {
-		t.Fatalf("no members, no selector: %v", err)
+	for _, req := range []SelectionRequest{{Command: "status"}, {Command: "catch-up", All: true}, {Command: "open", NamesOnly: true}} {
+		_, err := DiscoverSelection(context.Background(), project.Root, req)
+		if err == nil || !strings.Contains(err.Error(), "no member collections yet; `"+branding.Name()+" new <name>`") {
+			t.Fatalf("%+v: %v", req, err)
+		}
 	}
-	_, err = DiscoverSelection(context.Background(), project.Root, SelectionRequest{Command: "catch-up", All: true})
-	if err == nil || !strings.Contains(err.Error(), "no member collections yet") {
-		t.Fatalf("no members, --all: %v", err)
+	if _, err := DiscoverSelection(context.Background(), project.Root, SelectionRequest{Command: "status", Names: []string{"one"}}); err == nil || !strings.Contains(err.Error(), "members: none yet") {
+		t.Fatalf("no members, a name: %v", err)
 	}
 }
 
@@ -196,7 +197,7 @@ func TestProjectSweepSelectsMembersOnly783(t *testing.T) {
 	}
 	for name, reason := range map[string]string{
 		"solo":    unreadableNotMember,
-		"missing": catchUpOpenFailurePrefix + unreadableNotCollection,
+		"missing": unreadableNoMember,
 		"one/x":   unreadableName,
 	} {
 		report, targets, err := one.CatchUpInventory(CatchUpOptions{Collections: []string{"two", name}, DryRun: true})
@@ -427,7 +428,7 @@ func TestSelectionNamesARetiredMember783(t *testing.T) {
 		t.Fatalf("from the root: %v", err)
 	}
 	report, _, err := one.CatchUpInventory(CatchUpOptions{Collections: []string{"one", "two"}})
-	if err == nil || len(report.Outcomes) != 1 || report.Outcomes[0].Reason != catchUpOpenFailurePrefix+unreadableRetired {
+	if err == nil || len(report.Outcomes) != 1 || report.Outcomes[0].Reason != unreadableRetired {
 		t.Fatalf("inside a member: %+v %v", report.Outcomes, err)
 	}
 }
@@ -444,6 +445,43 @@ func TestRootNamesKeepAMemberThatCannotBeOpenedAsARow783(t *testing.T) {
 		if err != nil || !slices.Equal(targetCollections(targets), []string{"one/repo-one"}) || len(report.Outcomes) != 1 || report.Outcomes[0].Collection != "two" {
 			t.Fatalf("%v: %v %+v %v", names, targetCollections(targets), report.Outcomes, err)
 		}
+	}
+}
+
+func TestRootSelectionReportsEveryUnopenableMember783(t *testing.T) {
+	root, _ := selectionProject(t)
+	for _, name := range []string{"one", "two"} {
+		fixtureFile(t, filepath.Join(root, name, ".env.collection"), "TABA_CONFIG_ROOT=/synthetic/elsewhere\n", 0644)
+	}
+	for _, req := range []SelectionRequest{{Command: "catch-up", All: true}, {Command: "catch-up", Names: []string{"one", "two"}}} {
+		_, err := DiscoverSelection(context.Background(), root, req)
+		if err == nil || !strings.Contains(err.Error(), "member collection one cannot be opened") || !strings.Contains(err.Error(), "member collection two cannot be opened") {
+			t.Fatalf("%+v: %v", req, err)
+		}
+	}
+}
+
+func TestRootSelectorNamesNoMember783(t *testing.T) {
+	root, _ := selectionProject(t)
+	c, err := DiscoverSelection(context.Background(), root, SelectionRequest{Command: "catch-up", All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, _, err := c.CatchUpInventory(CatchUpOptions{All: true, Repos: []string{"typo"}, DryRun: true})
+	if err == nil || len(report.Outcomes) != 1 || report.Outcomes[0].Collection != "" || !sameCanonicalPath(report.Outcomes[0].CollectionPath, root) {
+		t.Fatalf("%+v %v", report.Outcomes, err)
+	}
+}
+
+func TestRolloutKeepsItsWorkspaceSweep783(t *testing.T) {
+	root, one := selectionProject(t)
+	fixtureFile(t, filepath.Join(root, "two", ".env.collection"), "TABA_CONFIG_ROOT=/synthetic/elsewhere\n", 0644)
+	before := selectionTree(t, root)
+	if _, targets, err := one.CatchUpInventory(RolloutOptions(false)); err == nil || err.Error() != "no collections" || len(targets) != 0 {
+		t.Fatalf("rollout: %v %v", targetCollections(targets), err)
+	}
+	if !maps.Equal(before, selectionTree(t, root)) {
+		t.Fatal("a rollout without a harness changed a member")
 	}
 }
 

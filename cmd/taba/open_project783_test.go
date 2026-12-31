@@ -169,3 +169,34 @@ func TestCatchUpReportsARefusedList783(t *testing.T) {
 		t.Fatal("a refused catch-up changed the project")
 	}
 }
+
+func TestStatusNamesAProjectMember783(t *testing.T) {
+	root, _ := openProject783(t, "promoted")
+	for _, dir := range []string{root, filepath.Join(root, "one")} {
+		live := func(name string) statusDiscoveredMsg {
+			return statusStartupModel{ctx: t.Context(), cwd: dir, args: []string{name}}.Init()().(statusDiscoveredMsg)
+		}
+		out, stderr, err := initCLI(t, dir, "status", "two", "--local", "--no-fetch", "--json")
+		if err != nil {
+			t.Fatalf("in %s: %v\n%s", filepath.Base(dir), err, stderr)
+		}
+		var snapshot taba.StatusSnapshot
+		if err := json.Unmarshal([]byte(out), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if len(snapshot.Repos) != 1 || snapshot.Repos[0].Collection != "two" {
+			t.Fatalf("in %s: %+v", filepath.Base(dir), snapshot.Repos)
+		}
+		if msg := live("two"); msg.err != nil || filepath.Base(msg.receiver.Collection) != "two" {
+			t.Fatalf("live view in %s: %+v", filepath.Base(dir), msg)
+		}
+		for name, want := range map[string]string{"other": "not a member collection", "absent": "no member collection absent"} {
+			if out, _, err := initCLI(t, dir, "status", name, "--local", "--no-fetch", "--json"); err == nil || !strings.Contains(err.Error(), want) || out != "" {
+				t.Errorf("%s in %s: %v\n%s", name, filepath.Base(dir), err, out)
+			}
+			if msg := live(name); msg.err == nil || !strings.Contains(msg.err.Error(), want) {
+				t.Errorf("live %s in %s: %v", name, filepath.Base(dir), msg.err)
+			}
+		}
+	}
+}

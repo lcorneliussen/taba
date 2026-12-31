@@ -73,6 +73,9 @@ func DiscoverSelection(ctx context.Context, start string, req SelectionRequest) 
 	if err != nil {
 		return nil, err
 	}
+	if len(members) == 0 && len(req.Names) == 0 {
+		return nil, fmt.Errorf(branding.Text("%s at the project root %s: the project has no member collections yet; `{{command}} new <name>` creates one"), req.Command, location.Project.Root)
+	}
 	sweep := req.All && !req.NamesOnly
 	if !sweep && len(req.Names) == 0 {
 		return nil, projectSelectionRequired(req, members)
@@ -82,21 +85,20 @@ func DiscoverSelection(ctx context.Context, start string, req SelectionRequest) 
 		if candidates, err = selectProjectMembers(location.Project, req.Names, members); err != nil {
 			return nil, err
 		}
-	} else if len(members) == 0 {
-		return nil, fmt.Errorf(branding.Text("%s --all at the project root %s: the project has no member collections yet; `{{command}} new <name>` creates one"), req.Command, location.Project.Root)
 	}
-	var firstErr error
+	var failed []string
 	for _, m := range candidates {
 		c, err := OpenCollectionContext(ctx, m.dir)
 		if err == nil {
 			c.selectedAtRoot = location.Project.Root
 			return c, nil
 		}
-		if firstErr == nil {
-			firstErr = fmt.Errorf("member collection %s cannot be opened: %w", m.name, err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
+		failed = append(failed, fmt.Sprintf("member collection %s cannot be opened: %v", m.name, err))
 	}
-	return nil, firstErr
+	return nil, errors.New(strings.Join(failed, "; "))
 }
 
 func (c *Context) CheckSelection(ctx context.Context, names []string) error {
@@ -180,16 +182,16 @@ func selectProjectMembers(p *ProjectContext, names []string, members []projectMe
 			selected = append(selected, m)
 			continue
 		} else if ok {
-			refuse(name, catchUpOpenFailurePrefix+collectionOpenFailure(m.err), fmt.Errorf("member collection %s cannot be read: %w", name, m.err))
+			refuse(name, unreadableDescriptor, fmt.Errorf("member collection %s cannot be read: %w", name, m.err))
 			continue
 		}
 		dir := filepath.Join(p.Root, name)
 		if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
 			refuse(name, unreadableName, fmt.Errorf("expected a collection name, got %q", name))
 		} else if _, err := os.Lstat(dir); os.IsNotExist(err) {
-			refuse(name, catchUpOpenFailurePrefix+unreadableNotCollection, fmt.Errorf("no member collection %s in the project at %s", name, p.Root))
+			refuse(name, unreadableNoMember, fmt.Errorf("no member collection %s in the project at %s", name, p.Root))
 		} else if RetiredFolder(dir) {
-			refuse(name, catchUpOpenFailurePrefix+unreadableRetired, retiredFolderError(dir))
+			refuse(name, unreadableRetired, retiredFolderError(dir))
 		} else {
 			refuse(name, unreadableNotMember, fmt.Errorf("%s: %w of the project at %s", name, errNotProjectMember, p.Root))
 			if p.Mode == "local" && isStandaloneAdHoc(dir) {

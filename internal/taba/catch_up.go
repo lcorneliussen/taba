@@ -304,7 +304,11 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		return c.standaloneInventory(report)
 	}
 	if opt.All {
-		dirs, err := c.selectionSweepCollections()
+		sweep := c.selectionSweepCollections
+		if opt.RepairGeneratedRoots {
+			sweep = c.WorkspaceSweepCollections
+		}
+		dirs, err := sweep()
 		if err != nil {
 			return report, nil, err
 		}
@@ -455,8 +459,12 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		}
 	}
 	sort.Strings(unmatched)
+	initiator := filepath.Base(c.Collection)
+	if c.selectedAtRoot != "" {
+		initiator = ""
+	}
 	for _, name := range unmatched {
-		report.add("selection", filepath.Base(c.Collection), name, "failed", "selector matches no checked-out repository", "", "", "")
+		report.add("selection", initiator, name, "failed", "selector matches no checked-out repository", "", "", "")
 	}
 	if len(unmatched) != 0 {
 		return report, nil, fmt.Errorf("repository selection failed")

@@ -34,6 +34,8 @@ const (
 	unreadableWorktree      = "cannot read worktree of"
 	unreadableInventory     = "collection inventory could not be read"
 	unreadableNotMember     = "not a member collection of this project"
+	unreadableNoMember      = "no member collection of this name"
+	unreadableDescriptor    = "member descriptor cannot be read"
 )
 
 // collectionOpenFailure classifies an OpenCollectionContext error into one of
