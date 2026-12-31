@@ -30,6 +30,8 @@ type ReviewRunOptions struct {
 	Parallel int
 	Timeout  time.Duration
 	Only     []string
+
+	explicit map[string]bool
 }
 
 type ReviewRunResult struct {
@@ -121,6 +123,10 @@ func (c *Context) RunReviewBundleContext(ctx context.Context, bundle string, opt
 	if manifest.RepoDir != worktree || manifest.Slug != slug || manifest.Forge != forge {
 		return ReviewRunResult{}, fmt.Errorf("bundle repository does not match this collection")
 	}
+	opt.explicit = map[string]bool{
+		"strong": opt.Strong != "", "standard": opt.Standard != "", "fast": opt.Fast != "",
+		"lead": opt.Lead != "", "timeout": opt.Timeout != 0,
+	}
 	if opt.Strong == "" {
 		opt.Strong = reviewEnv("HARNESS_REVIEW_STRONG", "claude:opus")
 	}
@@ -188,6 +194,13 @@ func (c *Context) RunReviewBundleContext(ctx context.Context, bundle string, opt
 	}
 	dirs := reviewRunDirs{bundle: bundle, runner: bundle, repo: manifest.RepoDir}
 	callerBundle := bundle
+	var runLog []byte
+	var retry string
+	defer func() {
+		if retry != "" && !errors.Is(err, errReviewInterrupted) {
+			reportReviewRetry(c.Collection, callerBundle, manifest.Public, runLog, retry)
+		}
+	}()
 	// Registered before the isolated context's finish, so it runs after the
 	// results return: an interrupted run leaves nothing a poster would accept.
 	defer func() {
@@ -257,6 +270,8 @@ func (c *Context) RunReviewBundleContext(ctx context.Context, bundle string, opt
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var log bytes.Buffer
+	var ran, exhausted []string
+	exhaustedTiers := map[string]bool{}
 	started := time.Now()
 	count := 0
 launch:
@@ -275,14 +290,19 @@ launch:
 			break launch
 		}
 		count++
+		ran = append(ran, id)
 		wg.Add(1)
 		go func(id, path string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			entry := c.runReviewConcern(ctx, dirs, manifest, id, path, string(concernTemplate), opt)
+			outcome := c.runReviewConcern(ctx, dirs, manifest, id, path, string(concernTemplate), opt)
 			mu.Lock()
-			log.WriteString(entry)
-			mu.Unlock()
+			defer mu.Unlock()
+			log.WriteString(outcome.log)
+			if outcome.exhausted {
+				exhausted = append(exhausted, id)
+				exhaustedTiers[outcome.tier] = true
+			}
 		}(id, path)
 	}
 	// Every launched reviewer's leader has been waited for here, and a
@@ -307,13 +327,18 @@ launch:
 	if auditErr != nil {
 		return ReviewRunResult{}, auditErr
 	}
+	if err := removeSpecialReviewFindings(bundle); err != nil {
+		return ReviewRunResult{}, err
+	}
 	for _, path := range concernFiles {
 		id := strings.TrimSuffix(filepath.Base(path), ".md")
 		if err := validateReviewFindings(filepath.Join(bundle, "findings", id+".json"), id); err != nil {
 			log.WriteString(reviewConcernError(dirs, id, err.Error()))
 		}
 	}
-	if err := os.WriteFile(filepath.Join(bundle, "run.log"), log.Bytes(), 0644); err != nil {
+	sort.Strings(exhausted)
+	runLog = bytes.Clone(log.Bytes())
+	if err := os.WriteFile(filepath.Join(bundle, "run.log"), runLog, 0644); err != nil {
 		return ReviewRunResult{}, err
 	}
 	_ = os.Remove(filepath.Join(bundle, "summary.md"))
@@ -333,50 +358,90 @@ launch:
 	}); err != nil {
 		return ReviewRunResult{}, err
 	}
-	leadAgent, leadModel, leadOutput, leadStats, err := runReviewChain(ctx, dirs, leadPrompt, opt.Lead, opt.Timeout, filepath.Join(dirs.runner, "stats", "lead.json"))
-	if dirs.exec != nil {
-		if auditErr := dirs.exec.checkPhase("lead", func(rel string, existed, removed bool) bool {
-			_, finding := reviewFindingPath(rel)
-			if removed {
-				return false
-			}
-			return rel == "summary.md" || rel == "verdict" || finding && existed && strings.HasSuffix(rel, ".json")
-		}); auditErr != nil {
-			if cause := context.Cause(ctx); cause != nil {
-				return ReviewRunResult{}, errors.Join(fmt.Errorf("%w during the lead review: %w", errReviewInterrupted, cause), auditErr)
-			}
-			return ReviewRunResult{}, auditErr
-		}
+	findingsBeforeLead, err := readReviewFindingFiles(bundle)
+	if err != nil {
+		return ReviewRunResult{}, err
 	}
-	if writeErr := os.WriteFile(filepath.Join(dirs.runner, ".logs", "lead.out"), leadOutput, 0644); writeErr != nil {
+	var leadAuditErr error
+	discardLead := func() error {
+		if err := removeReviewFiles(bundle, "summary.md", "verdict"); err != nil {
+			return err
+		}
+		if err := restoreReviewFindingFiles(bundle, findingsBeforeLead); err != nil {
+			return err
+		}
+		if dirs.exec != nil {
+			return dirs.exec.snapshotBundle()
+		}
+		return nil
+	}
+	lead, err := runReviewChain(ctx, dirs, leadPrompt, opt.Lead, opt.Timeout, filepath.Join(dirs.runner, "stats", "lead.json"), reviewChainSteps{
+		audit: func() error {
+			if dirs.exec == nil {
+				return nil
+			}
+			leadAuditErr = dirs.exec.checkPhase("lead", func(rel string, existed, removed bool) bool {
+				_, finding := reviewFindingPath(rel)
+				if removed {
+					return false
+				}
+				return rel == "summary.md" || rel == "verdict" || finding && existed && strings.HasSuffix(rel, ".json")
+			})
+			return leadAuditErr
+		},
+		check: func() error {
+			_, _, err := readReviewLeadResult(bundle)
+			return err
+		},
+		reset: discardLead,
+		moved: func(from, to, reason string) {
+			log.WriteString(noteReviewMove("lead", from, to, reason))
+		},
+	})
+	if leadAuditErr != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return ReviewRunResult{}, errors.Join(fmt.Errorf("%w during the lead review: %w", errReviewInterrupted, cause), leadAuditErr)
+		}
+		return ReviewRunResult{}, leadAuditErr
+	}
+	if writeErr := os.WriteFile(filepath.Join(dirs.runner, ".logs", "lead.out"), lead.log, 0644); writeErr != nil {
 		return ReviewRunResult{}, writeErr
 	}
-	leadStatus := "ok"
+	lead.stats.Status = "ok"
 	if err != nil {
-		leadStatus = "error"
+		lead.stats.Status = "error"
+		log.WriteString("ERROR lead: " + err.Error() + "\n")
+		if discardErr := discardLead(); discardErr != nil {
+			return ReviewRunResult{}, errors.Join(fmt.Errorf("lead review failed: %w", err), discardErr)
+		}
+	} else {
+		log.WriteString("done lead with " + lead.name + "\n")
 	}
-	leadStats.Status = leadStatus
-	if writeErr := writeReviewStats(dirs.runner, "lead", leadStats); writeErr != nil {
+	if writeErr := writeReviewStats(dirs.runner, "lead", lead.stats); writeErr != nil {
+		return ReviewRunResult{}, writeErr
+	}
+	runLog = bytes.Clone(log.Bytes())
+	if writeErr := os.WriteFile(filepath.Join(bundle, "run.log"), runLog, 0644); writeErr != nil {
 		return ReviewRunResult{}, writeErr
 	}
 	if cause := context.Cause(ctx); cause != nil {
 		return ReviewRunResult{}, fmt.Errorf("%w during the lead review: %w", errReviewInterrupted, cause)
 	}
 	if err != nil {
+		if lead.exhausted {
+			ids := exhausted
+			if len(ids) == 0 {
+				ids = ran[:1]
+			}
+			exhaustedTiers["lead"] = true
+			retry = reviewRetryFlags(opt, ids, exhaustedTiers)
+		}
 		return ReviewRunResult{}, fmt.Errorf("lead review failed: %w", err)
 	}
 	summaryPath := filepath.Join(bundle, "summary.md")
-	summary, err := os.ReadFile(summaryPath)
-	if err != nil || len(bytes.TrimSpace(summary)) == 0 {
-		return ReviewRunResult{}, fmt.Errorf("lead wrote no summary.md")
-	}
-	verdictData, err := os.ReadFile(filepath.Join(bundle, "verdict"))
+	summary, verdict, err := readReviewLeadResult(bundle)
 	if err != nil {
-		return ReviewRunResult{}, fmt.Errorf("lead wrote no verdict")
-	}
-	verdict := strings.TrimSpace(string(verdictData))
-	if verdict != "pass" && verdict != "pass-with-notes" && verdict != "changes-requested" && verdict != "error" {
-		return ReviewRunResult{}, fmt.Errorf("invalid lead verdict %q", verdict)
+		return ReviewRunResult{}, err
 	}
 	blockers, errors, err := countReviewFindings(filepath.Join(bundle, "findings"))
 	if err != nil {
@@ -394,7 +459,7 @@ launch:
 	if err := os.WriteFile(filepath.Join(bundle, "verdict"), []byte(verdict+"\n"), 0644); err != nil {
 		return ReviewRunResult{}, err
 	}
-	statusLine := fmt.Sprintf("`wtc-review v1 head=%s verdict=%s blockers=%d round=%d lead=%s:%s`", manifest.HeadSHA, verdict, blockers, manifest.Round, leadAgent, leadModel)
+	statusLine := fmt.Sprintf("`wtc-review v1 head=%s verdict=%s blockers=%d round=%d lead=%s:%s`", manifest.HeadSHA, verdict, blockers, manifest.Round, lead.agent, lead.model)
 	var clean []string
 	for _, line := range strings.Split(string(summary), "\n") {
 		if !strings.Contains(line, "wtc-review v1 head=") {
@@ -417,6 +482,9 @@ launch:
 	final = reviewModeBody(alignReviewHeading(final, verdict), manifest)
 	if err := os.WriteFile(summaryPath, []byte(final), 0644); err != nil {
 		return ReviewRunResult{}, err
+	}
+	if len(exhausted) > 0 {
+		retry = reviewRetryFlags(opt, exhausted, exhaustedTiers)
 	}
 	return ReviewRunResult{Bundle: callerBundle, Verdict: verdict, Blockers: blockers, Round: manifest.Round, Concerns: count}, nil
 }
@@ -618,14 +686,14 @@ func alignReviewHeading(summary, verdict string) string {
 	return summary[:match[0]] + heading + summary[match[1]:]
 }
 
-func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, manifest ReviewManifest, id, path, template string, opt ReviewRunOptions) (entry string) {
+func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, manifest ReviewManifest, id, path, template string, opt ReviewRunOptions) (outcome reviewConcernOutcome) {
 	bundle := dirs.bundle
 	// The agent choice leads the concern's run.log entry, whatever its outcome.
 	var note string
-	defer func() { entry = note + entry }()
+	defer func() { outcome.log = note + outcome.log }()
 	body, err := os.ReadFile(path)
 	if err != nil {
-		return reviewConcernError(dirs, id, err.Error())
+		return reviewConcernOutcome{log: reviewConcernError(dirs, id, err.Error())}
 	}
 	tier, needs, prefer := "standard", "", ""
 	for _, line := range strings.Split(string(body), "\n") {
@@ -644,60 +712,73 @@ func (c *Context) runReviewConcern(ctx context.Context, dirs reviewRunDirs, mani
 	if needs == "downstream" && !hasReviewSnapshots(bundle) {
 		_ = writeReviewStub(bundle, id, "skipped", "needs downstream repos; the bundle has none")
 		_ = writeReviewStats(dirs.runner, id, reviewRunStats{Status: "skipped"})
-		return "skipped " + id + " (no downstream)\n"
+		return reviewConcernOutcome{log: "skipped " + id + " (no downstream)\n"}
 	}
-	spec := opt.Standard
-	if tier == "strong" {
-		spec = opt.Strong
-	} else if tier == "fast" {
-		spec = opt.Fast
+	if tier != "strong" && tier != "fast" {
+		tier = "standard"
 	}
-	spec, choice := reviewConcernSpec(prefer, spec, manifest.Public)
+	spec, choice := reviewConcernSpec(prefer, opt.tierChain(tier), manifest.Public, opt.explicit[tier], tier)
 	note = noteReviewConcernSpec(id, choice)
 	prompt := filepath.Join(dirs.runner, ".prompts", id+".md")
 	findings := filepath.Join(bundle, "findings", id+".json")
+	raw := filepath.Join(bundle, "findings", id+".raw")
+	results := []string{filepath.Join("findings", id+".json"), filepath.Join("findings", id+".raw")}
 	_ = os.Remove(findings)
-	_ = os.Remove(filepath.Join(bundle, "findings", id+".raw"))
+	_ = os.Remove(raw)
 	if err := renderReviewPrompt(prompt, template, map[string]string{
 		"BUNDLE": bundle, "REPO_DIR": dirs.repo, "CONCERN_FILE": path, "CONCERN_ID": id,
 		"FINDINGS_FILE": findings, "MANIFEST": filepath.Join(bundle, "manifest.env"),
 	}); err != nil {
-		return reviewConcernError(dirs, id, err.Error())
+		return reviewConcernOutcome{log: reviewConcernError(dirs, id, err.Error())}
 	}
-	_, _, output, stats, runErr := runReviewChain(ctx, dirs, prompt, spec, opt.Timeout, filepath.Join(dirs.runner, "stats", id+".json"))
-	_ = os.WriteFile(filepath.Join(dirs.runner, ".logs", id+".out"), output, 0644)
-	if dirs.exec != nil {
-		// A link or special file at any path the runner reads or writes for
-		// this concern is left as the reviewer made it, unread and not
-		// written through (a FIFO would block, a link would redirect the
-		// write), so the phase audit rejects it.
-		for _, path := range []string{findings, filepath.Join(bundle, "findings", id+".raw")} {
-			if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-				stats.Status = "error"
-				_ = writeReviewStats(dirs.runner, id, stats)
-				return "ERROR " + id + ": " + filepath.Base(path) + " is not a regular file\n"
+	audit := func() error {
+		if err := checkReviewFindingsDir(bundle); err != nil {
+			return err
+		}
+		if dirs.exec == nil {
+			return nil
+		}
+		return refuseIrregularReviewFiles(findings, raw)
+	}
+	result, runErr := runReviewChain(ctx, dirs, prompt, spec, opt.Timeout, filepath.Join(dirs.runner, "stats", id+".json"), reviewChainSteps{
+		audit: audit,
+		check: func() error {
+			if err := refuseIrregularReviewFiles(findings); err != nil {
+				return err
+			}
+			return validateReviewFindings(findings, id)
+		},
+		reset: func() error { return removeReviewFiles(bundle, results...) },
+		moved: func(from, to, reason string) { note += noteReviewMove("concern "+id, from, to, reason) },
+	})
+	_ = os.WriteFile(filepath.Join(dirs.runner, ".logs", id+".out"), result.log, 0644)
+	result.stats.Status = "ok"
+	if runErr != nil {
+		result.stats.Status = "error"
+	}
+	_ = writeReviewStats(dirs.runner, id, result.stats)
+	// A link or special file at any path the runner reads or writes for
+	// this concern is left as the reviewer made it, unread and not
+	// written through (a FIFO would block, a link would redirect the
+	// write), so the phase audit rejects it.
+	if err := audit(); err != nil {
+		return reviewConcernOutcome{log: "ERROR " + id + ": " + err.Error() + "\n"}
+	}
+	if runErr != nil {
+		if refuseIrregularReviewFiles(findings, raw) != nil {
+			if err := removeReviewFiles(bundle, results...); err != nil {
+				return reviewConcernOutcome{log: "ERROR " + id + ": " + err.Error() + "\n"}
 			}
 		}
-	}
-	status := "ok"
-	if runErr == nil {
-		runErr = validateReviewFindings(findings, id)
-	}
-	if runErr != nil {
-		status = "error"
-		if raw, e := os.ReadFile(findings); e == nil {
-			_ = os.WriteFile(filepath.Join(bundle, "findings", id+".raw"), raw, 0644)
+		if written, _, err := readReviewResultFile(findings); err == nil {
+			_ = os.WriteFile(raw, written, 0644)
 		} else {
-			_ = os.WriteFile(filepath.Join(bundle, "findings", id+".raw"), output, 0644)
+			_ = os.WriteFile(raw, result.output, 0644)
 		}
 		_ = writeReviewStub(bundle, id, "error", runErr.Error())
+		return reviewConcernOutcome{log: "ERROR " + id + ": " + runErr.Error() + "\n", tier: tier, exhausted: result.exhausted}
 	}
-	stats.Status = status
-	_ = writeReviewStats(dirs.runner, id, stats)
-	if runErr != nil {
-		return "ERROR " + id + ": " + runErr.Error() + "\n"
-	}
-	return "done " + id + "\n"
+	return reviewConcernOutcome{log: "done " + id + " with " + result.name + "\n"}
 }
 
 func hasReviewSnapshots(bundle string) bool {
@@ -740,13 +821,16 @@ func writeReviewStats(bundle, id string, stats reviewRunStats) error {
 }
 
 func validateReviewFindings(path, id string) error {
-	data, err := os.ReadFile(path)
+	data, _, err := readReviewResultFile(path)
 	if err != nil {
 		return fmt.Errorf("no findings file written")
 	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return fmt.Errorf("the findings file is empty")
+	}
 	var file reviewFindingFile
 	if err := json.Unmarshal(data, &file); err != nil {
-		return fmt.Errorf("invalid findings JSON: %w", err)
+		return fmt.Errorf("the findings file is not valid JSON")
 	}
 	if file.Concern != id || file.Findings == nil {
 		return fmt.Errorf("invalid findings for %s", id)
@@ -754,7 +838,7 @@ func validateReviewFindings(path, id string) error {
 	switch file.Status {
 	case "ok", "issues", "skipped", "error":
 	default:
-		return fmt.Errorf("invalid concern status %q", file.Status)
+		return fmt.Errorf("the findings file has an unknown status")
 	}
 	for _, finding := range file.Findings {
 		if finding.Title == "" {
@@ -763,7 +847,7 @@ func validateReviewFindings(path, id string) error {
 		switch finding.Severity {
 		case "blocker", "major", "minor", "nit":
 		default:
-			return fmt.Errorf("invalid finding severity %q", finding.Severity)
+			return fmt.Errorf("a finding has an unknown severity")
 		}
 	}
 	return nil
@@ -775,7 +859,7 @@ func countReviewFindings(dir string) (blockers, errors int, err error) {
 		return 0, 0, err
 	}
 	for _, path := range paths {
-		data, e := os.ReadFile(path)
+		data, _, e := readReviewResultFile(path)
 		if e != nil {
 			return 0, 0, e
 		}
@@ -796,53 +880,6 @@ func countReviewFindings(dir string) (blockers, errors int, err error) {
 }
 
 var reviewLimitMessage = regexp.MustCompile(`(?i)session limit|usage limit|rate limit|too many requests|overloaded|quota|HTTP/? ?429|status 429|hit your .{0,40}limit`)
-
-func runReviewChain(ctx context.Context, dirs reviewRunDirs, prompt, specs string, timeout time.Duration, statsPath string) (string, string, []byte, reviewRunStats, error) {
-	bundle := dirs.bundle
-	list := strings.Fields(strings.ReplaceAll(specs, ",", " "))
-	if len(list) == 0 {
-		return "", "", nil, reviewRunStats{}, fmt.Errorf("no review agent specified")
-	}
-	var total reviewRunStats
-	for i, spec := range list {
-		if i > 0 {
-			id := strings.TrimSuffix(filepath.Base(prompt), ".md")
-			outputs := []string{filepath.Join(bundle, "findings", id+".json")}
-			if id == "lead" {
-				outputs = []string{filepath.Join(bundle, "summary.md"), filepath.Join(bundle, "verdict")}
-			}
-			for _, path := range outputs {
-				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-					return "", "", nil, total, err
-				}
-			}
-		}
-		parts := strings.SplitN(spec, ":", 2)
-		agent, model := parts[0], ""
-		if len(parts) == 2 {
-			model = parts[1]
-		}
-		_ = os.Remove(statsPath)
-		output, elapsed, err := launchReviewAgent(ctx, dirs, prompt, agent, model, timeout, statsPath)
-		limited := reviewAgentLimited(output, err)
-		if agent == "agy" && envcompat.Getenv("TABA_REVIEW_AGENT_CMD") == "" {
-			if agyLimited, found := reviewAgyLimited(output); found {
-				limited = agyLimited
-			}
-		}
-		if limited && err == nil {
-			err = fmt.Errorf("%s reported a review usage limit", agent)
-		}
-		attempt := collectReviewStats(statsPath, agent, model, elapsed, "", output)
-		addReviewUsage(&total, attempt, i > 0)
-		total.Agent, total.Model = agent, attempt.Model
-		// A run its caller stopped starts no fallback reviewer.
-		if err == nil || i == len(list)-1 || !limited || ctx.Err() != nil {
-			return agent, model, output, total, err
-		}
-	}
-	return "", "", nil, total, fmt.Errorf("review agent chain exhausted")
-}
 
 func reviewAgentLimited(output []byte, err error) bool {
 	if err != nil {
@@ -871,10 +908,10 @@ const reviewStopGrace = 5 * time.Second
 
 var reviewAgentDeadline = context.WithTimeout
 
-func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent, model string, timeout time.Duration, statsPath string) ([]byte, time.Duration, error) {
+func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent, model string, timeout time.Duration, statsPath string) ([]byte, time.Duration, *exec.Cmd, error) {
 	bundle, repoDir, x := dirs.bundle, dirs.repo, dirs.exec
 	if err := context.Cause(parent); err != nil {
-		return nil, 0, fmt.Errorf("review agent not started: %w", err)
+		return nil, 0, nil, fmt.Errorf("review agent not started: %w", err)
 	}
 	ctx, cancel := reviewAgentDeadline(parent, timeout)
 	defer cancel()
@@ -889,9 +926,9 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 			cmd = exec.CommandContext(ctx, "claude", x.claudeArgs(model)...)
 		case x != nil:
 			if err := reviewPublicClient(agent); err != nil {
-				return nil, 0, err
+				return nil, 0, nil, err
 			}
-			return nil, 0, fmt.Errorf("unsupported review agent %q", agent)
+			return nil, 0, nil, fmt.Errorf("unsupported review agent %q", agent)
 		case agent == "claude":
 			args := []string{"-p", "--output-format", "json"}
 			if model != "" {
@@ -915,14 +952,14 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 			cmd = exec.CommandContext(ctx, "grok", args...)
 		case agent == "agy":
 			if err := reviewAgyCapability(); err != nil {
-				return nil, 0, err
+				return nil, 0, nil, err
 			}
 			if err := reviewAgyStage(bundle, repoDir); err != nil {
-				return nil, 0, err
+				return nil, 0, nil, err
 			}
 			cmd = exec.CommandContext(ctx, "agy", reviewAgyArgs(model, repoDir)...)
 		default:
-			return nil, 0, fmt.Errorf("unsupported review agent %q", agent)
+			return nil, 0, nil, fmt.Errorf("unsupported review agent %q", agent)
 		}
 	}
 	cmd.Dir = bundle
@@ -952,7 +989,7 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 	}
 	promptBody, err := os.ReadFile(prompt)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, reviewStartError(err)
 	}
 	cmd.Stdin = bytes.NewReader(promptBody)
 	start := time.Now()
@@ -961,9 +998,9 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 	if ctx.Err() != nil {
 		stopReviewGroup(cmd)
 		if cause := context.Cause(parent); cause != nil {
-			return output, elapsed, fmt.Errorf("review agent stopped: %w", cause)
+			return output, elapsed, cmd, fmt.Errorf("review agent stopped: %w", cause)
 		}
-		return output, elapsed, fmt.Errorf("review agent timed out after %s", timeout)
+		return output, elapsed, cmd, fmt.Errorf("review agent timed out after %s", timeout)
 	}
 	// agy's JSON result explains a failure better than its exit status, and
 	// it may report one while exiting with status 0.
@@ -972,7 +1009,7 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 			err = failure
 		}
 	}
-	return output, elapsed, err
+	return output, elapsed, cmd, reviewStartError(err)
 }
 
 // stopReviewGroup kills what remains of a stopped reviewer's process group
@@ -986,7 +1023,7 @@ func launchReviewAgent(parent context.Context, dirs reviewRunDirs, prompt, agent
 // left the group (setsid, setpgid) is not the runner's to stop and is not
 // signalled.
 func stopReviewGroup(cmd *exec.Cmd) {
-	if cmd.Process == nil || cmd.Process.Pid <= 0 {
+	if cmd == nil || cmd.Process == nil || cmd.Process.Pid <= 0 {
 		return
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

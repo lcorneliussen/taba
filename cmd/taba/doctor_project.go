@@ -25,7 +25,7 @@ var projectPinNotices = []string{taba.VersionPinMissing, taba.VersionPinInvalid,
 func projectVersionCheck(p *taba.ProjectContext) map[string]any {
 	s := p.VersionSelection()
 	for _, n := range s.Notices {
-		if slices.Contains(projectPinNotices, n.Kind) {
+		if n.Kind == taba.VersionConfigUnreadable || slices.Contains(projectPinNotices, n.Kind) {
 			detail := n.Text
 			if n.Next != "" {
 				detail += " → " + n.Next

@@ -62,7 +62,7 @@ func reviewAgyCapability() error {
 			return
 		}
 		if err != nil {
-			reviewAgyHelp.err = fmt.Errorf("cannot check the agy client: %v", err)
+			reviewAgyHelp.err = fmt.Errorf("cannot check the agy client: %w", reviewStartError(err))
 			return
 		}
 		// Whole option names only: --mode must not match inside --model.
@@ -124,14 +124,10 @@ func reviewAgyResult(output []byte) (status, reason string, found bool) {
 // result carries a status other than SUCCESS. agy 1.5.23 exits with status 1
 // then and repeats the error on stderr; the process may also exit with 0.
 func reviewAgyFailure(output []byte) error {
-	status, reason, found := reviewAgyResult(output)
-	if !found || status == "SUCCESS" {
-		return nil
+	if status, _, found := reviewAgyResult(output); found && status != "SUCCESS" {
+		return fmt.Errorf("agy reported a failed result")
 	}
-	if reason == "" {
-		reason = "status " + status
-	}
-	return fmt.Errorf("agy reported an error: %s", reason)
+	return nil
 }
 
 // reviewAgyLimited says whether agy's JSON result reports a usage limit. Only
@@ -150,7 +146,7 @@ func reviewAgyStage(stage, repoDir string) error {
 	for _, dir := range reviewAgyPaths(repoDir) {
 		for _, path := range reviewAgyPaths(stage) {
 			if rel, err := filepath.Rel(dir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return fmt.Errorf("agy cannot run this review: the bundle is inside the reviewed worktree %s, and the rule that keeps agy from writing to the worktree would also stop it from writing its findings; build the bundle outside the worktree (taba review bundle puts it in the collection's review directory)", repoDir)
+				return fmt.Errorf("agy cannot run this review: the bundle is inside the reviewed worktree, and the rule that keeps agy from writing to the worktree would also stop it from writing its findings; build the bundle outside the worktree (taba review bundle puts it in the collection's review directory)")
 			}
 		}
 	}
@@ -166,19 +162,14 @@ func reviewAgyPaths(path string) []string {
 	return paths
 }
 
-// reviewConcernSpec returns the agent chain a concern runs with. A concern's
-// `prefer:` names one agent (optionally agent:model) to use when it can run
-// here; it then runs first, and the tier chain follows it as the usage-limit
-// fallback. Otherwise the tier chain runs as configured. The note says which
-// happened and why; it is empty when the concern has no preference.
-func reviewConcernSpec(prefer, tierSpec string, public bool) (spec, note string) {
+func reviewConcernSpec(prefer, tierSpec string, public, explicit bool, tier string) (spec, note string) {
 	if prefer == "" {
 		return tierSpec, ""
 	}
 	fallback := func(reason string) (string, string) {
 		return tierSpec, reason + "; using " + tierSpec
 	}
-	entries := strings.Fields(strings.ReplaceAll(prefer, ",", " "))
+	entries := reviewChainEntries(prefer)
 	if len(entries) != 1 {
 		return fallback(fmt.Sprintf("preference %q names more than one agent", prefer))
 	}
@@ -196,6 +187,9 @@ func reviewConcernSpec(prefer, tierSpec string, public bool) (spec, note string)
 			return fallback("prefers " + agent + ", which public review cannot run in an isolated context")
 		}
 	}
+	if explicit {
+		return fallback("prefers " + agent + ", but --" + tier + " was given")
+	}
 	if _, err := exec.LookPath(agent); err != nil {
 		return fallback("prefers " + agent + ", which is not installed here")
 	}
@@ -204,7 +198,16 @@ func reviewConcernSpec(prefer, tierSpec string, public bool) (spec, note string)
 			return fallback("prefers agy, but " + err.Error())
 		}
 	}
-	return agent + ":" + model + " " + tierSpec, "uses preferred " + agent + ", falling back to " + tierSpec + " on usage limits"
+	chain := []string{agent + ":" + model}
+	for _, entry := range reviewChainEntries(tierSpec) {
+		if strings.TrimSuffix(entry, ":") != strings.TrimSuffix(chain[0], ":") {
+			chain = append(chain, entry)
+		}
+	}
+	if len(chain) == 1 {
+		return chain[0], "uses preferred " + agent + "; its tier names no other agent"
+	}
+	return strings.Join(chain, " "), "starts with preferred " + agent + "; falls back to " + strings.Join(chain[1:], ", ") + " if " + agent + " gives no usable result"
 }
 
 // noteReviewConcernSpec reports a concern's agent choice on stderr and as a

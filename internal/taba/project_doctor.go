@@ -87,6 +87,6 @@ func (p *ProjectContext) WTCCompat() bool {
 }
 
 func (p *ProjectContext) VersionSelection() VersionSelection {
-	in := versionSelectionInputs{harness: p.ConfigDir, projectRoot: p.Root, requires: p.Requires(), running: CLIVersion}
+	in := versionSelectionInputs{harness: p.ConfigDir, projectRoot: p.Root, requires: p.Requires(), running: CLIVersion, globalFile: miseGlobalConfig()}
 	return observeVersionSelection(in)
 }

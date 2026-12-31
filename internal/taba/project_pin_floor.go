@@ -21,8 +21,8 @@ const ProjectCLIFloor = "0.2.12-rc.8"
 const projectCLIFloorEdge = "20261212145537"
 
 var rootPinFiles = []string{
-	".mise.local.toml", "mise.local.toml", "mise/config.local.toml", ".mise/config.local.toml", ".config/mise.local.toml", ".config/mise/config.local.toml",
-	".mise.toml", "mise.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/config.toml",
+	".mise.local.toml", "mise.local.toml", "mise/config.local.toml", ".mise/config.local.toml", ".config/mise.local.toml", ".config/mise/mise.local.toml", ".config/mise/config.local.toml",
+	".mise.toml", "mise.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/mise.toml", ".config/mise/config.toml",
 	".tool-versions",
 }
 
@@ -57,10 +57,10 @@ type rootPinChoice struct {
 	generated         bool
 }
 
-func readRootPin(dir string) (*rootPinChoice, error) {
+func pinFilesIn(dir string) ([]string, error) {
 	confD, err := os.ReadDir(filepath.Join(dir, filepath.FromSlash(rootPinConfD)))
-	if err != nil && !os.IsNotExist(err) {
-		return nil, rootPinUnreadable{err}
+	if os.IsNotExist(err) {
+		err = nil
 	}
 	var extra []string
 	for _, e := range slices.Backward(confD) {
@@ -68,7 +68,14 @@ func readRootPin(dir string) (*rootPinChoice, error) {
 			extra = append(extra, rootPinConfD+"/"+e.Name())
 		}
 	}
-	files := slices.Insert(slices.Clone(rootPinFiles), len(rootPinFiles)-1, extra...)
+	return slices.Insert(slices.Clone(rootPinFiles), len(rootPinFiles)-1, extra...), err
+}
+
+func readRootPin(dir string) (*rootPinChoice, error) {
+	files, err := pinFilesIn(dir)
+	if err != nil {
+		return nil, rootPinUnreadable{err}
+	}
 	_, generated, err := readRootSelection(dir)
 	if err != nil {
 		return nil, rootPinUnreadable{err}

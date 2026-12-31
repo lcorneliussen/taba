@@ -159,7 +159,7 @@ func TestWordingConcernRunsAloneWithOnly(t *testing.T) {
 		t.Fatalf("wording findings: %s", got)
 	}
 	log := readReviewFile(t, filepath.Join(bundle.Dir, "run.log"))
-	if !strings.Contains(log, "note wording: prefers agy, but a custom launcher (TABA_REVIEW_AGENT_CMD) runs every reviewer; using test:\ndone wording\n") {
+	if !strings.Contains(log, "note wording: prefers agy, but a custom launcher (TABA_REVIEW_AGENT_CMD) runs every reviewer; using test:\ndone wording with test\n") {
 		t.Fatalf("run.log: %s", log)
 	}
 }
@@ -306,7 +306,7 @@ func TestPrivateReviewAgyReportedErrorFailsConcern(t *testing.T) {
 	opt := reviewSentinelOptions
 	opt.Standard, opt.Only = "agy:", []string{"code"}
 	_, _ = f.c.RunReviewBundle(bundle.Dir, opt)
-	if log := readReviewFile(t, filepath.Join(bundle.Dir, "run.log")); !strings.Contains(log, "ERROR code: agy reported an error: synthetic agy failure") {
+	if log := readReviewFile(t, filepath.Join(bundle.Dir, "run.log")); !strings.Contains(log, "ERROR code: no usable result from agy (agy reported a failed result)") || strings.Contains(log, "synthetic agy failure") {
 		t.Fatalf("agy failure was not reported: %s", log)
 	}
 }
@@ -322,7 +322,7 @@ func TestPrivateReviewRefusesAgyWithoutLaunchOptions(t *testing.T) {
 	opt.Standard, opt.Only = "agy:", []string{"code"}
 	_, _ = f.c.RunReviewBundle(bundle.Dir, opt)
 	log := readReviewFile(t, filepath.Join(bundle.Dir, "run.log"))
-	if !strings.Contains(log, "ERROR code: the agy client lacks options --mode, --sandbox, --disable-slash-commands, --settings") || !strings.Contains(log, "update agy") {
+	if !strings.Contains(log, "ERROR code: no usable result from agy (the agy client lacks options --mode, --sandbox, --disable-slash-commands, --settings") || !strings.Contains(log, "update agy") {
 		t.Fatalf("incapable agy was not refused: %s", log)
 	}
 	if _, err := os.Stat(record); err == nil {
@@ -341,14 +341,16 @@ func TestPrivateReviewPreferenceUsesAgyWhenAvailable(t *testing.T) {
 		resetReviewAgyCapability(t)
 		record := fakeReviewAgy(t, reviewAgyFullHelp, "ok")
 		bundle := privateAgyBundle(t, f, concern)
+		t.Setenv("HARNESS_REVIEW_STANDARD", "test:")
 		opt := reviewSentinelOptions
+		opt.Standard = ""
 		opt.Only = []string{"code"}
 		_, _ = f.c.RunReviewBundle(bundle.Dir, opt)
 		if args := readReviewFile(t, record); !strings.Contains(args, "\n--model\ngemini-pref\n") {
 			t.Fatalf("preferred agy model not used: %s", args)
 		}
 		log := readReviewFile(t, filepath.Join(bundle.Dir, "run.log"))
-		if !strings.Contains(log, "note code: uses preferred agy, falling back to test: on usage limits\ndone code\n") {
+		if !strings.Contains(log, "note code: starts with preferred agy; falls back to test: if agy gives no usable result\ndone code with agy:gemini-pref\n") {
 			t.Fatalf("run.log: %s", log)
 		}
 	})
@@ -358,13 +360,15 @@ func TestPrivateReviewPreferenceUsesAgyWhenAvailable(t *testing.T) {
 		resetReviewAgyCapability(t)
 		t.Setenv("PATH", reviewPathWithout(t, "agy"))
 		bundle := privateAgyBundle(t, f, concern)
+		t.Setenv("HARNESS_REVIEW_STANDARD", "test:")
 		opt := reviewSentinelOptions
+		opt.Standard = ""
 		opt.Only = []string{"code"}
 		_, _ = f.c.RunReviewBundle(bundle.Dir, opt)
 		log := readReviewFile(t, filepath.Join(bundle.Dir, "run.log"))
 		// The tier chain ran: the test agent is unsupported, which is the
 		// error a configured test: tier gives.
-		if !strings.Contains(log, "note code: prefers agy, which is not installed here; using test:\nERROR code: unsupported review agent \"test\"") {
+		if !strings.Contains(log, "note code: prefers agy, which is not installed here; using test:\nERROR code: no usable result from test (unsupported review agent \"test\")") {
 			t.Fatalf("run.log does not show the fallback: %s", log)
 		}
 	})
@@ -381,22 +385,37 @@ func TestReviewConcernSpec(t *testing.T) {
 		spec, noteWant string
 	}{
 		{"none", "", false, "claude:sonnet", ""},
-		{"bare agent", "agy", false, "agy: claude:sonnet", "uses preferred agy"},
-		{"model", "agy:gemini-test", false, "agy:gemini-test claude:sonnet", "uses preferred agy"},
+		{"bare agent", "agy", false, "agy: claude:sonnet", "starts with preferred agy"},
+		{"model", "agy:gemini-test", false, "agy:gemini-test claude:sonnet", "starts with preferred agy"},
 		{"public", "agy", true, "claude:sonnet", "public review cannot run in an isolated context"},
 		{"chain", "agy:a, claude:b", false, "claude:sonnet", "names more than one agent"},
 		{"unknown", "gemini", false, "claude:sonnet", `preferred agent "gemini" is not supported`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			spec, note := reviewConcernSpec(tc.prefer, "claude:sonnet", tc.public)
+			spec, note := reviewConcernSpec(tc.prefer, "claude:sonnet", tc.public, false, "standard")
 			if spec != tc.spec || !strings.Contains(note, tc.noteWant) || tc.noteWant == "" && note != "" {
 				t.Fatalf("reviewConcernSpec(%q, public=%t) = %q, %q", tc.prefer, tc.public, spec, note)
 			}
 		})
 	}
+	t.Run("already in tier", func(t *testing.T) {
+		spec, note := reviewConcernSpec("agy", "agy,claude:sonnet,agy:other", false, false, "standard")
+		if spec != "agy: claude:sonnet agy:other" || !strings.Contains(note, "falls back to claude:sonnet, agy:other") {
+			t.Fatalf("repeated preference: %q %q", spec, note)
+		}
+		if spec, note := reviewConcernSpec("agy", "agy:", false, false, "standard"); spec != "agy:" || !strings.Contains(note, "names no other agent") {
+			t.Fatalf("preference alone: %q %q", spec, note)
+		}
+	})
+	t.Run("explicit chain", func(t *testing.T) {
+		spec, note := reviewConcernSpec("agy", "claude:sonnet", false, true, "standard")
+		if spec != "claude:sonnet" || note != "prefers agy, but --standard was given; using claude:sonnet" {
+			t.Fatalf("explicit chain: %q %q", spec, note)
+		}
+	})
 	t.Run("custom launcher", func(t *testing.T) {
 		t.Setenv("TABA_REVIEW_AGENT_CMD", "/bin/false")
-		spec, note := reviewConcernSpec("agy", "claude:sonnet", false)
+		spec, note := reviewConcernSpec("agy", "claude:sonnet", false, false, "standard")
 		if spec != "claude:sonnet" || !strings.Contains(note, "custom launcher (TABA_REVIEW_AGENT_CMD) runs every reviewer") {
 			t.Fatalf("custom launcher: %q %q", spec, note)
 		}
@@ -404,7 +423,7 @@ func TestReviewConcernSpec(t *testing.T) {
 	t.Run("incapable", func(t *testing.T) {
 		resetReviewAgyCapability(t)
 		fakeReviewAgy(t, "--print", "ok")
-		spec, note := reviewConcernSpec("agy", "claude:sonnet", false)
+		spec, note := reviewConcernSpec("agy", "claude:sonnet", false, false, "standard")
 		if spec != "claude:sonnet" || !strings.Contains(note, "lacks options") {
 			t.Fatalf("incapable agy: %q %q", spec, note)
 		}
@@ -416,8 +435,8 @@ func TestReviewAgyFailure(t *testing.T) {
 		output, want string
 	}{
 		{`{"status":"SUCCESS","response":"ok"}`, ""},
-		{"jetski: notice\n{\"status\":\"ERROR\",\"error\":\"quota exhausted\"}\n", "agy reported an error: quota exhausted"},
-		{`{"status":"CANCELLED"}`, "agy reported an error: status CANCELLED"},
+		{"jetski: notice\n{\"status\":\"ERROR\",\"error\":\"quota exhausted\"}\n", "agy reported a failed result"},
+		{`{"status":"CANCELLED"}`, "agy reported a failed result"},
 		{"not json", ""},
 	} {
 		err := reviewAgyFailure([]byte(tc.output))
@@ -427,16 +446,13 @@ func TestReviewAgyFailure(t *testing.T) {
 	}
 }
 
-// Only the error text of agy's failed result decides whether a usage limit
-// stopped it: the response and a successful result's text may mention limits
-// in the code under review.
-func TestReviewAgyUsageLimitFallsBackOnlyOnItsError(t *testing.T) {
+func TestReviewAgyUsageLimitIsReadOnlyFromItsError(t *testing.T) {
 	t.Setenv("TABA_REVIEW_AGENT_CMD", "")
 	for _, tc := range []struct {
 		name, result, agent, err string
 	}{
-		{"limit", `{"status":"ERROR","response":"","error":"quota exhausted"}`, "test", `unsupported review agent "test"`},
-		{"other failure", `{"status":"ERROR","response":"The rate limit check is missing","error":"bad request"}`, "agy", "agy reported an error: bad request"},
+		{"limit", `{"status":"ERROR","response":"","error":"quota exhausted"}`, "test", `no usable result from agy (agy reported a failed result; its output mentions a usage limit), test (unsupported review agent "test")`},
+		{"other failure", `{"status":"ERROR","response":"The rate limit check is missing","error":"bad request"}`, "test", `no usable result from agy (agy reported a failed result), test (unsupported review agent "test")`},
 		{"success", `{"status":"SUCCESS","response":"The quota and rate limit checks are missing","error":""}`, "agy", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -447,7 +463,8 @@ func TestReviewAgyUsageLimitFallsBackOnlyOnItsError(t *testing.T) {
 			if err := os.WriteFile(prompt, []byte("Review code."), 0644); err != nil {
 				t.Fatal(err)
 			}
-			agent, _, _, _, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: repo}, prompt, "agy: test:", time.Minute, filepath.Join(bundle, "stats.json"))
+			result, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: repo}, prompt, "agy: test:", time.Minute, filepath.Join(bundle, "stats.json"), reviewTestSteps(nil))
+			agent := result.agent
 			if agent != tc.agent || tc.err == "" && err != nil || tc.err != "" && (err == nil || err.Error() != tc.err) {
 				t.Fatalf("chain ran %q with %v; want %q with %q", agent, err, tc.agent, tc.err)
 			}
@@ -509,10 +526,6 @@ func fakeCapturedReviewAgy(t *testing.T, stdout, stderr string, exit int) (recor
 	return record
 }
 
-// Output captured from a real agy: its help passes the capability check, a
-// successful result is read as success with its usage, and a failed result
-// with exit status 1 and the error repeated on stderr fails with agy's own
-// error text rather than the exit status, and is not a usage limit.
 func TestReviewAgyCapturedOutput(t *testing.T) {
 	t.Setenv("TABA_REVIEW_AGENT_CMD", "")
 	resetReviewAgyCapability(t)
@@ -527,8 +540,8 @@ func TestReviewAgyCapturedOutput(t *testing.T) {
 		if err := os.WriteFile(prompt, []byte("Review code."), 0644); err != nil {
 			t.Fatal(err)
 		}
-		agent, _, output, stats, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: repo}, prompt, "agy: test:", time.Minute, filepath.Join(bundle, "stats.json"))
-		return agent, output, stats, err
+		result, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: repo}, prompt, "agy:", time.Minute, filepath.Join(bundle, "stats.json"), reviewTestSteps(nil))
+		return result.agent, result.output, result.stats, err
 	}
 	t.Run("success", func(t *testing.T) {
 		agent, output, stats, err := run(t)
@@ -542,7 +555,7 @@ func TestReviewAgyCapturedOutput(t *testing.T) {
 	t.Run("error", func(t *testing.T) {
 		fakeCapturedReviewAgy(t, "error.stdout", "error.stderr", 1)
 		agent, _, _, err := run(t)
-		if agent != "agy" || err == nil || !strings.HasPrefix(err.Error(), "agy reported an error: invalid model selection") {
+		if agent != "agy" || err == nil || err.Error() != "no usable result from agy (agy reported a failed result)" {
 			t.Fatalf("captured failure: %s %v", agent, err)
 		}
 	})
@@ -563,9 +576,9 @@ func TestReviewAgyRefusesBundleInsideWorktree(t *testing.T) {
 	if err := os.WriteFile(prompt, []byte("Review code."), 0644); err != nil {
 		t.Fatal(err)
 	}
-	agent, _, _, _, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: repo}, prompt, "agy:", time.Minute, filepath.Join(bundle, "stats.json"))
-	if agent != "agy" || err == nil || !strings.Contains(err.Error(), "build the bundle outside the worktree") {
-		t.Fatalf("bundle inside the worktree: %s %v", agent, err)
+	result, err := runReviewChain(context.Background(), reviewRunDirs{bundle: bundle, runner: bundle, repo: repo}, prompt, "agy:", time.Minute, filepath.Join(bundle, "stats.json"), reviewTestSteps(nil))
+	if result.agent != "agy" || err == nil || strings.Contains(err.Error(), repo) || !strings.Contains(err.Error(), "build the bundle outside the worktree") {
+		t.Fatalf("bundle inside the worktree: %s %v", result.agent, err)
 	}
 	if _, err := os.Stat(record); err == nil {
 		t.Fatal("agy ran with the bundle inside the worktree")
