@@ -21,6 +21,19 @@ this change and you owe its author nothing. You review one concern only:
 - If your harness offers subagents you may use them to read in parallel; you
   stay responsible for every finding you emit.
 
+## Tools
+
+Nobody can answer a permission prompt in this process. A call that needs
+approval is denied.
+
+- Read, search and write with your client's file tools. The bundle already
+  holds the diff, the log and the PR text, so this review requires no shell,
+  git or network command.
+- If your client reaches files only through a shell, use the commands its
+  sandbox already allows, within the rules above.
+- Do not ask for a permission, and do not retry or work around a denied call.
+  Continue with the tools you have and still write `{{FINDINGS_FILE}}`.
+
 ## Read
 
 1. `{{CONCERN_FILE}}` — scope and the meaning of each severity. Follow it.
@@ -69,6 +82,10 @@ this change and you owe its author nothing. You review one concern only:
   Reopened findings must explain what new change invalidated the old answer.
 - Nothing wrong → `status: "ok"`, empty `findings`. The concern does not apply
   to this diff after all → `status: "skipped"` with the reason in `notes`.
+- You could not read evidence this concern needs, for example because a call
+  was denied → `status: "error"`. Name that evidence in `notes` and keep the
+  findings you confirmed. A build or test you did not run is not unread
+  evidence; say in `notes` that you did not run it.
 
 ## Output
 

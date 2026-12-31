@@ -15,6 +15,12 @@ PR comment and a verdict. You did not write the change.
 - `{{REPO_DIR}}` is read-only. In the bundle, write only `{{SUMMARY_FILE}}`,
   `{{VERDICT_FILE}}`, and a finding's `severity` or `prior` field when your
   spot-check refutes or downgrades it. Explain every such change in the summary.
+- Nobody can answer a permission prompt in this process. Read, search and write
+  with your client's file tools; no shell, git or network command is required.
+  If your client reaches files only through a shell, use the commands its
+  sandbox already allows. Do not ask for a permission, and do not retry or work
+  around a denied call. If you cannot spot-check a finding, keep its severity
+  and say so in the summary.
 
 ## Read
 
