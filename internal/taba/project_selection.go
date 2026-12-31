@@ -195,7 +195,7 @@ func selectProjectMembers(p *ProjectContext, names []string, members []projectMe
 		} else {
 			refuse(name, unreadableNotMember, fmt.Errorf("%s: %w of the project at %s", name, errNotProjectMember, p.Root))
 			if p.Mode == "local" && isStandaloneAdHoc(dir) {
-				refused.hint = branding.Text("; `{{command}} init --join` at the project root makes an ad-hoc collection a member")
+				refused.hint = branding.Text("; `{{command}} init --join` inside an ad-hoc collection makes it a member")
 			}
 		}
 	}

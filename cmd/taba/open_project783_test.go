@@ -151,7 +151,7 @@ func TestCatchUpReportsARefusedList783(t *testing.T) {
 	one := filepath.Join(root, "one")
 	before := treeOf(t, root)
 	out, _, err := initCLI(t, one, "catch-up", "one", "other", "absent", "--json")
-	if err == nil || !strings.Contains(err.Error(), "init --join") {
+	if err == nil || !strings.Contains(err.Error(), "init --join` inside an ad-hoc collection makes it a member") {
 		t.Fatalf("a list with a non-member: %v", err)
 	}
 	var report taba.CatchUpReport
