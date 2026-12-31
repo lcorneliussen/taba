@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"taba.sh/taba/internal/branding"
 	"taba.sh/taba/internal/taba"
 )
 
@@ -50,7 +52,14 @@ type openItem struct {
 
 func addOpenCommand(root *cobra.Command, asJSON *bool) {
 	var opt openOptions
-	cmd := &cobra.Command{Use: "open [collection ...]", Short: "Open or repair collection workspaces in herdr or Rex", Args: cobra.ArbitraryArgs}
+	cmd := &cobra.Command{Use: "open [collection ...]", Short: "Open or repair collection workspaces in herdr or Rex", Args: cobra.ArbitraryArgs,
+		Long: branding.Text(`Open or repair the workspace of this collection, or of the named ones. At a
+project root, which is no collection, name a member:
+
+  {{command}} open one --dry-run
+
+In a project, only its members can be named. A name that is not one stops the
+command before anything is opened.`)}
 	cmd.Flags().BoolVar(&opt.All, "all", false, "Open every collection in this workspace")
 	cmd.Flags().BoolVar(&opt.List, "list", false, "Report workspace and pane state without changing it")
 	cmd.Flags().BoolVar(&opt.DryRun, "dry-run", false, "Show needed changes without making them")
@@ -104,7 +113,7 @@ func addOpenCommand(root *cobra.Command, asJSON *bool) {
 		if err != nil {
 			return err
 		}
-		c, err := taba.Discover(cwd)
+		c, err := taba.DiscoverSelection(context.Background(), cwd, taba.SelectionRequest{Command: "open", Names: args, All: opt.All, NamesOnly: true, Example: "--dry-run"})
 		if err != nil {
 			return err
 		}
@@ -230,6 +239,9 @@ func openSelectedCollections(c *taba.Context, all bool, args []string) ([]string
 			if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
 				return nil, fmt.Errorf("invalid collection name %q", name)
 			}
+		}
+		if err := c.CheckSelection(context.Background(), args); err != nil {
+			return nil, err
 		}
 		return args, nil
 	}

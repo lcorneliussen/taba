@@ -661,6 +661,10 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 	report, targets, inventoryErr := c.CatchUpInventory(opt)
 	if inventoryErr != nil {
 		report.ExitStatus = 1
+		var refused *selectionError
+		if errors.As(inventoryErr, &refused) {
+			return report, inventoryErr
+		}
 		if err := SaveCatchUpReport(&report, opt.Report); err != nil {
 			return report, fmt.Errorf("%w; report persistence failed: %v", inventoryErr, err)
 		}
@@ -704,7 +708,6 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		fetched[t.owner] = state
 		report.add("fetch", t.collection, t.repo, state, reason, "", "", "")
 	}
-	// The initiating collection's own agent is the one running this sweep.
 	self := filepath.Base(c.Collection)
 	if c.selectedAtRoot != "" {
 		self = ""

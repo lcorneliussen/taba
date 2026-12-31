@@ -281,8 +281,6 @@ func SaveCatchUpReport(report *CatchUpReport, path string) error {
 }
 
 // CatchUpInventory resolves every target before a fetch or worktree update.
-// Missing collections are reported independently, while selector typos stop
-// the entire sweep before any writes.
 func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUpTarget, error) {
 	report := c.newCatchUpReport()
 	report.GeneratedAt, report.DryRun = time.Now().UTC().Format(time.RFC3339Nano), opt.DryRun
@@ -318,21 +316,23 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 			return report, nil, fmt.Errorf("select a member collection or --all at the project root")
 		}
 		collections = []string{filepath.Base(c.Collection)}
+	} else if err := c.CheckSelection(c.resourceContext(), collections); err != nil {
+		var refused *selectionError
+		if errors.As(err, &refused) {
+			report.refuseSelection(refused)
+		}
+		return report, nil, err
 	}
 	if len(collections) == 0 {
 		return report, nil, fmt.Errorf("no collections")
 	}
 	var targets []catchUpTarget
 	for _, name := range collections {
-		if !collectionNamePattern.MatchString(name) {
+		if c.memberProject() == nil && !collectionNamePattern.MatchString(name) {
 			report.add("collection", name, "", "failed", "invalid collection name", "", "", "")
 			continue
 		}
-		target, err := c.OpenSelectedCollection(c.resourceContext(), name)
-		if errors.Is(err, errNotProjectMember) {
-			report.add("collection", name, "", "failed", unreadableNotMember, "", "", "")
-			continue
-		}
+		target, err := OpenCollectionContext(c.resourceContext(), filepath.Join(c.Workspace, name))
 		if err != nil && opt.RepairGeneratedRoots && collectionOpenFailure(err) == unreadableGeneratedRoot {
 			repaired := c.rolloutRepairGeneratedRoot(&report, name, opt)
 			if repaired == nil {

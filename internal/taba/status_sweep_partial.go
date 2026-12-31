@@ -84,8 +84,8 @@ func statusInventoryUnreadable(report CatchUpReport) []StatusUnreadable {
 		case row.Kind == "repo":
 			// Its sibling repositories are still read; this one has no owner.
 			reason = unreadableRepoOwner + " " + runtimeTextSafe(row.Repo)
-		case row.Reason == unreadableName, row.Reason == unreadableNotMember:
-			reason = row.Reason
+		case row.Reason == unreadableName:
+			reason = unreadableName
 		case strings.HasPrefix(row.Reason, catchUpOpenFailurePrefix):
 			reason = strings.TrimPrefix(row.Reason, catchUpOpenFailurePrefix)
 		}

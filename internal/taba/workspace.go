@@ -60,34 +60,6 @@ func (c *Context) WorkspaceSweepCollections() ([]string, error) {
 	return collections, nil
 }
 
-func (c *Context) selectionSweepCollections() ([]string, error) {
-	if p := c.memberProject(); p != nil {
-		return projectSweepCollections(p.Root)
-	}
-	return c.WorkspaceSweepCollections()
-}
-
-func projectSweepCollections(root string) ([]string, error) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil, err
-	}
-	var collections []string
-	for _, entry := range entries {
-		dir := filepath.Join(root, entry.Name())
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || RetiredFolder(dir) || !descriptorPresent(dir, CollectionDescriptorFile) {
-			continue
-		}
-		location, err := DiscoverLocation(dir)
-		if err == nil && (location.Project == nil || !sameCanonicalPath(location.Collection, dir) || !sameCanonicalPath(location.Project.Root, root)) {
-			continue
-		}
-		collections = append(collections, dir)
-	}
-	sort.Strings(collections)
-	return collections, nil
-}
-
 // claimsCollection reports whether a folder with a harness directory says it
 // is a collection: a collection descriptor or config directory at its root,
 // or a registry or any .git entry (a worktree link, even a broken one) in its

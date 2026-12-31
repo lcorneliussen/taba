@@ -100,7 +100,35 @@ func fakeTaba(mode string, args []string) int {
 		say(`{%q:[%s]}`, key, strings.Join(rows, ","))
 		return 0
 	}
-	fixed := mode == "healthy" || mode == "warn" || mode == "leak" || mode == "narrow"
+	preview := func(root bool) int {
+		names := []string{filepath.Base(cwd)}
+		if root {
+			names = args[1:2]
+			switch mode {
+			case "leak":
+				names = append(names, "stray")
+			case "narrow":
+				names = []string{filepath.Base(members(cwd)[0])}
+			}
+		}
+		if err := exec.Command("rex", "--autostart=false", "ls", "--json").Run(); err != nil {
+			return fail("%v", err)
+		}
+		switch mode {
+		case "starts":
+			_ = exec.Command("rex", "--autostart=false", "new", "synthetic").Run()
+		case "records":
+			_ = os.MkdirAll(filepath.Join(cwd, names[0], ".taba"), 0o755)
+			_ = os.WriteFile(filepath.Join(cwd, names[0], ".taba", "agent-runtime"), []byte("rex\n"), 0o644)
+		}
+		var rows []string
+		for _, n := range names {
+			rows = append(rows, fmt.Sprintf(`{"collection":%q,"actions":["would create workspace (wide)"]}`, n))
+		}
+		say(`{"ok":true,"data":[%s]}`, strings.Join(rows, ","))
+		return 0
+	}
+	fixed := !slices.Contains([]string{"rc7", "rc8", "hang", "noversion"}, mode)
 	cmd := strings.Join(args, " ")
 	switch {
 	case cmd == "--version":
@@ -154,6 +182,11 @@ func fakeTaba(mode string, args []string) int {
 			}
 		}
 		say("done: synthetic attach")
+	case args[0] == "open":
+		if isRoot(cwd) && (mode == "rc7" || mode == "rc8") {
+			return fail("not inside a worktree collection (harness/.harness-repos.yml not found); select an explicit collection for this command")
+		}
+		return preview(isRoot(cwd))
 	case args[0] == "status" || args[0] == "catch-up" || args[0] == "doctor" || args[0] == "svc":
 		root := isRoot(cwd)
 		switch {
@@ -292,7 +325,7 @@ func TestFakeRootSelection(t *testing.T) {
 	steps := []string{"promote/root-status", "promote/root-catch-up"}
 	t.Run("rc8", func(t *testing.T) {
 		rep, _, _, _ := runFake(t, "rc8")
-		for _, step := range steps {
+		for _, step := range append(steps, "promote/root-open") {
 			if f := findingsFor(rep, step); len(f) != 1 || f[0].Check != "known-failure" || !slices.Equal(f[0].Issues, []int{783}) {
 				t.Errorf("%s: want the known #783 failure, got %+v", step, f)
 			}
@@ -310,8 +343,20 @@ func TestFakeRootSelection(t *testing.T) {
 					t.Errorf("%s: want a #783 selection finding %q, got %+v", step, want, f)
 				}
 			}
-			if len(rep.Findings) != len(steps) {
+			if f := findingsFor(rep, "promote/root-open"); len(f) != 1 || f[0].Check != "preview" || !strings.Contains(f[0].Message, "expected only solo-b") || stepStatus(rep, "promote/root-open") != "fail" {
+				t.Errorf("promote/root-open: want a preview finding, got %+v", f)
+			}
+			if len(rep.Findings) != len(steps)+1 {
 				t.Errorf("only the root steps should fail: %+v", rep.Findings)
+			}
+		})
+	}
+	for mode, want := range map[string]string{"starts": "did more in Rex than list sessions", "records": "recorded a runtime"} {
+		t.Run(mode, func(t *testing.T) {
+			rep, code, _, _ := runFake(t, mode)
+			f := findingsFor(rep, "promote/root-open")
+			if code != exitFindings || len(f) != 1 || f[0].Check != "preview" || !slices.Equal(f[0].Issues, []int{783}) || !strings.Contains(f[0].Message, want) {
+				t.Errorf("exit %d, want %q, got %+v", code, want, f)
 			}
 		})
 	}

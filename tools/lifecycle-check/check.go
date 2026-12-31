@@ -20,6 +20,7 @@ type Step struct {
 	ID       string
 	Dir      string
 	Args     []string
+	Env      []string
 	Needs    []string
 	Doctor   bool
 	Known    []Signature
@@ -219,6 +220,7 @@ func runStep(ctx context.Context, sb *Sandbox, step Step, limit time.Duration, n
 		return 0, "", false, err
 	}
 	cmd := sb.command(sctx, dir, sb.Taba, step.Args...)
+	cmd.Env = append(cmd.Env, step.Env...)
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	ownProcessGroup(cmd)
