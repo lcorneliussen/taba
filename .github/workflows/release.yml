@@ -4,6 +4,8 @@ on:
     tags: ['v*']
 permissions:
   contents: write
+  issues: read
+  pull-requests: read
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -34,6 +36,14 @@ jobs:
           go run ./tools/release-notes check "$version"
           go test ./internal/taba -run '^TestEmbeddedReleaseNotes$'
           echo "path=$notes" >> "$GITHUB_OUTPUT"
+      - name: Check issue states for this release (#711)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -o pipefail
+          go run ./tools/forge-triage snapshot -repo "$GITHUB_REPOSITORY" -o "$RUNNER_TEMP/snapshot.json"
+          go run ./tools/forge-triage lint -snapshot "$RUNNER_TEMP/snapshot.json" -release "$RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check Homebrew tap SSH key
         env:
           HOMEBREW_TAP_SSH_PRIVATE_KEY: ${{ secrets.HOMEBREW_TAP_SSH_PRIVATE_KEY }}
@@ -53,3 +63,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_SSH_PRIVATE_KEY: ${{ secrets.HOMEBREW_TAP_SSH_PRIVATE_KEY }}
+      - name: Release aftermath, dry run (#712)
+        if: ${{ !contains(github.ref_name, '-') }}
+        continue-on-error: true
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -o pipefail
+          go run ./tools/forge-triage aftermath -snapshot "$RUNNER_TEMP/snapshot.json" "$RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"
