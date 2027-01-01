@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -32,6 +33,7 @@ type Slice struct {
 	Commit   string     `json:"commit,omitempty"`
 	MergedAt *time.Time `json:"merged_at,omitempty"`
 	Release  string     `json:"release"`
+	Evidence string     `json:"evidence,omitempty"`
 }
 
 type Source struct {
@@ -90,6 +92,10 @@ type Containment interface {
 }
 
 func BuildReleaseMap(s *Snapshot, notes []NoteRef, git Containment) (*ReleaseMap, error) {
+	return BuildReleaseMapWith(s, notes, git, nil)
+}
+
+func BuildReleaseMapWith(s *Snapshot, notes []NoteRef, git Containment, ev *Evidence) (*ReleaseMap, error) {
 	releases := ReleaseTags(s.Tags)
 	first, err := git.FirstReleases(releases)
 	if err != nil {
@@ -133,7 +139,12 @@ func BuildReleaseMap(s *Snapshot, notes []NoteRef, git Containment) (*ReleaseMap
 		if p.State != "merged" {
 			continue
 		}
-		if _, tagged := first[p.MergeCommit]; !tagged && offMain(p.BaseRef) {
+		commit, equivalent := p.MergeCommit, ""
+		if eq := ev.equivalent(p.Number); eq != nil && (commit == "" || !git.HasCommit(commit)) {
+			commit = eq.Commit
+			equivalent = fmt.Sprintf("equivalent of absent merge %s: %s", orNone(p.MergeCommit), eq.Reason)
+		}
+		if _, tagged := first[commit]; !tagged && offMain(p.BaseRef) {
 			continue
 		}
 		linked := map[int]string{}
@@ -145,11 +156,25 @@ func BuildReleaseMap(s *Snapshot, notes []NoteRef, git Containment) (*ReleaseMap
 				linked[n] = "branch"
 			}
 		}
+		manual := map[int]string{}
+		for _, l := range ev.links(p.Number) {
+			if _, ok := linked[l.Issue]; !ok {
+				linked[l.Issue] = "manual"
+				manual[l.Issue] = "manual link: " + l.Reason
+			}
+		}
 		for n, link := range linked {
-			sl := Slice{Pull: p.Number, Link: link, Branch: p.HeadRef, Commit: p.MergeCommit, MergedAt: p.MergedAt, Release: Unreleased}
-			if r, ok := first[p.MergeCommit]; ok {
+			sl := Slice{Pull: p.Number, Link: link, Branch: p.HeadRef, Commit: commit, MergedAt: p.MergedAt, Release: Unreleased}
+			var evidence []string
+			for _, e := range []string{manual[n], equivalent} {
+				if e != "" {
+					evidence = append(evidence, e)
+				}
+			}
+			sl.Evidence = strings.Join(evidence, "; ")
+			if r, ok := first[commit]; ok {
 				sl.Release = r.Name
-			} else if p.MergeCommit == "" || !git.HasCommit(p.MergeCommit) {
+			} else if commit == "" || !git.HasCommit(commit) {
 				sl.Release = ""
 			}
 			slices[n] = append(slices[n], sl)

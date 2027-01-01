@@ -1,0 +1,579 @@
+{
+  "schema": 1,
+  "repo": "example/widget",
+  "observed_at": "2026-01-24T00:00:00Z",
+  "issues": [
+    {
+      "number": 30,
+      "title": "Planning views",
+      "state": "open",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "documentation",
+        "internal-tooling"
+      ],
+      "comments": [],
+      "body": "Maintained by hand."
+    },
+    {
+      "number": 40,
+      "title": "Closed, awaiting release, in the rc",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:awaiting-release"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.3.0"
+    },
+    {
+      "number": 41,
+      "title": "Already prereleased",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:prereleased"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.3.0"
+    },
+    {
+      "number": 42,
+      "title": "No milestone yet",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:awaiting-release"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z"
+    },
+    {
+      "number": 43,
+      "title": "Several PRs, the first in an earlier release",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:awaiting-release"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z"
+    },
+    {
+      "number": 44,
+      "title": "Human target elsewhere",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:awaiting-release",
+        "planning:human"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.4.0"
+    },
+    {
+      "number": 45,
+      "title": "Human target without a milestone",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:awaiting-release",
+        "planning:human"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z"
+    },
+    {
+      "number": 46,
+      "title": "On main after the rc",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:awaiting-release"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.3.0"
+    },
+    {
+      "number": 47,
+      "title": "Merge commit absent from the checkout",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:awaiting-release"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.3.0"
+    },
+    {
+      "number": 48,
+      "title": "Linked only by a delivery comment",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:awaiting-release"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.3.0"
+    },
+    {
+      "number": 49,
+      "title": "Open with a slice in the rc",
+      "state": "open",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:in-progress"
+      ],
+      "comments": [
+        {
+          "id": "c-note",
+          "author": "example-user",
+          "body": "Delivery checkpoint: the first part is merged.\n\nRemaining:\n- the second part",
+          "created_at": "2026-01-12T00:00:00Z",
+          "updated_at": "2026-01-12T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "number": 50,
+      "title": "Open with a slice, nothing stated",
+      "state": "open",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [],
+      "comments": []
+    },
+    {
+      "number": 51,
+      "title": "Open with a release label",
+      "state": "open",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:prereleased"
+      ],
+      "comments": [],
+      "milestone": "0.3.0"
+    },
+    {
+      "number": 52,
+      "title": "Planned, not started",
+      "state": "open",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "planning:human"
+      ],
+      "comments": [],
+      "milestone": "0.3.0"
+    },
+    {
+      "number": 53,
+      "title": "Internal tooling",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "internal-tooling",
+        "status:awaiting-release"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z"
+    },
+    {
+      "number": 54,
+      "title": "Claimed while closed",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:awaiting-release"
+      ],
+      "comments": [
+        {
+          "id": "c-claim",
+          "author": "github-actions",
+          "body": "Claim: session-900. <!-- work-claim:v1 actor=1 revision=900 --> State: claimed. Expires: 2026-01-25T04:00:00Z",
+          "created_at": "2026-01-20T00:00:00Z",
+          "updated_at": "2026-01-20T00:00:00Z"
+        }
+      ],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.3.0"
+    },
+    {
+      "number": 55,
+      "title": "Shipped earlier",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.2.0"
+    },
+    {
+      "number": 56,
+      "title": "Stale label from an earlier release",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [
+        "status:prereleased"
+      ],
+      "comments": [],
+      "state_reason": "completed",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.2.0"
+    },
+    {
+      "number": 57,
+      "title": "Not planned",
+      "state": "closed",
+      "author": "example-user",
+      "created_at": "2026-01-04T00:00:00Z",
+      "updated_at": "2026-01-04T00:00:00Z",
+      "labels": [],
+      "comments": [],
+      "state_reason": "not_planned",
+      "closed_at": "2026-01-13T00:00:00Z",
+      "milestone": "0.3.0"
+    }
+  ],
+  "pulls": [
+    {
+      "number": 140,
+      "title": "Change 140",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "40-await",
+      "base_ref": "main",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        40
+      ]
+    },
+    {
+      "number": 141,
+      "title": "Change 141",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "41-pre",
+      "base_ref": "main",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        41
+      ]
+    },
+    {
+      "number": 142,
+      "title": "Change 142",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "42-nomilestone",
+      "base_ref": "main",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        42
+      ]
+    },
+    {
+      "number": 143,
+      "title": "Change 143",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-07T00:00:00Z",
+      "updated_at": "2026-01-07T00:00:00Z",
+      "merged_at": "2026-01-07T00:00:00Z",
+      "head_ref": "feature/43-start",
+      "base_ref": "main",
+      "merge_commit": "@c5",
+      "closing_issues": [
+        43
+      ]
+    },
+    {
+      "number": 144,
+      "title": "Change 144",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "43-finish",
+      "base_ref": "main",
+      "merge_commit": "@c7"
+    },
+    {
+      "number": 145,
+      "title": "Change 145",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "44-elsewhere",
+      "base_ref": "main",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        44
+      ]
+    },
+    {
+      "number": 146,
+      "title": "Change 146",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "45-human",
+      "base_ref": "main",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        45
+      ]
+    },
+    {
+      "number": 147,
+      "title": "Change 147",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-15T00:00:00Z",
+      "updated_at": "2026-01-15T00:00:00Z",
+      "merged_at": "2026-01-15T00:00:00Z",
+      "head_ref": "46-late",
+      "base_ref": "main",
+      "merge_commit": "@c8",
+      "closing_issues": [
+        46
+      ]
+    },
+    {
+      "number": 148,
+      "title": "Change 148",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "47-absent",
+      "base_ref": "main",
+      "merge_commit": "0000000000000000000000000000000000000003",
+      "closing_issues": [
+        47
+      ]
+    },
+    {
+      "number": 149,
+      "title": "Change 149",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "docs-tweak",
+      "base_ref": "main",
+      "merge_commit": "@c7"
+    },
+    {
+      "number": 150,
+      "title": "Change 150",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "49-part-one",
+      "base_ref": "main",
+      "merge_commit": "@c7"
+    },
+    {
+      "number": 151,
+      "title": "Change 151",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "50-slice",
+      "base_ref": "main",
+      "merge_commit": "@c7"
+    },
+    {
+      "number": 152,
+      "title": "Change 152",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "51-labelled",
+      "base_ref": "main",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        51
+      ]
+    },
+    {
+      "number": 153,
+      "title": "Change 153",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "53-tooling",
+      "base_ref": "main",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        53
+      ]
+    },
+    {
+      "number": 154,
+      "title": "Change 154",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-11T00:00:00Z",
+      "updated_at": "2026-01-11T00:00:00Z",
+      "merged_at": "2026-01-11T00:00:00Z",
+      "head_ref": "54-claimed",
+      "base_ref": "main",
+      "merge_commit": "@c7",
+      "closing_issues": [
+        54
+      ]
+    },
+    {
+      "number": 155,
+      "title": "Change 155",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-09T00:00:00Z",
+      "updated_at": "2026-01-09T00:00:00Z",
+      "merged_at": "2026-01-09T00:00:00Z",
+      "head_ref": "55-shipped",
+      "base_ref": "main",
+      "merge_commit": "@c6",
+      "closing_issues": [
+        55
+      ]
+    },
+    {
+      "number": 156,
+      "title": "Change 156",
+      "state": "merged",
+      "author": "example-user",
+      "created_at": "2026-01-07T00:00:00Z",
+      "updated_at": "2026-01-07T00:00:00Z",
+      "merged_at": "2026-01-07T00:00:00Z",
+      "head_ref": "56-stale",
+      "base_ref": "main",
+      "merge_commit": "@c5",
+      "closing_issues": [
+        56
+      ]
+    }
+  ],
+  "milestones": [
+    {
+      "number": 2,
+      "title": "0.2.0",
+      "state": "closed",
+      "due_on": "2026-01-10T00:00:00Z",
+      "closed_at": "2026-01-10T00:00:00Z",
+      "open_issues": 0
+    },
+    {
+      "number": 3,
+      "title": "0.3.0",
+      "state": "open",
+      "description": "Release 0.3.0.",
+      "open_issues": 2
+    },
+    {
+      "number": 4,
+      "title": "0.4.0",
+      "state": "open",
+      "open_issues": 0
+    }
+  ],
+  "labels": [
+    {
+      "name": "status:awaiting-release"
+    },
+    {
+      "name": "status:prereleased"
+    },
+    {
+      "name": "status:in-progress"
+    },
+    {
+      "name": "planning:human"
+    },
+    {
+      "name": "internal-tooling"
+    },
+    {
+      "name": "documentation"
+    }
+  ],
+  "tags": []
+}
