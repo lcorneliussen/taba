@@ -49,12 +49,16 @@ func ReadNotes(root fs.FS, repo string) ([]NoteRef, error) {
 		return nil, err
 	}
 	for _, e := range fragments {
-		m := fragmentName.FindStringSubmatch(e.Name())
-		if e.IsDir() || m == nil {
+		if e.IsDir() || !fragmentName.MatchString(e.Name()) {
 			continue
 		}
-		n, _ := strconv.Atoi(m[1])
-		refs = append(refs, NoteRef{Issue: n, File: "unreleased/" + e.Name(), Release: Unreleased, Version: Unreleased})
+		data, err := fs.ReadFile(root, "unreleased/"+e.Name())
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range fragmentIssues(e.Name(), string(data), link) {
+			refs = append(refs, NoteRef{Issue: n, File: "unreleased/" + e.Name(), Release: Unreleased, Version: Unreleased})
+		}
 	}
 	sort.SliceStable(refs, func(i, j int) bool {
 		if refs[i].Issue != refs[j].Issue {
@@ -63,6 +67,22 @@ func ReadNotes(root fs.FS, repo string) ([]NoteRef, error) {
 		return refs[i].File < refs[j].File
 	})
 	return refs, nil
+}
+
+func fragmentIssues(name, doc string, link *regexp.Regexp) []int {
+	linked := map[string]bool{}
+	for _, m := range link.FindAllStringSubmatch(doc, -1) {
+		linked[m[1]] = true
+	}
+	var issues []int
+	for i, part := range strings.Split(strings.TrimSuffix(name, ".md"), "-") {
+		n, err := strconv.Atoi(part)
+		if err != nil || (i > 0 && !linked[part]) {
+			break
+		}
+		issues = append(issues, n)
+	}
+	return issues
 }
 
 var listItem = regexp.MustCompile(`^\s*(?:[-*+]|\d+\.)\s`)

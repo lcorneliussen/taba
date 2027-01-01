@@ -142,8 +142,9 @@ func TestGhWriterCalls(t *testing.T) {
 	bin := t.TempDir()
 	log := filepath.Join(bin, "calls")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\ncase \"$*\" in\n" +
-		"*'issues/15 --jq'*) printf 'open\\nstatus:awaiting-release\\nbug\\n' ;;\n" +
-		"*comments?per_page=100*) printf 'first\\nsecond\\n' ;;\n" +
+		"*'issues/15 --jq'*) printf '%s' '{\"state\":\"open\",\"state_reason\":\"\",\"labels\":[\"status:awaiting-release\",\"bug\"]}' ;;\n" +
+		"*comments?per_page=100*) printf '%s\\n' '{\"body\":\"Delivery checkpoint\\n\\nRemaining:\\n- docs\"}' '{\"body\":\"second\"}' ;;\n" +
+		"*'issues?milestone=3&state=open'*) printf '8\\n9\\n' ;;\n" +
 		"*'milestones/3 --jq'*) printf 'open\\n' ;;\n" +
 		"*DELETE*) echo 'HTTP 404: Label does not exist' >&2; exit 1 ;;\n" +
 		"esac\n"
@@ -152,9 +153,12 @@ func TestGhWriterCalls(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	w := ghWriter{repo: "example/widget"}
-	open, labels, comments, err := w.IssueState(15)
-	if err != nil || !open || strings.Join(labels, ",") != "status:awaiting-release,bug" || !strings.Contains(comments[0], "second") {
-		t.Fatalf("IssueState = %v %v %q %v", open, labels, comments, err)
+	issue, err := w.IssueState(15)
+	if err != nil || !issue.Open() || strings.Join(issue.Labels, ",") != "status:awaiting-release,bug" || len(issue.Comments) != 2 || issue.Comments[1].Body != "second" || !issue.Unfinished() {
+		t.Fatalf("IssueState = %+v %v", issue, err)
+	}
+	if held, err := w.MilestoneOpenIssues(3); err != nil || len(held) != 2 || held[1] != 9 {
+		t.Fatalf("MilestoneOpenIssues = %v %v", held, err)
 	}
 	if open, err := w.MilestoneOpen(3); err != nil || !open {
 		t.Fatalf("MilestoneOpen = %v %v", open, err)
@@ -201,13 +205,22 @@ func (f *fakeForge) do(call string) error {
 	return nil
 }
 
-func (f *fakeForge) IssueState(n int) (bool, []string, []string, error) {
-	i := f.s.Issue(n)
-	var bodies []string
-	for _, c := range i.Comments {
-		bodies = append(bodies, c.Body)
+func (f *fakeForge) IssueState(n int) (*Issue, error) {
+	i := *f.s.Issue(n)
+	i.Labels = append([]string(nil), i.Labels...)
+	return &i, nil
+}
+
+func (f *fakeForge) MilestoneOpenIssues(number int) ([]int, error) {
+	var open []int
+	for _, m := range f.s.Milestones {
+		for _, i := range f.s.Issues {
+			if m.Number == number && i.Milestone == m.Title && i.Open() {
+				open = append(open, i.Number)
+			}
+		}
 	}
-	return i.Open(), append([]string(nil), i.Labels...), bodies, nil
+	return open, nil
 }
 
 func (f *fakeForge) Comment(n int, body string) error {

@@ -9,7 +9,6 @@ import (
 	"os"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -290,6 +289,9 @@ func Completion(e *Entry) (Release, bool) {
 	}
 	if last == nil && e.Notes != nil && e.Forge == nil {
 		for _, f := range e.Notes.Files {
+			if strings.HasPrefix(f, Unreleased+"/") {
+				continue
+			}
 			r, ok := ParseNoteVersion(strings.TrimSuffix(f, ".md"))
 			if !ok {
 				return Release{}, false
@@ -630,9 +632,10 @@ func LintOffline(root fs.FS, repo string, only []string, s *Snapshot, cfg *LintC
 			l.add(Finding{Check: "fragment-issue", File: file, Message: fmt.Sprintf("named after #%s but does not link that issue", n), Fix: "link the issue, or rename the fragment after the issue it links"})
 		}
 		if s != nil && linksIssue {
-			num, _ := strconv.Atoi(n)
-			if s.Issue(num) == nil {
-				l.add(Finding{Check: "fragment-unknown", File: file, Message: fmt.Sprintf("#%s is not an issue of %s", n, s.Repo), Fix: "rename it after an existing issue"})
+			for _, num := range fragmentIssues(name, string(data), issueLink) {
+				if s.Issue(num) == nil {
+					l.add(Finding{Check: "fragment-unknown", File: file, Message: fmt.Sprintf("#%d is not an issue of %s", num, s.Repo), Fix: "rename it after an existing issue"})
+				}
 			}
 		}
 	}

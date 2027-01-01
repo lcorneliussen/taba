@@ -1,8 +1,12 @@
 package main
 
 import (
+	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func rcNote(issue int) NoteRef {
@@ -170,5 +174,102 @@ func TestAftermathLeavesPartialWorkOpen(t *testing.T) {
 				t.Error("the partial issue was closed")
 			}
 		})
+	}
+}
+
+func TestApplyLeavesWhatChangedSinceThePlan(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*Snapshot)
+		issue  int
+		report string
+	}{
+		"remaining work was stated": {func(s *Snapshot) {
+			comment(s.Issue(15), 17, "Delivery checkpoint: one part is merged.\n\nRemaining:\n- docs")
+		}, 15, "#15 changed since the plan: it is open with work remaining"},
+		"work resumed": {func(s *Snapshot) {
+			s.Issue(15).Labels = append(s.Issue(15).Labels, labelInProgress)
+		}, 15, "#15 changed since the plan: it is open with work remaining"},
+		"the release label was removed": {func(s *Snapshot) {
+			s.Issue(15).Labels = nil
+		}, 15, "#15 changed since the plan: it is open with work remaining"},
+		"closed as not planned": {func(s *Snapshot) {
+			s.Issue(15).State, s.Issue(15).StateReason = "closed", "not_planned"
+		}, 15, "#15 changed since the plan: it is closed as not_planned"},
+		"an open issue joined the milestone": {func(s *Snapshot) {
+			s.Issue(16).Milestone = "0.3.0"
+		}, 16, "milestone 0.3.0 changed since the plan: it holds open issues #16"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, repo := aftermathFixture(t)
+			a := planFixture(t, s, repo, "0.3.0")
+			tc.change(s)
+			w := &fakeForge{s: s}
+			_, err := ApplyAftermath(a, w)
+			if err == nil || !strings.Contains(err.Error(), tc.report) {
+				t.Errorf("err = %v, want %q", err, tc.report)
+			}
+			for _, call := range w.calls {
+				if strings.HasPrefix(call, "close milestone") || strings.Contains(call, "#"+strconv.Itoa(tc.issue)) {
+					t.Errorf("wrote %q", call)
+				}
+			}
+		})
+	}
+}
+
+func TestRetainedFragmentKeepsNotesOnlyCompletion(t *testing.T) {
+	fragment := NoteRef{Issue: 1, File: "unreleased/1-x.md", Release: Unreleased, Version: Unreleased}
+	w := newWorld()
+	w.issue(1, "closed", "1.1.0")
+	w.notes = []NoteRef{rcNote(1), fragment}
+	if done, ok := Completion(stateReleaseMap(t, w).Entry(1)); !ok || done.Name != "v1.1.0-rc.1" {
+		t.Errorf("completion = %+v %t, want v1.1.0-rc.1", done, ok)
+	}
+	if f := has(w.lint(t), "release-label"); f == nil || f.Fix != "label "+labelPrereleased {
+		t.Errorf("release-label = %+v", f)
+	}
+	w.notes = []NoteRef{fragment}
+	if done, ok := Completion(stateReleaseMap(t, w).Entry(1)); ok {
+		t.Errorf("a fragment alone completed the issue in %s", done.Name)
+	}
+}
+
+func TestFragmentNamedAfterSeveralIssues(t *testing.T) {
+	both := "- **x** ([#5](https://github.com/example/widget/issues/5), [#6](https://github.com/example/widget/issues/6)).\n"
+	fsys := fstest.MapFS{
+		"unreleased/5-6-x.md":         {Data: []byte(both)},
+		"unreleased/7-3-way-merge.md": fragment("7", "issues"),
+	}
+	refs, err := ReadNotes(fsys, "example/widget")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	for _, r := range refs {
+		got = append(got, r.Issue)
+	}
+	if !slices.Equal(got, []int{5, 6, 7}) {
+		t.Errorf("issues = %v, want 5, 6 and 7 but not 3", got)
+	}
+	w := newWorld()
+	w.issue(5, "open", "1.1.0")
+	w.issue(7, "open", "1.1.0")
+	w.withSnap, w.offline = true, fsys
+	if f := has(w.lint(t), "fragment-unknown"); f == nil || !strings.Contains(f.Message, "#6") {
+		t.Errorf("fragment-unknown = %+v, want #6", f)
+	}
+}
+
+func TestSnapshotRefusesTruncatedConnections(t *testing.T) {
+	issue := `{"repository":{"issues":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":1,"state":"OPEN","labels":{"pageInfo":{"hasNextPage":%t},"nodes":[]},"comments":{"nodes":[]},"timelineItems":{"pageInfo":{"hasNextPage":%t},"nodes":[]}}]}}}`
+	pull := `{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":3,"state":"OPEN","closingIssuesReferences":{"pageInfo":{"hasNextPage":true},"nodes":[]}}]}}}`
+	for want, pages := range map[string]map[string][]string{
+		"issue #1 has more than 100 labels":               {"issues(first:50": {fmt.Sprintf(issue, true, false)}},
+		"labels or close and reopen events":               {"issues(first:50": {fmt.Sprintf(issue, false, true)}},
+		"pull request #3 closes more than 100 issues; th": {"issues(first:50": {fmt.Sprintf(issue, false, false)}, "pullRequests(": {pull}},
+	} {
+		if _, err := TakeSnapshot(&fakeGraphQL{t: t, pages: pages}, Git{}, "example/widget", fixedNow()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
 	}
 }

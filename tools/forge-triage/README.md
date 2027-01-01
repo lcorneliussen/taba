@@ -101,7 +101,9 @@ go run ./tools/forge-triage aftermath -apply 0.2.12              # writes; takes
   completed, between the comment and the label removal, so a rerun after a
   failed write finishes the job. An open issue that carries
   `status:in-progress`, or whose last delivery note has a `Remaining:` list, is
-  never closed, whatever other label it has.
+  never closed, whatever other label it has. `-apply` rereads each issue and
+  the milestone before writing: one that changed since the plan is left as it
+  is and reported, and the milestone stays open.
 - **Still open in the milestone**: each with a proposal, the next open version
   milestone or none. Nothing is moved; an issue labelled `planning:human`
   needs a human decision.

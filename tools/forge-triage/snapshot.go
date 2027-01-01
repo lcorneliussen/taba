@@ -94,13 +94,15 @@ type gqlIssue struct {
 		Title string `json:"title"`
 	} `json:"milestone"`
 	Labels struct {
-		Nodes []struct {
+		PageInfo pageInfo `json:"pageInfo"`
+		Nodes    []struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
 	Comments      gqlComments `json:"comments"`
 	TimelineItems struct {
-		Nodes []struct {
+		PageInfo pageInfo `json:"pageInfo"`
+		Nodes    []struct {
 			Typename    string    `json:"__typename"`
 			CreatedAt   time.Time `json:"createdAt"`
 			StateReason string    `json:"stateReason"`
@@ -110,16 +112,16 @@ type gqlIssue struct {
 
 const issuesQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){issues(first:50,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
 number title state stateReason author{login} createdAt updatedAt closedAt body
-milestone{title} labels(first:50){nodes{name}}
+milestone{title} labels(first:100){pageInfo{hasNextPage} nodes{name}}
 comments(first:100){pageInfo{hasNextPage endCursor} nodes{id author{login} body createdAt updatedAt}}
-timelineItems(first:50,itemTypes:[CLOSED_EVENT,REOPENED_EVENT]){nodes{__typename ... on ClosedEvent{createdAt stateReason} ... on ReopenedEvent{createdAt}}}
+timelineItems(first:100,itemTypes:[CLOSED_EVENT,REOPENED_EVENT]){pageInfo{hasNextPage} nodes{__typename ... on ClosedEvent{createdAt stateReason} ... on ReopenedEvent{createdAt}}}
 }}}}`
 
 const commentsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id author{login} body createdAt updatedAt}}}}}`
 
 const pullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
 number title state isDraft author{login} createdAt updatedAt mergedAt headRefName baseRefName isCrossRepository mergeCommit{oid}
-closingIssuesReferences(first:25){nodes{number}}
+closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number}}
 }}}}`
 
 const milestonesQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){milestones(first:100,after:$after,states:[OPEN,CLOSED]){pageInfo{hasNextPage endCursor} nodes{
@@ -188,7 +190,8 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 							OID string `json:"oid"`
 						} `json:"mergeCommit"`
 						ClosingIssuesReferences struct {
-							Nodes []struct {
+							PageInfo pageInfo `json:"pageInfo"`
+							Nodes    []struct {
 								Number int `json:"number"`
 							} `json:"nodes"`
 						} `json:"closingIssuesReferences"`
@@ -207,6 +210,9 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 			}
 			if n.MergeCommit != nil {
 				p.MergeCommit = n.MergeCommit.OID
+			}
+			if n.ClosingIssuesReferences.PageInfo.HasNextPage {
+				return nil, fmt.Errorf("pull request #%d closes more than 100 issues; the snapshot would be incomplete", n.Number)
 			}
 			for _, c := range n.ClosingIssuesReferences.Nodes {
 				p.ClosingIssues = append(p.ClosingIssues, c.Number)
@@ -282,6 +288,9 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 }
 
 func convertIssue(api GraphQL, owner, name string, n gqlIssue) (Issue, error) {
+	if n.Labels.PageInfo.HasNextPage || n.TimelineItems.PageInfo.HasNextPage {
+		return Issue{}, fmt.Errorf("issue #%d has more than 100 labels or close and reopen events; the snapshot would be incomplete", n.Number)
+	}
 	issue := Issue{
 		Number: n.Number, Title: n.Title, State: strings.ToLower(n.State), StateReason: strings.ToLower(n.StateReason),
 		Author: login(n.Author), CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, ClosedAt: n.ClosedAt, Body: n.Body,

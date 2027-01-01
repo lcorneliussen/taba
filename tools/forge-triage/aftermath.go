@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -291,11 +292,12 @@ func WriteAftermath(w io.Writer, a *Aftermath, applied bool) {
 }
 
 type ForgeWriter interface {
-	IssueState(n int) (open bool, labels []string, comments []string, err error)
+	IssueState(n int) (*Issue, error)
 	Comment(n int, body string) error
 	RemoveLabel(n int, label string) error
 	CloseIssue(n int) error
 	MilestoneOpen(number int) (bool, error)
+	MilestoneOpenIssues(number int) ([]int, error)
 	CloseMilestone(number int, due time.Time) error
 }
 
@@ -303,30 +305,38 @@ func ApplyAftermath(a *Aftermath, w ForgeWriter) (int, error) {
 	writes := 0
 	var errs []error
 	for _, c := range a.Close {
-		open, labels, comments, err := w.IssueState(c.Issue)
+		issue, err := w.IssueState(c.Issue)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("#%d: %w", c.Issue, err))
 			continue
 		}
 		marker := fmt.Sprintf(aftermathMarker, a.Tag)
 		commented := false
-		for _, body := range comments {
-			commented = commented || strings.Contains(body, marker)
+		for _, comment := range issue.Comments {
+			commented = commented || strings.Contains(comment.Body, marker)
 		}
 		var release []string
 		for _, l := range []string{labelAwaitingRelease, labelPrereleased} {
-			if containsString(labels, l) {
+			if issue.HasLabel(l) {
 				release = append(release, l)
 			}
 		}
-		if !commented && (open || len(release) > 0) {
+		if issue.Unfinished() {
+			errs = append(errs, fmt.Errorf("#%d changed since the plan: it is open with work remaining; left as it is", c.Issue))
+			continue
+		}
+		if !issue.Open() && len(release) > 0 && issue.StateReason != "" && issue.StateReason != "completed" {
+			errs = append(errs, fmt.Errorf("#%d changed since the plan: it is closed as %s; left as it is", c.Issue, issue.StateReason))
+			continue
+		}
+		if !commented && (issue.Open() || len(release) > 0) {
 			if err := w.Comment(c.Issue, c.Comment); err != nil {
 				errs = append(errs, fmt.Errorf("#%d comment: %w", c.Issue, err))
 				continue
 			}
 			writes++
 		}
-		if open {
+		if issue.Open() {
 			if err := w.CloseIssue(c.Issue); err != nil {
 				errs = append(errs, fmt.Errorf("#%d close: %w", c.Issue, err))
 				continue
@@ -343,9 +353,15 @@ func ApplyAftermath(a *Aftermath, w ForgeWriter) (int, error) {
 	}
 	if len(errs) == 0 && a.Milestone != nil && a.Milestone.Close {
 		open, err := w.MilestoneOpen(a.Milestone.Number)
+		var held []int
+		if err == nil && open {
+			held, err = w.MilestoneOpenIssues(a.Milestone.Number)
+		}
 		switch {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("milestone %s: %w", a.Milestone.Title, err))
+		case len(held) > 0:
+			errs = append(errs, fmt.Errorf("milestone %s changed since the plan: it holds open issues %s; left open", a.Milestone.Title, issueList(held)))
 		case open:
 			if err := w.CloseMilestone(a.Milestone.Number, a.Milestone.DueOn); err != nil {
 				errs = append(errs, fmt.Errorf("milestone %s: %w", a.Milestone.Title, err))
@@ -372,18 +388,29 @@ func (g ghWriter) api(method, endpoint string, extra ...string) ([]byte, error) 
 	return out, nil
 }
 
-func (g ghWriter) IssueState(n int) (bool, []string, []string, error) {
-	issue := fmt.Sprintf("repos/%s/issues/%d", g.repo, n)
-	out, err := g.api("GET", issue, "--jq", `.state + "\n" + ([.labels[].name] | join("\n"))`)
+func (g ghWriter) IssueState(n int) (*Issue, error) {
+	endpoint := fmt.Sprintf("repos/%s/issues/%d", g.repo, n)
+	out, err := g.api("GET", endpoint, "--jq", `{state, state_reason: (.state_reason // ""), labels: [.labels[].name]}`)
 	if err != nil {
-		return false, nil, nil, err
+		return nil, err
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	comments, err := g.api("GET", issue+"/comments?per_page=100", "--paginate", "--jq", ".[].body")
+	issue := &Issue{Number: n}
+	if err := json.Unmarshal(out, issue); err != nil {
+		return nil, fmt.Errorf("%s: %w", endpoint, err)
+	}
+	out, err = g.api("GET", endpoint+"/comments?per_page=100", "--paginate", "--jq", ".[] | {body: (.body // \"\")}")
 	if err != nil {
-		return false, nil, nil, err
+		return nil, err
 	}
-	return lines[0] == "open", lines[1:], []string{string(comments)}, nil
+	for d := json.NewDecoder(bytes.NewReader(out)); ; {
+		var c Comment
+		if err := d.Decode(&c); errors.Is(err, io.EOF) {
+			return issue, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("%s comments: %w", endpoint, err)
+		}
+		issue.Comments = append(issue.Comments, c)
+	}
 }
 
 func (g ghWriter) Comment(n int, body string) error {
@@ -407,6 +434,22 @@ func (g ghWriter) MilestoneOpen(number int) (bool, error) {
 		return false, err
 	}
 	return strings.TrimSpace(string(out)) == "open", nil
+}
+
+func (g ghWriter) MilestoneOpenIssues(number int) ([]int, error) {
+	out, err := g.api("GET", fmt.Sprintf("repos/%s/issues?milestone=%d&state=open&per_page=100", g.repo, number), "--paginate", "--jq", ".[] | select(.pull_request == null) | .number")
+	if err != nil {
+		return nil, err
+	}
+	var open []int
+	for _, field := range strings.Fields(string(out)) {
+		n, err := strconv.Atoi(field)
+		if err != nil {
+			return nil, fmt.Errorf("open issues of milestone %d: %w", number, err)
+		}
+		open = append(open, n)
+	}
+	return open, nil
 }
 
 func (g ghWriter) CloseMilestone(number int, due time.Time) error {

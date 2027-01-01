@@ -206,7 +206,7 @@ func TestSnapshotPaginates(t *testing.T) {
 		"milestones(": {
 			`{"repository":{"milestones":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":1,"title":"0.2.0","state":"OPEN","issues":{"totalCount":1}}]}}}`,
 		},
-		"labels(first:100": {
+		"labels(first:100,after": {
 			`{"repository":{"labels":{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"bug","color":"d73a4a"}]}}}`,
 		},
 	}}
