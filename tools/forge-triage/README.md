@@ -18,8 +18,8 @@ go run ./tools/forge-triage report -snapshot "$now" -milestone 0.2.12
 `snapshot` reads the forge through `gh api graphql`. Every other command
 works from a snapshot file, the release notes and the checkout's Git history,
 so it gives the same answer for the same inputs. The exceptions are
-`release-update`, `pr-sync` and `aftermath` without `-snapshot`: they take their own
-snapshot. Only their `-apply` writes to the forge.
+`release-update`, `pr-sync` and `aftermath` without `-snapshot`: they take
+their own snapshot. Only their `-apply` writes to the forge.
 
 ## Commands
 
@@ -218,9 +218,10 @@ run. The digest covers the scope, every change and the state it was derived
 from. It plans again from a fresh snapshot with verified tags and stops before
 any write if the digest differs. Before writing to a pull request it reads it
 again, with its links and the issues the change was derived from, and leaves it
-as it is if any of them changed or another writer holds its work claim. The dry
-run does not read the claims of pull requests. The run then exits non-zero; review a
-new dry run to finish. Applying a plan twice writes nothing the second time.
+as it is if any of them changed or another writer holds its work claim. The
+apply run then exits non-zero; review a new dry run to finish. Applying a plan
+twice writes nothing the second time. The dry run does not read the claims of
+pull requests.
 
 **Backfill** is a run with scope `merged`, in the same two steps.
 
@@ -330,7 +331,7 @@ It runs in these places:
 | `milestone-state` | 9 | error | A version's milestone is open until its stable tag is published. |
 | `milestone-description` | 10 | warning | A prereleased milestone's description names its latest prerelease. |
 | `internal-tooling-milestone` | 12 | warning | An internal-tooling issue carries no version milestone. |
-| `pull-milestone` | 13 | error | A merged PR has the milestone of the first release that contains it, an open PR that of its issues, an internal-tooling PR none (an open PR warns). |
+| `pull-milestone` | 13 | error | A merged PR has the milestone of the first release that contains it, or of the version main is building while it is in none, an open PR that of its issues, an internal-tooling PR none (an open PR warns). |
 | `pull-labels` | 13 | error | A PR carries internal-tooling when all its issues do, and no status:* or planning:* label (an open PR warns). |
 | `pull-undecided` | 13 | warning | A PR's milestone can be derived: its issues agree, and its merge commit and milestone exist. |
 | `release-milestone` | 2 | error | Every issue the tag's release notes deliver has the tag's version as milestone; a stable note names no unfinished issue (an rc warns). |

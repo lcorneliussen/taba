@@ -201,7 +201,7 @@ func TestSnapshotPaginates(t *testing.T) {
 			`{"repository":{"issue":{"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"x2","author":{"login":"b"},"authorAssociation":"MEMBER","body":"second","createdAt":"2026-01-03T00:00:00Z","updatedAt":"2026-01-03T00:00:00Z"}]}}}}`,
 		},
 		"pullRequests(": {
-			`{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":3,"title":"Three","state":"MERGED","author":{"login":"a"},"createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","mergedAt":"2026-01-02T00:00:00Z","headRefName":"2-two","baseRefName":"main","mergeCommit":{"oid":"abc"},"body":"Refs #1","milestone":{"title":"0.2.0"},"labels":{"nodes":[{"name":"internal-tooling"}]},"closingIssuesReferences":{"nodes":[{"number":2}]}}]}}}`,
+			`{"repository":{"nameWithOwner":"example/widget","pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":3,"title":"Three","state":"MERGED","author":{"login":"a"},"createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","mergedAt":"2026-01-02T00:00:00Z","headRefName":"2-two","baseRefName":"main","mergeCommit":{"oid":"abc"},"body":"Refs #1","milestone":{"title":"0.2.0"},"labels":{"nodes":[{"name":"internal-tooling"}]},"closingIssuesReferences":{"nodes":[{"number":7,"repository":{"nameWithOwner":"other/widget"}},{"number":2,"repository":{"nameWithOwner":"example/widget"}}]}}]}}}`,
 		},
 		"milestones(": {
 			`{"repository":{"milestones":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":1,"title":"0.2.0","state":"OPEN","issues":{"totalCount":1}}]}}}`,

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 
@@ -120,10 +121,10 @@ timelineItems(first:100,itemTypes:[CLOSED_EVENT,REOPENED_EVENT]){pageInfo{hasNex
 
 const commentsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id author{login} authorAssociation body createdAt updatedAt}}}}}`
 
-const pullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
+const pullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){nameWithOwner pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
 number title state isDraft author{login} createdAt updatedAt mergedAt headRefName baseRefName isCrossRepository mergeCommit{oid} body
 milestone{title} labels(first:100){pageInfo{hasNextPage} nodes{name}}
-closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number}}
+closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}
 }}}}`
 
 const milestonesQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){milestones(first:100,after:$after,states:[OPEN,CLOSED]){pageInfo{hasNextPage endCursor} nodes{
@@ -131,6 +132,27 @@ number title state description dueOn closedAt issues(states:[OPEN]){totalCount}
 }}}}`
 
 const labelsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){labels(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name description color}}}}`
+
+type closingIssues struct {
+	PageInfo pageInfo `json:"pageInfo"`
+	Nodes    []struct {
+		Number     int `json:"number"`
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+		} `json:"repository"`
+	} `json:"nodes"`
+}
+
+func (c closingIssues) in(repo string) []int {
+	var out []int
+	for _, n := range c.Nodes {
+		if n.Repository.NameWithOwner == repo {
+			out = append(out, n.Number)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
 
 func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, error) {
 	owner, name, ok := strings.Cut(repo, "/")
@@ -174,7 +196,8 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 	for after := ""; ; {
 		var out struct {
 			Repository struct {
-				PullRequests struct {
+				NameWithOwner string `json:"nameWithOwner"`
+				PullRequests  struct {
 					PageInfo pageInfo `json:"pageInfo"`
 					Nodes    []struct {
 						Number      int        `json:"number"`
@@ -201,12 +224,7 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 								Name string `json:"name"`
 							} `json:"nodes"`
 						} `json:"labels"`
-						ClosingIssuesReferences struct {
-							PageInfo pageInfo `json:"pageInfo"`
-							Nodes    []struct {
-								Number int `json:"number"`
-							} `json:"nodes"`
-						} `json:"closingIssuesReferences"`
+						ClosingIssuesReferences closingIssues `json:"closingIssuesReferences"`
 					} `json:"nodes"`
 				} `json:"pullRequests"`
 			} `json:"repository"`
@@ -236,9 +254,7 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 			if n.ClosingIssuesReferences.PageInfo.HasNextPage {
 				return nil, fmt.Errorf("pull request #%d closes more than 100 issues; the snapshot would be incomplete", n.Number)
 			}
-			for _, c := range n.ClosingIssuesReferences.Nodes {
-				p.ClosingIssues = append(p.ClosingIssues, c.Number)
-			}
+			p.ClosingIssues = n.ClosingIssuesReferences.in(out.Repository.NameWithOwner)
 			s.Pulls = append(s.Pulls, p)
 		}
 		if !out.Repository.PullRequests.PageInfo.HasNextPage {

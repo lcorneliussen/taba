@@ -671,7 +671,7 @@ func TestReferences(t *testing.T) {
 func TestGhWriterPullRequestCalls(t *testing.T) {
 	bin := t.TempDir()
 	log := filepath.Join(bin, "calls")
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+log+"\ncase \"$*\" in *graphql*) echo '{\"data\":{\"repository\":{\"pullRequest\":{\"closingIssuesReferences\":{\"nodes\":[{\"number\":9},{\"number\":4}]}}}}}' ;; esac\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+log+"\ncase \"$*\" in *graphql*) echo '{\"data\":{\"repository\":{\"nameWithOwner\":\"example/widget\",\"pullRequest\":{\"closingIssuesReferences\":{\"nodes\":[{\"number\":9,\"repository\":{\"nameWithOwner\":\"example/widget\"}},{\"number\":5,\"repository\":{\"nameWithOwner\":\"other/widget\"}},{\"number\":4,\"repository\":{\"nameWithOwner\":\"example/widget\"}}]}}}}}' ;; esac\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

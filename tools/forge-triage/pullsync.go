@@ -492,19 +492,15 @@ type PullWriter interface {
 	ClearIssueMilestone(n int) error
 }
 
-const closingQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number}}}}}`
+const closingQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}}}}`
 
 func (g ghWriter) ClosingIssues(n int) ([]int, error) {
 	owner, name, _ := strings.Cut(g.repo, "/")
 	var out struct {
 		Repository struct {
-			PullRequest struct {
-				ClosingIssuesReferences struct {
-					PageInfo pageInfo `json:"pageInfo"`
-					Nodes    []struct {
-						Number int `json:"number"`
-					} `json:"nodes"`
-				} `json:"closingIssuesReferences"`
+			NameWithOwner string `json:"nameWithOwner"`
+			PullRequest   struct {
+				ClosingIssuesReferences closingIssues `json:"closingIssuesReferences"`
 			} `json:"pullRequest"`
 		} `json:"repository"`
 	}
@@ -515,12 +511,7 @@ func (g ghWriter) ClosingIssues(n int) ([]int, error) {
 	if refs.PageInfo.HasNextPage {
 		return nil, fmt.Errorf("pull request #%d closes more than 100 issues", n)
 	}
-	var closing []int
-	for _, c := range refs.Nodes {
-		closing = append(closing, c.Number)
-	}
-	sort.Ints(closing)
-	return closing, nil
+	return refs.in(out.Repository.NameWithOwner), nil
 }
 
 func ApplyPullSync(y *PullSync, w PullWriter, now time.Time, leases map[string]bool) (int, error) {
