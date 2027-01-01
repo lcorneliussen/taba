@@ -853,6 +853,9 @@ func TestReleaseUpdateWritesOnlyTheReviewedDigest(t *testing.T) {
 		if (err == nil) != tc.ok || !strings.Contains(calls, tc.call) || tc.call == "" && calls != "" || summary != tc.summary {
 			t.Errorf("%s: %v\n%s\nsummary %q", name, err, calls, summary)
 		}
+		if collect := "bash tools/release-workflow/issues.sh 0.2.12-rc.9 published "; tc.step != apply && (!strings.Contains(calls, collect) || !strings.Contains(calls, "/issues  "+leaseID+"\n")) {
+			t.Errorf("%s: the facts are not those of the published release under the given lease:\n%s", name, calls)
+		}
 		if tc.job == "plan" && (output == "action=apply\n") != tc.ok {
 			t.Errorf("%s: outputs %q", name, output)
 		}
