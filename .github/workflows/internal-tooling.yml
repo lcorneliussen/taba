@@ -1,0 +1,41 @@
+name: Internal tooling
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+concurrency:
+  group: internal-tooling-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  paths:
+    name: 'Tooling paths (#753)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the policy and the check from the default branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          filter: 'blob:none'
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - name: Compare the pull request with the tooling allowlist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --quiet --no-tags --filter=blob:none origin "$HEAD_SHA"
+          report="$RUNNER_TEMP/internal-tooling.txt"
+          code=0
+          python3 -I -B tools/ci/internal_tooling.py --pr "$PR" --head "$HEAD_SHA" > "$report" || code=$?
+          cat "$report"
+          { echo '```'; cat "$report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '^warning: ' "$report"; then
+            echo "::warning title=internal-tooling::Only tooling paths changed, but the label is missing. See the job summary."
+          fi
+          exit "$code"
