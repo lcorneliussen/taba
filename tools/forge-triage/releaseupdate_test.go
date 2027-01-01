@@ -192,7 +192,7 @@ func TestReleaseUpdateApplyRCTwiceIsSafe(t *testing.T) {
 		t.Fatalf("first apply: %d writes\n%s", n, strings.Join(w.calls, "\n"))
 	}
 	ms := f.s.Milestone("0.3.0")
-	if !strings.Contains(ms.Description, "Latest prerelease: v0.3.0-rc.1") || !strings.Contains(ms.Description, "9 closed (4 prereleased, 4 awaiting release), 2 open") {
+	if !strings.Contains(ms.Description, "Latest prerelease: v0.3.0-rc.1") || !strings.Contains(ms.Description, "9 closed (4 prereleased, 4 awaiting release), 3 open") {
 		t.Errorf("description:\n%s", ms.Description)
 	}
 	m, err := BuildReleaseMap(f.s, nil, Git{Dir: f.repo})
@@ -220,7 +220,7 @@ func TestReleaseUpdateApplyRCTwiceIsSafe(t *testing.T) {
 }
 
 func closeMilestoneFixture(f updateFixture) {
-	for _, n := range []int{51, 52} {
+	for _, n := range []int{51, 52, 58} {
 		f.s.Issue(n).Milestone = "0.4.0"
 	}
 }
@@ -322,6 +322,82 @@ func TestReleaseUpdateLeavesItemsThatChangedSinceThePlan(t *testing.T) {
 	}
 }
 
+func TestReleaseUpdateRCAfterTheStableReleaseIsRefused(t *testing.T) {
+	f := releaseFixture(t, true)
+	m, err := BuildReleaseMap(f.s, nil, Git{Dir: f.repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanReleaseUpdate(f.s, m, Git{Dir: f.repo}, "v0.3.0-rc.1", UpdateOptions{Views: 30, Now: fixedNow()}); err == nil || !strings.Contains(err.Error(), "v0.3.0 is published, so it supersedes v0.3.0-rc.1") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestReleaseUpdateLeavesAnIssueClosedAsNotPlanned(t *testing.T) {
+	f := releaseFixture(t, true)
+	u := f.plan(t, "v0.3.0", nil, nil)
+	f.s.Issue(40).StateReason = "not_planned"
+	w := &fakeForge{s: f.s}
+	_, err := ApplyReleaseUpdate(u, w, fixedNow(), nil)
+	if err == nil || !strings.Contains(err.Error(), "#40 changed since the plan (closed as not_planned)") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, c := range w.calls {
+		if strings.Contains(c, "#40") {
+			t.Errorf("wrote to an issue closed as not planned: %s", c)
+		}
+	}
+}
+
+func TestReleaseUpdateGuardsTheMilestoneAndViewsOnTheirOwn(t *testing.T) {
+	t.Run("views edited", func(t *testing.T) {
+		f := releaseFixture(t, false)
+		u := f.plan(t, "v0.3.0-rc.1", nil, nil)
+		f.s.Issue(30).Body = "Edited by hand after the plan."
+		w := &fakeForge{s: f.s}
+		_, err := ApplyReleaseUpdate(u, w, fixedNow(), nil)
+		if err == nil || !strings.Contains(err.Error(), "#30: the body changed since the plan") || f.s.Issue(30).Body != "Edited by hand after the plan." {
+			t.Fatalf("err = %v, body %q", err, f.s.Issue(30).Body)
+		}
+		if !strings.Contains(strings.Join(w.calls, "\n"), "describe milestone 3") {
+			t.Errorf("the milestone was not written: %v", w.calls)
+		}
+	})
+	t.Run("description edited", func(t *testing.T) {
+		f := releaseFixture(t, false)
+		u := f.plan(t, "v0.3.0-rc.1", nil, nil)
+		f.s.Milestone("0.3.0").Description = "Edited by hand."
+		w := &fakeForge{s: f.s}
+		_, err := ApplyReleaseUpdate(u, w, fixedNow(), nil)
+		if err == nil || !strings.Contains(err.Error(), "milestone 0.3.0: the description changed since the plan") || f.s.Milestone("0.3.0").Description != "Edited by hand." {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("issue added to the milestone", func(t *testing.T) {
+		f := releaseFixture(t, true)
+		closeMilestoneFixture(f)
+		u := f.plan(t, "v0.3.0", nil, nil)
+		f.s.Issue(52).Milestone = "0.3.0"
+		w := &fakeForge{s: f.s}
+		_, err := ApplyReleaseUpdate(u, w, fixedNow(), nil)
+		if err == nil || !strings.Contains(err.Error(), "it holds open issues #52; left open") || f.s.Milestone("0.3.0").State != "open" {
+			t.Fatalf("err = %v, state %s", err, f.s.Milestone("0.3.0").State)
+		}
+	})
+	t.Run("forge trims the trailing newline", func(t *testing.T) {
+		f := releaseFixture(t, false)
+		w := &fakeForge{s: f.s}
+		if _, err := ApplyReleaseUpdate(f.plan(t, "v0.3.0-rc.1", nil, nil), w, fixedNow(), nil); err != nil {
+			t.Fatal(err)
+		}
+		f.s.Issue(30).Body = strings.TrimRight(f.s.Issue(30).Body, "\n")
+		f.s.Milestone("0.3.0").Description = strings.ReplaceAll(f.s.Milestone("0.3.0").Description, "\n", "\r\n")
+		if again := f.plan(t, "v0.3.0-rc.1", nil, nil); len(again.Actions) != 0 {
+			t.Errorf("normalized text is planned again: %+v", again.Actions)
+		}
+	})
+}
+
 func TestReleaseUpdateRespectsWorkClaims(t *testing.T) {
 	f := releaseFixture(t, false)
 	claim := Comment{Author: "github-actions", Body: "Edit: session-77. <!-- work-claim:v1 actor=5 revision=77 --> State: claimed. Expires: 2026-01-25T00:15:00Z"}
@@ -380,6 +456,8 @@ func TestClaimBlock(t *testing.T) {
 		{"manual open", []Comment{{Author: "someone", Body: "Claim: alias-a, docs. State: claimed. Expires: 2026-01-26T00:00:00Z"}}, "manual claim"},
 		{"manual released", []Comment{{Author: "someone", Body: "Claim (advisory): alias-a, docs. State: claimed.\n\nState: released."}}, ""},
 		{"not a claim", []Comment{{Author: "someone", Body: "I claim this is fixed."}}, ""},
+		{"member claim", []Comment{{Author: "someone", Role: "MEMBER", Body: "Claim: alias-a, docs. State: claimed."}}, "manual claim"},
+		{"outsider claim", []Comment{{Author: "someone", Role: "NONE", Body: "Claim: alias-a, docs. State: claimed."}}, ""},
 		{"record by a person", []Comment{{Author: "someone", Body: "Claim: session-5. <!-- work-claim:v1 actor=1 revision=5 --> State: claimed. Expires: 2026-01-25T04:00:00Z"}}, "manual claim"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -473,6 +551,10 @@ func TestVerifyTags(t *testing.T) {
 	s.Tags = []Tag{{Name: "v0.1.0", Commit: "a"}}
 	if _, err := VerifyTags(s, map[string]string{"v0.1.0": "z"}); err == nil || !strings.Contains(err.Error(), "v0.1.0 is a in the checkout but z on the forge") {
 		t.Errorf("a moved tag: %v", err)
+	}
+	s.Tags = []Tag{{Name: "v0.1.0", Commit: "a"}}
+	if _, err := VerifyTags(s, map[string]string{"v0.1.0": "a", "v0.2.0": "b", "nightly": "c"}); err == nil || !strings.Contains(err.Error(), "the checkout lacks v0.2.0") || strings.Contains(err.Error(), "nightly") {
+		t.Errorf("a release tag missing from the checkout: %v", err)
 	}
 }
 

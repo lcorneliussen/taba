@@ -2,7 +2,7 @@
 
 Tag v0.3.0, published 2026-01-16. Release tags: from the snapshot's checkout, not checked against the forge.
 
-Plan digest `1b5279258c7339d742903efa759ecfe28dc1cdc8c571b4d0ee32f56b5e466e37` (`-apply -expect` refuses any other plan).
+Plan digest `3816e8fae79da297b5f35ee5bb26d82cb47eb8a652aab429b64653c1b8ad9d60` (`-apply -expect` refuses any other plan).
 
 ## Issue updates (6)
 
@@ -23,7 +23,7 @@ Plan digest `1b5279258c7339d742903efa759ecfe28dc1cdc8c571b4d0ee32f56b5e466e37` (
 - #48 Linked only by a delivery comment: no merged PR is linked, so its ancestry cannot be verified: link the PRs in -evidence, or leave it to triage
 - #51 Open with a release label: open with a release label (#709 rule 4): close it when its acceptance is on main, or replace the label with status:in-progress; release-update never closes or relabels an open issue
 - #54 Claimed while closed: work claim: an active claim lease session-900 until 2026-01-25T04:00:00Z
-- milestone 0.3.0: stays open: 2 open issue(s) need a decision first (#709 rule 6)
+- milestone 0.3.0: stays open: 3 open issue(s) need a decision first (#709 rule 6)
 
 ## Open, with slices in 0.3.0: they stay open (2)
 
@@ -32,16 +32,17 @@ Plan digest `1b5279258c7339d742903efa759ecfe28dc1cdc8c571b4d0ee32f56b5e466e37` (
 | #49 | Open with a slice in the rc | #150 | yes | stated in the last delivery note |
 | #50 | Open with a slice, nothing stated | #151 | missing | not stated: add a Remaining: list |
 
-## Still open in milestone 0.3.0: proposals only, nothing is moved (2)
+## Still open in milestone 0.3.0: proposals only, nothing is moved (3)
 
 | Issue | Title | Delivery | Proposal |
 |---|---|---|---|
 | #51 | Open with a release label | prereleased | move to milestone 0.4.0 |
 | #52 | Planned, not started | none | needs a human decision (planning:human); proposal: move to milestone 0.4.0 |
+| #58 | Tooling work in a version milestone | none | remove the milestone (internal-tooling issues carry none, #709 rule 12) |
 
 ## Milestone 0.3.0
 
-open, 9 closed (0 prereleased, 3 awaiting release), 2 open after this update.
+open, 9 closed (0 prereleased, 3 awaiting release), 3 open after this update.
 
 - milestone 0.3.0: regenerate the description.
 
@@ -50,7 +51,7 @@ open, 9 closed (0 prereleased, 3 awaiting release), 2 open after this update.
 ````markdown
 Release 0.3.0, published 2026-01-16 as v0.3.0.
 
-Issues: 9 closed, 2 open.
+Issues: 9 closed, 3 open.
 
 Stays open until its open issues are moved or closed.
 

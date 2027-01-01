@@ -398,7 +398,7 @@ func (g ghWriter) IssueState(n int) (*Issue, error) {
 	if err := json.Unmarshal(out, issue); err != nil {
 		return nil, fmt.Errorf("%s: %w", endpoint, err)
 	}
-	out, err = g.api("GET", endpoint+"/comments?per_page=100", "--paginate", "--jq", ".[] | {body: (.body // \"\"), author: (.user.login // \"\"), created_at}")
+	out, err = g.api("GET", endpoint+"/comments?per_page=100", "--paginate", "--jq", ".[] | {body: (.body // \"\"), author: (.user.login // \"\"), author_association, created_at}")
 	if err != nil {
 		return nil, err
 	}

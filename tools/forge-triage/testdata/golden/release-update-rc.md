@@ -2,7 +2,7 @@
 
 Tag v0.3.0-rc.1, published 2026-01-12. Release tags: from the snapshot's checkout, not checked against the forge.
 
-Plan digest `653443b343b426eabbaf2beedb9a62fe70b39b856e2e9ca79fd788bc7e33ba87` (`-apply -expect` refuses any other plan).
+Plan digest `31619eb93fc03347cdc4c23722f455f1f4980da77514118ecdffd9d60a41fed0` (`-apply -expect` refuses any other plan).
 
 ## Issue updates (3)
 
@@ -31,7 +31,7 @@ Plan digest `653443b343b426eabbaf2beedb9a62fe70b39b856e2e9ca79fd788bc7e33ba87` (
 
 ## Milestone 0.3.0
 
-open, 9 closed (4 prereleased, 4 awaiting release), 2 open after this update.
+open, 9 closed (4 prereleased, 4 awaiting release), 3 open after this update.
 
 - milestone 0.3.0: regenerate the description.
 
@@ -40,7 +40,7 @@ open, 9 closed (4 prereleased, 4 awaiting release), 2 open after this update.
 ````markdown
 Release 0.3.0, in prerelease. Latest prerelease: v0.3.0-rc.1 (2026-01-12).
 
-Issues: 9 closed (4 prereleased, 4 awaiting release), 2 open.
+Issues: 9 closed (4 prereleased, 4 awaiting release), 3 open.
 
 Closes when v0.3.0 is published and holds no open issue.
 

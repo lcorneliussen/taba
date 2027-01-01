@@ -42,6 +42,7 @@ type Issue struct {
 type Comment struct {
 	ID        string    `json:"id"`
 	Author    string    `json:"author,omitempty"`
+	Role      string    `json:"author_association,omitempty"`
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

@@ -155,6 +155,9 @@ func PlanReleaseUpdate(s *Snapshot, m *ReleaseMap, anc Ancestry, tag string, opt
 		return nil, err
 	}
 	version := rel.Version
+	if !rel.Stable() && m.HasRelease("v"+version) {
+		return nil, fmt.Errorf("v%s is published, so it supersedes %s: run release-update v%s instead", version, tag, version)
+	}
 	u := &ReleaseUpdate{
 		Tag: tag, Version: version, Kind: KindRC, Repo: s.Repo, Released: released, Tags: opt.Tags,
 		Actions: []Action{}, Blocked: []Blocked{}, Partial: []PartialWork{}, Remaining: []AftermathMove{}, DocsDrift: []DocsPin{},
@@ -177,6 +180,9 @@ func PlanReleaseUpdate(s *Snapshot, m *ReleaseMap, anc Ancestry, tag string, opt
 		}
 		labelsAfter[issue.Number] = issue.Labels
 		if issue.HasLabel(labelInternalTooling) || e == nil {
+			if issue.Open() && issue.Milestone == version && u.Kind == KindStable {
+				u.Remaining = append(u.Remaining, AftermathMove{Issue: issue.Number, Title: issue.Title, Delivery: DeliveryNone, Propose: "remove the milestone (internal-tooling issues carry none, #709 rule 12)"})
+			}
 			continue
 		}
 		labelled := issue.HasLabel(labelAwaitingRelease) || issue.HasLabel(labelPrereleased)
@@ -367,7 +373,7 @@ func (u *ReleaseUpdate) planMilestone(s *Snapshot, m *ReleaseMap, ms *Milestone,
 		u.Blocked = append(u.Blocked, Blocked{Milestone: ms.Title, Reason: fmt.Sprintf("closed although v%s is not published (#709 rule 9): reopen it (planning); its description is not regenerated", u.Version)})
 		return
 	}
-	if ms.Description != text {
+	if !sameText(ms.Description, text) {
 		u.Actions = append(u.Actions, Action{Item: item, Milestone: ms.Number, Op: OpDescription, Value: text, Reason: "generated from the snapshot (#709 rule 10)", Precondition: before})
 	}
 	if d.Stable && ms.State == "open" {
@@ -402,7 +408,7 @@ func (u *ReleaseUpdate) planViews(s *Snapshot, m *ReleaseMap, opt UpdateOptions)
 	if err != nil {
 		return err
 	}
-	if body == vi.Body {
+	if sameText(body, vi.Body) {
 		return nil
 	}
 	if reason := ClaimBlock(vi.Comments, opt.Now, opt.Leases); reason != "" {
@@ -438,6 +444,11 @@ func sliceEvidence(e *Entry) string {
 		}
 	}
 	return strings.Join(out, "; ")
+}
+
+func sameText(a, b string) bool {
+	norm := func(s string) string { return strings.TrimRight(strings.ReplaceAll(s, "\r\n", "\n"), " \n") }
+	return norm(a) == norm(b)
 }
 
 func without(xs []string, x string) []string {
@@ -614,6 +625,9 @@ func staleIssue(g actionGroup, cur *Issue) string {
 	if cur.State != before.State {
 		return fmt.Sprintf("state %s, planned from %s", cur.State, before.State)
 	}
+	if before.State == "closed" && !completedIssue(cur) {
+		return "closed as " + cur.StateReason
+	}
 	target := before.Milestone
 	allowed := map[string]bool{}
 	for _, l := range before.Labels {
@@ -661,11 +675,11 @@ func applyMilestone(g actionGroup, w UpdateWriter) (int, error) {
 	for _, a := range g.actions {
 		switch a.Op {
 		case OpDescription:
-			switch cur.Description {
-			case a.Value:
+			switch {
+			case sameText(cur.Description, a.Value):
 				a.Result = "already in place"
 				continue
-			case a.Precondition.Text:
+			case sameText(cur.Description, a.Precondition.Text):
 			default:
 				skip(g, "skipped: the description changed since the plan")
 				return writes, fmt.Errorf("%s: the description changed since the plan; left as it is", a.Item)
@@ -710,13 +724,13 @@ func applyViews(g actionGroup, w UpdateWriter, now time.Time, leases map[string]
 		return 0, fmt.Errorf("#%d: %w", a.Issue, err)
 	}
 	switch {
-	case cur.Body == a.Value:
+	case sameText(cur.Body, a.Value):
 		a.Result = "already in place"
 		return 0, nil
 	case !cur.Open():
 		a.Result = "skipped: the planning-views issue is closed"
 		return 0, fmt.Errorf("#%d is closed; planning views left as they are", a.Issue)
-	case cur.Body != a.Precondition.Text:
+	case !sameText(cur.Body, a.Precondition.Text):
 		a.Result = "skipped: the body changed since the plan"
 		return 0, fmt.Errorf("#%d: the body changed since the plan; left as it is", a.Issue)
 	}
@@ -772,7 +786,7 @@ func WriteReleaseUpdate(w io.Writer, u *ReleaseUpdate) {
 	groups := groupActions(issues)
 	fmt.Fprintf(w, "\n## Issue updates (%d)\n\n", len(groups))
 	if len(groups) == 0 {
-		fmt.Fprintln(w, "None: every issue this release contains is up to date.")
+		fmt.Fprintln(w, "None planned. Issues left alone for a reason are listed under \"Not changed\".")
 	} else {
 		fmt.Fprintln(w, "| Issue | Changes | Why |")
 		fmt.Fprintln(w, "|---|---|---|")
@@ -854,7 +868,7 @@ func WriteReleaseUpdate(w io.Writer, u *ReleaseUpdate) {
 		}
 	}
 	if len(rest) == 0 {
-		fmt.Fprintln(w, "\nThe description and the planning views are up to date.")
+		fmt.Fprintln(w, "\nNo change planned to the description or the planning views; see \"Not changed\" for anything skipped.")
 	}
 
 	if u.Kind == KindStable {

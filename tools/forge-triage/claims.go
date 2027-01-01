@@ -20,6 +20,14 @@ func workflowBot(login string) bool {
 	return login == "github-actions" || login == "github-actions[bot]" || login == "app/github-actions"
 }
 
+func writerRole(role string) bool {
+	switch role {
+	case "OWNER", "MEMBER", "COLLABORATOR", "":
+		return true
+	}
+	return false
+}
+
 func ClaimBlock(comments []Comment, now time.Time, leases map[string]bool) string {
 	var records []string
 	active := ""
@@ -48,7 +56,7 @@ func ClaimBlock(comments []Comment, now time.Time, leases map[string]bool) strin
 			}
 			continue
 		}
-		if !manualClaimStart.MatchString(body) {
+		if !manualClaimStart.MatchString(body) || !writerRole(c.Role) {
 			continue
 		}
 		parts := stateSplit.Split(body, -1)

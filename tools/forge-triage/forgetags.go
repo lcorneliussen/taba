@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -70,8 +71,22 @@ func VerifyTags(s *Snapshot, remote map[string]string) (dropped []string, err er
 			kept = append(kept, t)
 		}
 	}
+	local := map[string]bool{}
+	for _, t := range s.Tags {
+		local[t.Name] = true
+	}
+	var missing []string
+	for name := range remote {
+		if _, ok := ParseReleaseTag(name); ok && !local[name] {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		errs = append(errs, "the checkout lacks "+strings.Join(missing, ", "))
+	}
 	if len(errs) > 0 {
-		return nil, fmt.Errorf("release tags differ from the forge; fetch tags with --force and rerun: %s", strings.Join(errs, "; "))
+		return nil, fmt.Errorf("release tags differ from the forge; run git fetch --tags --force and rerun: %s", strings.Join(errs, "; "))
 	}
 	s.Tags = kept
 	return dropped, nil
