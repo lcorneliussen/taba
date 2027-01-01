@@ -1,8 +1,8 @@
 # Release workflow
 
-Release candidates and stable releases are cut by five GitHub Actions
-workflows that the repository owner starts by hand. Nobody pushes a release
-tag.
+Five GitHub Actions workflows cut release candidates and stable releases and
+update their issues and pull requests. The repository owner starts them by
+hand. Nobody pushes a release tag.
 
 | Workflow | Starts with | Writes |
 | --- | --- | --- |
