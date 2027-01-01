@@ -15,6 +15,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+
 	"taba.sh/taba/internal/gitref"
 )
 
@@ -75,29 +79,62 @@ const (
 	pullOpen   = "open"
 	pullMerged = "merged"
 
-	pullRule   = "13"
-	fenceStart = `^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*`
+	pullRule = "13"
 )
 
 var (
-	hiddenText = regexp.MustCompile("(?sm)<!--.*?(?:-->|\\z)" +
-		"|" + fenceStart + "````.*?(?:^[ \\t]*````|\\z)|" + fenceStart + "```.*?(?:^[ \\t]*```|\\z)|" + fenceStart + "~~~.*?(?:^[ \\t]*~~~|\\z)" +
-		"|``[^\\n]*?``|`[^`\\n]*`|^[ \\t]*>[^\\n]*")
-	scopeList  = regexp.MustCompile(`^[1-9][0-9]{0,8}(?:,[1-9][0-9]{0,8})*$`)
-	numberText = regexp.MustCompile(`#(\d+)|/issues/(\d+)`)
+	htmlComment = regexp.MustCompile(`(?s)<!--.*?(?:-->|\z)`)
+	scopeList   = regexp.MustCompile(`^[1-9][0-9]{0,8}(?:,[1-9][0-9]{0,8})*$`)
+	numberText  = regexp.MustCompile(`#(\d+)|/issues/(\d+)`)
 )
 
 const referenceWords = `(?:[Cc]los(?:e|es|ed)|[Ff]ix(?:es|ed)?|[Rr]esolv(?:e|es|ed)|[Rr]efs?|[Rr]eferences|Part of|Implements|Delivers)`
 
+func prose(body string) string {
+	src := []byte(body)
+	var out strings.Builder
+	_ = ast.Walk(goldmark.DefaultParser().Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			if n.Type() == ast.TypeBlock {
+				out.WriteString("\n")
+			}
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.Blockquote, *ast.CodeBlock, *ast.FencedCodeBlock, *ast.Image, *ast.RawHTML:
+			return ast.WalkSkipChildren, nil
+		case *ast.HTMLBlock:
+			if n.HTMLBlockType == ast.HTMLBlockType6 || n.HTMLBlockType == ast.HTMLBlockType7 {
+				out.WriteString(htmlComment.ReplaceAllString(string(n.Lines().Value(src)), " ` "))
+			}
+			return ast.WalkSkipChildren, nil
+		case *ast.CodeSpan:
+			out.WriteString("`")
+			return ast.WalkSkipChildren, nil
+		case *ast.Link:
+			fmt.Fprintf(&out, "[](%s)", n.Destination)
+			return ast.WalkSkipChildren, nil
+		case *ast.AutoLink:
+			out.Write(n.URL(src))
+		case *ast.Text:
+			out.Write(n.Segment.Value(src))
+			if n.SoftLineBreak() || n.HardLineBreak() {
+				out.WriteString("\n")
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	return out.String()
+}
+
 func References(body, repo string) []int {
-	text := hiddenText.ReplaceAllString(strings.ReplaceAll(body, "\r\n", "\n"), " ` ")
 	own := regexp.QuoteMeta(repo)
 	url := `https://github\.com/` + own + `/issues/\d+\b`
 	item := `(?:\[[^\]\n]*\]\(` + url + `\)|` + url + `|(?:` + own + `)?#\d+\b)`
 	re := regexp.MustCompile(`(?m)(?:^[\s*_+-]*|[.;!?)]\s+|\()` + referenceWords + `:?[ \t]+(` + item + `(?:(?:,[ \t]*and|,|[ \t]and|[ \t]&)[ \t]*` + item + `)*)`)
 	linked := regexp.MustCompile(`\[[^\]\n]*\]\(`)
 	var out []int
-	for rest := text; ; {
+	for rest := prose(strings.ReplaceAll(body, "\r\n", "\n")); ; {
 		at := re.FindStringSubmatchIndex(rest)
 		if at == nil {
 			break

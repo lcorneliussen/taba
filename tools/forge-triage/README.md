@@ -195,8 +195,9 @@ No pull request carries a `status:*` or `planning:*` label.
 
 The issues of a pull request are its closing references, the issue its branch
 is named after, and those its body names after a word such as `Closes`, `Refs`,
-`Part of` or `Implements` at the start of a line or sentence. Mentions in
-prose, quotes, code and HTML comments do not count, nor do other repositories.
+`Part of` or `Implements` at the start of a line or sentence. The body is read
+as Markdown: mentions in prose, quotes, code and HTML comments do not count,
+nor do other repositories.
 
 When the milestone cannot be derived, the PR is listed for a decision and its
 milestone stays as it is: its issues target different releases (or one is
@@ -375,9 +376,10 @@ illustrative file (the committed one may differ):
 ```
 
 `history_cutoff` skips findings about issues and milestones closed, and pull
-requests merged, before its date, and offline, release notes of versions before its version. An
-exclusion names one issue, one pull request (`"pull": 34`) or one milestone, optionally the checks it skips
-(all when empty), a date and a reason.
+requests merged, before its date, and offline, release notes of versions before
+its version. An exclusion names one issue, one pull request (`"pull": 34`) or
+one milestone, optionally the checks it skips (all when empty), a date and a
+reason.
 
 ## Tests
 
