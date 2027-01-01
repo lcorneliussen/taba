@@ -25,7 +25,7 @@ type statusStartupOptions struct {
 // The loading view's discovery steps. Tests replace them to hold discovery
 // open and prove the frame and its keys do not wait on it.
 var (
-	statusDiscover       = taba.DiscoverContext
+	statusDiscover       = taba.DiscoverSelection
 	statusOpenStandalone = taba.OpenStandaloneContext
 )
 
@@ -64,13 +64,13 @@ func (m statusStartupModel) Init() tea.Cmd {
 			// Not a checkout after all: discovery reports why, as the
 			// one-shot path does.
 		}
-		c, err := statusDiscover(ctx, m.cwd)
+		c, err := statusDiscover(ctx, m.cwd, statusSelection(m.args, m.options.all))
 		if err == nil && len(m.args) != 0 {
 			name := m.args[0]
 			if name == "." || name == ".." || filepath.Base(name) != name {
 				err = fmt.Errorf("expected a collection name")
 			} else if err = c.RequireWorkspace("status <collection>"); err == nil {
-				c, err = taba.OpenCollectionContext(ctx, filepath.Join(c.Workspace, name))
+				c, err = c.OpenSelectedCollection(ctx, name)
 			}
 		}
 		if err == nil {

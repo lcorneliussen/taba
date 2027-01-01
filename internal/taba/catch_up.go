@@ -86,13 +86,29 @@ type CatchUpRow struct {
 }
 
 type CatchUpReport struct {
-	SchemaVersion int          `json:"schema_version"`
-	GeneratedAt   string       `json:"generated_at"`
-	Initiator     string       `json:"initiator"`
-	DryRun        bool         `json:"dry_run"`
-	ExitStatus    int          `json:"exit_status"`
-	Outcomes      []CatchUpRow `json:"outcomes"`
-	ReportError   string       `json:"report_error,omitempty"`
+	SchemaVersion  int          `json:"schema_version"`
+	GeneratedAt    string       `json:"generated_at"`
+	Initiator      string       `json:"initiator"`
+	DryRun         bool         `json:"dry_run"`
+	ExitStatus     int          `json:"exit_status"`
+	Outcomes       []CatchUpRow `json:"outcomes"`
+	ReportError    string       `json:"report_error,omitempty"`
+	collectionsDir string
+}
+
+func (c *Context) newCatchUpReport() CatchUpReport {
+	report := CatchUpReport{SchemaVersion: 1, Initiator: c.Collection, Outcomes: []CatchUpRow{}}
+	if c.selectedAtRoot != "" {
+		report.Initiator, report.collectionsDir = c.selectedAtRoot, c.selectedAtRoot
+	}
+	return report
+}
+
+func (r *CatchUpReport) workspace() string {
+	if r.collectionsDir != "" {
+		return r.collectionsDir
+	}
+	return filepath.Dir(r.Initiator)
 }
 
 type catchUpTarget struct {
@@ -147,7 +163,7 @@ var catchUpSelector = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
 func (r *CatchUpReport) add(kind, collection, repo, outcome, reason, source, target, result string) {
 	row := CatchUpRow{Kind: kind, Collection: collection, Repo: repo, Outcome: outcome,
 		Reason: reason, SourceSHA: catchUpMaybeSHA(source), TargetSHA: catchUpMaybeSHA(target), ResultSHA: catchUpMaybeSHA(result),
-		CollectionPath: filepath.Join(filepath.Dir(r.Initiator), collection)}
+		CollectionPath: filepath.Join(r.workspace(), collection)}
 	if outcome == "needs-owner" {
 		row.NextActor = "owning agent for collection " + collection
 		row.Handoff = "needed; no notification sent"
@@ -265,11 +281,9 @@ func SaveCatchUpReport(report *CatchUpReport, path string) error {
 }
 
 // CatchUpInventory resolves every target before a fetch or worktree update.
-// Missing collections are reported independently, while selector typos stop
-// the entire sweep before any writes.
 func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUpTarget, error) {
-	report := CatchUpReport{SchemaVersion: 1, GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Initiator: c.Collection, DryRun: opt.DryRun, Outcomes: []CatchUpRow{}}
+	report := c.newCatchUpReport()
+	report.GeneratedAt, report.DryRun = time.Now().UTC().Format(time.RFC3339Nano), opt.DryRun
 	if opt.All && len(opt.Collections) != 0 {
 		return report, nil, fmt.Errorf("--all cannot be combined with collection names")
 	}
@@ -281,7 +295,7 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		selectors[name] = false
 	}
 	collections := append([]string(nil), opt.Collections...)
-	if opt.All || len(collections) > 1 || len(collections) == 1 && collections[0] != filepath.Base(c.Collection) {
+	if opt.All || len(collections) > 1 || len(collections) == 1 && collections[0] != filepath.Base(c.Collection) || c.selectedAtRoot != "" {
 		if err := c.RequireWorkspace("catch-up of other collections"); err != nil {
 			return report, nil, err
 		}
@@ -290,7 +304,11 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		return c.standaloneInventory(report)
 	}
 	if opt.All {
-		dirs, err := c.WorkspaceSweepCollections()
+		sweep := c.selectionSweepCollections
+		if opt.RepairGeneratedRoots {
+			sweep = c.WorkspaceSweepCollections
+		}
+		dirs, err := sweep()
 		if err != nil {
 			return report, nil, err
 		}
@@ -298,14 +316,23 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 			collections = append(collections, filepath.Base(dir))
 		}
 	} else if len(collections) == 0 {
+		if c.selectedAtRoot != "" {
+			return report, nil, fmt.Errorf("select a member collection or --all at the project root")
+		}
 		collections = []string{filepath.Base(c.Collection)}
+	} else if err := c.CheckSelection(c.resourceContext(), collections); err != nil {
+		var refused *selectionError
+		if errors.As(err, &refused) {
+			report.refuseSelection(refused)
+		}
+		return report, nil, err
 	}
 	if len(collections) == 0 {
 		return report, nil, fmt.Errorf("no collections")
 	}
 	var targets []catchUpTarget
 	for _, name := range collections {
-		if !collectionNamePattern.MatchString(name) {
+		if c.memberProject() == nil && !collectionNamePattern.MatchString(name) {
 			report.add("collection", name, "", "failed", "invalid collection name", "", "", "")
 			continue
 		}
@@ -432,8 +459,12 @@ func (c *Context) CatchUpInventory(opt CatchUpOptions) (CatchUpReport, []catchUp
 		}
 	}
 	sort.Strings(unmatched)
+	initiator := filepath.Base(c.Collection)
+	if c.selectedAtRoot != "" {
+		initiator = ""
+	}
 	for _, name := range unmatched {
-		report.add("selection", filepath.Base(c.Collection), name, "failed", "selector matches no checked-out repository", "", "", "")
+		report.add("selection", initiator, name, "failed", "selector matches no checked-out repository", "", "", "")
 	}
 	if len(unmatched) != 0 {
 		return report, nil, fmt.Errorf("repository selection failed")

@@ -309,7 +309,7 @@ collection in the workspace for conventions still in use.`}
 			checks = append(checks, map[string]any{"name": "compatibility", "ok": compatible(c.Config.Compatibility.Requires, version), "detail": fmt.Sprintf("requires %s; running %s", c.Config.Compatibility.Requires, version)})
 		}
 		selection := c.VersionSelection()
-		checks = append(checks, map[string]any{"name": "version", "ok": len(selection.Drift()) == 0, "detail": versionSelectionSummary(selection)})
+		checks = append(checks, collectionVersionCheck(selection))
 		globalPin := c.GlobalPin()
 		checks = append(checks, globalPinCheck(globalPin))
 		findings, err := c.ConventionFindings()

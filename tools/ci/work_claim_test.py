@@ -1,3 +1,6 @@
+import contextlib
+import io
+import itertools
 import json
 import os
 import subprocess
@@ -343,6 +346,92 @@ class WorkClaimTest(unittest.TestCase):
             pause.assert_called_once_with(5)
             self.assertIn(f"https://github.com/{REPO}/actions/runs/41", str(caught.exception))
             self.assertIn(f"lease ID for this request is {expected}.", str(caught.exception))
+
+    def watch(self, reads, revision="41", state="claimed", op="claim", lease="0"):
+        calls = []
+        replies = iter(reads)
+        run = BASE + "/actions/runs/41"
+
+        def github(path, body=None, method="POST", pages=False):
+            calls.append(path)
+            if path == BASE:
+                return {"default_branch": "trunk"}
+            if path.endswith("/dispatches"):
+                return {"workflow_run_id": 41}
+            self.assertEqual(path, run)
+            reply = next(replies)
+            if isinstance(reply, Exception):
+                raise reply
+            if isinstance(reply, str):
+                raise claim.failure(path, reply)
+            return reply
+        record = dict(item="42", open=True, purpose="claim", kind="issue", progress=True,
+                      revision=revision, state=state, lease="41")
+        log = io.StringIO()
+        with patch.object(claim, "api", side_effect=github), contextlib.redirect_stderr(log), \
+                patch.object(claim, "snapshot", return_value=record), \
+                patch.object(claim.time, "monotonic", side_effect=itertools.count(0, 5)), \
+                patch.object(claim.time, "sleep") as pause, \
+                patch.object(claim.subprocess, "run", side_effect=AssertionError):
+            try:
+                outcome = claim.dispatch(REPO, {"item": "42", "operation": op, "lease": lease})
+            except (RuntimeError, claim.Conflict) as exc:
+                outcome = exc
+        self.assertEqual(log.getvalue(), f"Watching https://github.com/{REPO}/actions/runs/41\n")
+        self.assertEqual(sum(c.endswith("/dispatches") for c in calls), 1)
+        self.assertTrue(all(c in (BASE, BASE + "/actions/workflows/work-claim.yml/dispatches", run) for c in calls))
+        for args in pause.call_args_list:
+            self.assertEqual(args.args, (5,))
+        return outcome, calls.count(run), pause.call_count
+
+    def test_run_lookup_retries_only_a_missing_run_within_the_wait(self):
+        done = dict(status="completed", conclusion="success")
+        link = f"https://github.com/{REPO}/actions/runs/41"
+        outcome, reads, sleeps = self.watch([done])
+        self.assertEqual((outcome["lease"], reads, sleeps), ("41", 1, 0))
+        outcome, reads, sleeps = self.watch(["HTTP 404", "HTTP 404", {"status": "queued"}, done])
+        self.assertEqual((outcome["revision"], outcome["state"], reads, sleeps), ("41", "claimed", 4, 3))
+        for op, lease, expected in (("claim", "0", "41"), ("renew", "10", "10")):
+            with self.subTest(op=op):
+                outcome, reads, sleeps = self.watch(itertools.repeat("HTTP 404"), op=op, lease=lease)
+                self.assertIsInstance(outcome, RuntimeError)
+                self.assertEqual((reads, sleeps), (47, 47))
+                self.assertTrue(str(outcome).startswith(f"GitHub still reports {link} as not found. Check status after it finishes."))
+                self.assertIn(f"lease ID for this request is {expected}.", str(outcome))
+        outcome, reads, sleeps = self.watch(["HTTP 404", {"status": "in_progress"}, *itertools.repeat({"status": "queued"}, 45)])
+        self.assertEqual((reads, sleeps), (47, 47))
+        self.assertTrue(str(outcome).startswith(f"Still waiting for {link}."))
+
+    def test_run_lookup_keeps_rejections_and_reports_the_run_on_access_errors(self):
+        done = dict(status="completed", conclusion="success")
+        for reads, revision, state, error, counts in (
+                (["HTTP 404", dict(status="completed", conclusion="failure")], "41", "claimed",
+                 f"See https://github.com/{REPO}/actions/runs/41", (2, 1)),
+                (["HTTP 404", done], "40", "claimed", "Could not verify", (2, 1)),
+                ([done], "41", "released", "Could not verify", (1, 0))):
+            with self.subTest(error=error, revision=revision, state=state):
+                outcome, *seen = self.watch(reads, revision, state)
+                self.assertEqual(tuple(seen), counts)
+                self.assertIsInstance(outcome, claim.Conflict)
+                self.assertIn(error, str(outcome))
+        for cause, hint in (("HTTP 403", "permissions"), ("HTTP 401", "sign in"), ("HTTP 429", "rate limit")):
+            with self.subTest(cause=cause):
+                outcome, reads, sleeps = self.watch(["HTTP 404", cause, done])
+                self.assertNotIsInstance(outcome, claim.Conflict)
+                self.assertIsInstance(outcome, RuntimeError)
+                self.assertEqual((reads, sleeps), (2, 1))
+                message = str(outcome)
+                self.assertIn(hint, message)
+                self.assertIn("Check status before repeating a write.", message)
+                self.assertIn(f"Run: https://github.com/{REPO}/actions/runs/41.", message)
+                self.assertIn("lease ID for this request is 41.", message)
+        slow = subprocess.TimeoutExpired(["gh", "api", BASE + "/actions/runs/41"], 60)
+        outcome, reads, sleeps = self.watch(["HTTP 404", slow, done])
+        self.assertIsInstance(outcome, RuntimeError)
+        self.assertEqual((reads, sleeps), (2, 1))
+        self.assertEqual(str(outcome), "GitHub did not answer within 60 seconds while checking the run. "
+                                       f"Run: https://github.com/{REPO}/actions/runs/41. Check status after it finishes. "
+                                       "If successful, the lease ID for this request is 41.")
 
     def test_fresh_default_branch_dispatch_only(self):
         event = {"repository": {"default_branch": "trunk", "full_name": REPO},

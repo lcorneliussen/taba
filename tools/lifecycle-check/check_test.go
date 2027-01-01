@@ -32,6 +32,7 @@ func fixture(t *testing.T, name string) string {
 
 func TestEvaluate(t *testing.T) {
 	rootDoctor := sig(`not inside a worktree collection`, "doctor at the project root", 755)
+	rootSelection := sig(`select an explicit collection for this command`, "status or catch-up at the project root", 783)
 	type want struct {
 		check, severity string
 		issues          []int
@@ -49,6 +50,8 @@ func TestEvaluate(t *testing.T) {
 		{"duplicate checkout at exit 0 (#763)", "svc-duplicate-checkout.txt", Step{ID: "s/svc"}, 0, []want{{"known-failure", "error", []int{763}}}},
 		{"root doctor (#755)", "root-not-collection.txt", Step{ID: "s/doctor", Doctor: true, Known: []Signature{rootDoctor}}, 1, []want{{"known-failure", "error", []int{755}}}},
 		{"root status, no known issue", "root-not-collection.txt", Step{ID: "s/status"}, 1, []want{{"exit-code", "error", nil}}},
+		{"root status before #783", "root-not-collection.txt", Step{ID: "s/status", Known: []Signature{rootSelection}}, 1, []want{{"known-failure", "error", []int{783}}}},
+		{"root status without a selector", "root-no-selection.txt", Step{ID: "s/status", Known: []Signature{rootSelection}}, 1, []want{{"exit-code", "error", nil}}},
 		{"clean doctor", "doctor-clean.txt", Step{ID: "s/doctor", Doctor: true}, 0, nil},
 		{"doctor problems at exit 0", "doctor-problems.txt", Step{ID: "s/doctor", Doctor: true}, 0, []want{{"doctor-row", "error", nil}, {"doctor-row", "error", nil}}},
 		{"doctor rows only for doctor", "doctor-problems.txt", Step{ID: "s/status"}, 0, nil},
@@ -68,6 +71,26 @@ func TestEvaluate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSelectedCollections(t *testing.T) {
+	for _, tc := range []struct {
+		name, output string
+		want         []string
+		fails        bool
+	}{
+		{"status rows", `{"repos":[{"collection":"b","name":"x"},{"collection":"a"},{"collection":"b","name":"y"}]}`, []string{"a", "b"}, false},
+		{"catch-up rows", `{"outcomes":[{"kind":"fetch","collection":"a","outcome":"planned"},{"kind":"repo","collection":"a","outcome":"planned"}]}`, []string{"a"}, false},
+		{"no rows", `{"repos":[]}`, nil, false},
+		{"failed row", `{"outcomes":[{"collection":"a","outcome":"failed","reason":"r"}]}`, nil, true},
+		{"neither", `{"collection":"a"}`, nil, true},
+		{"not JSON", "taba: error", nil, true},
+	} {
+		got, err := selectedCollections(tc.output)
+		if (err != nil) != tc.fails || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %v, %v", tc.name, got, err)
+		}
 	}
 }
 

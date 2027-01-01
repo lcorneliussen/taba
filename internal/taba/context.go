@@ -147,7 +147,8 @@ type Context struct {
 	previewPortBase *int
 	// statusSweep marks a collection read by another collection's status
 	// sweep, which reads its services itself with its own trusted binary.
-	statusSweep bool
+	statusSweep    bool
+	selectedAtRoot string
 }
 
 var validRepoName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)

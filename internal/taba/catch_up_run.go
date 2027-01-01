@@ -640,12 +640,13 @@ func (c *Context) catchUpReconcile(t catchUpTarget, ref gitref.Ref, target strin
 // CatchUp performs a collected sweep. Its report is returned even when one
 // target fails, so callers can emit the full result before a nonzero exit.
 func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
-	report := CatchUpReport{SchemaVersion: 1, Initiator: c.Collection, ExitStatus: 1, Outcomes: []CatchUpRow{}}
+	report := c.newCatchUpReport()
+	report.ExitStatus = 1
 	if _, err := c.ValidateControlRoot(); err != nil {
 		return report, err
 	}
 	if opt.Report == "" && !opt.DryRun {
-		opt.Report = filepath.Join(c.Collection, ".wtc-catch-up.json")
+		opt.Report = filepath.Join(report.Initiator, ".wtc-catch-up.json")
 	}
 	var err error
 	if opt.Report != "" {
@@ -660,6 +661,10 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 	report, targets, inventoryErr := c.CatchUpInventory(opt)
 	if inventoryErr != nil {
 		report.ExitStatus = 1
+		var refused *selectionError
+		if errors.As(inventoryErr, &refused) {
+			return report, inventoryErr
+		}
 		if err := SaveCatchUpReport(&report, opt.Report); err != nil {
 			return report, fmt.Errorf("%w; report persistence failed: %v", inventoryErr, err)
 		}
@@ -703,7 +708,10 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 		fetched[t.owner] = state
 		report.add("fetch", t.collection, t.repo, state, reason, "", "", "")
 	}
-	// The initiating collection's own agent is the one running this sweep.
+	self := filepath.Base(c.Collection)
+	if c.selectedAtRoot != "" {
+		self = ""
+	}
 	busy := map[string]string{}
 	if opt.IdleOnly {
 		var panes CatchUpPanes = herdrCatchUpPanes{session: catchUpSession(c)}
@@ -711,7 +719,7 @@ func (c *Context) CatchUp(opt CatchUpOptions) (CatchUpReport, error) {
 			panes = opt.Panes
 		}
 		for _, t := range targets {
-			if _, seen := busy[t.collection]; seen || t.collection == filepath.Base(c.Collection) {
+			if _, seen := busy[t.collection]; seen || t.collection == self {
 				continue
 			}
 			opt.progress("checking the agent in " + t.collection)
@@ -985,7 +993,7 @@ func (c *Context) refreshEnv() error {
 // collection's own repositories in a catch-up that changes things: never in a
 // dry run, a workspace sweep, another collection or a standalone checkout.
 func catchUpMayEnlist(c *Context, t catchUpTarget, opt CatchUpOptions) bool {
-	return !opt.DryRun && !opt.All && !c.Standalone && t.collection == filepath.Base(c.Collection)
+	return !opt.DryRun && !opt.All && !c.Standalone && c.selectedAtRoot == "" && t.collection == filepath.Base(c.Collection)
 }
 
 // catchUpAutoEnlist enlists an open or draft PR found for branch when none is

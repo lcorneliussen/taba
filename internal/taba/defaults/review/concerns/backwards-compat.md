@@ -12,7 +12,7 @@ reach production first and run for a while against the other side's old code.
 which). `related/` holds the other PRs of this change set.
 
 Identify every contract the diff touches, then find its consumers in the
-snapshots (grep for the names, do not guess):
+snapshots (search for the names, do not guess):
 
 - CLI flags, entrypoints, subcommands, exit codes
 - environment variables and config keys (added, renamed, removed, default

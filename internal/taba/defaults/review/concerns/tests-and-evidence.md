@@ -26,7 +26,8 @@ Check:
 - evidence is consistent with the diff: names, counts, fields, commands and
   targets refer to what the code now does; evidence predates a later commit in
   `log.txt` that changed the tested code
-- repro commands would run as written (paths, flags, targets exist)
+- repro commands would run as written (paths, flags, targets exist); check this
+  by reading, do not run them
 
 Before claiming coverage is absent, inspect all relevant tests and subcases,
 including end-to-end assertions outside the nearest unit-test table. Name a
