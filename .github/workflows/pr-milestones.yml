@@ -1,0 +1,37 @@
+name: PR milestone and labels
+on:
+  pull_request:
+    types: [opened, edited, reopened, labeled, unlabeled, ready_for_review, milestoned, demilestoned]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+concurrency:
+  group: pr-milestones-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  report:
+    name: 'Report only (#752)'
+    if: ${{ github.event.pull_request.state == 'open' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Compare this pull request with its issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          go run ./tools/forge-triage snapshot -repo "$GITHUB_REPOSITORY" -o "$RUNNER_TEMP/snapshot.json"
+          plan=(go run ./tools/forge-triage pr-sync -snapshot "$RUNNER_TEMP/snapshot.json" -scope "$NUMBER")
+          "${plan[@]}" >> "$GITHUB_STEP_SUMMARY"
+          "${plan[@]}" -json > "$RUNNER_TEMP/plan.json"
+          findings="$(jq '.findings | length' "$RUNNER_TEMP/plan.json")"
+          if [ "$findings" != 0 ]; then echo "::warning::The milestone or labels of this pull request differ from its issues; see the job summary"; fi

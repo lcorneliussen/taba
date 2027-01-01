@@ -1,6 +1,6 @@
 # Release workflow
 
-Release candidates and stable releases are cut by four GitHub Actions
+Release candidates and stable releases are cut by five GitHub Actions
 workflows that the repository owner starts by hand. Nobody pushes a release
 tag.
 
@@ -10,14 +10,15 @@ tag.
 | **Release merge** (`release-merge.yml`) | version, reviewed head commit, edit lease, dry run | the merge of that release notes pull request, and nothing else |
 | **Release publish** (`release-publish.yml`) | version, merged notes commit, dry run | one `v<version>` tag, then the release built by `release.yml` |
 | **Release update** (`release-update.yml`) | version, reviewed plan digest, edit lease, dry run | the issue and milestone updates of a published release, exactly as reviewed |
+| **PR sync** (`release-pulls.yml`) | scope, reviewed plan digest, dry run | pull request milestones and labels, exactly as reviewed |
 
 **Dry run** is on by default: it runs every check, prints the plan in the run
 summary and writes nothing. The decisions are made by `tools/release-workflow`;
 the workflows collect the facts it reads and carry out its plan. Jobs that
 read and decide have read permissions only; the jobs that write are small and
-run after them. They run no repository code, with one exception: the job that
-updates issues runs `tools/forge-triage` from the `main` commit the workflow
-was started on.
+run after them. They run no repository code, with one exception: the jobs that
+update issues and pull requests run `tools/forge-triage` from the `main` commit
+the workflow was started on.
 
 Edge builds are a separate workflow ([edge-builds.md](edge-builds.md)) and do
 not take part in a release.
@@ -327,6 +328,31 @@ A `v*` tag pushed by hand runs `release.yml` alone, without this plan. Start
 **Release update** as a dry run afterwards; a stable tag also still gets the
 older `aftermath` dry run in its summary.
 
+### Pull requests
+
+The release's pull requests get its milestone in a separate step, with its own
+digest. Publish and every **Release update** plan add a second report to the
+run summary: the pull requests the tag contains whose milestone or labels
+differ ([rules](../tools/forge-triage/README.md#pr-sync)). The digest of the
+issue plan does not cover it, and applying one leaves the other alone.
+
+1. Read the report. Correct a wrong change on the forge: the linked issue, its
+   milestone, or the `internal-tooling` label.
+2. Copy its digest and start **PR sync** from `main` with the release tag as
+   the scope, that digest and dry run off. The release must be published.
+
+The `plan` job (read only) plans again and refuses another digest. The `apply`
+job can write pull requests but not issues (`pull-requests: write`,
+`issues: read`). It checks the owner again, plans once more from a fresh read,
+and skips a pull request that changed, whose issues changed, or that another
+writer has claimed. A skipped one fails the run: start a new dry run and review
+what is left.
+
+Nothing else writes this metadata. On a pull request, `pr-milestones.yml` only
+reports a difference; it has read permissions and runs no write for anyone. To
+sync open pull requests, or for the one-time backfill, start **PR sync** as a
+dry run with scope `open`, `merged` or the numbers, and review it the same way.
+
 ## Checking the tool locally
 
 ```sh
@@ -337,8 +363,8 @@ The tests build throwaway Git repositories and read forge facts from JSON
 fixtures: no network and no token. They also read the workflow files and
 check their permissions, triggers, dry-run defaults, pinned actions, that
 every job waits for the owner check, and that no script expands `${{ }}`
-expressions and no write job but the issue update runs repository code. The
-owner check, the merge job's script and the issue update's steps run against
+expressions and no write job but the issue and pull request updates runs
+repository code. The owner check, the merge job's script and the issue update's steps run against
 synthetic contexts and stubs.
 
 The tool runs on facts saved from a repository with read access:

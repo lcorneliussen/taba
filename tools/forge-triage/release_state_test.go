@@ -152,7 +152,7 @@ func TestStackedMergeIsNotOnMain(t *testing.T) {
 	w.issue(1, "open", "1.1.0", labelInProgress)
 	w.pr(21, 1, Unreleased, 11)
 	w.s.Pulls[0].BaseRef = "7-base"
-	w.s.Pulls = append(w.s.Pulls, Pull{Number: 20, State: "merged", HeadRef: "7-base", BaseRef: "6-base"}, Pull{Number: 19, State: "open", HeadRef: "6-base", BaseRef: "main"})
+	w.s.Pulls = append(w.s.Pulls, Pull{Number: 20, State: "merged", HeadRef: "7-base", BaseRef: "6-base", Labels: []string{}}, Pull{Number: 19, State: "open", HeadRef: "6-base", BaseRef: "main", Labels: []string{}})
 	if e := stateReleaseMap(t, w).Entry(1); len(e.Slices) != 0 {
 		t.Errorf("a PR merged into an open PR's branch counted as merged on main: %+v", e.Slices)
 	}

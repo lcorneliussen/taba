@@ -467,6 +467,11 @@ func (g ghWriter) SetIssueMilestone(n, milestone int) error {
 	return err
 }
 
+func (g ghWriter) ClearIssueMilestone(n int) error {
+	_, err := g.api("PATCH", fmt.Sprintf("repos/%s/issues/%d", g.repo, n), "-F", "milestone=null")
+	return err
+}
+
 func (g ghWriter) EditIssueBody(n int, body string) error {
 	_, err := g.api("PATCH", fmt.Sprintf("repos/%s/issues/%d", g.repo, n), "-f", "body="+body)
 	return err

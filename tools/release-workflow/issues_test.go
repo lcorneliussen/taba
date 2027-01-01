@@ -271,6 +271,7 @@ func TestIssuePlanKeepsItsDigestUnderTheReservationOfTheViewsIssue(t *testing.T)
 	reserved := f.file("reserved.json", forgeWith(f.cutoff, map[string]any{"author": map[string]any{"login": "github-actions"}, "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-01T10:00:00Z",
 		"body": "Edit: session-6001. <!-- work-claim:v1 actor=77 revision=6001 --> State: claimed. Expires: 2999-01-01T00:00:00Z"}))
 	plans := map[string]triagePlan{}
+	pulls := ""
 	for name, tc := range map[string]struct {
 		env  []string
 		args []string
@@ -285,6 +286,14 @@ func TestIssuePlanKeepsItsDigestUnderTheReservationOfTheViewsIssue(t *testing.T)
 			t.Fatalf("%s: %v\n%s", name, err, output)
 		}
 		plans[name] = readIssuePlan(t, out)
+		data, err := os.ReadFile(filepath.Join(out, "pulls.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pulls = string(data)
+	}
+	if !strings.Contains(pulls, "scope v0.2.12-rc.1 (dry run") || !strings.Contains(pulls, "| #201 | merged | none | set milestone 0.2.12 |") {
+		t.Errorf("the facts lack the pull request plan of the release:\n%s", pulls)
 	}
 	if plans["own lease"].Digest != plans["reviewed"].Digest || !plans["own lease"].writesViews() {
 		t.Errorf("the reservation changed the plan: %+v, reviewed %+v", plans["own lease"], plans["reviewed"])

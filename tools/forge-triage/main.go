@@ -34,6 +34,7 @@ type env struct {
 	repo    string
 	writer  ForgeWriter
 	updater UpdateWriter
+	pulls   PullWriter
 	fresh   func(repo, gitDir string) (*Snapshot, string, error)
 }
 
@@ -41,7 +42,7 @@ func run(args []string, stdout io.Writer, now func() time.Time) error {
 	return runEnv(args, stdout, env{api: ghGraphQL{}, now: now})
 }
 
-const usage = "usage: forge-triage snapshot|release-map|delta|report|lint|release-update|aftermath [flags]; -h after a command lists its flags"
+const usage = "usage: forge-triage snapshot|release-map|delta|report|lint|pr-sync|release-update|aftermath [flags]; -h after a command lists its flags"
 
 func runEnv(args []string, stdout io.Writer, e env) error {
 	if len(args) == 0 {
@@ -104,6 +105,7 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 		offline := fs.Bool("offline", false, "check only the release-note files in the checkout, without the forge (-snapshot optional)")
 		staged := fs.Bool("staged", false, "with -offline: check only the release-note files staged for commit (their working-tree content), in the default notes directory")
 		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
+		mainRef := fs.String("main", defaultMain, "the ref whose history counts as merged on main")
 		repo := fs.String("repo", defaultRepo, "with -offline and no -snapshot: the repository whose issue links count")
 		if err := fs.Parse(args); err != nil {
 			return err
@@ -117,7 +119,7 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 		if err != nil {
 			return err
 		}
-		r, err := lint(*snapshot, *gitDir, *notes, *release, *repo, *offline, *staged, cfg)
+		r, err := lint(*snapshot, *gitDir, *notes, *release, *repo, *mainRef, *offline, *staged, cfg)
 		if err != nil || r == nil {
 			return err
 		}
@@ -166,6 +168,26 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 			snapshot: *snapshot, gitDir: *gitDir, notes: *notes, tag: fs.Arg(0), apply: *apply, expect: *expect,
 			evidence: *evidence, views: *views, viewsSet: viewsSet, leases: leases, asJSON: *asJSON,
 		})
+	case "pr-sync":
+		repo := fs.String("repo", defaultRepo, "forge repository, owner/name, when no -snapshot is given")
+		scope := fs.String("scope", "all", "which pull requests: all (open and merged), open, merged, a release tag (the ones its version first contains), or numbers N[,N...]")
+		mainRef := fs.String("main", defaultMain, "the ref whose history counts as merged on main")
+		apply := fs.Bool("apply", false, "write the plan to the forge (needs the repository owner's authorization): milestones and labels of pull requests; requires -expect")
+		expect := fs.String("expect", "", "refuse unless the plan's digest equals this one (the reviewed dry run's)")
+		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
+		var leases leaseFlag
+		fs.Var(&leases, "lease", "a work-claim lease ID the caller holds; repeat for several")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return errors.New("usage: forge-triage pr-sync [-snapshot FILE] [-scope SCOPE] [-apply -expect DIGEST]")
+		}
+		e.repo = *repo
+		return pullSync(stdout, e, pullArgs{
+			snapshot: *snapshot, gitDir: *gitDir, scope: *scope, main: *mainRef,
+			expect: *expect, apply: *apply, asJSON: *asJSON, leases: leases,
+		})
 	case "report":
 		milestone := fs.String("milestone", "", "only this milestone")
 		if err := fs.Parse(args); err != nil {
@@ -184,7 +206,7 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 	return errors.New(usage)
 }
 
-func lint(snapshot, gitDir, notes, release, repo string, offline, staged bool, cfg *LintConfig) (*LintResult, error) {
+func lint(snapshot, gitDir, notes, release, repo, mainRef string, offline, staged bool, cfg *LintConfig) (*LintResult, error) {
 	if notes == "" {
 		notes = filepath.Join(gitDir, notesDir)
 	}
@@ -217,7 +239,11 @@ func lint(snapshot, gitDir, notes, release, repo string, offline, staged bool, c
 		return nil, err
 	}
 	if release == "" {
-		return Lint(s, m, cfg), nil
+		pulls, err := PlanPullSync(s, m, Git{Dir: gitDir}, PullOptions{Scope: "all", Main: mainRef})
+		if err != nil {
+			return nil, err
+		}
+		return Lint(s, m, pulls, cfg), nil
 	}
 	refs, err := ReadNotes(os.DirFS(notes), s.Repo)
 	if err != nil {
@@ -398,7 +424,7 @@ func releaseUpdate(stdout io.Writer, e env, a updateArgs) error {
 	if err != nil {
 		return err
 	}
-	u.Mode = "dry run: nothing written"
+	u.Mode = dryRun
 	if a.expect != "" && a.expect != u.Digest {
 		return fmt.Errorf("the plan's digest is %s, not the expected %s: the forge or the checkout changed since the reviewed dry run; review a new dry run", u.Digest, a.expect)
 	}

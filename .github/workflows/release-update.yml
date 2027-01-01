@@ -79,7 +79,7 @@ jobs:
           go run ./tools/release-workflow issues -version "$VERSION" -repo "$GITHUB_REPOSITORY" -digest "$DIGEST" -live="$LIVE" \
             -plan "$RUNNER_TEMP/issues/plan.json" -claim "$RUNNER_TEMP/issues/claim.json" -lease "$LEASE" -owner-id "$OWNER_ID" \
             -json "$RUNNER_TEMP/decision.json" >> "$GITHUB_STEP_SUMMARY" || status=$?
-          cat "$RUNNER_TEMP/issues/report.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/issues/report.md" "$RUNNER_TEMP/issues/pulls.md" >> "$GITHUB_STEP_SUMMARY"
           [ "$status" = 0 ] || exit "$status"
           echo "action=$(jq -r .action "$RUNNER_TEMP/decision.json")" >> "$GITHUB_OUTPUT"
 

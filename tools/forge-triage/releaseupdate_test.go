@@ -199,7 +199,7 @@ func TestReleaseUpdateApplyRCTwiceIsSafe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, finding := range Lint(f.s, m, &LintConfig{}).Findings {
+	for _, finding := range Lint(f.s, m, nil, &LintConfig{}).Findings {
 		if finding.Check == "milestone-description" {
 			t.Errorf("lint rejects the generated description: %+v", finding)
 		}

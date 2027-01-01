@@ -70,6 +70,8 @@ type ReleaseMap struct {
 
 	byIssue map[int]int
 	tags    map[string]Tag
+	first   map[string]Release
+	git     Containment
 }
 
 func (m *ReleaseMap) Entry(n int) *Entry {
@@ -84,6 +86,16 @@ func (m *ReleaseMap) HasRelease(name string) bool { _, ok := m.tags[name]; retur
 func (m *ReleaseMap) ReleaseDate(name string) (time.Time, bool) {
 	t, ok := m.tags[name]
 	return t.Date, ok
+}
+
+func (m *ReleaseMap) PullRelease(p *Pull) string {
+	if r, ok := m.first[p.MergeCommit]; ok {
+		return r.Name
+	}
+	if p.MergeCommit == "" || !m.git.HasCommit(p.MergeCommit) {
+		return ""
+	}
+	return Unreleased
 }
 
 type Containment interface {
@@ -101,7 +113,7 @@ func BuildReleaseMapWith(s *Snapshot, notes []NoteRef, git Containment, ev *Evid
 	if err != nil {
 		return nil, err
 	}
-	m := &ReleaseMap{Repo: s.Repo, ObservedAt: s.ObservedAt, byIssue: map[int]int{}, tags: map[string]Tag{}}
+	m := &ReleaseMap{Repo: s.Repo, ObservedAt: s.ObservedAt, byIssue: map[int]int{}, tags: map[string]Tag{}, first: first, git: git}
 	for _, r := range releases {
 		m.Releases = append(m.Releases, r.Name)
 	}

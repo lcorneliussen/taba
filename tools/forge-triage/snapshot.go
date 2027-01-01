@@ -121,7 +121,8 @@ timelineItems(first:100,itemTypes:[CLOSED_EVENT,REOPENED_EVENT]){pageInfo{hasNex
 const commentsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id author{login} authorAssociation body createdAt updatedAt}}}}}`
 
 const pullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
-number title state isDraft author{login} createdAt updatedAt mergedAt headRefName baseRefName isCrossRepository mergeCommit{oid}
+number title state isDraft author{login} createdAt updatedAt mergedAt headRefName baseRefName isCrossRepository mergeCommit{oid} body
+milestone{title} labels(first:100){pageInfo{hasNextPage} nodes{name}}
 closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number}}
 }}}}`
 
@@ -190,6 +191,16 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 						MergeCommit *struct {
 							OID string `json:"oid"`
 						} `json:"mergeCommit"`
+						Body      string `json:"body"`
+						Milestone *struct {
+							Title string `json:"title"`
+						} `json:"milestone"`
+						Labels struct {
+							PageInfo pageInfo `json:"pageInfo"`
+							Nodes    []struct {
+								Name string `json:"name"`
+							} `json:"nodes"`
+						} `json:"labels"`
 						ClosingIssuesReferences struct {
 							PageInfo pageInfo `json:"pageInfo"`
 							Nodes    []struct {
@@ -208,6 +219,16 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 				Number: n.Number, Title: n.Title, State: strings.ToLower(n.State), Draft: n.IsDraft,
 				Author: login(n.Author), CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, MergedAt: n.MergedAt,
 				HeadRef: n.HeadRefName, BaseRef: n.BaseRefName, CrossRepo: n.CrossRepo,
+				References: References(n.Body, repo), Labels: []string{},
+			}
+			if n.Milestone != nil {
+				p.Milestone = n.Milestone.Title
+			}
+			if n.Labels.PageInfo.HasNextPage {
+				return nil, fmt.Errorf("pull request #%d has more than 100 labels; the snapshot would be incomplete", n.Number)
+			}
+			for _, l := range n.Labels.Nodes {
+				p.Labels = append(p.Labels, l.Name)
 			}
 			if n.MergeCommit != nil {
 				p.MergeCommit = n.MergeCommit.OID

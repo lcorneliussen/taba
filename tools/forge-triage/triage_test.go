@@ -201,7 +201,7 @@ func TestSnapshotPaginates(t *testing.T) {
 			`{"repository":{"issue":{"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"x2","author":{"login":"b"},"authorAssociation":"MEMBER","body":"second","createdAt":"2026-01-03T00:00:00Z","updatedAt":"2026-01-03T00:00:00Z"}]}}}}`,
 		},
 		"pullRequests(": {
-			`{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":3,"title":"Three","state":"MERGED","author":{"login":"a"},"createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","mergedAt":"2026-01-02T00:00:00Z","headRefName":"2-two","baseRefName":"main","mergeCommit":{"oid":"abc"},"closingIssuesReferences":{"nodes":[{"number":2}]}}]}}}`,
+			`{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":3,"title":"Three","state":"MERGED","author":{"login":"a"},"createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","mergedAt":"2026-01-02T00:00:00Z","headRefName":"2-two","baseRefName":"main","mergeCommit":{"oid":"abc"},"body":"Refs #1","milestone":{"title":"0.2.0"},"labels":{"nodes":[{"name":"internal-tooling"}]},"closingIssuesReferences":{"nodes":[{"number":2}]}}]}}}`,
 		},
 		"milestones(": {
 			`{"repository":{"milestones":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":1,"title":"0.2.0","state":"OPEN","issues":{"totalCount":1}}]}}}`,
@@ -229,6 +229,9 @@ func TestSnapshotPaginates(t *testing.T) {
 	}
 	if len(s.Pulls) != 1 || s.Pulls[0].State != "merged" || s.Pulls[0].MergeCommit != "abc" || !reflect.DeepEqual(s.Pulls[0].ClosingIssues, []int{2}) {
 		t.Errorf("pulls = %+v", s.Pulls)
+	}
+	if p := s.Pulls[0]; p.Milestone != "0.2.0" || !reflect.DeepEqual(p.Labels, []string{labelInternalTooling}) || !reflect.DeepEqual(p.References, []int{1}) {
+		t.Errorf("pull metadata = %+v", p)
 	}
 	if len(s.Tags) != 7 || !s.ObservedAt.Equal(fixedNow()) || s.Schema != SnapshotSchema {
 		t.Errorf("tags = %d, observed %v, schema %d", len(s.Tags), s.ObservedAt, s.Schema)

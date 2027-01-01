@@ -18,15 +18,15 @@ go run ./tools/forge-triage report -snapshot "$now" -milestone 0.2.12
 `snapshot` reads the forge through `gh api graphql`. Every other command
 works from a snapshot file, the release notes and the checkout's Git history,
 so it gives the same answer for the same inputs. The exceptions are
-`release-update` and `aftermath` without `-snapshot`: they take their own
+`release-update`, `pr-sync` and `aftermath` without `-snapshot`: they take their own
 snapshot. Only their `-apply` writes to the forge.
 
 ## Commands
 
 **`snapshot`** writes the complete, paginated inventory to one JSON file:
 issues with every comment and their close and reopen events, PRs with closing
-references, head branch and merge commit, milestones, labels, and the
-checkout's tags. `observed_at` is the time the read started; use it, or the
+references, the issues their body names, milestone, labels, head branch and
+merge commit, milestones, labels, and the checkout's tags. `observed_at` is the time the read started; use it, or the
 file itself, as the next triage's cutoff. `-repo owner/name` picks the
 repository (default `lcorneliussen/taba`).
 
@@ -169,6 +169,59 @@ the report repeats:
 An entry that does not hold stops the run: a PR that is not merged, an
 equivalent for a merge commit the checkout has, or a commit it lacks.
 
+## pr-sync
+
+`pr-sync` compares the milestone and labels of pull requests with the issues
+and releases they belong to
+([#752](https://github.com/lcorneliussen/taba/issues/752)). It is a dry run
+unless `-apply` is given:
+
+```sh
+go run ./tools/forge-triage pr-sync -snapshot "$now" -scope v0.2.12-rc.9   # dry run, offline
+go run ./tools/forge-triage pr-sync -scope 12,34 -json                     # dry run from a fresh snapshot
+```
+
+| Pull request | Expected |
+|---|---|
+| labelled `internal-tooling`, or every issue it closes or references is | the label, no milestone |
+| merged, its merge commit in a release tag | the version of the first tag that contains it; an rc counts as its version |
+| merged on main, in no tag | the version main is building: that of the latest tag while it is an rc, otherwise the next open version milestone |
+| merged into another branch, not on main yet | nothing until main or a tag contains it |
+| open or draft | the milestone of the issues it closes or references; none if they have none |
+| closed without merging | nothing |
+
+No pull request carries a `status:*` or `planning:*` label.
+
+The issues of a pull request are its closing references, the issue its branch
+is named after, and those its body names after a word such as `Closes`, `Refs`,
+`Part of` or `Implements` at the start of a line or sentence. Mentions in
+prose, quotes, code and HTML comments do not count, nor do other repositories.
+
+When the milestone cannot be derived, the PR is listed for a decision and its
+milestone stays as it is: its issues target different releases (or one is
+internal tooling and another is in a milestone), it names no issue, its issues'
+milestone is closed, the merge commit is absent from the checkout, or the
+version has no milestone. `pr-sync` never creates a milestone. A PR of an old
+version without one is listed under "No milestone expected".
+
+`-scope` picks the pull requests: `all` (open and merged, the default),
+`open`, `merged`, numbers, or a release tag. A tag means the PRs it contains
+whose first release is of that version; earlier ones belong to earlier
+versions. `-main` names the ref that counts as main (default `origin/main`).
+
+**Applying.** `-apply` belongs in the **PR sync** workflow, which only the
+repository owner can start ([release workflow](../../docs/release-workflow.md#pull-requests)).
+It refuses `-snapshot` and needs `-expect` with the digest of the reviewed dry
+run. The digest covers the scope, every change and the state it was derived
+from. It plans again from a fresh snapshot with verified tags and stops before
+any write if the digest differs. Before writing to a pull request it reads it
+again, and the issues the change was derived from, and leaves it as it is if
+any of them changed or another writer holds its work claim. The dry run does
+not read the claims of pull requests. The run then exits non-zero; review a
+new dry run to finish. Applying a plan twice writes nothing the second time.
+
+**Backfill** is a run with scope `merged`, in the same two steps.
+
 ## aftermath
 
 `release-update` supersedes `aftermath`. It stays until the release workflow
@@ -230,11 +283,14 @@ go run ./tools/forge-triage lint -snapshot "$now" -release v0.2.12      # the re
 go run ./tools/forge-triage lint -offline                               # release-note files only, no network
 ```
 
-It runs in three places:
+It runs in these places:
 
 - **Daily CI** (`.github/workflows/forge-lint.yml`, also on demand): takes a
   snapshot and checks the whole contract. Errors fail the job; the report is
   the job summary.
+- **Pull requests** (`.github/workflows/pr-milestones.yml`): `pr-sync` for that
+  one pull request, as the job summary and a warning. It has read permissions
+  only and never fails on a finding.
 - **Release workflow**: before a tag is published, `-release <tag>` checks that
   every issue that version's release notes deliver has the version's milestone,
   and that every delivered issue in the milestone (closed as completed, or
@@ -272,6 +328,9 @@ It runs in three places:
 | `milestone-state` | 9 | error | A version's milestone is open until its stable tag is published. |
 | `milestone-description` | 10 | warning | A prereleased milestone's description names its latest prerelease. |
 | `internal-tooling-milestone` | 12 | warning | An internal-tooling issue carries no version milestone. |
+| `pull-milestone` | 13 | error | A merged PR has the milestone of the first release that contains it, an open PR that of its issues, an internal-tooling PR none (an open PR warns). |
+| `pull-labels` | 13 | error | A PR carries internal-tooling when all its issues do, and no status:* or planning:* label (an open PR warns). |
+| `pull-undecided` | 13 | warning | A PR's milestone can be derived: its issues agree, and its merge commit and milestone exist. |
 | `release-milestone` | 2 | error | Every issue the tag's release notes deliver has the tag's version as milestone; a stable note names no unfinished issue (an rc warns). |
 | `release-unaccounted` | 5 | error | Every delivered issue in the tag's milestone is named by its release notes; for a stable tag, by the stable note itself (an rc warns). |
 | `fragment-issue` | offline | error | An unreleased fragment is named <issue>-<slug>.md and links that issue. |
@@ -287,9 +346,10 @@ complete needs a person: `closed-unlinked` cannot prove an issue closed without
 code (documentation, process) delivered or not, and `looks-finished` only
 suggests closing. The offline checks are errors, because they only look at the
 files being committed. A closed issue whose merge commit the checkout lacks is
-not judged by `release-label`: the evidence is incomplete. Rules 11, 13 and 14
-belong to the release workflows (#747, #712), PR milestones (#752) and the
-tooling path allowlist (#753).
+not judged by `release-label`: the evidence is incomplete. Rules 11 and 14
+belong to the release workflows (#747, #712) and the tooling path allowlist
+(#753). Rule 13 is computed by [`pr-sync`](#pr-sync); its findings name the
+pull request with the expected and actual value.
 
 Rule 2 compares the milestone with the release that *completed* the issue: the
 latest of its slices' first releases. An issue whose first slice shipped in an
@@ -313,9 +373,9 @@ illustrative file (the committed one may differ):
 }
 ```
 
-`history_cutoff` skips findings about issues and milestones closed before its
-date, and offline, release notes of versions before its version. An
-exclusion names one issue or one milestone, optionally the checks it skips
+`history_cutoff` skips findings about issues and milestones closed, and pull
+requests merged, before its date, and offline, release notes of versions before its version. An
+exclusion names one issue, one pull request (`"pull": 34`) or one milestone, optionally the checks it skips
 (all when empty), a date and a reason.
 
 ## Tests
