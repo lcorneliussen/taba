@@ -213,6 +213,11 @@ class InternalToolingTest(unittest.TestCase):
                      dict(body="Refs #12 (part of #13)"),
                      dict(body="## Fixes\n\n- Wrong path in the report. Refs #13"),
                      dict(body="Refs:\n- #12\n- Closes:\n- #13"),
+                     dict(body="Refs:\n1. #12\n2. #13"), dict(body="Refs:\n\n- #12\n\n- #13"),
+                     dict(body="Refs:\n- #12 with text\n  wrapped here\n- #13"),
+                     dict(body="Refs:\n- #12 with text\nwrapped here\n- #13"), dict(body="Refs:\n- #12,\n  #13"),
+                     dict(body="Refs:\n- [x] #12\n- [ ] #13"), dict(body="Refs:  \n  \n* #12  \n  \n* #13"),
+                     dict(body="> Refs:\n> - #12\n> - #13"),
                      dict(body="Implements #13"), dict(body="Relates to #13"),
                      dict(title="13: Synthetic"), dict(title="#13 Synthetic"), dict(title="Synthetic (#13)")):
             with self.subTest(form=form):
@@ -225,7 +230,8 @@ class InternalToolingTest(unittest.TestCase):
         self.change("tools/new.py")
         items = {12: issue(LABEL), 13: issue(), 14: {"__typename": "PullRequest"}}
         body = ("Part of #12 (stacked on #14, see #13).\n\nCloses #12\n#13 stays open.\n"
-                "Closes #12\n- #13 stays open\nRefs:\n- #12, see #13\n"
+                "Closes #12\n- #13 stays open\nRefs:\n- #12, see #13\n## Next\n- #13\n\n"
+                "Refs:\n1. #12\n\nAnother paragraph.\n\n2. #13\n\n"
                 "Refs #14\nRefs other/project#13\n`Refs #13`\n```Refs #13```\n<!-- Refs #13 -->\n```\nRefs #13\n```\n")
         self.forge(pr=pull(LABEL, title="Synthetic (#7)", body=body, closes=[(13, "other/project")]), items=items)
         self.assertEqual(self.check("--pr", "7"),
