@@ -61,8 +61,9 @@ Two repository facts shape this job:
 ## 2. Review and merge
 
 The notes pull request is reviewed like any other: edit the notes on the
-branch, run the local review (`taba review`, see the review contract in the
-harness) and merge it with a merge commit. The publish workflow later accepts
+branch, run the local review (`taba review`, see
+[review-agents.md](review-agents.md)) and merge it with a merge commit while
+`main` is still at the commit the branch starts from. The publish workflow later accepts
 the merge only with this evidence:
 
 - the newest review record on the pull request (the gate record line that
@@ -74,7 +75,10 @@ the merge only with this evidence:
   requests changes;
 - the pull request came from `release/<version>` in this repository, was
   merged into `main` by a person, and the merge commit's second parent is the
-  reviewed commit.
+  reviewed commit;
+- the branch is a line of commits without merges that starts at the merge
+  commit's first parent. The release then holds exactly the reviewed commit,
+  and nothing merged into `main` during the review slips into it.
 
 A review record posted later by anyone else, a newer round that is still
 running, or a record of an older commit closes the gate.
@@ -97,6 +101,11 @@ workflow token starts no workflow, so `publish` calls `release.yml` directly
 instead of waiting for a tag push. `release.yml` checks out the tag, verifies
 that it is the tagged commit, and refuses a release that already exists.
 
+If `main` moved while the notes were in review, publish refuses the merge.
+Revert the notes on `main` and run prepare again with a new cutoff: once the
+notes file is gone from `main`, prepare ignores the earlier merged pull
+request and opens a new one from a fresh `release/<version>`.
+
 A tag is never moved. If `v<version>` points at another commit the run
 stops. Rerunning after a partial failure finishes the release without
 duplicates:
@@ -108,6 +117,10 @@ duplicates:
 | the tag at the commit and its release | kept | skipped |
 | the tag at another commit | refused | refused |
 | a draft release, or a release without its tag | refused | refused |
+
+An existing release counts as published. If GoReleaser published the release
+but a later step such as the Homebrew formula failed, a rerun does not repeat
+it: update the formula by hand.
 
 Pushing a `v*` tag by hand still starts `release.yml` as before. Runs for the
 same tag, from a push or from the publish workflow, wait for each other.

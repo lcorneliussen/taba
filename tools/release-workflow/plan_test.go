@@ -98,8 +98,8 @@ func TestPrepareIsSafeToRerun(t *testing.T) {
 	}{
 		"branch pushed, no pull request": {"same", nil, "open-pr"},
 		"pull request open":              {"same", []map[string]any{open}, "exists"},
-		"pull request merged":            {"", []map[string]any{closed, merged, open}, "merged"},
 		"closed pull request only":       {"", []map[string]any{closed}, "create"},
+		"merged notes no longer on main": {"", []map[string]any{merged, closed}, "create"},
 	} {
 		p, _, err := f.prepare(prepareCase{version: r.Version, kind: "rc", tags: tags, branch: tc.branch, pulls: tc.pulls})
 		if err != nil || p.Action != tc.want {
@@ -249,11 +249,11 @@ func TestPublishRefuses(t *testing.T) {
 		c       publishCase
 		wantErr string
 	}{
-		"not the merge commit":   {publishCase{sha: f.cutoff, tags: tags, pulls: pulls}, "was not merged as"},
-		"no pull request":        {publishCase{sha: merge, tags: tags, pulls: []map[string]any{}}, "found 0"},
+		"not the merge commit":   {publishCase{sha: f.cutoff, tags: tags, pulls: pulls}, "was merged as " + f.cutoff},
+		"no pull request":        {publishCase{sha: merge, tags: tags, pulls: []map[string]any{}}, "was merged into main"},
 		"stale review record":    {publishCase{sha: merge, tags: tags, pulls: pulls, comments: staleRecord}, "not its final commit"},
 		"unresolved thread":      {publishCase{sha: merge, tags: tags, pulls: pulls, threads: &unresolved}, "unresolved review threads"},
-		"merged another head":    {publishCase{sha: merge, tags: tags, pulls: otherHead, comments: []IssueComment{comment(recordLine(f.cutoff, "pass", 0), "OWNER", "maintainer", "2026-12-01T10:00:00Z")}}, "not a merge of the reviewed commit"},
+		"merged another head":    {publishCase{sha: merge, tags: tags, pulls: otherHead, comments: []IssueComment{comment(recordLine(f.cutoff, "pass", 0), "OWNER", "maintainer", "2026-12-01T10:00:00Z")}}, "not a merge commit of the reviewed commit"},
 		"no review evidence":     {publishCase{sha: merge, tags: tags, pulls: pulls, comments: []IssueComment{}}, "no review record"},
 		"tag elsewhere":          {publishCase{sha: merge, tags: tags + r.Tag + " " + f.cutoff, pulls: pulls}, "never moved"},
 		"newer release exists":   {publishCase{sha: merge, tags: tags + "v0.2.12 " + f.cutoff, pulls: pulls}, "not newer"},
@@ -295,5 +295,70 @@ func TestUsage(t *testing.T) {
 		if err := run(args, &bytes.Buffer{}); err == nil {
 			t.Errorf("run(%q) succeeded", args)
 		}
+	}
+}
+
+func TestPrepareAfterMergeOrRevert(t *testing.T) {
+	r := mustRelease(t, "0.2.12-rc.9")
+	f := newFixture(t)
+	tags := "v0.2.12-rc.8 " + f.cutoff + "\n"
+	merged := pull(r, "MERGED", f.cutoff, f.cutoff)
+	f.merge(f.notesCommit(r, nil))
+	p, _, err := f.prepare(prepareCase{version: r.Version, kind: "rc", tags: tags, pulls: []map[string]any{merged}})
+	if err != nil || p.Action != "merged" {
+		t.Errorf("notes merged: %+v, %v", p, err)
+	}
+	if _, _, err := f.prepare(prepareCase{version: r.Version, kind: "rc", tags: tags}); err == nil || !strings.Contains(err.Error(), "without a merged pull request") {
+		t.Errorf("notes on main without a pull request: %v", err)
+	}
+	git(t, f.dir, "rm", "-q", r.Notes)
+	git(t, f.dir, "commit", "-q", "-m", "revert notes")
+	git(t, f.dir, "update-ref", "refs/remotes/origin/main", git(t, f.dir, "rev-parse", "HEAD"))
+	p, _, err = f.prepare(prepareCase{version: r.Version, kind: "rc", tags: tags, pulls: []map[string]any{merged}})
+	if err != nil || p.Action != "create" {
+		t.Errorf("notes reverted: %+v, %v", p, err)
+	}
+}
+
+func TestPrepareRefusesABranchWithOtherNotesOnTheCutoff(t *testing.T) {
+	r := mustRelease(t, "0.2.12")
+	f := newFixture(t)
+	other := f.notesCommit(r, map[string]string{r.Notes: "# taba 0.2.12\n\nDifferent notes.\n"})
+	_, _, err := f.prepare(prepareCase{version: r.Version, kind: "stable", tags: "v0.2.12-rc.8 " + f.cutoff, branch: other})
+	if err == nil || !strings.Contains(err.Error(), "its tree") {
+		t.Fatalf("error %v", err)
+	}
+}
+
+func TestPublishRefusesWhenMainMovedDuringReview(t *testing.T) {
+	r := mustRelease(t, "0.2.12-rc.9")
+	f := newFixture(t)
+	notes := f.notesCommit(r, nil)
+	git(t, f.dir, "checkout", "-q", "main")
+	write(t, filepath.Join(f.dir, "later.go"), "package later\n")
+	git(t, f.dir, "add", "-A")
+	git(t, f.dir, "commit", "-q", "-m", "merged during review")
+	merge := f.merge(notes)
+	pulls := []map[string]any{pull(r, "MERGED", notes, merge)}
+	_, _, err := f.publish(publishCase{version: r.Version, stage: "facts", sha: merge, pulls: pulls})
+	if err == nil || !strings.Contains(err.Error(), "main moved past the release notes") {
+		t.Fatalf("main moved: %v", err)
+	}
+
+	f = newFixture(t)
+	notes = f.notesCommit(r, nil)
+	git(t, f.dir, "checkout", "-q", "main")
+	write(t, filepath.Join(f.dir, "later.go"), "package later\n")
+	git(t, f.dir, "add", "-A")
+	git(t, f.dir, "commit", "-q", "-m", "merged during review")
+	later := git(t, f.dir, "rev-parse", "HEAD")
+	git(t, f.dir, "checkout", "-q", "--detach", notes)
+	git(t, f.dir, "merge", "-q", "--no-ff", "-m", "merge main into the notes", later)
+	head := git(t, f.dir, "rev-parse", "HEAD")
+	merge = f.merge(head)
+	pulls = []map[string]any{pull(r, "MERGED", head, merge)}
+	_, _, err = f.publish(publishCase{version: r.Version, stage: "facts", sha: merge, pulls: pulls})
+	if err == nil || !strings.Contains(err.Error(), "contains the merge commit") {
+		t.Fatalf("main merged into the notes branch: %v", err)
 	}
 }

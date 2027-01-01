@@ -175,13 +175,13 @@ func TestMergedNotesPullIsTheOneMergedAsTheCommit(t *testing.T) {
 		pulls   []map[string]any
 		wantErr string
 	}{
-		"merged":           {[]map[string]any{ok, closed}, ""},
-		"none":             {[]map[string]any{closed}, "found 0"},
-		"fork":             {[]map[string]any{fork}, "found 0"},
-		"other base":       {[]map[string]any{otherBase}, "found 0"},
-		"two":              {[]map[string]any{ok, ok}, "found 2"},
-		"merged by a bot":  {[]map[string]any{byBot}, "not merged by a person"},
-		"different commit": {[]map[string]any{pull(r, "MERGED", head, head, reviewOf("maintainer", "COMMENTED", head))}, "was not merged as"},
+		"merged":              {[]map[string]any{ok, closed}, ""},
+		"second notes merge":  {[]map[string]any{pull(r, "MERGED", head, head), ok}, ""},
+		"none":                {[]map[string]any{closed}, "was merged into main"},
+		"fork":                {[]map[string]any{fork}, "was merged into main"},
+		"other base":          {[]map[string]any{otherBase}, "was merged into main"},
+		"merged by a bot":     {[]map[string]any{byBot}, "not merged by a person"},
+		"only another commit": {[]map[string]any{pull(r, "MERGED", head, head, reviewOf("maintainer", "COMMENTED", head))}, "merged: #901 as " + head},
 	} {
 		data, _ := json.Marshal(tc.pulls)
 		pulls, err := ReadPulls(data, r)

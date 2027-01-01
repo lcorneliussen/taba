@@ -8,6 +8,10 @@ on:
         description: Existing release tag to build and publish, e.g. v0.2.12-rc.9
         required: true
         type: string
+      sha:
+        description: Commit the caller checked; the tag must point at it
+        required: true
+        type: string
     secrets:
       HOMEBREW_TAP_SSH_PRIVATE_KEY:
         required: true
@@ -37,8 +41,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check the checkout is the tagged commit
+        env:
+          EXPECTED: ${{ inputs.sha }}
         run: |
           [ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" ] || { echo "::error::HEAD is not $RELEASE_TAG"; exit 1; }
+          if [ -n "$EXPECTED" ] && [ "$(git rev-parse HEAD)" != "$EXPECTED" ]; then echo "::error::$RELEASE_TAG is not the checked commit $EXPECTED"; exit 1; fi
       - name: Refuse a release that already exists
         if: ${{ inputs.tag }}
         env:

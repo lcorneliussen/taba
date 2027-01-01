@@ -232,6 +232,12 @@ func TestPublishGatesTheTagOnTheLifecycleCheck(t *testing.T) {
 			t.Errorf("publish if %q lacks %q", pub.If, want)
 		}
 	}
+	if !strings.Contains(pub.If, "(needs.tag.result == 'skipped' && needs.gate.outputs.action == 'exists')") {
+		t.Errorf("publish if %q does not finish a release whose tag already exists", pub.If)
+	}
+	if pub.With["tag"] != "${{ needs.gate.outputs.tag }}" || pub.With["sha"] != "${{ needs.facts.outputs.sha }}" {
+		t.Errorf("publish passes %v, want the gated tag and commit", pub.With)
+	}
 	if strings.Contains(pub.If, "always()") {
 		t.Errorf("publish if %q runs after a failed or cancelled gate", pub.If)
 	}
@@ -260,8 +266,10 @@ func TestReleaseWorkflowKeepsTagPushesAndCanBeCalled(t *testing.T) {
 	if !slices.Equal(w.On.Push.Tags, []string{"v*"}) {
 		t.Errorf("push tags %v, want the existing v* trigger", w.On.Push.Tags)
 	}
-	if in := w.On.WorkflowCall.Inputs["tag"]; !in.Required || in.Type != "string" {
-		t.Errorf("workflow_call tag input %+v", in)
+	for _, name := range []string{"tag", "sha"} {
+		if in := w.On.WorkflowCall.Inputs[name]; !in.Required || in.Type != "string" {
+			t.Errorf("workflow_call %s input %+v", name, in)
+		}
 	}
 	if _, ok := w.On.WorkflowCall.Secrets["HOMEBREW_TAP_SSH_PRIVATE_KEY"]; !ok || len(w.On.WorkflowCall.Secrets) != 1 {
 		t.Errorf("workflow_call secrets %v", w.On.WorkflowCall.Secrets)
@@ -270,6 +278,27 @@ func TestReleaseWorkflowKeepsTagPushesAndCanBeCalled(t *testing.T) {
 	checkout := job.Steps[1]
 	if !strings.HasPrefix(checkout.Uses, "actions/checkout@") || checkout.With["ref"] != "${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}" {
 		t.Errorf("release checks out %+v", checkout)
+	}
+	steps := map[string]wfStep{}
+	for _, s := range job.Steps {
+		steps[s.Name] = s
+	}
+	guard := steps["Require a release tag from a trusted caller"]
+	if job.Steps[0].Name != guard.Name || !strings.Contains(guard.Run, `[ "$REF" != refs/heads/main ]`) {
+		t.Errorf("release does not first require main for a called run: %+v", job.Steps[0])
+	}
+	head := steps["Check the checkout is the tagged commit"]
+	if head.Env["EXPECTED"] != "${{ inputs.sha }}" || !strings.Contains(head.Run, `"$(git rev-parse HEAD)" != "$EXPECTED"`) {
+		t.Errorf("release does not compare the checkout with the checked commit: %+v", head)
+	}
+	existing := steps["Refuse a release that already exists"]
+	if existing.If != "${{ inputs.tag }}" || !strings.Contains(existing.Run, `gh release view "$RELEASE_TAG"`) {
+		t.Errorf("a called release does not refuse an existing release: %+v", existing)
+	}
+	for i, s := range job.Steps {
+		if strings.HasPrefix(s.Uses, "goreleaser/") && i < 4 {
+			t.Errorf("GoReleaser runs before the guards")
+		}
 	}
 	lc := loadWorkflow(t, "lifecycle-check.yml")
 	for _, out := range []string{"result", "sha", "version"} {

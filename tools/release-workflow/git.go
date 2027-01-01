@@ -88,13 +88,27 @@ func CheckNotesChanges(r Release, changes []Change) error {
 			return fmt.Errorf("%s already exists before the release notes change", r.Notes)
 		case r.Kind == kindStable && c.Status == "D" && strings.HasPrefix(c.Path, notesDir+"/unreleased/") && strings.HasSuffix(c.Path, ".md"):
 		default:
-			return fmt.Errorf("the release notes change may only add %s%s, not %s %s", r.Notes, map[bool]string{true: " and remove unreleased fragments"}[r.Kind == kindStable], c.Status, c.Path)
+			return fmt.Errorf("the release notes change may only add %s%s; it %s %s", r.Notes, map[bool]string{true: " and remove unreleased fragments"}[r.Kind == kindStable], changeVerb(c.Status), c.Path)
 		}
 	}
 	if !added {
 		return fmt.Errorf("the release notes change does not add %s", r.Notes)
 	}
 	return nil
+}
+
+func changeVerb(status string) string {
+	switch status {
+	case "A":
+		return "adds"
+	case "D":
+		return "deletes"
+	case "M":
+		return "modifies"
+	case "T":
+		return "changes the type of"
+	}
+	return "changes"
 }
 
 func CheckNotesHeading(r Release, text string) error {

@@ -114,23 +114,28 @@ func ReadPulls(data []byte, r Release) ([]Pull, error) {
 }
 
 func MergedNotesPull(pulls []Pull, r Release, sha string) (Pull, error) {
-	var merged []Pull
+	var merged []string
 	for _, p := range pulls {
-		if p.State == "MERGED" {
-			merged = append(merged, p)
+		if p.State != "MERGED" || p.MergeCommit == nil {
+			continue
 		}
+		if p.MergeCommit.OID != sha {
+			merged = append(merged, fmt.Sprintf("#%d as %s", p.Number, p.MergeCommit.OID))
+			continue
+		}
+		return p, checkMerger(p)
 	}
-	if len(merged) != 1 {
-		return Pull{}, fmt.Errorf("expected one merged release notes pull request from %s into main, found %d", r.Branch, len(merged))
+	if len(merged) == 0 {
+		return Pull{}, fmt.Errorf("no release notes pull request from %s in this repository was merged into main", r.Branch)
 	}
-	p := merged[0]
-	if p.MergeCommit == nil || p.MergeCommit.OID != sha {
-		return p, fmt.Errorf("pull request #%d was not merged as %s", p.Number, sha)
-	}
+	return Pull{}, fmt.Errorf("no release notes pull request from %s was merged as %s; merged: %s", r.Branch, sha, strings.Join(merged, ", "))
+}
+
+func checkMerger(p Pull) error {
 	if p.MergedBy.bot() {
-		return p, fmt.Errorf("pull request #%d was not merged by a person", p.Number)
+		return fmt.Errorf("pull request #%d was not merged by a person", p.Number)
 	}
-	return p, nil
+	return nil
 }
 
 type IssueComment struct {
@@ -186,7 +191,7 @@ func CheckReviewEvidence(p Pull, data []byte, threads ReviewThreads) (string, er
 		return "", err
 	}
 	if status.State == "none" {
-		return "", fmt.Errorf("pull request #%d has no review record", p.Number)
+		return "", fmt.Errorf("pull request #%d has no review record; run the local review on its final commit before publishing", p.Number)
 	}
 	var record *IssueComment
 	for i := range comments {

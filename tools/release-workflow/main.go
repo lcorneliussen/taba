@@ -178,15 +178,18 @@ func Prepare(in inputs) (Plan, error) {
 	if err != nil {
 		return p, err
 	}
+	_, showErr := g.Show(in.mainRef, r.Notes)
+	notesOnMain := showErr == nil
 	for _, pr := range pulls {
-		switch pr.State {
-		case "MERGED":
+		switch {
+		case pr.State == "MERGED" && notesOnMain:
 			p.Action, p.Pull = "merged", pr.URL
-		case "OPEN":
-			if p.Action != "merged" {
-				p.Action, p.Pull = "exists", pr.URL
-			}
+		case pr.State == "OPEN" && p.Action != "merged":
+			p.Action, p.Pull = "exists", pr.URL
 		}
+	}
+	if notesOnMain && p.Action != "merged" {
+		return p, fmt.Errorf("%s is already on %s without a merged pull request from %s; publish it or revert it first", r.Notes, in.mainRef, r.Branch)
 	}
 	if p.Action == "" {
 		switch {
@@ -194,7 +197,7 @@ func Prepare(in inputs) (Plan, error) {
 			p.Action = "create"
 		default:
 			if err := sameCandidate(g, in.cutoff, p.Tree, in.branch); err != nil {
-				return p, fmt.Errorf("branch %s exists at %s and differs from the prepared notes: %w", r.Branch, in.branch, err)
+				return p, fmt.Errorf("branch %s exists at %s and differs from the prepared notes: %w; open its pull request by hand to keep it, or delete the branch and prepare again", r.Branch, in.branch, err)
 			}
 			p.Action = "open-pr"
 		}
@@ -295,7 +298,11 @@ func Publish(in inputs) (Plan, error) {
 		return p, err
 	}
 	if len(parents) != 2 || parents[1] != pr.HeadRefOID {
-		return p, fmt.Errorf("%s is not a merge of the reviewed commit %s of pull request #%d", in.sha, pr.HeadRefOID, pr.Number)
+		return p, fmt.Errorf("%s is not a merge commit of the reviewed commit %s of pull request #%d; publish the merge commit GitHub recorded for it", in.sha, pr.HeadRefOID, pr.Number)
+	}
+	p.Cutoff = parents[0]
+	if err := checkLinearNotes(g, parents[0], parents[1]); err != nil {
+		return p, fmt.Errorf("main moved past the release notes while pull request #%d was open: %w; the tag would hold changes the notes do not describe. Revert the notes on main and prepare the release again", pr.Number, err)
 	}
 	changes, err := g.Changes(parents[0], in.sha)
 	if err != nil {
@@ -333,6 +340,26 @@ func Publish(in inputs) (Plan, error) {
 	}
 	p.Steps = publishSteps(p)
 	return p, nil
+}
+
+func checkLinearNotes(g Git, base, head string) error {
+	ok, err := g.IsAncestor(base, head)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("the notes branch does not start at %s, the main commit it was merged into", base)
+	}
+	commits, err := g.output("rev-list", "--parents", base+".."+head)
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(strings.TrimSpace(commits), "\n") {
+		if fields := strings.Fields(line); len(fields) != 2 {
+			return fmt.Errorf("the notes branch contains the merge commit %s", fields[0])
+		}
+	}
+	return nil
 }
 
 func readReviewEvidence(in inputs, pr Pull) (string, error) {
@@ -409,7 +436,8 @@ func publishSteps(p Plan) []string {
 func PullBody(p Plan) string {
 	return fmt.Sprintf("Release notes for %s, assembled from the unreleased fragments at the cutoff %s.\n\n"+
 		"- Cutoff CI: %s\n- Notes: `%s`\n\n"+
-		"Review and edit the notes on this branch. Merging this pull request does not tag or publish anything; "+
+		"Review and edit the notes on this branch, without merging main into it. Merge it while main is still at the cutoff: "+
+		"publish refuses a merge that brings in changes these notes do not describe. Merging does not tag or publish anything; "+
 		"the publish workflow tags the merge commit after its checks pass.\n", p.Version, p.Cutoff, p.Evidence, p.Notes)
 }
 
