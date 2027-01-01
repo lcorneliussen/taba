@@ -36,9 +36,9 @@ func TestInternalToolingWorkflow(t *testing.T) {
 	if err := yaml.Unmarshal(data, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	event, ok := workflow.On["pull_request_target"]
+	event, ok := workflow.On["pull_request"]
 	if !ok || len(workflow.On) != 1 {
-		t.Fatalf("events = %v, want only pull_request_target", workflow.On)
+		t.Fatalf("events = %v, want only pull_request", workflow.On)
 	}
 	for _, want := range []string{"opened", "reopened", "synchronize", "edited", "labeled", "unlabeled"} {
 		if !slices.Contains(event.Types, want) {
@@ -67,8 +67,9 @@ func TestInternalToolingWorkflow(t *testing.T) {
 			checkouts++
 			if !strings.HasPrefix(step.Uses, "actions/checkout@") ||
 				step.With["ref"] != "${{ github.event.repository.default_branch }}" ||
+				step.With["fetch-depth"] != "0" ||
 				step.With["persist-credentials"] != "false" {
-				t.Errorf("job %s: %s with %v; want only a default-branch checkout without credentials", name, step.Uses, step.With)
+				t.Errorf("job %s: %s with %v; want only a full-history default-branch checkout without credentials", name, step.Uses, step.With)
 			}
 		}
 	}
