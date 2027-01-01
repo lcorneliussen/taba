@@ -22,7 +22,7 @@ Check, reading the surrounding code and not just the hunks:
 - error paths: failures swallowed, partial writes, retries that are not
   idempotent, resources not released
 - every caller of a changed function, query, or config key still matches its
-  new behaviour (grep the repo)
+  new behaviour (search the repo)
 - concurrency and ordering where the code runs more than once or in parallel
 - the change is complete: renamed or removed things have no leftover references
 

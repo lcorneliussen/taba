@@ -4,8 +4,11 @@
 client runs each of them comes from the model tiers: `HARNESS_REVIEW_STRONG`,
 `HARNESS_REVIEW_STANDARD`, `HARNESS_REVIEW_FAST` and `HARNESS_REVIEW_LEAD`, or
 `--strong`, `--standard`, `--fast` and `--lead` for one run. Each is a chain of
-`agent:model` entries; the next entry runs only when the one before reports a
-usage limit. An empty model, as in `agy:`, uses the client's own default.
+`agent:model` entries; the next entry runs when the one before gives no usable
+result: it fails, times out, reports a usage limit, or leaves missing, empty or
+invalid output. A valid report with `status: error` is a result: it is not
+replaced, and it keeps the ready gate closed. An empty model, as in `agy:`, uses
+the client's own default.
 
 | Agent | Private review | Public review |
 | --- | --- | --- |
@@ -41,9 +44,9 @@ not run when the bundle is inside the reviewed worktree, because the deny rule
 for the worktree would also stop it from writing its findings; `taba review
 bundle` puts bundles in the collection's review directory, outside every
 worktree. A result that agy marks as failed fails the concern even when agy
-exits with status 0. The next entry in the chain runs only when the error text
-of that failed result names a usage limit, not when the review's own text
-mentions one.
+exits with status 0. The next entry in the chain then runs. `run.log` gives the
+reason without agy's own error text, which stays in the bundle's `.logs`
+directory.
 Token counts come from agy's JSON result; agy reports no cost. agy keeps each
 conversation in the user's home directory, as it does outside taba.
 
@@ -71,9 +74,10 @@ prefer: agy            # or agy:<model>
 
 When the preferred agent is installed, supports the launch and is allowed for
 the bundle's audience, the concern runs with it first and its tier chain after
-it, as the usage-limit fallback. Otherwise the concern runs with its tier chain
-unchanged. Either way, the choice and the reason are printed on stderr and
-recorded in `run.log`, for example:
+it, as the fallback. Otherwise the concern runs with its tier chain unchanged.
+`--strong`, `--standard` or `--fast` on the command line wins over the
+preference of concerns in that tier. Either way, the choice and the reason are
+printed on stderr and recorded in `run.log`, for example:
 
 ```text
 note wording: prefers agy, which public review cannot run in an isolated context; using claude:sonnet
