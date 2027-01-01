@@ -59,6 +59,7 @@ type pageInfo struct {
 type gqlComment struct {
 	ID        string    `json:"id"`
 	Author    *gqlActor `json:"author"`
+	Role      string    `json:"authorAssociation"`
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
@@ -113,11 +114,11 @@ type gqlIssue struct {
 const issuesQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){issues(first:50,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
 number title state stateReason author{login} createdAt updatedAt closedAt body
 milestone{title} labels(first:100){pageInfo{hasNextPage} nodes{name}}
-comments(first:100){pageInfo{hasNextPage endCursor} nodes{id author{login} body createdAt updatedAt}}
+comments(first:100){pageInfo{hasNextPage endCursor} nodes{id author{login} authorAssociation body createdAt updatedAt}}
 timelineItems(first:100,itemTypes:[CLOSED_EVENT,REOPENED_EVENT]){pageInfo{hasNextPage} nodes{__typename ... on ClosedEvent{createdAt stateReason} ... on ReopenedEvent{createdAt}}}
 }}}}`
 
-const commentsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id author{login} body createdAt updatedAt}}}}}`
+const commentsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id author{login} authorAssociation body createdAt updatedAt}}}}}`
 
 const pullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
 number title state isDraft author{login} createdAt updatedAt mergedAt headRefName baseRefName isCrossRepository mergeCommit{oid}
@@ -313,7 +314,7 @@ func convertIssue(api GraphQL, owner, name string, n gqlIssue) (Issue, error) {
 	comments := n.Comments
 	for {
 		for _, c := range comments.Nodes {
-			issue.Comments = append(issue.Comments, Comment{ID: c.ID, Author: login(c.Author), Body: c.Body, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt})
+			issue.Comments = append(issue.Comments, Comment{ID: c.ID, Author: login(c.Author), Role: c.Role, Body: c.Body, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt})
 		}
 		if !comments.PageInfo.HasNextPage {
 			break

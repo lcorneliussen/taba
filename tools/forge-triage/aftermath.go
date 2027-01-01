@@ -383,14 +383,14 @@ func (g ghWriter) api(method, endpoint string, extra ...string) ([]byte, error) 
 		if errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 {
 			err = fmt.Errorf("%w: %s", err, bytes.TrimSpace(exit.Stderr))
 		}
-		return nil, fmt.Errorf("gh api %s %s: %w (check `gh auth status`; rerunning aftermath -apply resumes where this stopped)", method, endpoint, err)
+		return nil, fmt.Errorf("gh api %s %s: %w (check `gh auth status`; rerunning -apply resumes where this stopped)", method, endpoint, err)
 	}
 	return out, nil
 }
 
 func (g ghWriter) IssueState(n int) (*Issue, error) {
 	endpoint := fmt.Sprintf("repos/%s/issues/%d", g.repo, n)
-	out, err := g.api("GET", endpoint, "--jq", `{state, state_reason: (.state_reason // ""), labels: [.labels[].name]}`)
+	out, err := g.api("GET", endpoint, "--jq", `{state, state_reason: (.state_reason // ""), labels: [.labels[].name], milestone: (.milestone.title // ""), body: (.body // "")}`)
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +398,7 @@ func (g ghWriter) IssueState(n int) (*Issue, error) {
 	if err := json.Unmarshal(out, issue); err != nil {
 		return nil, fmt.Errorf("%s: %w", endpoint, err)
 	}
-	out, err = g.api("GET", endpoint+"/comments?per_page=100", "--paginate", "--jq", ".[] | {body: (.body // \"\")}")
+	out, err = g.api("GET", endpoint+"/comments?per_page=100", "--paginate", "--jq", ".[] | {body: (.body // \"\"), author: (.user.login // \"\"), author_association, created_at}")
 	if err != nil {
 		return nil, err
 	}
@@ -454,5 +454,37 @@ func (g ghWriter) MilestoneOpenIssues(number int) ([]int, error) {
 
 func (g ghWriter) CloseMilestone(number int, due time.Time) error {
 	_, err := g.api("PATCH", "repos/"+g.repo+"/milestones/"+strconv.Itoa(number), "-f", "state=closed", "-f", "due_on="+due.UTC().Format(time.RFC3339))
+	return err
+}
+
+func (g ghWriter) AddLabel(n int, label string) error {
+	_, err := g.api("POST", fmt.Sprintf("repos/%s/issues/%d/labels", g.repo, n), "-f", "labels[]="+label)
+	return err
+}
+
+func (g ghWriter) SetIssueMilestone(n, milestone int) error {
+	_, err := g.api("PATCH", fmt.Sprintf("repos/%s/issues/%d", g.repo, n), "-F", "milestone="+strconv.Itoa(milestone))
+	return err
+}
+
+func (g ghWriter) EditIssueBody(n int, body string) error {
+	_, err := g.api("PATCH", fmt.Sprintf("repos/%s/issues/%d", g.repo, n), "-f", "body="+body)
+	return err
+}
+
+func (g ghWriter) MilestoneState(number int) (*Milestone, error) {
+	out, err := g.api("GET", "repos/"+g.repo+"/milestones/"+strconv.Itoa(number), "--jq", `{number, title, state, description: (.description // ""), open_issues}`)
+	if err != nil {
+		return nil, err
+	}
+	var ms Milestone
+	if err := json.Unmarshal(out, &ms); err != nil {
+		return nil, fmt.Errorf("milestone %d: %w", number, err)
+	}
+	return &ms, nil
+}
+
+func (g ghWriter) SetMilestoneDescription(number int, text string) error {
+	_, err := g.api("PATCH", "repos/"+g.repo+"/milestones/"+strconv.Itoa(number), "-f", "description="+text)
 	return err
 }

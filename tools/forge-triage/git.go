@@ -79,3 +79,15 @@ func prefixed(p string, xs []string) []string {
 	}
 	return out
 }
+
+func (g Git) Reachable(rev string) (map[string]bool, error) {
+	out, err := g.run("rev-list", rev)
+	if err != nil {
+		return nil, err
+	}
+	reach := map[string]bool{}
+	for _, sha := range strings.Fields(out) {
+		reach[sha] = true
+	}
+	return reach, nil
+}
