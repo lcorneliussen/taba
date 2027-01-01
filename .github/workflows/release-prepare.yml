@@ -25,7 +25,13 @@ concurrency:
   group: release-prepare-${{ inputs.version }}
   cancel-in-progress: false
 jobs:
+  authorize:
+    permissions: {}
+    uses: ./.github/workflows/release-authorize.yml
+    with:
+      dispatch: release-prepare.yml
   plan:
+    needs: authorize
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

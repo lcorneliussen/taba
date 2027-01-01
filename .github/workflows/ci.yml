@@ -3,6 +3,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        description: Full SHA of the commit on main to test, e.g. a release commit
+        required: true
+        type: string
+    secrets:
+      OPENAI_API_KEY:
+        required: false
 permissions:
   contents: read
 jobs:
@@ -11,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -30,6 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       # Fetches ancestor commits and trees without history blobs; the checker reads only
       # the head tree and base..head. A missing or unrelated base fails the step.
       - name: Reject generated Python artifacts in range history
@@ -39,11 +52,14 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
+          CALLED_REF: ${{ inputs.ref }}
         run: |
           if [ "$EVENT_NAME" = pull_request ]; then base="$PR_BASE" head="$PR_HEAD"; else base="$PUSH_BEFORE" head="$PUSH_AFTER"; fi
+          if [ -n "$CALLED_REF" ]; then base='' head="$CALLED_REF"; fi
           unshallow=
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then unshallow=--unshallow; fi
-          git fetch --quiet --no-tags $unshallow --filter=blob:none origin "$base" "$head"
+          git fetch --quiet --no-tags $unshallow --filter=blob:none origin ${base:+"$base"} "$head"
+          if [ -z "$base" ]; then base="$(git rev-parse --verify "$head^1")"; fi
           python3 -B tools/ci/check-generated-artifacts.py --base="$base" --head="$head"
       - uses: actions/setup-go@v5
         with:
@@ -91,6 +107,8 @@ jobs:
           - dekit 0.11.0
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -141,6 +159,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -154,6 +174,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

@@ -76,7 +76,7 @@ func TestTagActionNeverMovesATag(t *testing.T) {
 	}
 }
 
-func TestCIEvidenceNeedsEveryRunOfTheExactCommitGreen(t *testing.T) {
+func TestCIEvidenceNeedsEveryPushRunOfTheExactCommitGreen(t *testing.T) {
 	sha := strings.Repeat("c", 40)
 	other := ciRun(9, strings.Repeat("d", 40), "completed", "success")
 	fork := ciRun(8, sha, "completed", "success")
@@ -89,9 +89,9 @@ func TestCIEvidenceNeedsEveryRunOfTheExactCommitGreen(t *testing.T) {
 	}{
 		"green":            {runs(ciRun(1, sha, "completed", "success")), ""},
 		"rerun green":      {runs(ciRun(1, sha, "completed", "success"), ciRun(2, sha, "completed", "success")), ""},
-		"none":             {runs(), "no .github/workflows/ci.yml push run"},
-		"other commit":     {runs(other), "no .github/workflows/ci.yml push run"},
-		"fork or pr only":  {runs(fork, pr), "no .github/workflows/ci.yml push run"},
+		"none":             {runs(), "none"},
+		"other commit":     {runs(other), "none"},
+		"fork or pr only":  {runs(fork, pr), "none"},
 		"in progress":      {runs(ciRun(1, sha, "in_progress", "")), "wait for it"},
 		"failed":           {runs(ciRun(1, sha, "completed", "failure")), "concluded failure"},
 		"skipped":          {runs(ciRun(1, sha, "completed", "skipped")), "concluded skipped"},
@@ -99,6 +99,12 @@ func TestCIEvidenceNeedsEveryRunOfTheExactCommitGreen(t *testing.T) {
 	} {
 		data, _ := json.Marshal(tc.runs)
 		url, err := CIEvidence(data, sha, repo)
+		if tc.wantErr == "none" {
+			if url != "" || err != nil {
+				t.Errorf("%s: %q, %v; want no evidence and no error", name, url, err)
+			}
+			continue
+		}
 		if tc.wantErr == "" && (err != nil || !strings.HasPrefix(url, "https://github.com/"+repo+"/actions/runs/")) ||
 			tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
 			t.Errorf("%s: %q, %v; want %q", name, url, err, tc.wantErr)
@@ -164,8 +170,6 @@ func TestMergedNotesPullIsTheOneMergedAsTheCommit(t *testing.T) {
 	r := mustRelease(t, "0.2.12-rc.9")
 	head, merge := strings.Repeat("1", 40), strings.Repeat("2", 40)
 	ok := pull(r, "MERGED", head, merge, reviewOf("maintainer", "COMMENTED", head))
-	byBot := pull(r, "MERGED", head, merge, reviewOf("maintainer", "COMMENTED", head))
-	byBot["mergedBy"] = bot()
 	fork := pull(r, "MERGED", head, merge, reviewOf("maintainer", "COMMENTED", head))
 	fork["isCrossRepository"] = true
 	otherBase := pull(r, "MERGED", head, merge, reviewOf("maintainer", "COMMENTED", head))
@@ -180,7 +184,6 @@ func TestMergedNotesPullIsTheOneMergedAsTheCommit(t *testing.T) {
 		"none":                {[]map[string]any{closed}, "was merged into main"},
 		"fork":                {[]map[string]any{fork}, "was merged into main"},
 		"other base":          {[]map[string]any{otherBase}, "was merged into main"},
-		"merged by a bot":     {[]map[string]any{byBot}, "not merged by a person"},
 		"only another commit": {[]map[string]any{pull(r, "MERGED", head, head, reviewOf("maintainer", "COMMENTED", head))}, "merged: #901 as " + head},
 	} {
 		data, _ := json.Marshal(tc.pulls)

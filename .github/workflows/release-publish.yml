@@ -20,7 +20,13 @@ concurrency:
   group: release-publish-${{ inputs.version }}
   cancel-in-progress: false
 jobs:
+  authorize:
+    permissions: {}
+    uses: ./.github/workflows/release-authorize.yml
+    with:
+      dispatch: release-publish.yml
   facts:
+    needs: authorize
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -70,7 +76,8 @@ jobs:
         run: |
           go run ./tools/release-workflow publish -stage facts -version "$VERSION" -sha "$SHA" -repo "$GITHUB_REPOSITORY" -main HEAD \
             -tags "$RUNNER_TEMP/facts/tags" -runs "$RUNNER_TEMP/facts/runs.json" -pulls "$RUNNER_TEMP/facts/pulls.json" \
-            -releases "$RUNNER_TEMP/facts/releases" -comments "$RUNNER_TEMP/facts/comments.json" -threads "$RUNNER_TEMP/facts/threads.json" >> "$GITHUB_STEP_SUMMARY"
+            -releases "$RUNNER_TEMP/facts/releases" -comments "$RUNNER_TEMP/facts/comments.json" -threads "$RUNNER_TEMP/facts/threads.json" \
+            -merge-runs "$RUNNER_TEMP/facts/merge-runs.json" -merge-jobs "$RUNNER_TEMP/facts/merge-jobs.json" >> "$GITHUB_STEP_SUMMARY"
           printf 'sha=%s\nversion=%s\n' "$SHA" "$VERSION" >> "$GITHUB_OUTPUT"
 
   lifecycle:
@@ -82,8 +89,18 @@ jobs:
       ref: ${{ needs.facts.outputs.sha }}
       version: ${{ needs.facts.outputs.version }}
 
+  ci:
+    needs: facts
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.facts.outputs.sha }}
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+
   gate:
-    needs: [facts, lifecycle]
+    needs: [facts, lifecycle, ci]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -117,11 +134,13 @@ jobs:
           LIFECYCLE: ${{ needs.lifecycle.outputs.result }}
           LIFECYCLE_VERSION: ${{ needs.lifecycle.outputs.version }}
           LIFECYCLE_SHA: ${{ needs.lifecycle.outputs.sha }}
+          CI: ${{ needs.ci.result }}
         run: |
           go run ./tools/release-workflow publish -stage gate -version "$VERSION" -sha "$SHA" -repo "$GITHUB_REPOSITORY" -main HEAD \
             -tags "$RUNNER_TEMP/facts/tags" -runs "$RUNNER_TEMP/facts/runs.json" -pulls "$RUNNER_TEMP/facts/pulls.json" \
-            -releases "$RUNNER_TEMP/facts/releases" -comments "$RUNNER_TEMP/facts/comments.json" -threads "$RUNNER_TEMP/facts/threads.json" -lifecycle "$LIFECYCLE" -lifecycle-version "$LIFECYCLE_VERSION" \
-            -lifecycle-sha "$LIFECYCLE_SHA" -json "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
+            -releases "$RUNNER_TEMP/facts/releases" -comments "$RUNNER_TEMP/facts/comments.json" -threads "$RUNNER_TEMP/facts/threads.json" \
+            -merge-runs "$RUNNER_TEMP/facts/merge-runs.json" -merge-jobs "$RUNNER_TEMP/facts/merge-jobs.json" -ci "$CI" \
+            -lifecycle "$LIFECYCLE" -lifecycle-version "$LIFECYCLE_VERSION" -lifecycle-sha "$LIFECYCLE_SHA" -json "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
           {
             echo "action=$(jq -r .action "$RUNNER_TEMP/plan.json")"
             echo "release=$(jq -r .release "$RUNNER_TEMP/plan.json")"

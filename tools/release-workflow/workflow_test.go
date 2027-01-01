@@ -3,8 +3,12 @@ package main
 import (
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -78,6 +82,9 @@ var releaseWriters = map[string]map[string]map[string]string{
 	"release-prepare.yml": {
 		"pull-request": {"contents": "write", "pull-requests": "write"},
 	},
+	"release-merge.yml": {
+		"merge": {"contents": "write", "pull-requests": "write"},
+	},
 	"release-publish.yml": {
 		"tag":     {"contents": "write"},
 		"publish": {"contents": "write", "issues": "read", "pull-requests": "read"},
@@ -107,10 +114,10 @@ func TestReleaseWorkflowsStartAsDryRunsFromMain(t *testing.T) {
 }
 
 func firstJob(name string) string {
-	if name == "release-prepare.yml" {
-		return "plan"
+	if name == "release-publish.yml" {
+		return "facts"
 	}
-	return "facts"
+	return "plan"
 }
 
 func TestReleaseWorkflowPermissionsAreMinimal(t *testing.T) {
@@ -133,15 +140,15 @@ func TestReleaseWorkflowPermissionsAreMinimal(t *testing.T) {
 					t.Errorf("%s: read-only job %s has %s: %s", name, id, scope, level)
 				}
 			}
-			if job.Secrets != nil {
-				t.Errorf("%s: read-only job %s receives secrets", name, id)
+			if job.Secrets != nil && (name != "release-publish.yml" || id != "ci" || !reflect.DeepEqual(job.Secrets, map[string]any{"OPENAI_API_KEY": "${{ secrets.OPENAI_API_KEY }}"})) {
+				t.Errorf("%s: read-only job %s receives secrets %v", name, id, job.Secrets)
 			}
 		}
 	}
 }
 
 func TestReleaseWorkflowScriptsTakeNoExpressions(t *testing.T) {
-	for _, name := range []string{"release-prepare.yml", "release-publish.yml", "release.yml", "lifecycle-check.yml"} {
+	for _, name := range []string{"release-prepare.yml", "release-merge.yml", "release-publish.yml", "release.yml", "release-authorize.yml", "lifecycle-check.yml"} {
 		w := loadWorkflow(t, name)
 		for id, job := range w.Jobs {
 			for _, s := range job.Steps {
@@ -210,8 +217,8 @@ func TestPublishGatesTheTagOnTheLifecycleCheck(t *testing.T) {
 		t.Errorf("lifecycle job %+v does not check the exact commit and version", lc)
 	}
 	gate := w.Jobs["gate"]
-	if !slices.Equal(needs(gate), []string{"facts", "lifecycle"}) || gate.If != "" {
-		t.Errorf("gate needs %v if %q; it must run only after both succeed", gate.Needs, gate.If)
+	if !slices.Equal(needs(gate), []string{"facts", "lifecycle", "ci"}) || gate.If != "" {
+		t.Errorf("gate needs %v if %q; it must run only after all three succeed", gate.Needs, gate.If)
 	}
 	var gated bool
 	for _, s := range gate.Steps {
@@ -304,6 +311,288 @@ func TestReleaseWorkflowKeepsTagPushesAndCanBeCalled(t *testing.T) {
 	for _, out := range []string{"result", "sha", "version"} {
 		if _, ok := lc.On.WorkflowCall.Outputs[out]; !ok {
 			t.Errorf("lifecycle check does not return %s to callers", out)
+		}
+	}
+}
+
+var ownerGated = map[string]map[string]string{
+	"release-prepare.yml": {"dispatch": "release-prepare.yml"},
+	"release-merge.yml":   {"dispatch": "release-merge.yml"},
+	"release-publish.yml": {"dispatch": "release-publish.yml"},
+	"release.yml":         {"dispatch": "release-publish.yml", "push": "release.yml"},
+}
+
+func TestReleaseWorkflowsRunNothingBeforeTheOwnerGate(t *testing.T) {
+	for name, with := range ownerGated {
+		w := loadWorkflow(t, name)
+		if len(w.Permissions) != 0 {
+			t.Errorf("%s: top-level permissions %v, want {}", name, w.Permissions)
+		}
+		gate, ok := w.Jobs["authorize"]
+		if !ok || gate.Uses != "./.github/workflows/release-authorize.yml" || !maps.Equal(gate.With, with) ||
+			gate.Permissions == nil || len(gate.Permissions) != 0 || gate.Needs != nil || gate.If != "" || gate.Secrets != nil {
+			t.Errorf("%s: authorize job %+v, want the owner gate with %v and no permissions", name, gate, with)
+		}
+		for id := range w.Jobs {
+			if id != "authorize" && !needsTransitively(w, id, "authorize", nil) {
+				t.Errorf("%s: job %s can run without the owner gate", name, id)
+			}
+		}
+	}
+	a := loadWorkflow(t, "release-authorize.yml")
+	owner := a.Jobs["owner"]
+	if len(a.Permissions) != 0 || len(a.Jobs) != 1 || owner.Permissions == nil || len(owner.Permissions) != 0 || len(owner.Steps) != 1 || owner.Steps[0].Uses != "" {
+		t.Errorf("the owner gate has permissions, more jobs or steps, or uses an action: %+v", a)
+	}
+}
+
+func needsTransitively(w workflow, id, target string, seen map[string]bool) bool {
+	if seen == nil {
+		seen = map[string]bool{}
+	}
+	if seen[id] {
+		return false
+	}
+	seen[id] = true
+	for _, n := range needs(w.Jobs[id]) {
+		if n == target || needsTransitively(w, n, target, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+func triggers(t *testing.T, name string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile("../../.github/workflows/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		On map[string]any `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	return raw.On
+}
+
+func TestPrivilegedReleaseWorkflowsHaveNoForkPullRequestOrCommentTriggers(t *testing.T) {
+	for name, want := range map[string][]string{
+		"release-prepare.yml":   {"workflow_dispatch"},
+		"release-merge.yml":     {"workflow_dispatch"},
+		"release-publish.yml":   {"workflow_dispatch"},
+		"release.yml":           {"push", "workflow_call"},
+		"release-authorize.yml": {"workflow_call"},
+	} {
+		on := triggers(t, name)
+		got := slices.Collect(maps.Keys(on))
+		sort.Strings(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: triggers %v, want %v", name, got, want)
+		}
+	}
+	push, _ := triggers(t, "release.yml")["push"].(map[string]any)
+	if len(push) != 1 || !reflect.DeepEqual(push["tags"], []any{"v*"}) {
+		t.Errorf("release.yml push trigger %v, want only v* tags", push)
+	}
+}
+
+var ownerContext = map[string]string{
+	"REPOSITORY": "lcorneliussen/taba", "REPOSITORY_ID": "1395108646", "OWNER": "lcorneliussen", "OWNER_ID": "124608",
+	"ACTOR": "lcorneliussen", "ACTOR_ID": "124608", "TRIGGERING_ACTOR": "lcorneliussen",
+	"EVENT": "workflow_dispatch", "REF": "refs/heads/main",
+	"WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/release-publish.yml@refs/heads/main",
+	"DISPATCH":     "release-publish.yml", "PUSH": "",
+}
+
+func stepScript(t *testing.T, name, job, step string) wfStep {
+	t.Helper()
+	for _, s := range loadWorkflow(t, name).Jobs[job].Steps {
+		if s.Name == step {
+			return s
+		}
+	}
+	t.Fatalf("%s: job %s has no step %q", name, job, step)
+	return wfStep{}
+}
+
+func runScript(t *testing.T, script string, env map[string]string, path string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", script)
+	cmd.Env = []string{"PATH=" + path}
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestOwnerGateAllowsOnlyTheOwnerOnCanonicalMainOrAnOwnerTagPush(t *testing.T) {
+	step := stepScript(t, "release-authorize.yml", "owner", "Require the repository owner on the canonical repository")
+	for key, expr := range map[string]string{
+		"REPOSITORY": "github.repository", "REPOSITORY_ID": "github.repository_id", "OWNER": "github.repository_owner",
+		"OWNER_ID": "github.repository_owner_id", "ACTOR": "github.actor", "ACTOR_ID": "github.actor_id",
+		"TRIGGERING_ACTOR": "github.triggering_actor", "EVENT": "github.event_name", "REF": "github.ref",
+		"WORKFLOW_REF": "github.workflow_ref", "DISPATCH": "inputs.dispatch", "PUSH": "inputs.push",
+	} {
+		if step.Env[key] != "${{ "+expr+" }}" {
+			t.Errorf("%s is %q, want %s", key, step.Env[key], expr)
+		}
+	}
+	tagPush := map[string]string{"EVENT": "push", "REF": "refs/tags/v0.2.12-rc.9", "PUSH": "release.yml",
+		"WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/release.yml@refs/tags/v0.2.12-rc.9"}
+	for name, tc := range map[string]struct {
+		change  map[string]string
+		wantErr string
+	}{
+		"owner dispatches on main":      {nil, ""},
+		"owner reruns":                  {map[string]string{"TRIGGERING_ACTOR": "lcorneliussen"}, ""},
+		"owner pushes a release tag":    {tagPush, ""},
+		"another writer dispatches":     {map[string]string{"ACTOR": "writer", "ACTOR_ID": "77"}, "Only the repository owner may start"},
+		"another id with the login":     {map[string]string{"ACTOR_ID": "77"}, "Only the repository owner may start"},
+		"another writer reruns":         {map[string]string{"TRIGGERING_ACTOR": "writer"}, "may rerun"},
+		"owner reruns another's run":    {map[string]string{"ACTOR": "writer", "ACTOR_ID": "77"}, "Only the repository owner may start"},
+		"bot":                           {map[string]string{"ACTOR": "github-actions[bot]", "ACTOR_ID": "41898282", "TRIGGERING_ACTOR": "github-actions[bot]"}, "Only the repository owner may start"},
+		"fork":                          {map[string]string{"REPOSITORY": "someone/taba", "OWNER": "someone", "OWNER_ID": "9", "ACTOR": "someone", "ACTOR_ID": "9", "TRIGGERING_ACTOR": "someone"}, "canonical repository"},
+		"recreated repository":          {map[string]string{"REPOSITORY_ID": "1"}, "canonical repository"},
+		"branch":                        {map[string]string{"REF": "refs/heads/topic", "WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/release-publish.yml@refs/heads/topic"}, "by hand from main"},
+		"main with another file":        {map[string]string{"WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/other.yml@refs/heads/main"}, "by hand from main"},
+		"main ref from a branch file":   {map[string]string{"WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/release-publish.yml@refs/heads/topic"}, "by hand from main"},
+		"pull request":                  {map[string]string{"EVENT": "pull_request", "REF": "refs/pull/1/merge"}, "do not run on pull_request"},
+		"pull request target":           {map[string]string{"EVENT": "pull_request_target"}, "do not run on pull_request_target"},
+		"comment":                       {map[string]string{"EVENT": "issue_comment"}, "do not run on issue_comment"},
+		"workflow run":                  {map[string]string{"EVENT": "workflow_run"}, "do not run on workflow_run"},
+		"tag push without a push input": {map[string]string{"EVENT": "push", "REF": "refs/tags/v0.2.12-rc.9", "WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/release.yml@refs/tags/v0.2.12-rc.9"}, "Only a pushed release tag"},
+		"branch push":                   {merged(tagPush, map[string]string{"REF": "refs/heads/main", "WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/release.yml@refs/heads/main"}), "Only a pushed release tag"},
+		"other tag":                     {merged(tagPush, map[string]string{"REF": "refs/tags/nightly", "WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/release.yml@refs/tags/nightly"}), "Only a pushed release tag"},
+		"tag push of another workflow":  {merged(tagPush, map[string]string{"WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/other.yml@refs/tags/v0.2.12-rc.9"}), "Only a pushed release tag"},
+		"tag pushed by another writer":  {merged(tagPush, map[string]string{"ACTOR": "writer", "ACTOR_ID": "77", "TRIGGERING_ACTOR": "writer"}), "Only the repository owner may start"},
+		"tag push rerun by a writer":    {merged(tagPush, map[string]string{"TRIGGERING_ACTOR": "writer"}), "may rerun"},
+		"unexpected dispatch input":     {map[string]string{"DISPATCH": "../x.yml", "WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/../x.yml@refs/heads/main"}, "by hand from main"},
+	} {
+		out, err := runScript(t, step.Run, merged(ownerContext, tc.change), os.Getenv("PATH"))
+		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(out, "::error::") || !strings.Contains(out, tc.wantErr)) {
+			t.Errorf("%s: %v %s, want %q", name, err, out, tc.wantErr)
+		}
+	}
+}
+
+func merged(base map[string]string, change map[string]string) map[string]string {
+	out := maps.Clone(base)
+	maps.Copy(out, change)
+	return out
+}
+
+const stubMergeGH = `#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+case "$*" in
+  "api repos/example-owner/example-repo/pulls/901 "*) echo "$GH_PR" ;;
+  "api repos/example-owner/example-repo/git/ref/heads/main "*) echo "$GH_TIP" ;;
+  "api --method PUT repos/example-owner/example-repo/pulls/901/merge "*) echo "$GH_MERGED" ;;
+  "api repos/example-owner/example-repo/commits/"*) echo "$GH_PARENTS" ;;
+  *) echo "unexpected gh $*" >&2; exit 2 ;;
+esac
+`
+
+func TestMergeJobMergesOnlyThePlannedCommitWhileMainIsAtTheBase(t *testing.T) {
+	step := stepScript(t, "release-merge.yml", "merge", "Merge the reviewed commit while main is at the planned base")
+	for key, expr := range map[string]string{"VERSION": "inputs.version", "HEAD_SHA": "inputs.head", "NUMBER": "needs.plan.outputs.number", "BASE": "needs.plan.outputs.base"} {
+		if step.Env[key] != "${{ "+expr+" }}" {
+			t.Errorf("%s is %q, want %s", key, step.Env[key], expr)
+		}
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stubMergeGH), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	head, base, merge := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	env := map[string]string{"VERSION": "0.2.12-rc.9", "HEAD_SHA": head, "NUMBER": "901", "BASE": base,
+		"GITHUB_REPOSITORY": repo, "GITHUB_REPOSITORY_OWNER": "example-owner", "GITHUB_RUN_ID": "4242",
+		"GH_PR":  "open release/0.2.12-rc.9 " + head + " " + repo + " main " + repo,
+		"GH_TIP": base, "GH_MERGED": merge, "GH_PARENTS": base + " " + head}
+	for name, tc := range map[string]struct {
+		change  map[string]string
+		wantErr string
+		merges  bool
+	}{
+		"planned":               {nil, "", true},
+		"head moved":            {map[string]string{"GH_PR": "open release/0.2.12-rc.9 " + base + " " + repo + " main " + repo}, "no longer the planned", false},
+		"closed":                {map[string]string{"GH_PR": "closed release/0.2.12-rc.9 " + head + " " + repo + " main " + repo}, "no longer the planned", false},
+		"other branch":          {map[string]string{"GH_PR": "open topic " + head + " " + repo + " main " + repo}, "no longer the planned", false},
+		"fork":                  {map[string]string{"GH_PR": "open release/0.2.12-rc.9 " + head + " someone/fork main " + repo}, "no longer the planned", false},
+		"main moved":            {map[string]string{"GH_TIP": merge}, "main moved", false},
+		"merged on another tip": {map[string]string{"GH_PARENTS": merge + " " + head}, "publish will refuse it", true},
+		"no merge commit":       {map[string]string{"GH_MERGED": ""}, "returned no commit", true},
+		"bad number":            {map[string]string{"NUMBER": "901;x"}, "Unexpected pull request number", false},
+		"short base":            {map[string]string{"BASE": base[:12]}, "Unexpected object name", false},
+		"bad version":           {map[string]string{"VERSION": "0.2.12-beta"}, "Unexpected version", false},
+	} {
+		log := filepath.Join(t.TempDir(), "gh.log")
+		out, err := runScript(t, step.Run, merged(merged(env, tc.change), map[string]string{"GH_LOG": log, "GITHUB_STEP_SUMMARY": filepath.Join(t.TempDir(), "summary")}), bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		calls, _ := os.ReadFile(log)
+		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(out, tc.wantErr)) {
+			t.Errorf("%s: %v %s, want %q", name, err, out, tc.wantErr)
+		}
+		put := strings.Contains(string(calls), "--method PUT")
+		if put != tc.merges {
+			t.Errorf("%s: merged %v, want %v:\n%s", name, put, tc.merges, calls)
+		}
+		if put && !strings.Contains(string(calls), "-f sha="+head+" ") || put && !strings.Contains(string(calls), "-f merge_method=merge") {
+			t.Errorf("%s: merge call does not pin the head or use a merge commit:\n%s", name, calls)
+		}
+		if put && !strings.Contains(string(calls), "commit_message=Release notes for 0.2.12-rc.9\n\nRelease-merge-run: 4242 ") {
+			t.Errorf("%s: merge message does not name this run:\n%s", name, calls)
+		}
+	}
+	w := loadWorkflow(t, "release-merge.yml")
+	if job := w.Jobs["merge"]; !slices.Equal(needs(job), []string{"plan"}) || job.If != "${{ !inputs.dry_run && needs.plan.outputs.action == 'merge' }}" {
+		t.Errorf("merge job needs %v if %q", job.Needs, job.If)
+	}
+}
+
+func TestReleaseMergeRunNameTiesTheRunToTheReviewedCommit(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/release-merge.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		RunName string `yaml:"run-name"`
+	}
+	if err := yaml.Unmarshal(data, &raw); err != nil || raw.RunName != "Release merge ${{ inputs.version }} at ${{ inputs.head }}" {
+		t.Errorf("run-name %q, %v; publish matches it as the display title", raw.RunName, err)
+	}
+}
+
+func TestPublishRunsCIAtTheExactCommit(t *testing.T) {
+	w := loadWorkflow(t, "release-publish.yml")
+	ci := w.Jobs["ci"]
+	if ci.Uses != "./.github/workflows/ci.yml" || !maps.Equal(ci.With, map[string]string{"ref": "${{ needs.facts.outputs.sha }}"}) ||
+		!maps.Equal(ci.Permissions, map[string]string{"contents": "read"}) || !slices.Equal(needs(ci), []string{"facts"}) {
+		t.Errorf("ci job %+v does not test the exact commit read-only", ci)
+	}
+	gate := w.Jobs["gate"]
+	if !slices.Equal(needs(gate), []string{"facts", "lifecycle", "ci"}) {
+		t.Errorf("gate needs %v", gate.Needs)
+	}
+	var passed bool
+	for _, s := range gate.Steps {
+		if s.Env["CI"] == "${{ needs.ci.result }}" && strings.Contains(s.Run, `-ci "$CI"`) {
+			passed = true
+		}
+	}
+	if !passed {
+		t.Error("the gate does not pass the CI result to the check")
+	}
+	c := loadWorkflow(t, "ci.yml")
+	if in := c.On.WorkflowCall.Inputs["ref"]; !in.Required || in.Type != "string" {
+		t.Errorf("ci.yml workflow_call ref input %+v", in)
+	}
+	for id, job := range c.Jobs {
+		for _, s := range job.Steps {
+			if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["ref"] != "${{ inputs.ref }}" {
+				t.Errorf("ci.yml job %s checks out %q, not the called commit", id, s.With["ref"])
+			}
 		}
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"taba.sh/taba/internal/taba"
@@ -12,16 +14,25 @@ import (
 
 const ciWorkflow = ".github/workflows/ci.yml"
 
+type actor struct {
+	Login string `json:"login"`
+	ID    int64  `json:"id"`
+}
+
 type workflowRun struct {
-	ID         int64  `json:"id"`
-	HeadSHA    string `json:"head_sha"`
-	Path       string `json:"path"`
-	Event      string `json:"event"`
-	HeadBranch string `json:"head_branch"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	HTMLURL    string `json:"html_url"`
-	Repository struct {
+	ID              int64  `json:"id"`
+	HeadSHA         string `json:"head_sha"`
+	Path            string `json:"path"`
+	Event           string `json:"event"`
+	HeadBranch      string `json:"head_branch"`
+	Status          string `json:"status"`
+	Conclusion      string `json:"conclusion"`
+	HTMLURL         string `json:"html_url"`
+	RunAttempt      int    `json:"run_attempt"`
+	DisplayTitle    string `json:"display_title"`
+	Actor           actor  `json:"actor"`
+	TriggeringActor actor  `json:"triggering_actor"`
+	Repository      struct {
 		FullName string `json:"full_name"`
 	} `json:"repository"`
 	HeadRepository struct {
@@ -29,7 +40,23 @@ type workflowRun struct {
 	} `json:"head_repository"`
 }
 
+func (r workflowRun) in(repo string) bool {
+	return strings.EqualFold(r.Repository.FullName, repo) && strings.EqualFold(r.HeadRepository.FullName, repo)
+}
+
 func CIEvidence(data []byte, sha, repo string) (string, error) {
+	return ciEvidence(data, sha, repo, "push", "main")
+}
+
+func PullRequestCI(data []byte, sha, repo, branch string) (string, error) {
+	url, err := ciEvidence(data, sha, repo, "pull_request", branch)
+	if err == nil && url == "" {
+		err = fmt.Errorf("no %s pull_request run of this repository for %s; if a workflow opened the pull request, close and reopen it to start its checks", ciWorkflow, sha)
+	}
+	return url, err
+}
+
+func ciEvidence(data []byte, sha, repo, event, branch string) (string, error) {
 	if !fullSHA.MatchString(sha) {
 		return "", fmt.Errorf("commit %q is not a full lowercase SHA", sha)
 	}
@@ -44,14 +71,13 @@ func CIEvidence(data []byte, sha, repo string) (string, error) {
 	}
 	var matched []workflowRun
 	for _, r := range payload.WorkflowRuns {
-		if r.HeadSHA != sha || r.Path != ciWorkflow || r.Event != "push" || r.HeadBranch != "main" ||
-			!strings.EqualFold(r.Repository.FullName, repo) || !strings.EqualFold(r.HeadRepository.FullName, repo) {
+		if r.HeadSHA != sha || r.Path != ciWorkflow || r.Event != event || r.HeadBranch != branch || !r.in(repo) {
 			continue
 		}
 		matched = append(matched, r)
 	}
 	if len(matched) == 0 {
-		return "", fmt.Errorf("no %s push run on main of %s for %s", ciWorkflow, repo, sha)
+		return "", nil
 	}
 	sort.Slice(matched, func(i, j int) bool { return matched[i].ID > matched[j].ID })
 	for _, r := range matched {
@@ -75,6 +101,10 @@ func (a *account) bot() bool {
 	return a == nil || a.Login == "" || a.IsBot || strings.HasSuffix(a.Login, "[bot]")
 }
 
+func (a *account) actionsBot() bool {
+	return a != nil && a.IsBot && strings.TrimSuffix(strings.TrimPrefix(a.Login, "app/"), "[bot]") == "github-actions"
+}
+
 type review struct {
 	Author account `json:"author"`
 	State  string  `json:"state"`
@@ -91,6 +121,7 @@ type Pull struct {
 	HeadRefOID        string   `json:"headRefOid"`
 	BaseRefName       string   `json:"baseRefName"`
 	IsCrossRepository bool     `json:"isCrossRepository"`
+	Mergeable         string   `json:"mergeable"`
 	Author            account  `json:"author"`
 	MergedBy          *account `json:"mergedBy"`
 	MergeCommit       *struct {
@@ -123,7 +154,7 @@ func MergedNotesPull(pulls []Pull, r Release, sha string) (Pull, error) {
 			merged = append(merged, fmt.Sprintf("#%d as %s", p.Number, p.MergeCommit.OID))
 			continue
 		}
-		return p, checkMerger(p)
+		return p, nil
 	}
 	if len(merged) == 0 {
 		return Pull{}, fmt.Errorf("no release notes pull request from %s in this repository was merged into main", r.Branch)
@@ -131,11 +162,167 @@ func MergedNotesPull(pulls []Pull, r Release, sha string) (Pull, error) {
 	return Pull{}, fmt.Errorf("no release notes pull request from %s was merged as %s; merged: %s", r.Branch, sha, strings.Join(merged, ", "))
 }
 
-func checkMerger(p Pull) error {
-	if p.MergedBy.bot() {
-		return fmt.Errorf("pull request #%d was not merged by a person", p.Number)
+func OpenNotesPull(pulls []Pull, r Release, head string) (Pull, bool, error) {
+	var open []Pull
+	for _, p := range pulls {
+		switch {
+		case p.State == "MERGED" && p.HeadRefOID == head:
+			return p, true, nil
+		case p.State == "OPEN":
+			open = append(open, p)
+		}
 	}
-	return nil
+	switch {
+	case len(open) == 0:
+		return Pull{}, false, fmt.Errorf("no open release notes pull request from %s into main in this repository", r.Branch)
+	case len(open) > 1:
+		return Pull{}, false, fmt.Errorf("%d open pull requests from %s; expected one", len(open), r.Branch)
+	case open[0].HeadRefOID != head:
+		return Pull{}, false, fmt.Errorf("pull request #%d is at %s, not the reviewed commit %s", open[0].Number, open[0].HeadRefOID, head)
+	case open[0].Mergeable != "MERGEABLE":
+		return Pull{}, false, fmt.Errorf("pull request #%d is %s, not MERGEABLE; wait for GitHub to compute it or resolve the conflict", open[0].Number, open[0].Mergeable)
+	}
+	return open[0], false, nil
+}
+
+const mergeWorkflow = ".github/workflows/release-merge.yml"
+
+var mergeTrailer = regexp.MustCompile(`(?m)^Release-merge-run: ([1-9][0-9]*)$`)
+
+type jobsPayload struct {
+	Jobs []struct {
+		Name       string `json:"name"`
+		RunID      int64  `json:"run_id"`
+		RunAttempt int    `json:"run_attempt"`
+		Status     string `json:"status"`
+		Conclusion string `json:"conclusion"`
+	} `json:"jobs"`
+}
+
+func CheckMerger(p Pull, r Release, repo, message string, attempts, jobs []byte) (string, error) {
+	owner, _, _ := strings.Cut(repo, "/")
+	switch {
+	case p.MergedBy == nil:
+		return "", fmt.Errorf("pull request #%d has no merger", p.Number)
+	case !p.MergedBy.bot() && strings.EqualFold(p.MergedBy.Login, owner):
+		return "merged by the repository owner " + p.MergedBy.Login, nil
+	case !p.MergedBy.actionsBot():
+		return "", fmt.Errorf("pull request #%d was merged by %s, not by the repository owner or the release merge workflow", p.Number, p.MergedBy.Login)
+	}
+	found := mergeTrailer.FindAllStringSubmatch(message, -1)
+	if len(found) != 1 {
+		return "", fmt.Errorf("pull request #%d was merged by GitHub Actions, and its merge commit names %d release merge runs, not one", p.Number, len(found))
+	}
+	id, _ := strconv.ParseInt(found[0][1], 10, 64)
+	var js jobsPayload
+	if err := json.Unmarshal(jobs, &js); err != nil {
+		return "", fmt.Errorf("read release merge jobs: %w", err)
+	}
+	attempt := 0
+	for _, j := range js.Jobs {
+		if j.RunID == id && j.Name == "merge" && j.Status == "completed" && j.Conclusion == "success" {
+			if attempt != 0 {
+				return "", fmt.Errorf("release merge run %d merged more than once", id)
+			}
+			attempt = j.RunAttempt
+		}
+	}
+	if attempt == 0 {
+		return "", fmt.Errorf("release merge run %d has no successful merge job; it did not merge pull request #%d", id, p.Number)
+	}
+	var runs []workflowRun
+	if err := json.Unmarshal(attempts, &runs); err != nil {
+		return "", fmt.Errorf("read release merge runs: %w", err)
+	}
+	for _, run := range runs {
+		if run.ID != id || run.RunAttempt != attempt {
+			continue
+		}
+		title := fmt.Sprintf("Release merge %s at %s", r.Version, p.HeadRefOID)
+		switch {
+		case run.Path != mergeWorkflow || run.Event != "workflow_dispatch" || run.HeadBranch != "main" || !run.in(repo):
+			return "", fmt.Errorf("run %d is not %s started by hand from main of %s", id, mergeWorkflow, repo)
+		case !strings.EqualFold(run.Actor.Login, owner) || !strings.EqualFold(run.TriggeringActor.Login, owner):
+			return "", fmt.Errorf("release merge run %d attempt %d was started by %s and run by %s, not both by the repository owner", id, attempt, run.Actor.Login, run.TriggeringActor.Login)
+		case run.Status != "completed" || run.Conclusion != "success":
+			return "", fmt.Errorf("release merge run %d attempt %d concluded %q", id, attempt, run.Conclusion)
+		case run.DisplayTitle != title:
+			return "", fmt.Errorf("release merge run %d is %q, not %q", id, run.DisplayTitle, title)
+		}
+		return fmt.Sprintf("merged by the release merge workflow: %s/attempts/%d", run.HTMLURL, attempt), nil
+	}
+	return "", fmt.Errorf("attempt %d of release merge run %d was not read", attempt, id)
+}
+
+type checkRuns struct {
+	TotalCount int `json:"total_count"`
+	CheckRuns  []struct {
+		Name       string `json:"name"`
+		HeadSHA    string `json:"head_sha"`
+		Status     string `json:"status"`
+		Conclusion string `json:"conclusion"`
+	} `json:"check_runs"`
+}
+
+type combinedStatus struct {
+	TotalCount int `json:"total_count"`
+	Statuses   []struct {
+		Context string `json:"context"`
+		State   string `json:"state"`
+	} `json:"statuses"`
+}
+
+func CheckCommitChecks(sha string, checks, statuses []byte) (int, error) {
+	var cr checkRuns
+	if err := json.Unmarshal(checks, &cr); err != nil {
+		return 0, fmt.Errorf("read check runs: %w", err)
+	}
+	if cr.TotalCount != len(cr.CheckRuns) {
+		return 0, fmt.Errorf("%s has %d check runs, %d read; cannot prove they passed", sha, cr.TotalCount, len(cr.CheckRuns))
+	}
+	for _, c := range cr.CheckRuns {
+		switch {
+		case c.HeadSHA != sha:
+			return 0, fmt.Errorf("check run %q is for %s, not %s", c.Name, c.HeadSHA, sha)
+		case c.Status != "completed":
+			return 0, fmt.Errorf("check run %q on %s is %s; wait for it to complete", c.Name, sha, c.Status)
+		case c.Conclusion != "success" && c.Conclusion != "neutral" && c.Conclusion != "skipped":
+			return 0, fmt.Errorf("check run %q on %s concluded %s", c.Name, sha, c.Conclusion)
+		}
+	}
+	var cs combinedStatus
+	if err := json.Unmarshal(statuses, &cs); err != nil {
+		return 0, fmt.Errorf("read commit statuses: %w", err)
+	}
+	if cs.TotalCount != len(cs.Statuses) {
+		return 0, fmt.Errorf("%s has %d commit statuses, %d read; cannot prove they passed", sha, cs.TotalCount, len(cs.Statuses))
+	}
+	for _, s := range cs.Statuses {
+		if s.State != "success" {
+			return 0, fmt.Errorf("commit status %q on %s is %s", s.Context, sha, s.State)
+		}
+	}
+	return len(cr.CheckRuns) + len(cs.Statuses), nil
+}
+
+func CheckClaim(data []byte, number int) error {
+	var claim struct {
+		State   string `json:"state"`
+		Expires string `json:"expires"`
+		Item    string `json:"item"`
+	}
+	if err := json.Unmarshal(data, &claim); err != nil {
+		return fmt.Errorf("read the work claim of pull request #%d: %w", number, err)
+	}
+	switch {
+	case claim.Item != strconv.Itoa(number):
+		return fmt.Errorf("the work claim read is for %q, not pull request #%d", claim.Item, number)
+	case claim.State == "unclaimed" || claim.State == "released":
+		return nil
+	case claim.State == "claimed" || claim.State == "expired":
+		return fmt.Errorf("pull request #%d has a %s work claim (expires %s); its writer releases it before the merge", number, claim.State, claim.Expires)
+	}
+	return fmt.Errorf("pull request #%d has the unknown work claim state %q", number, claim.State)
 }
 
 type IssueComment struct {

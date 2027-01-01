@@ -124,7 +124,6 @@ func TestPrepareRefuses(t *testing.T) {
 		"kind mismatch":    {prepareCase{version: "0.2.12", kind: "rc", tags: base}, "not rc"},
 		"no kind":          {prepareCase{version: "0.2.12", tags: base}, "-kind is required"},
 		"red CI":           {prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs(ciRun(1, f.cutoff, "completed", "failure"))}, "concluded failure"},
-		"CI of another":    {prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs(ciRun(1, offMain, "completed", "success"))}, "no .github"},
 		"cutoff off main":  {prepareCase{version: "0.2.12", kind: "stable", tags: base, cutoff: offMain}, "is not on main"},
 		"code in notes":    {prepareCase{version: "0.2.12", kind: "stable", tags: base, extra: map[string]string{"main.go": "package evil\n"}}, "may only add"},
 		"branch differs":   {prepareCase{version: "0.2.12", kind: "stable", tags: base, branch: other}, "differs from the prepared notes"},
@@ -133,6 +132,10 @@ func TestPrepareRefuses(t *testing.T) {
 		if _, _, err := f.prepare(tc.c); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 			t.Errorf("%s: %v, want %q", name, err, tc.wantErr)
 		}
+	}
+	p, _, err := f.prepare(prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs(ciRun(1, offMain, "completed", "success"))})
+	if err != nil || p.Evidence != "no CI push run of "+f.cutoff {
+		t.Errorf("a cutoff without its own push run, such as a merge by the workflow token: %+v, %v", p, err)
 	}
 }
 
@@ -144,6 +147,8 @@ type publishCase struct {
 	comments            []IssueComment
 	threads             *ReviewThreads
 	lifecycle           []string
+	ciResult            string
+	mergeRuns, jobs     any
 }
 
 func (f *fixture) publish(tc publishCase) (Plan, string, error) {
@@ -171,6 +176,15 @@ func (f *fixture) publish(tc publishCase) (Plan, string, error) {
 		"-releases", f.file("releases", tc.releases)}
 	if tc.lifecycle != nil {
 		args = append(args, "-lifecycle", tc.lifecycle[0], "-lifecycle-version", tc.lifecycle[1], "-lifecycle-sha", tc.lifecycle[2])
+		if tc.ciResult == "" {
+			tc.ciResult = "success"
+		}
+	}
+	if tc.ciResult != "" {
+		args = append(args, "-ci", tc.ciResult)
+	}
+	if tc.mergeRuns != nil {
+		args = append(args, "-merge-runs", f.file("attempts.json", tc.mergeRuns), "-merge-jobs", f.file("jobs.json", tc.jobs))
 	}
 	out := filepath.Join(f.t.TempDir(), "plan.json")
 	var stdout bytes.Buffer
@@ -208,15 +222,26 @@ func TestPublishPlansTagAndPublicationAfterAPassingCheck(t *testing.T) {
 		if err != nil || p.Action != "create" || p.Release != "publish" || p.Lifecycle != "pending" || p.Pull == "" {
 			t.Fatalf("%s facts: %+v, %v", version, p, err)
 		}
-		for _, want := range []string{"publish plan", "run the lifecycle check on " + merge, "create tag " + r.Tag, "issue and milestone update"} {
+		for _, want := range []string{"publish plan", "run CI on " + merge + " and the lifecycle check", "create tag " + r.Tag, "issue and milestone update"} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("%s summary lacks %q:\n%s", version, want, summary)
 			}
 		}
 		p, _, err = f.publish(publishCase{version: version, stage: "gate", sha: merge, tags: tags, releases: releases, pulls: pulls,
 			lifecycle: []string{"pass", version, merge}})
-		if err != nil || p.Lifecycle != "pass" || p.Action != "create" {
+		if err != nil || p.Lifecycle != "pass" || p.CI != "pass" || p.Action != "create" {
 			t.Errorf("%s gate: %+v, %v", version, p, err)
+		}
+		for _, ci := range []string{"failure", "skipped", "cancelled", "none"} {
+			_, _, err := f.publish(publishCase{version: version, stage: "gate", sha: merge, tags: tags, releases: releases, pulls: pulls,
+				lifecycle: []string{"pass", version, merge}, ciResult: ci})
+			if err == nil || !strings.Contains(err.Error(), "full CI suite") {
+				t.Errorf("%s gate accepted CI %q: %v", version, ci, err)
+			}
+		}
+		if p, _, err := f.publish(publishCase{version: version, stage: "facts", sha: merge, tags: tags, releases: releases, pulls: pulls, ci: runs()}); err != nil ||
+			p.Evidence != "no CI push run of "+merge || p.CI != "pending" {
+			t.Errorf("%s facts without a push run: %+v, %v", version, p, err)
 		}
 		for _, lc := range [][]string{{"fail", version, merge}, {"", version, merge}, {"incomplete", version, merge}, {"pass", "0.2.12-rc.8", merge}, {"pass", version, f.cutoff}} {
 			if _, _, err := f.publish(publishCase{version: version, stage: "gate", sha: merge, tags: tags, releases: releases, pulls: pulls, lifecycle: lc}); err == nil {
@@ -249,19 +274,18 @@ func TestPublishRefuses(t *testing.T) {
 		c       publishCase
 		wantErr string
 	}{
-		"not the merge commit":   {publishCase{sha: f.cutoff, tags: tags, pulls: pulls}, "was merged as " + f.cutoff},
-		"no pull request":        {publishCase{sha: merge, tags: tags, pulls: []map[string]any{}}, "was merged into main"},
-		"stale review record":    {publishCase{sha: merge, tags: tags, pulls: pulls, comments: staleRecord}, "not its final commit"},
-		"unresolved thread":      {publishCase{sha: merge, tags: tags, pulls: pulls, threads: &unresolved}, "unresolved review threads"},
-		"merged another head":    {publishCase{sha: merge, tags: tags, pulls: otherHead, comments: []IssueComment{comment(recordLine(f.cutoff, "pass", 0), "OWNER", "maintainer", "2026-12-01T10:00:00Z")}}, "does not merge the reviewed commit"},
-		"no review evidence":     {publishCase{sha: merge, tags: tags, pulls: pulls, comments: []IssueComment{}}, "no review record"},
-		"tag elsewhere":          {publishCase{sha: merge, tags: tags + r.Tag + " " + f.cutoff, pulls: pulls}, "never moved"},
-		"newer release exists":   {publishCase{sha: merge, tags: tags + "v0.2.12 " + f.cutoff, pulls: pulls}, "not newer"},
-		"draft release":          {publishCase{sha: merge, tags: tags, releases: r.Tag + " draft", pulls: pulls}, "draft release"},
-		"release without tag":    {publishCase{sha: merge, tags: tags, releases: r.Tag + " published", pulls: pulls}, "without its tag"},
-		"CI running":             {publishCase{sha: merge, tags: tags, pulls: pulls, ci: runs(ciRun(1, merge, "queued", ""))}, "wait for it"},
-		"CI for the cutoff only": {publishCase{sha: merge, tags: tags, pulls: pulls, ci: runs(ciRun(1, f.cutoff, "completed", "success"))}, "no .github"},
-		"bad stage":              {publishCase{stage: "tag", sha: merge, tags: tags, pulls: pulls}, "-stage"},
+		"not the merge commit": {publishCase{sha: f.cutoff, tags: tags, pulls: pulls}, "was merged as " + f.cutoff},
+		"no pull request":      {publishCase{sha: merge, tags: tags, pulls: []map[string]any{}}, "was merged into main"},
+		"stale review record":  {publishCase{sha: merge, tags: tags, pulls: pulls, comments: staleRecord}, "not its final commit"},
+		"unresolved thread":    {publishCase{sha: merge, tags: tags, pulls: pulls, threads: &unresolved}, "unresolved review threads"},
+		"merged another head":  {publishCase{sha: merge, tags: tags, pulls: otherHead, comments: []IssueComment{comment(recordLine(f.cutoff, "pass", 0), "OWNER", "maintainer", "2026-12-01T10:00:00Z")}}, "does not merge the reviewed commit"},
+		"no review evidence":   {publishCase{sha: merge, tags: tags, pulls: pulls, comments: []IssueComment{}}, "no review record"},
+		"tag elsewhere":        {publishCase{sha: merge, tags: tags + r.Tag + " " + f.cutoff, pulls: pulls}, "never moved"},
+		"newer release exists": {publishCase{sha: merge, tags: tags + "v0.2.12 " + f.cutoff, pulls: pulls}, "not newer"},
+		"draft release":        {publishCase{sha: merge, tags: tags, releases: r.Tag + " draft", pulls: pulls}, "draft release"},
+		"release without tag":  {publishCase{sha: merge, tags: tags, releases: r.Tag + " published", pulls: pulls}, "without its tag"},
+		"CI running":           {publishCase{sha: merge, tags: tags, pulls: pulls, ci: runs(ciRun(1, merge, "queued", ""))}, "wait for it"},
+		"bad stage":            {publishCase{stage: "tag", sha: merge, tags: tags, pulls: pulls}, "-stage"},
 	} {
 		tc.c.version = r.Version
 		if tc.c.stage == "" {

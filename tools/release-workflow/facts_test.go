@@ -12,7 +12,13 @@ import (
 const stubGH = `#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
+  *"--hostname github.com repos/example-owner/example-repo/issues/902/comments"*"--slurp"*) echo '[[]]' ;;
+  *"--hostname github.com repos/example-owner/example-repo/issues/902 "*) echo '{"repository_url":"https://api.github.com/repos/example-owner/example-repo","number":902,"comments":0,"state":"open","labels":[],"assignees":[],"pull_request":{}}' ;;
   *actions/workflows/ci.yml/runs*) echo '{"workflow_runs":[]}' ;;
+  *"/check-runs?"*) printf '{"total_count":2,"check_runs":[{"name":"a"}]}\n{"total_count":2,"check_runs":[{"name":"b"}]}\n' ;;
+  *"/status?"*) echo '{"total_count":0,"statuses":[]}' ;;
+  *"/actions/runs/4242/jobs?filter=all"*) echo '{"jobs":[{"name":"merge","run_attempt":1,"conclusion":"failure"},{"name":"merge","run_attempt":2,"conclusion":"success"},{"name":"plan","run_attempt":2,"conclusion":"success"}]}' ;;
+  *"/actions/runs/4242/attempts/2") echo '{"id":4242,"run_attempt":2}' ;;
   "pr list"*) cat "$GH_PULLS" ;;
   *"/releases?"*) echo "v0.2.12-rc.8 published" ;;
   *"/issues/902/comments"*) echo '[{"html_url":"https://github.com/example-owner/example-repo/pull/902#issuecomment-5","body":"record","created_at":"2026-12-01T10:00:00Z","author_association":"OWNER","user":{"login":"maintainer","type":"User"}}]' ;;
@@ -21,7 +27,7 @@ case "$*" in
 esac
 `
 
-func runFacts(t *testing.T, f *fixture, sha string, pulls []map[string]any) (string, string) {
+func runFacts(t *testing.T, f *fixture, sha string, pulls []map[string]any, mode ...string) (string, string) {
 	t.Helper()
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stubGH), 0o755); err != nil {
@@ -33,7 +39,7 @@ func runFacts(t *testing.T, f *fixture, sha string, pulls []map[string]any) (str
 	}
 	out := filepath.Join(t.TempDir(), "facts")
 	log := filepath.Join(t.TempDir(), "gh.log")
-	cmd := exec.Command("bash", script, "0.2.12-rc.9", sha, out)
+	cmd := exec.Command("bash", append([]string{script, "0.2.12-rc.9", sha, out}, mode...)...)
 	cmd.Dir = f.dir
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"GITHUB_REPOSITORY="+repo, "GH_LOG="+log, "GH_PULLS="+f.file("pulls.json", pulls))
@@ -74,5 +80,65 @@ func TestFactsFetchReviewEvidenceOfThePullRequestMergedAsTheCommit(t *testing.T)
 	data, _ = os.ReadFile(filepath.Join(out, "comments.json"))
 	if strings.Contains(calls, "/comments") || strings.TrimSpace(string(data)) != "[]" {
 		t.Errorf("no pull request merged as the commit: calls\n%s\ncomments %s", calls, data)
+	}
+}
+
+func TestFactsForAMergeReadTheOpenPullRequestAtTheHead(t *testing.T) {
+	r := mustRelease(t, "0.2.12-rc.9")
+	f := newFixture(t)
+	head := strings.Repeat("b", 40)
+	closed := pull(r, "CLOSED", head, "")
+	open := pull(r, "OPEN", head, "")
+	open["number"] = 902
+	out, calls := runFacts(t, f, head, []map[string]any{closed, open}, "merge")
+	for _, want := range []string{"ci.yml/runs?head_sha=" + head + "&event=pull_request", "commits/" + head + "/check-runs", "commits/" + head + "/status",
+		"issues/902/comments", "number=902", "--hostname github.com repos/" + repo + "/issues/902 "} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("gh calls lack %q:\n%s", want, calls)
+		}
+	}
+	if strings.Contains(calls, "event=push") || strings.Contains(calls, "actions/runs/") {
+		t.Errorf("merge facts read publish facts:\n%s", calls)
+	}
+	var checks checkRuns
+	data, _ := os.ReadFile(filepath.Join(out, "checks.json"))
+	if err := json.Unmarshal(data, &checks); err != nil || checks.TotalCount != 2 || len(checks.CheckRuns) != 2 {
+		t.Errorf("check runs of every page: %s, %v", data, err)
+	}
+	data, _ = os.ReadFile(filepath.Join(out, "claim.json"))
+	if err := CheckClaim(data, 902); err != nil {
+		t.Errorf("claim %s: %v", data, err)
+	}
+
+	out, calls = runFacts(t, f, strings.Repeat("c", 40), []map[string]any{closed, open}, "merge")
+	data, _ = os.ReadFile(filepath.Join(out, "claim.json"))
+	if strings.Contains(calls, "/comments") || strings.Contains(calls, "--hostname") || CheckClaim(data, 902) == nil {
+		t.Errorf("no open pull request at the head: calls\n%s\nclaim %s", calls, data)
+	}
+}
+
+func TestFactsForAPublishReadTheReleaseMergeRunNamedByTheCommit(t *testing.T) {
+	r := mustRelease(t, "0.2.12-rc.9")
+	f := newFixture(t)
+	notes := f.notesCommit(r, nil)
+	git(t, f.dir, "checkout", "-q", "main")
+	git(t, f.dir, "merge", "-q", "--no-ff", "-m", "Merge pull request #901\n\nRelease-merge-run: 4242", notes)
+	merge := git(t, f.dir, "rev-parse", "HEAD")
+	merged := pull(r, "MERGED", notes, merge)
+	merged["number"] = 902
+	out, calls := runFacts(t, f, merge, []map[string]any{merged})
+	if !strings.Contains(calls, "actions/runs/4242/jobs?filter=all") || !strings.Contains(calls, "actions/runs/4242/attempts/2") || strings.Contains(calls, "attempts/1") {
+		t.Errorf("gh calls:\n%s", calls)
+	}
+	data, _ := os.ReadFile(filepath.Join(out, "merge-runs.json"))
+	var attempts []workflowRun
+	if err := json.Unmarshal(data, &attempts); err != nil || len(attempts) != 1 || attempts[0].RunAttempt != 2 {
+		t.Errorf("merge runs %s, %v", data, err)
+	}
+
+	out, calls = runFacts(t, f, f.cutoff, []map[string]any{})
+	data, _ = os.ReadFile(filepath.Join(out, "merge-runs.json"))
+	if strings.Contains(calls, "actions/runs/") || strings.TrimSpace(string(data)) != "[]" {
+		t.Errorf("no trailer: calls\n%s\nruns %s", calls, data)
 	}
 }

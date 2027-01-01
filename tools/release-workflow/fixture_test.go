@@ -124,7 +124,7 @@ func runs(rs ...map[string]any) map[string]any {
 
 func person(login string) map[string]any { return map[string]any{"login": login, "is_bot": false} }
 
-func bot() map[string]any { return map[string]any{"login": "github-actions", "is_bot": true} }
+func bot() map[string]any { return map[string]any{"login": "app/github-actions", "is_bot": true} }
 
 func pull(r Release, state, head, merge string, reviews ...map[string]any) map[string]any {
 	p := map[string]any{
@@ -136,7 +136,7 @@ func pull(r Release, state, head, merge string, reviews ...map[string]any) map[s
 		p["reviews"] = []map[string]any{}
 	}
 	if state == "MERGED" {
-		p["mergedBy"] = person("maintainer")
+		p["mergedBy"] = person("example-owner")
 		p["mergeCommit"] = map[string]string{"oid": merge}
 	}
 	return p

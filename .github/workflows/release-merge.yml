@@ -1,0 +1,126 @@
+name: Release merge
+run-name: Release merge ${{ inputs.version }} at ${{ inputs.head }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version without the v prefix, e.g. 0.2.12-rc.9 or 0.2.12
+        required: true
+        type: string
+      head:
+        description: Full SHA of the reviewed head commit of the release notes pull request
+        required: true
+        type: string
+      dry_run:
+        description: Only run the checks and print the plan; merge nothing
+        required: true
+        type: boolean
+        default: true
+permissions: {}
+concurrency:
+  group: release-merge-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  authorize:
+    permissions: {}
+    uses: ./.github/workflows/release-authorize.yml
+    with:
+      dispatch: release-merge.yml
+  plan:
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      statuses: read
+      issues: read
+      pull-requests: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      number: ${{ steps.plan.outputs.number }}
+      base: ${{ steps.plan.outputs.base }}
+    steps:
+      - name: Require the trusted main workflow and well-formed inputs
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+          HEAD_SHA: ${{ inputs.head }}
+        run: |
+          [ "$REF" = refs/heads/main ] || { echo "::error::Run release workflows from main, not $REF"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::Expected MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N"; exit 1; }
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected the full lowercase SHA of the reviewed head"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Collect the release facts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          HEAD_SHA: ${{ inputs.head }}
+        run: |
+          bash tools/release-workflow/facts.sh "$VERSION" "$HEAD_SHA" "$RUNNER_TEMP/facts" merge
+          if [ -n "$(git ls-remote origin "refs/heads/release/$VERSION")" ]; then
+            git fetch --quiet --no-tags origin "refs/heads/release/$VERSION"
+          fi
+      - name: Plan
+        id: plan
+        env:
+          VERSION: ${{ inputs.version }}
+          HEAD_SHA: ${{ inputs.head }}
+        run: |
+          go run ./tools/release-workflow merge -version "$VERSION" -head "$HEAD_SHA" -repo "$GITHUB_REPOSITORY" -main HEAD \
+            -tags "$RUNNER_TEMP/facts/tags" -pulls "$RUNNER_TEMP/facts/pulls.json" -runs "$RUNNER_TEMP/facts/runs.json" \
+            -comments "$RUNNER_TEMP/facts/comments.json" -threads "$RUNNER_TEMP/facts/threads.json" \
+            -checks "$RUNNER_TEMP/facts/checks.json" -statuses "$RUNNER_TEMP/facts/statuses.json" -claim "$RUNNER_TEMP/facts/claim.json" \
+            -json "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "action=$(jq -r .action "$RUNNER_TEMP/plan.json")"
+            echo "number=$(jq -r .number "$RUNNER_TEMP/plan.json")"
+            echo "base=$(jq -r .cutoff "$RUNNER_TEMP/plan.json")"
+          } >> "$GITHUB_OUTPUT"
+
+  merge:
+    needs: plan
+    if: ${{ !inputs.dry_run && needs.plan.outputs.action == 'merge' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge the reviewed commit while main is at the planned base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          HEAD_SHA: ${{ inputs.head }}
+          NUMBER: ${{ needs.plan.outputs.number }}
+          BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::Unexpected version"; exit 1; }
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Unexpected pull request number"; exit 1; }
+          for value in "$HEAD_SHA" "$BASE"; do
+            [[ "$value" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Unexpected object name"; exit 1; }
+          done
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.state, .head.ref, .head.sha, .head.repo.full_name, .base.ref, .base.repo.full_name] | join(" ")')"
+          [ "$pr" = "open release/$VERSION $HEAD_SHA $GITHUB_REPOSITORY main $GITHUB_REPOSITORY" ] || { echo "::error::Pull request #$NUMBER is no longer the planned release notes pull request"; exit 1; }
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          [ "$tip" = "$BASE" ] || { echo "::error::main moved to $tip after the plan; run the release merge again"; exit 1; }
+          merged="$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/merge" -f merge_method=merge -f "sha=$HEAD_SHA" \
+            -f "commit_title=Merge pull request #$NUMBER from $GITHUB_REPOSITORY_OWNER/release/$VERSION" \
+            -f "commit_message=Release notes for $VERSION
+
+          Release-merge-run: $GITHUB_RUN_ID" --jq .sha)"
+          [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The merge returned no commit"; exit 1; }
+          parents="$(gh api "repos/$GITHUB_REPOSITORY/commits/$merged" --jq '[.parents[].sha] | join(" ")')"
+          if [ "$parents" != "$BASE $HEAD_SHA" ]; then
+            echo "::error::Merged as $merged with parents $parents, not $BASE $HEAD_SHA; publish will refuse it. Revert the notes on main and prepare the release again"
+            exit 1
+          fi
+          echo "Merged pull request #$NUMBER as $merged" >> "$GITHUB_STEP_SUMMARY"
