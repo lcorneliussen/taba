@@ -34,11 +34,6 @@ func (g Git) IsAncestor(commit, ref string) (bool, error) {
 	}
 }
 
-func (g Git) Resolve(rev string) (string, error) {
-	out, err := g.output("rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
-	return strings.TrimSpace(out), err
-}
-
 func (g Git) Tree(commit string) (string, error) {
 	out, err := g.output("rev-parse", "--verify", "--end-of-options", commit+"^{tree}")
 	return strings.TrimSpace(out), err
