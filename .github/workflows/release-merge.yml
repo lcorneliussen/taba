@@ -95,6 +95,16 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Require the repository owner for this attempt
+        env:
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          [ "$ACTOR" = "$OWNER" ] && [ "$ACTOR_ID" = "$OWNER_ID" ] && [ "$TRIGGERING_ACTOR" = "$OWNER" ] ||
+            { echo "::error::Only the repository owner may run or rerun a release write"; exit 1; }
       - name: Merge the reviewed commit while main is at the planned base
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,14 +121,23 @@ jobs:
           pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.state, .head.ref, .head.sha, .head.repo.full_name, .base.ref, .base.repo.full_name] | join(" ")')"
           [ "$pr" = "open release/$VERSION $HEAD_SHA $GITHUB_REPOSITORY main $GITHUB_REPOSITORY" ] || { echo "::error::Pull request #$NUMBER is no longer the planned release notes pull request"; exit 1; }
           tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
-          [ "$tip" = "$BASE" ] || { echo "::error::main moved to $tip after the plan; run the release merge again"; exit 1; }
-          merged="$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/merge" -f merge_method=merge -f "sha=$HEAD_SHA" \
+          [ "$tip" = "$BASE" ] || { echo "::error::Nothing was merged: main moved to $tip after the plan. Close pull request #$NUMBER, delete release/$VERSION and prepare the release again with a new cutoff"; exit 1; }
+          if ! merged="$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/merge" -f merge_method=merge -f "sha=$HEAD_SHA" \
             -f "commit_title=Merge pull request #$NUMBER from $GITHUB_REPOSITORY_OWNER/release/$VERSION" \
             -f "commit_message=Release notes for $VERSION
 
-          Release-merge-run: $GITHUB_RUN_ID" --jq .sha)"
-          [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The merge returned no commit"; exit 1; }
-          parents="$(gh api "repos/$GITHUB_REPOSITORY/commits/$merged" --jq '[.parents[].sha] | join(" ")')"
+          Release-merge-run: $GITHUB_RUN_ID" --jq .sha)"; then
+            merged="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq 'if .merged then .merge_commit_sha else "" end')" || merged=
+            message=
+            if [[ "$merged" =~ ^[0-9a-f]{40}$ ]]; then message="$(gh api "repos/$GITHUB_REPOSITORY/commits/$merged" --jq .commit.message)" || message=; fi
+            [[ "$message" == *"Release-merge-run: $GITHUB_RUN_ID" ]] || { echo "::error::This run did not merge pull request #$NUMBER; rerun the release merge to retry"; exit 1; }
+          fi
+          [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The merge returned no commit; if pull request #$NUMBER is merged, revert the notes on main and prepare the release again"; exit 1; }
+          parents=
+          for attempt in 1 2 3; do
+            if parents="$(gh api "repos/$GITHUB_REPOSITORY/commits/$merged" --jq '[.parents[].sha] | join(" ")')"; then break; fi
+            [ "$attempt" = 3 ] || sleep 5
+          done
           if [ "$parents" != "$BASE $HEAD_SHA" ]; then
             echo "::error::Merged as $merged with parents $parents, not $BASE $HEAD_SHA; publish will refuse it. Revert the notes on main and prepare the release again"
             exit 1

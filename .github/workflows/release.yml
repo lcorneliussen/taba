@@ -36,6 +36,16 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      - name: Require the repository owner for this attempt
+        env:
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          [ "$ACTOR" = "$OWNER" ] && [ "$ACTOR_ID" = "$OWNER_ID" ] && [ "$TRIGGERING_ACTOR" = "$OWNER" ] ||
+            { echo "::error::Only the repository owner may run or rerun a release write"; exit 1; }
       - name: Require a release tag from a trusted caller
         env:
           CALLED: ${{ github.event_name != 'push' }}

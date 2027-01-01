@@ -207,7 +207,7 @@ func CheckMerger(p Pull, r Release, repo, message string, attempts, jobs []byte)
 	case !p.MergedBy.bot() && strings.EqualFold(p.MergedBy.Login, owner):
 		return "merged by the repository owner " + p.MergedBy.Login, nil
 	case !p.MergedBy.actionsBot():
-		return "", fmt.Errorf("pull request #%d was merged by %s, not by the repository owner or the release merge workflow", p.Number, p.MergedBy.Login)
+		return "", fmt.Errorf("pull request #%d was merged by %s, not by the repository owner or the release merge workflow; revert the notes on main, prepare the release again and merge it through the release merge workflow or as the owner", p.Number, p.MergedBy.Login)
 	}
 	found := mergeTrailer.FindAllStringSubmatch(message, -1)
 	if len(found) != 1 {
@@ -320,7 +320,7 @@ func CheckClaim(data []byte, number int) error {
 	case claim.State == "unclaimed" || claim.State == "released":
 		return nil
 	case claim.State == "claimed" || claim.State == "expired":
-		return fmt.Errorf("pull request #%d has a %s work claim (expires %s); its writer releases it before the merge", number, claim.State, claim.Expires)
+		return fmt.Errorf("pull request #%d has the work claim state %s (expires %s); its writer releases the claim with work_claim.py before the merge", number, claim.State, claim.Expires)
 	}
 	return fmt.Errorf("pull request #%d has the unknown work claim state %q", number, claim.State)
 }

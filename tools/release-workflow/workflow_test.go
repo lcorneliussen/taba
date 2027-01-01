@@ -282,7 +282,7 @@ func TestReleaseWorkflowKeepsTagPushesAndCanBeCalled(t *testing.T) {
 		t.Errorf("workflow_call secrets %v", w.On.WorkflowCall.Secrets)
 	}
 	job := w.Jobs["release"]
-	checkout := job.Steps[1]
+	checkout := job.Steps[2]
 	if !strings.HasPrefix(checkout.Uses, "actions/checkout@") || checkout.With["ref"] != "${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}" {
 		t.Errorf("release checks out %+v", checkout)
 	}
@@ -291,8 +291,8 @@ func TestReleaseWorkflowKeepsTagPushesAndCanBeCalled(t *testing.T) {
 		steps[s.Name] = s
 	}
 	guard := steps["Require a release tag from a trusted caller"]
-	if job.Steps[0].Name != guard.Name || !strings.Contains(guard.Run, `[ "$REF" != refs/heads/main ]`) {
-		t.Errorf("release does not first require main for a called run: %+v", job.Steps[0])
+	if job.Steps[1].Name != guard.Name || !strings.Contains(guard.Run, `[ "$REF" != refs/heads/main ]`) {
+		t.Errorf("release does not require main for a called run right after the owner: %+v", job.Steps[1])
 	}
 	head := steps["Check the checkout is the tagged commit"]
 	if head.Env["EXPECTED"] != "${{ inputs.sha }}" || !strings.Contains(head.Run, `"$(git rev-parse HEAD)" != "$EXPECTED"`) {
@@ -303,7 +303,7 @@ func TestReleaseWorkflowKeepsTagPushesAndCanBeCalled(t *testing.T) {
 		t.Errorf("a called release does not refuse an existing release: %+v", existing)
 	}
 	for i, s := range job.Steps {
-		if strings.HasPrefix(s.Uses, "goreleaser/") && i < 4 {
+		if strings.HasPrefix(s.Uses, "goreleaser/") && i < 5 {
 			t.Errorf("GoReleaser runs before the guards")
 		}
 	}
@@ -454,6 +454,10 @@ func TestOwnerGateAllowsOnlyTheOwnerOnCanonicalMainOrAnOwnerTagPush(t *testing.T
 		"another writer reruns":         {map[string]string{"TRIGGERING_ACTOR": "writer"}, "may rerun"},
 		"owner reruns another's run":    {map[string]string{"ACTOR": "writer", "ACTOR_ID": "77"}, "Only the repository owner may start"},
 		"bot":                           {map[string]string{"ACTOR": "github-actions[bot]", "ACTOR_ID": "41898282", "TRIGGERING_ACTOR": "github-actions[bot]"}, "Only the repository owner may start"},
+		"repository name only":          {map[string]string{"REPOSITORY": "lcorneliussen/other"}, "canonical repository"},
+		"owner login only":              {map[string]string{"OWNER": "someone", "ACTOR": "someone", "TRIGGERING_ACTOR": "someone"}, "canonical repository"},
+		"owner id only":                 {map[string]string{"OWNER_ID": "77", "ACTOR_ID": "77"}, "canonical repository"},
+		"actor login only":              {map[string]string{"ACTOR": "writer"}, "Only the repository owner may start"},
 		"fork":                          {map[string]string{"REPOSITORY": "someone/taba", "OWNER": "someone", "OWNER_ID": "9", "ACTOR": "someone", "ACTOR_ID": "9", "TRIGGERING_ACTOR": "someone"}, "canonical repository"},
 		"recreated repository":          {map[string]string{"REPOSITORY_ID": "1"}, "canonical repository"},
 		"branch":                        {map[string]string{"REF": "refs/heads/topic", "WORKFLOW_REF": "lcorneliussen/taba/.github/workflows/release-publish.yml@refs/heads/topic"}, "by hand from main"},
@@ -487,9 +491,11 @@ func merged(base map[string]string, change map[string]string) map[string]string 
 const stubMergeGH = `#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
+  "api repos/example-owner/example-repo/pulls/901 --jq if .merged"*) echo "$GH_PR_MERGED" ;;
   "api repos/example-owner/example-repo/pulls/901 "*) echo "$GH_PR" ;;
   "api repos/example-owner/example-repo/git/ref/heads/main "*) echo "$GH_TIP" ;;
-  "api --method PUT repos/example-owner/example-repo/pulls/901/merge "*) echo "$GH_MERGED" ;;
+  "api --method PUT repos/example-owner/example-repo/pulls/901/merge "*) [ -z "$GH_PUT_FAILS" ] || exit 1; echo "$GH_MERGED" ;;
+  "api repos/example-owner/example-repo/commits/"*" --jq .commit.message") echo "$GH_MESSAGE" ;;
   "api repos/example-owner/example-repo/commits/"*) echo "$GH_PARENTS" ;;
   *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
@@ -524,6 +530,9 @@ func TestMergeJobMergesOnlyThePlannedCommitWhileMainIsAtTheBase(t *testing.T) {
 		"main moved":            {map[string]string{"GH_TIP": merge}, "main moved", false},
 		"merged on another tip": {map[string]string{"GH_PARENTS": merge + " " + head}, "publish will refuse it", true},
 		"no merge commit":       {map[string]string{"GH_MERGED": ""}, "returned no commit", true},
+		"response lost":         {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_MERGED": merge, "GH_MESSAGE": "Merge pull request #901\n\nRelease notes for 0.2.12-rc.9\n\nRelease-merge-run: 4242"}, "", true},
+		"merged by another run": {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_MERGED": merge, "GH_MESSAGE": "Merge\n\nRelease-merge-run: 7"}, "did not merge", true},
+		"not merged":            {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_MERGED": ""}, "did not merge", true},
 		"bad number":            {map[string]string{"NUMBER": "901;x"}, "Unexpected pull request number", false},
 		"short base":            {map[string]string{"BASE": base[:12]}, "Unexpected object name", false},
 		"bad version":           {map[string]string{"VERSION": "0.2.12-beta"}, "Unexpected version", false},
@@ -593,6 +602,52 @@ func TestPublishRunsCIAtTheExactCommit(t *testing.T) {
 			if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["ref"] != "${{ inputs.ref }}" {
 				t.Errorf("ci.yml job %s checks out %q, not the called commit", id, s.With["ref"])
 			}
+		}
+	}
+}
+
+const ownerRecheck = "Require the repository owner for this attempt"
+
+func TestWriteJobsRecheckTheOwnerForTheirAttempt(t *testing.T) {
+	jobs := map[string][]string{"release.yml": {"release"}}
+	for name, writers := range releaseWriters {
+		for id := range writers {
+			if id != "publish" {
+				jobs[name] = append(jobs[name], id)
+			}
+		}
+	}
+	var script string
+	for name, ids := range jobs {
+		w := loadWorkflow(t, name)
+		for _, id := range ids {
+			steps := w.Jobs[id].Steps
+			if len(steps) == 0 || steps[0].Name != ownerRecheck {
+				t.Errorf("%s: write job %s does not start with the owner check", name, id)
+				continue
+			}
+			if script == "" {
+				script = steps[0].Run
+			}
+			want := map[string]string{"OWNER": "${{ github.repository_owner }}", "OWNER_ID": "${{ github.repository_owner_id }}",
+				"ACTOR": "${{ github.actor }}", "ACTOR_ID": "${{ github.actor_id }}", "TRIGGERING_ACTOR": "${{ github.triggering_actor }}"}
+			if steps[0].Run != script || !maps.Equal(steps[0].Env, want) {
+				t.Errorf("%s: job %s checks the owner differently: %+v", name, id, steps[0])
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		change map[string]string
+		ok     bool
+	}{
+		"owner":                    {nil, true},
+		"rerun by another account": {map[string]string{"TRIGGERING_ACTOR": "writer"}, false},
+		"started by another":       {map[string]string{"ACTOR": "writer", "ACTOR_ID": "77"}, false},
+		"another id":               {map[string]string{"ACTOR_ID": "77"}, false},
+	} {
+		out, err := runScript(t, script, merged(ownerContext, tc.change), os.Getenv("PATH"))
+		if (err == nil) != tc.ok || !tc.ok && !strings.Contains(out, "may run or rerun a release write") {
+			t.Errorf("%s: %v %s", name, err, out)
 		}
 	}
 }

@@ -386,7 +386,7 @@ func checkLinearNotes(g Git, base, head string) error {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("main moved past the start of the notes branch while it was open; it was merged into %s", base)
+		return fmt.Errorf("main moved past the start of the notes branch while it was open; the branch does not contain %s", base)
 	}
 	commits, err := g.output("rev-list", "--parents", base+".."+head)
 	if err != nil {
@@ -459,7 +459,7 @@ func Merge(in inputs) (Plan, error) {
 		return p, nil
 	}
 	if err := checkLinearNotes(g, p.Cutoff, in.head); err != nil {
-		return p, fmt.Errorf("pull request #%d: %w; merging it would release changes the notes do not describe. Close it and prepare the release again from the current main", pr.Number, err)
+		return p, fmt.Errorf("pull request #%d: %w; merging it would release changes the notes do not describe. Nothing was merged: close it, delete %s and prepare the release again with a new cutoff", pr.Number, err, r.Branch)
 	}
 	changes, err := g.Changes(p.Cutoff, in.head)
 	if err != nil {
