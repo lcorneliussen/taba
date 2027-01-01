@@ -42,14 +42,15 @@ type PullAction struct {
 }
 
 type PullChange struct {
-	Pull         int          `json:"pull"`
-	Kind         string       `json:"kind"`
-	Reason       string       `json:"reason"`
-	Precondition ItemState    `json:"precondition"`
-	Closing      []int        `json:"closing_issues,omitempty"`
-	References   []int        `json:"references,omitempty"`
-	Issues       []IssueBasis `json:"issues,omitempty"`
-	Actions      []PullAction `json:"actions"`
+	Pull         int           `json:"pull"`
+	Kind         string        `json:"kind"`
+	Reason       string        `json:"reason"`
+	Precondition ItemState     `json:"precondition"`
+	Closing      []int         `json:"closing_issues,omitempty"`
+	References   []int         `json:"references,omitempty"`
+	Issues       []IssueBasis  `json:"issues,omitempty"`
+	Tooling      *ToolingCheck `json:"tooling_check,omitempty"`
+	Actions      []PullAction  `json:"actions"`
 }
 
 type PullNote struct {
@@ -253,6 +254,7 @@ type pullTarget struct {
 	undecided string
 	fix       string
 	skip      string
+	check     *ToolingCheck
 }
 
 func PlanPullSync(s *Snapshot, m *ReleaseMap, git Ancestry, opt PullOptions) (*PullSync, error) {
@@ -325,7 +327,12 @@ func (y *pullPlanner) target(p *Pull, issues []IssueBasis) (pullTarget, error) {
 		return pullTarget{tooling: true, reason: "labelled internal-tooling"}, nil
 	}
 	if len(issues) > 0 && !slices.ContainsFunc(issues, func(b IssueBasis) bool { return !b.Tooling }) {
-		return pullTarget{tooling: true, inferred: true, reason: "every issue it closes or references is internal-tooling: " + basisList(issues)}, nil
+		reason := "every issue it closes or references is internal-tooling: " + basisList(issues)
+		check, blocked, fix := y.toolingCheck(p)
+		if blocked != "" {
+			return pullTarget{undecided: reason + ", but " + blocked, fix: fix}, nil
+		}
+		return pullTarget{tooling: true, inferred: true, reason: reason, check: check}, nil
 	}
 	if p.State == pullMerged {
 		return y.mergedTarget(p)
@@ -440,6 +447,7 @@ func (y *pullPlanner) plan(p *Pull) error {
 	fix := fmt.Sprintf("the repository owner runs the PR sync workflow with scope %d", p.Number)
 
 	if target.tooling && !p.HasLabel(labelInternalTooling) {
+		change.Tooling = target.check
 		change.Actions = append(change.Actions, PullAction{Op: OpAddLabel, Value: labelInternalTooling})
 	}
 	switch {
@@ -485,33 +493,44 @@ func (y *pullPlanner) plan(p *Pull) error {
 
 type PullWriter interface {
 	IssueState(n int) (*Issue, error)
-	ClosingIssues(n int) ([]int, error)
+	PullLinks(n int) (*PullLinks, error)
 	AddLabel(n int, label string) error
 	RemoveLabel(n int, label string) error
 	SetIssueMilestone(n, milestone int) error
 	ClearIssueMilestone(n int) error
 }
 
-const closingQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}}}}`
+type PullLinks struct {
+	Closing  []int
+	Mentions []int
+	Head     string
+	BaseRef  string
+}
 
-func (g ghWriter) ClosingIssues(n int) ([]int, error) {
+const linksQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){title body headRefOid baseRefName closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}}}}`
+
+func (g ghWriter) PullLinks(n int) (*PullLinks, error) {
 	owner, name, _ := strings.Cut(g.repo, "/")
 	var out struct {
 		Repository struct {
 			NameWithOwner string `json:"nameWithOwner"`
 			PullRequest   struct {
+				Title                   string        `json:"title"`
+				Body                    string        `json:"body"`
+				HeadRefOid              string        `json:"headRefOid"`
+				BaseRefName             string        `json:"baseRefName"`
 				ClosingIssuesReferences closingIssues `json:"closingIssuesReferences"`
 			} `json:"pullRequest"`
 		} `json:"repository"`
 	}
-	if err := (ghGraphQL{}).Query(closingQuery, map[string]any{"owner": owner, "name": name, "number": n}, &out); err != nil {
+	if err := (ghGraphQL{}).Query(linksQuery, map[string]any{"owner": owner, "name": name, "number": n}, &out); err != nil {
 		return nil, err
 	}
-	refs := out.Repository.PullRequest.ClosingIssuesReferences
-	if refs.PageInfo.HasNextPage {
+	p := out.Repository.PullRequest
+	if p.ClosingIssuesReferences.PageInfo.HasNextPage {
 		return nil, fmt.Errorf("pull request #%d closes more than 100 issues", n)
 	}
-	return refs.in(out.Repository.NameWithOwner), nil
+	return &PullLinks{Closing: p.ClosingIssuesReferences.in(out.Repository.NameWithOwner), Mentions: Mentions(p.Title, p.Body, g.repo), Head: p.HeadRefOid, BaseRef: p.BaseRefName}, nil
 }
 
 func ApplyPullSync(y *PullSync, w PullWriter, now time.Time, leases map[string]bool) (int, error) {
@@ -549,15 +568,13 @@ func applyPull(repo string, c *PullChange, w PullWriter, now time.Time, leases m
 	if why == "" && len(c.Issues) > 0 && !slices.Equal(References(cur.Body, repo), c.References) {
 		why = "the issues its body references changed"
 	}
-	if why == "" && len(c.Issues) > 0 {
-		closing, err := w.ClosingIssues(c.Pull)
+	if why == "" && (len(c.Issues) > 0 || c.Tooling != nil) {
+		links, err := w.PullLinks(c.Pull)
 		if err != nil {
 			c.leave("failed: " + err.Error())
 			return 0, fmt.Errorf("PR #%d: %w", c.Pull, err)
 		}
-		if !slices.Equal(closing, c.Closing) {
-			why = "the issues it closes changed"
-		}
+		why = c.moved(links)
 	}
 	for _, b := range c.Issues {
 		if why != "" {
@@ -607,6 +624,23 @@ func applyPull(repo string, c *PullChange, w PullWriter, now time.Time, leases m
 		writes++
 	}
 	return writes, nil
+}
+
+func (c *PullChange) moved(links *PullLinks) string {
+	t := c.Tooling
+	switch {
+	case len(c.Issues) > 0 && !slices.Equal(links.Closing, c.Closing):
+		return "the issues it closes changed"
+	case t == nil:
+		return ""
+	case links.Head != t.Head:
+		return "its head commit changed"
+	case links.BaseRef != t.BaseRef:
+		return "its base branch changed"
+	case !slices.Equal(links.Mentions, t.Mentions):
+		return "the issues its title or body mention changed"
+	}
+	return ""
 }
 
 func (c *PullChange) stale(cur *Issue) string {

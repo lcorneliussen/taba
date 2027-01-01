@@ -49,7 +49,7 @@ var Checks = []Check{
 	{"internal-tooling-milestone", "12", Warning, "An internal-tooling issue carries no version milestone."},
 
 	{"pull-milestone", "13", Error, "A merged PR has the milestone of the first release that contains it, or of the version main is building while it is in none, an open PR that of its issues, an internal-tooling PR none (an open PR warns)."},
-	{"pull-labels", "13", Error, "A PR carries internal-tooling when all its issues do, and no status:* or planning:* label (an open PR warns)."},
+	{"pull-labels", "13", Error, "A PR carries internal-tooling when all its issues do and the tooling path check (rule 14) accepts it, and no status:* or planning:* label (an open PR warns)."},
 	{"pull-undecided", "13", Warning, "A PR's milestone can be derived: its issues agree, and its merge commit and milestone exist."},
 
 	{"release-milestone", "2", Error, "Every issue the tag's release notes deliver has the tag's version as milestone; a stable note names no unfinished issue (an rc warns)."},

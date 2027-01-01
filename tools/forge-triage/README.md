@@ -41,7 +41,8 @@ from two sources:
 - *forge*: merged PRs, linked to an issue by a closing reference or by an
   issue-named head branch (`<n>-slug`, `issue-<n>-slug`, optionally under a
   `prefix/`), resolved to the first release tag whose history contains the
-  merge commit (what `git tag --contains` answers).
+  merge commit (what `git tag --contains` answers). A closing reference to an
+  issue of another repository does not count, here and in `delta`.
 
 Release tags are `vX.Y.Z` and `vX.Y.Z-rc.N`; an rc maps to its version
 (`v0.2.12-rc.3` → `0.2.12`). Edge tags and other tags are ignored. When both
@@ -202,9 +203,21 @@ nor do other repositories.
 When the milestone cannot be derived, the PR is listed for a decision and its
 milestone stays as it is: its issues target different releases (or one is
 internal tooling and another is in a milestone), it names no issue, its issues'
-milestone is closed, the merge commit is absent from the checkout, or the
-version has no milestone. `pr-sync` never creates a milestone. A PR of an old
-version without one is listed under "No milestone expected".
+milestone is closed, the merge commit is absent from the checkout, the
+version has no milestone, or the tooling path check would reject its label.
+`pr-sync` never creates a milestone. A PR of an old version without one is
+listed under "No milestone expected".
+
+**The `internal-tooling` label** is only proposed when the tooling path check
+(rule 14, [#753](https://github.com/lcorneliussen/taba/issues/753)) would
+accept it. Every path the PR changes, from the merge base with its base branch
+(for a merged PR, with the merge commit's first parent) to its head commit,
+must be in `tools/ci/internal-tooling-paths.txt` as `-main` holds it, and every
+issue its title or body mentions anywhere must be `internal-tooling`. If a path
+or issue fails, or the head commit, the allowlist or the full history is missing
+from the checkout, the PR is listed for a decision instead: split it, or give it
+a milestone through its issues. The plan records the head, the merge base and
+the allowlist it checked, so the digest changes with any of them.
 
 `-scope` picks the pull requests: `all` (open and merged, the default),
 `open`, `merged`, numbers, or a release tag. A tag means the PRs it contains
@@ -217,8 +230,10 @@ It refuses `-snapshot` and needs `-expect` with the digest of the reviewed dry
 run. The digest covers the scope, every change and the state it was derived
 from. It plans again from a fresh snapshot with verified tags and stops before
 any write if the digest differs. Before writing to a pull request it reads it
-again, with its links and the issues the change was derived from, and leaves it
-as it is if any of them changed or another writer holds its work claim. The
+again, with its links, the issues the change was derived from and, for a
+tooling label, its head commit, base branch and mentioned issues. It leaves the
+pull request as it is if any of them changed or another writer holds its work
+claim. The
 apply run then exits non-zero; review a new dry run to finish. Applying a plan
 twice writes nothing the second time. The dry run does not read the claims of
 pull requests.
@@ -332,7 +347,7 @@ It runs in these places:
 | `milestone-description` | 10 | warning | A prereleased milestone's description names its latest prerelease. |
 | `internal-tooling-milestone` | 12 | warning | An internal-tooling issue carries no version milestone. |
 | `pull-milestone` | 13 | error | A merged PR has the milestone of the first release that contains it, or of the version main is building while it is in none, an open PR that of its issues, an internal-tooling PR none (an open PR warns). |
-| `pull-labels` | 13 | error | A PR carries internal-tooling when all its issues do, and no status:* or planning:* label (an open PR warns). |
+| `pull-labels` | 13 | error | A PR carries internal-tooling when all its issues do and the tooling path check (rule 14) accepts it, and no status:* or planning:* label (an open PR warns). |
 | `pull-undecided` | 13 | warning | A PR's milestone can be derived: its issues agree, and its merge commit and milestone exist. |
 | `release-milestone` | 2 | error | Every issue the tag's release notes deliver has the tag's version as milestone; a stable note names no unfinished issue (an rc warns). |
 | `release-unaccounted` | 5 | error | Every delivered issue in the tag's milestone is named by its release notes; for a stable tag, by the stable note itself (an rc warns). |

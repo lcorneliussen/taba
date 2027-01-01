@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -28,6 +29,14 @@ func newPullFixture(t *testing.T) *pullFixture {
 		t.Fatal(err)
 	}
 	commits["@stack"] = strings.TrimSpace(stacked)
+	commits["@policy"] = commitFiles(t, repo, commits["@c8"], toolingAllowlist, "tools/**\n.github/workflows/**\ndocs/development.md\n")
+	for _, ref := range []string{"refs/heads/main", "refs/remotes/origin/main"} {
+		if _, err := git.run("update-ref", ref, commits["@policy"]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commits["@tool-merged"] = commitFiles(t, repo, commits["@c6"], "tools/x/main.go", "package main\n")
+	commits["@tool-open"] = commitFiles(t, repo, commits["@policy"], ".github/workflows/x.yml", "on: push\n")
 	tags, err := git.Tags()
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +61,7 @@ func newPullFixture(t *testing.T) *pullFixture {
 	f.merged(107, "@c1", "", "main")
 	f.merged(108, "@c7", "0.3.0", "main", labelInternalTooling, "status:in-progress")
 	f.merged(109, "@c7", "", "main").ClosingIssues = []int{13}
+	f.pull(109).Head = commits["@tool-merged"]
 	f.merged(110, strings.Repeat("0", 39)+"1", "", "main")
 
 	f.open(201, "", "Refs #10")
@@ -62,7 +72,7 @@ func newPullFixture(t *testing.T) *pullFixture {
 	f.open(206, "", "Refs #14")
 	f.open(207, "", "Refs #13, #10")
 	f.open(208, "0.3.0", "Refs #10", "planning:human")
-	f.open(209, "0.3.0", "Refs #13")
+	f.open(209, "0.3.0", "Refs #13").Head = commits["@tool-open"]
 	f.open(210, "0.4.0", "Refs #10").State = "closed"
 	return f
 }
@@ -81,7 +91,7 @@ func (f *pullFixture) merged(n int, commit, milestone, base string, labels ...st
 
 func (f *pullFixture) open(n int, milestone, body string, labels ...string) *Pull {
 	f.w.bodies[n] = body
-	f.s.Pulls = append(f.s.Pulls, Pull{Number: n, State: "open", HeadRef: "topic", BaseRef: "main", References: References(body, f.s.Repo), Milestone: milestone, Labels: append([]string{}, labels...)})
+	f.s.Pulls = append(f.s.Pulls, Pull{Number: n, State: "open", HeadRef: "topic", BaseRef: "main", References: References(body, f.s.Repo), Mentions: Mentions("", body, f.s.Repo), Milestone: milestone, Labels: append([]string{}, labels...)})
 	return &f.s.Pulls[len(f.s.Pulls)-1]
 }
 
@@ -163,8 +173,31 @@ func (w *fakePulls) IssueState(n int) (*Issue, error) {
 	return &Issue{Number: n, State: state, Milestone: p.Milestone, Labels: slices.Clone(p.Labels), Body: w.bodies[n], Comments: w.comments[n]}, nil
 }
 
-func (w *fakePulls) ClosingIssues(n int) ([]int, error) {
-	return w.f.pull(n).ClosingIssues, nil
+func (w *fakePulls) PullLinks(n int) (*PullLinks, error) {
+	p := w.f.pull(n)
+	return &PullLinks{Closing: p.ClosingIssues, Mentions: Mentions(p.Title, w.bodies[n], w.f.s.Repo), Head: p.Head, BaseRef: p.BaseRef}, nil
+}
+
+func commitFiles(t *testing.T, dir, parent string, files ...string) string {
+	t.Helper()
+	index := filepath.Join(t.TempDir(), "index")
+	git := func(stdin string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index, "GIT_AUTHOR_DATE=2026-01-20T00:00:00Z", "GIT_COMMITTER_DATE=2026-01-20T00:00:00Z")
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %s: %v", strings.Join(args, " "), err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("", "read-tree", parent)
+	for i := 0; i < len(files); i += 2 {
+		blob := git(files[i+1], "hash-object", "-w", "--stdin")
+		git("", "update-index", "--add", "--cacheinfo", "100644,"+blob+","+files[i])
+	}
+	return git("", "commit-tree", "-p", parent, "-m", "change", git("", "write-tree"))
 }
 
 func (w *fakePulls) AddLabel(n int, label string) error {
@@ -343,6 +376,7 @@ func TestPullSyncUsesTheIssueOfTheBranch(t *testing.T) {
 	f.open(222, "", "Refs #11").HeadRef = "issue-10-other"
 	f.open(223, "", "No issue here.").HeadRef = "999-unknown"
 	f.merged(121, "@c7", "0.3.0", "main").HeadRef = "13-tooling"
+	f.pull(121).Head = f.commits["@tool-merged"]
 	y := f.plan(t, "121,221,222,223")
 	got := map[int]string{}
 	for _, c := range y.Changes {
@@ -451,6 +485,9 @@ func TestPullSyncLeavesWhatChangedSinceThePlan(t *testing.T) {
 		"body edited":         {201, func(f *pullFixture) { f.w.bodies[201] = "Refs #11" }, "the issues its body references changed"},
 		"closing link added":  {201, func(f *pullFixture) { f.pull(201).ClosingIssues = []int{11} }, "the issues it closes changed"},
 		"closing link gone":   {109, func(f *pullFixture) { f.pull(109).ClosingIssues = nil }, "the issues it closes changed"},
+		"head moved":          {209, func(f *pullFixture) { f.pull(209).Head = f.commits["@c8"] }, "its head commit changed"},
+		"retargeted":          {209, func(f *pullFixture) { f.pull(209).BaseRef = "stack-base" }, "its base branch changed"},
+		"mention added":       {209, func(f *pullFixture) { f.w.bodies[209] = "Refs #13\n\nSee #10." }, "the issues its title or body mention changed"},
 		"issue moved":         {201, func(f *pullFixture) { f.s.Issue(10).Milestone = "0.4.0" }, "label of its issue #10 changed"},
 		"issue relabelled":    {109, func(f *pullFixture) { f.s.Issue(13).Labels = nil }, "label of its issue #13 changed"},
 		"claimed": {201, func(f *pullFixture) {
@@ -671,7 +708,7 @@ func TestReferences(t *testing.T) {
 func TestGhWriterPullRequestCalls(t *testing.T) {
 	bin := t.TempDir()
 	log := filepath.Join(bin, "calls")
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+log+"\ncase \"$*\" in *graphql*) echo '{\"data\":{\"repository\":{\"nameWithOwner\":\"example/widget\",\"pullRequest\":{\"closingIssuesReferences\":{\"nodes\":[{\"number\":9,\"repository\":{\"nameWithOwner\":\"example/widget\"}},{\"number\":5,\"repository\":{\"nameWithOwner\":\"other/widget\"}},{\"number\":4,\"repository\":{\"nameWithOwner\":\"example/widget\"}}]}}}}}' ;; esac\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+log+"\ncase \"$*\" in *graphql*) echo '{\"data\":{\"repository\":{\"nameWithOwner\":\"example/widget\",\"pullRequest\":{\"title\":\"3: Tidy\",\"body\":\"See other/widget#5.\",\"headRefOid\":\"abc\",\"baseRefName\":\"main\",\"closingIssuesReferences\":{\"nodes\":[{\"number\":9,\"repository\":{\"nameWithOwner\":\"example/widget\"}},{\"number\":5,\"repository\":{\"nameWithOwner\":\"other/widget\"}},{\"number\":4,\"repository\":{\"nameWithOwner\":\"example/widget\"}}]}}}}}' ;; esac\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -679,11 +716,125 @@ func TestGhWriterPullRequestCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(log)
-	closing, err := ghWriter{repo: "example/widget"}.ClosingIssues(7)
-	if err != nil || !slices.Equal(closing, []int{4, 9}) {
-		t.Errorf("ClosingIssues = %v, %v", closing, err)
+	links, err := ghWriter{repo: "example/widget"}.PullLinks(7)
+	if err != nil || !reflect.DeepEqual(*links, PullLinks{Closing: []int{4, 9}, Mentions: []int{3}, Head: "abc", BaseRef: "main"}) {
+		t.Errorf("PullLinks = %+v, %v", links, err)
 	}
 	if string(data) != "api -X PATCH repos/example/widget/issues/7 -F milestone=null\n" {
 		t.Errorf("gh was called with %q", data)
+	}
+}
+
+func TestPullSyncToolingLabelFollowsThePathCheck(t *testing.T) {
+	t.Parallel()
+	f := newPullFixture(t)
+	head := func(files ...string) string { return commitFiles(t, f.repo, f.commits["@policy"], files...) }
+	f.open(231, "", "Refs #13").Head = head("docs/guide.md", "x\n", "tools/x.go", "package x\n")
+	f.open(232, "", "Refs #13").Head = head(toolingAllowlist, "**/**\n")
+	f.open(233, "", "Refs #13")
+	f.open(234, "", "Refs #13").Head = strings.Repeat("0", 39) + "1"
+	f.open(235, "", "Refs #13\n\nUnlike #10, this only touches tools.").Head = head("tools/x.go", "package x\n")
+	f.open(236, "", "Refs #13, and see #999.").Head = head("tools/x.go", "package x\n")
+	f.open(237, "", "Refs #13").Head = head("tools/x.go", "package x\n", "docs/development.md", "x\n")
+	f.merged(131, "@c7", "", "main").ClosingIssues = []int{13}
+	f.pull(131).Head = commitFiles(t, f.repo, f.commits["@c6"], "README.md", "x\n")
+	y := f.plan(t, "109,131,209,231,232,233,234,235,236,237")
+	changes := map[int]*PullChange{}
+	for i, c := range y.Changes {
+		changes[c.Pull] = &y.Changes[i]
+	}
+	undecided := map[int]Finding{}
+	for _, fd := range y.Findings {
+		if fd.Check == "pull-undecided" {
+			undecided[fd.Pull] = fd
+		}
+	}
+	for n, want := range map[int]string{
+		131: "1 of its 1 changed path(s) are outside the tooling allowlist of main: `README.md`",
+		231: "1 of its 2 changed path(s) are outside the tooling allowlist of main: `docs/guide.md`",
+		232: "outside the tooling allowlist of main: `tools/ci/internal-tooling-paths.txt`",
+		233: "does not record its head commit",
+		234: "the head commit is not in the checkout",
+		235: "also mentions #10, which is not internal-tooling",
+		236: "mentions #999, which the snapshot does not hold",
+	} {
+		fd := undecided[n]
+		if !strings.Contains(fd.Message, "every issue it closes or references is internal-tooling: #13") || !strings.Contains(fd.Message, want) || fd.Fix == "" {
+			t.Errorf("PR #%d: %+v, want %q", n, fd, want)
+		}
+		if changes[n] != nil {
+			t.Errorf("PR #%d: planned %+v", n, changes[n].Actions)
+		}
+	}
+	for _, n := range []int{109, 209, 237} {
+		c := changes[n]
+		if c == nil || c.Actions[0] != (PullAction{Op: OpAddLabel, Value: labelInternalTooling}) {
+			t.Fatalf("PR #%d: %+v", n, c)
+		}
+		if tc := c.Tooling; tc == nil || tc.Head != f.pull(n).Head || tc.Base == "" || tc.Allowlist == "" || tc.Changed == 0 || tc.BaseRef != f.pull(n).BaseRef {
+			t.Errorf("PR #%d: tooling check %+v", n, c.Tooling)
+		}
+	}
+	if len(undecided) != 7 {
+		t.Errorf("undecided: %v", undecided)
+	}
+
+	before := f.plan(t, "209")
+	wider := commitFiles(t, f.repo, f.commits["@policy"], toolingAllowlist, "tools/**\n.github/workflows/**\ndocs/**\n")
+	narrower := commitFiles(t, f.repo, f.commits["@policy"], toolingAllowlist, "tools/**\n")
+	for _, tc := range []struct{ policy, want string }{
+		{wider, ""},
+		{narrower, "outside the tooling allowlist of main: `.github/workflows/x.yml`"},
+		{commitFiles(t, f.repo, f.commits["@policy"], toolingAllowlist, "tools/*\n"), "has an invalid line"},
+	} {
+		if _, err := (Git{Dir: f.repo}).run("update-ref", "refs/heads/main", tc.policy); err != nil {
+			t.Fatal(err)
+		}
+		y := f.plan(t, "209")
+		switch {
+		case tc.want == "" && (len(y.Changes) != 1 || y.Digest == before.Digest):
+			t.Errorf("a changed allowlist that still allows the PR: %+v, same digest %v", y.Changes, y.Digest == before.Digest)
+		case tc.want != "" && (len(y.Findings) == 0 || !strings.Contains(y.Findings[0].Message, tc.want) || slices.ContainsFunc(y.Changes, func(c PullChange) bool { return c.Tooling != nil })):
+			t.Errorf("policy %s: %+v %+v, want %q", tc.policy, y.Changes, y.Findings, tc.want)
+		}
+	}
+}
+
+func TestMentions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		title, body string
+		want        []int
+	}{
+		{"12: Tidy", "", []int{12}},
+		{"Tidy #3 and example/WIDGET#4", "other/widget#5 and gh-6, https://github.com/example/widget/issues/7", []int{3, 4, 6, 7}},
+		{"", "> quoted #8\n\n```\n#9\n```\n<!-- #10 -->", []int{8, 9, 10}},
+		{"", "&#35;11 and https://github.com/example/widget/pull/12#issuecomment-1", []int{11, 12, 35}},
+		{"", "https://github.com/other/widget/issues/13 and step 14", nil},
+	} {
+		if got := Mentions(tc.title, tc.body, "example/widget"); !slices.Equal(got, tc.want) {
+			t.Errorf("Mentions(%q, %q) = %v, want %v", tc.title, tc.body, got, tc.want)
+		}
+	}
+}
+
+func TestToolingAllowlist(t *testing.T) {
+	t.Parallel()
+	allowed, err := parseAllowlist("tools/**\r\ndocs/development.md\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"tools/x.go": true, "tools/a/b.go": true, "docs/development.md": true,
+		"toolsx/a.go": false, "tools": false, "docs/development.md.bak": false, "docs/other.md": false, toolingAllowlist: false,
+	} {
+		if allowed(path) != want {
+			t.Errorf("%s: allowed %v", path, !want)
+		}
+	}
+	for _, bad := range []string{"", "tools/*", " tools/**", "tools//x", "../x", "tools/./x", "\n", "a\n\nb", "[x]"} {
+		if _, err := parseAllowlist(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
 	}
 }

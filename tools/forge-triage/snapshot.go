@@ -122,7 +122,7 @@ timelineItems(first:100,itemTypes:[CLOSED_EVENT,REOPENED_EVENT]){pageInfo{hasNex
 const commentsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id author{login} authorAssociation body createdAt updatedAt}}}}}`
 
 const pullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){nameWithOwner pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
-number title state isDraft author{login} createdAt updatedAt mergedAt headRefName baseRefName isCrossRepository mergeCommit{oid} body
+number title state isDraft author{login} createdAt updatedAt mergedAt headRefName headRefOid baseRefName isCrossRepository mergeCommit{oid} body
 milestone{title} labels(first:100){pageInfo{hasNextPage} nodes{name}}
 closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}
 }}}}`
@@ -209,6 +209,7 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 						UpdatedAt   time.Time  `json:"updatedAt"`
 						MergedAt    *time.Time `json:"mergedAt"`
 						HeadRefName string     `json:"headRefName"`
+						HeadRefOid  string     `json:"headRefOid"`
 						BaseRefName string     `json:"baseRefName"`
 						CrossRepo   bool       `json:"isCrossRepository"`
 						MergeCommit *struct {
@@ -236,8 +237,8 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 			p := Pull{
 				Number: n.Number, Title: n.Title, State: strings.ToLower(n.State), Draft: n.IsDraft,
 				Author: login(n.Author), CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, MergedAt: n.MergedAt,
-				HeadRef: n.HeadRefName, BaseRef: n.BaseRefName, CrossRepo: n.CrossRepo,
-				References: References(n.Body, repo), Labels: []string{},
+				HeadRef: n.HeadRefName, BaseRef: n.BaseRefName, CrossRepo: n.CrossRepo, Head: n.HeadRefOid,
+				References: References(n.Body, repo), Mentions: Mentions(n.Title, n.Body, repo), Labels: []string{},
 			}
 			if n.Milestone != nil {
 				p.Milestone = n.Milestone.Title

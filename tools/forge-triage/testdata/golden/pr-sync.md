@@ -2,7 +2,7 @@
 
 19 pull request(s) checked. Release tags: from the snapshot's checkout, not checked against the forge.
 
-Plan digest `52a64d5e469272a4aadfe777065870050cb2610f7c929aaf90e2f6453b1c28fc` (`-apply -expect` refuses any other plan).
+Plan digest `1e9d343cee9fdfda2a2d0325836955f70570aa3ccc66bc4d8217644ec5dde732` (`-apply -expect` refuses any other plan).
 To write it, the repository owner starts the PR sync workflow from main with scope `all`, this digest and dry run off.
 
 ## Changes (11)
