@@ -149,7 +149,7 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 		apply := fs.Bool("apply", false, "write the plan to the forge (needs release authorization): labels, milestones, delivery comments, the milestone description and the planning views")
 		expect := fs.String("expect", "", "refuse unless the plan's digest equals this one (the reviewed dry run's)")
 		evidence := fs.String("evidence", "", "reviewed JSON file of manual issue links and equivalent commits")
-		views := fs.Int("views", 722, "the planning-views issue whose body is regenerated; 0 skips it")
+		views := fs.Int("views", 722, "the planning-views issue whose body is regenerated (default only for "+defaultRepo+"); 0 skips it")
 		asJSON := fs.Bool("json", false, "write JSON instead of Markdown")
 		var leases leaseFlag
 		fs.Var(&leases, "lease", "a work-claim lease ID the caller holds; repeat for several")
@@ -160,9 +160,11 @@ func runEnv(args []string, stdout io.Writer, e env) error {
 			return errors.New("usage: forge-triage release-update [-snapshot FILE] [-apply [-expect DIGEST]] vX.Y.Z[-rc.N]")
 		}
 		e.repo = *repo
+		viewsSet := false
+		fs.Visit(func(f *flag.Flag) { viewsSet = viewsSet || f.Name == "views" })
 		return releaseUpdate(stdout, e, updateArgs{
 			snapshot: *snapshot, gitDir: *gitDir, notes: *notes, tag: fs.Arg(0), apply: *apply, expect: *expect,
-			evidence: *evidence, views: *views, leases: leases, asJSON: *asJSON,
+			evidence: *evidence, views: *views, viewsSet: viewsSet, leases: leases, asJSON: *asJSON,
 		})
 	case "report":
 		milestone := fs.String("milestone", "", "only this milestone")
@@ -302,7 +304,7 @@ func (l *leaseFlag) Set(v string) error {
 
 type updateArgs struct {
 	snapshot, gitDir, notes, tag, expect, evidence string
-	apply, asJSON                                  bool
+	apply, asJSON, viewsSet                        bool
 	views                                          int
 	leases                                         leaseFlag
 }
@@ -356,6 +358,9 @@ func releaseUpdate(stdout io.Writer, e env, a updateArgs) error {
 		if s, err = ReadSnapshot(a.snapshot); err != nil {
 			return err
 		}
+	}
+	if !a.viewsSet && s.Repo != defaultRepo {
+		a.views = 0
 	}
 	if _, ok := ParseReleaseTag(a.tag); !ok {
 		return fmt.Errorf("release-update needs a release tag vX.Y.Z or vX.Y.Z-rc.N, not %q", a.tag)

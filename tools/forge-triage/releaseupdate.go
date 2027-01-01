@@ -383,8 +383,8 @@ func (u *ReleaseUpdate) planMilestone(s *Snapshot, m *ReleaseMap, ms *Milestone,
 func (u *ReleaseUpdate) planViews(s *Snapshot, m *ReleaseMap, opt UpdateOptions) error {
 	u.Views = opt.Views
 	vi := s.Issue(opt.Views)
-	if vi == nil || !vi.Open() {
-		u.Blocked = append(u.Blocked, Blocked{Issue: opt.Views, Reason: "the planning-views issue is not an open issue in the snapshot: pass -views with its number, or -views 0"})
+	if vi == nil || !vi.Open() || !strings.HasPrefix(strings.ToLower(vi.Title), "planning views") {
+		u.Blocked = append(u.Blocked, Blocked{Issue: opt.Views, Reason: "not an open issue titled \"Planning views…\" in the snapshot: pass -views with the planning-views issue, or -views 0"})
 		return nil
 	}
 	next := u.Version

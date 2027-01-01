@@ -122,9 +122,11 @@ older install version are listed for filing as issues.
 prerelease, counts of closed, prereleased, awaiting and open issues, when it
 closes) and the body of the planning-views issue (`-views`, default
 [#722](https://github.com/lcorneliussen/taba/issues/722); `0` skips it) are
-filled from templates in `templates.go`. A stable release points the views at
-the next open version milestone. Anyone editing either text by hand loses the
-edit at the next release.
+filled from templates in `templates.go`. The default `-views` applies only to
+this repository; elsewhere pass the number. The issue must be open and titled
+"Planning views". A stable release points the views at the next open version
+milestone. Anyone editing either text by hand loses the edit at the next
+release.
 
 What it never does: create or delete milestones, move an issue that already
 has a milestone, set a milestone on a `planning:human` issue, close or reopen

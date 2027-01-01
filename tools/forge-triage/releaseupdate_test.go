@@ -440,6 +440,30 @@ func TestReleaseUpdateCommand(t *testing.T) {
 	}
 }
 
+func TestReleaseUpdateViewsTarget(t *testing.T) {
+	f := releaseFixture(t, false)
+	w := &fakeForge{s: f.s}
+	var out bytes.Buffer
+	err := runEnv([]string{"release-update", "-git", f.repo, "-notes", f.notes, "-snapshot", f.path, "-json", "v0.3.0-rc.1"}, &out, env{api: refuseNetwork{t}, now: fixedNow, updater: w})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var u ReleaseUpdate
+	if err := json.Unmarshal(out.Bytes(), &u); err != nil {
+		t.Fatal(err)
+	}
+	if u.Views != 0 {
+		t.Errorf("the default planning-views issue applies only to %s, got #%d for %s", defaultRepo, u.Views, u.Repo)
+	}
+	f.s.Issue(30).Title = "Something else"
+	plan := f.plan(t, "v0.3.0-rc.1", nil, nil)
+	for _, a := range plan.Actions {
+		if a.Issue == 30 {
+			t.Errorf("rewrote the body of an issue that is not the planning views: %+v", a)
+		}
+	}
+}
+
 func TestVerifyTags(t *testing.T) {
 	s := &Snapshot{Tags: []Tag{{Name: "v0.1.0", Commit: "a"}, {Name: "v0.1.1", Commit: "b"}, {Name: "nightly", Commit: "c"}}}
 	dropped, err := VerifyTags(s, map[string]string{"v0.1.0": "a"})
