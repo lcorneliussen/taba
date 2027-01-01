@@ -300,6 +300,8 @@ already running keep their settings until `openclaw sandbox recreate`.
 Project discovery from a sandbox (`taba projects`) is denied by default. The
 operator allows it per agent with `projectsByAgent` in the same `sandboxGit`
 setting: `{"port":18790,"projectsByAgent":{"developer":["platform"]}}`.
+Every sandbox session of that agent sees the same project metadata; use
+separate agents where that must differ.
 
 The service answers only sandbox containers of this gateway. It takes a
 connection's address, finds the sandbox container that has it, the managed
@@ -632,10 +634,10 @@ the task as a whole:
   out of the agents' commands, so that this is the only way to push. Without
   the plugin, ↑ shows what is waiting without a button; the card never asks
   the conversation to push. **Resolve** asks it to merge and commit, not to
-  push. When the card says **Tracking pending**, the push itself succeeded but gateway
-  storage could not save its receipt: keep the returned PR URL and enlist it
-  once storage is repaired; refresh cannot replay an
-  unsaved receipt. Do not push again to repair tracking.
+  push. When the card says **Tracking pending**, the push itself succeeded but the PR
+  is not recorded yet: refresh the Collection to retry. Only if gateway storage
+  could not save the receipt, keep the returned PR URL and enlist it once
+  storage is repaired. Do not push again to repair tracking.
 - a **Collection** panel beside the conversation (⤢ on the card) with the
   collection's name, branch and folder, the same repository and service
   tables with the same actions, wtc status's pull request table (**PR Repo
