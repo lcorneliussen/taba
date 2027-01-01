@@ -28,6 +28,14 @@ func (f fakeContainment) FirstReleases([]Release) (map[string]Release, error) {
 
 func (f fakeContainment) HasCommit(sha string) bool { return !strings.HasPrefix(sha, "missing") }
 
+func (w *world) Reachable(string) (map[string]bool, error) {
+	reach := map[string]bool{}
+	for _, p := range w.s.Pulls {
+		reach[p.MergeCommit] = p.BaseRef == "main"
+	}
+	return reach, nil
+}
+
 func day(d int) time.Time { return time.Date(2026, 3, d, 0, 0, 0, 0, time.UTC) }
 
 func dayp(d int) *time.Time { t := day(d); return &t }
@@ -58,12 +66,18 @@ func (w *world) issue(n int, state, milestone string, labels ...string) *Issue {
 }
 
 func (w *world) pr(n, issue int, release string, merged int) {
-	commit := "c" + strings.Repeat("x", n)
+	commit, milestone := "c"+strings.Repeat("x", n), "1.1.0"
 	if release != "" && release != Unreleased {
 		r, _ := ParseReleaseTag(release)
 		w.releases[commit] = r
+		milestone = r.Version
 	}
-	w.s.Pulls = append(w.s.Pulls, Pull{Number: n, State: "merged", HeadRef: "branch", MergeCommit: commit, MergedAt: dayp(merged), ClosingIssues: []int{issue}})
+	w.s.Pulls = append(w.s.Pulls, Pull{Number: n, State: "merged", HeadRef: "branch", BaseRef: "main", MergeCommit: commit, MergedAt: dayp(merged), ClosingIssues: []int{issue}, Milestone: milestone, Labels: []string{}})
+}
+
+func (w *world) openPR(n int, issues ...int) *Pull {
+	w.s.Pulls = append(w.s.Pulls, Pull{Number: n, State: "open", HeadRef: "branch", BaseRef: "main", References: issues, Milestone: "1.1.0", Labels: []string{}})
+	return &w.s.Pulls[len(w.s.Pulls)-1]
 }
 
 func comment(i *Issue, d int, body string) {
@@ -96,7 +110,11 @@ func (w *world) lint(t *testing.T) *LintResult {
 		}
 		return r
 	}
-	return Lint(w.s, m, &cfg)
+	pulls, err := PlanPullSync(w.s, m, w, PullOptions{Scope: "all", Main: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Lint(w.s, m, pulls, &cfg)
 }
 
 func has(r *LintResult, check string) *Finding {
@@ -220,6 +238,23 @@ var lintCases = []struct {
 	{"milestone-description",
 		func(w *world) {},
 		func(w *world) { w.s.Milestones[1].Description = "Release 1.1.0." }},
+	{"pull-milestone",
+		func(w *world) { w.issue(1, "closed", "1.0.0"); w.pr(1, 1, "v1.0.0", 4) },
+		func(w *world) {
+			w.issue(1, "closed", "1.0.0")
+			w.pr(1, 1, "v1.0.0", 4)
+			w.s.Pulls[0].Milestone = "1.1.0"
+		}},
+	{"pull-labels",
+		func(w *world) { w.issue(1, "closed", "1.0.0"); w.pr(1, 1, "v1.0.0", 4) },
+		func(w *world) {
+			w.issue(1, "closed", "1.0.0")
+			w.pr(1, 1, "v1.0.0", 4)
+			w.s.Pulls[0].Labels = []string{"planning:human"}
+		}},
+	{"pull-undecided",
+		func(w *world) { w.issue(1, "open", "1.1.0"); w.openPR(9, 1) },
+		func(w *world) { w.openPR(9) }},
 	{"release-milestone",
 		func(w *world) {
 			w.release = "v1.1.0-rc.1"
@@ -370,6 +405,7 @@ func TestLintConfigValidates(t *testing.T) {
 		"undated":       `{"exclusions":[{"issue":1,"reason":"r"}]}`,
 		"no reason":     `{"exclusions":[{"issue":1,"date":"2026-01-01"}]}`,
 		"no subject":    `{"exclusions":[{"date":"2026-01-01","reason":"r"}]}`,
+		"two subjects":  `{"exclusions":[{"issue":1,"pull":2,"date":"2026-01-01","reason":"r"}]}`,
 		"unknown check": `{"exclusions":[{"issue":1,"checks":["nope"],"date":"2026-01-01","reason":"r"}]}`,
 		"unknown field": `{"exclusion":[]}`,
 		"cutoff":        `{"history_cutoff":{"date":"2026-01-01","reason":"r"}}`,

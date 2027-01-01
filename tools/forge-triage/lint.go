@@ -48,6 +48,10 @@ var Checks = []Check{
 	{"milestone-description", "10", Warning, "A prereleased milestone's description names its latest prerelease."},
 	{"internal-tooling-milestone", "12", Warning, "An internal-tooling issue carries no version milestone."},
 
+	{"pull-milestone", "13", Error, "A merged PR has the milestone of the first release that contains it, or of the version main is building while it is in none, an open PR that of its issues, an internal-tooling PR none (an open PR warns)."},
+	{"pull-labels", "13", Error, "A PR carries internal-tooling when all its issues do and the tooling path check (rule 14) accepts it, and no status:* or planning:* label (an open PR warns)."},
+	{"pull-undecided", "13", Warning, "A PR's milestone can be derived: its issues agree, and its merge commit and milestone exist."},
+
 	{"release-milestone", "2", Error, "Every issue the tag's release notes deliver has the tag's version as milestone; a stable note names no unfinished issue (an rc warns)."},
 	{"release-unaccounted", "5", Error, "Every delivered issue in the tag's milestone is named by its release notes; for a stable tag, by the stable note itself (an rc warns)."},
 
@@ -70,8 +74,11 @@ type Finding struct {
 	Rule      string   `json:"rule"`
 	Severity  Severity `json:"severity"`
 	Issue     int      `json:"issue,omitempty"`
+	Pull      int      `json:"pull,omitempty"`
 	Milestone string   `json:"milestone,omitempty"`
 	File      string   `json:"file,omitempty"`
+	Expected  string   `json:"expected,omitempty"`
+	Actual    string   `json:"actual,omitempty"`
 	Message   string   `json:"message"`
 	Fix       string   `json:"fix"`
 }
@@ -80,6 +87,8 @@ func (f Finding) Subject() string {
 	switch {
 	case f.Issue != 0:
 		return fmt.Sprintf("#%d", f.Issue)
+	case f.Pull != 0:
+		return fmt.Sprintf("PR #%d", f.Pull)
 	case f.Milestone != "":
 		return "milestone " + f.Milestone
 	}
@@ -99,6 +108,7 @@ type HistoryCutoff struct {
 
 type Exclusion struct {
 	Issue     int      `json:"issue,omitempty"`
+	Pull      int      `json:"pull,omitempty"`
 	Milestone string   `json:"milestone,omitempty"`
 	Checks    []string `json:"checks"`
 	Date      string   `json:"date"`
@@ -109,6 +119,9 @@ func (e Exclusion) label() string {
 	subject := e.Milestone
 	if e.Issue != 0 {
 		subject = fmt.Sprintf("#%d", e.Issue)
+	}
+	if e.Pull != 0 {
+		subject = fmt.Sprintf("PR #%d", e.Pull)
 	}
 	return fmt.Sprintf("%s (%s): %s", subject, e.Date, e.Reason)
 }
@@ -149,8 +162,14 @@ func (c *LintConfig) validate(path string) error {
 		if err := date(e.Date); err != nil {
 			return err
 		}
-		if e.Reason == "" || (e.Issue == 0) == (e.Milestone == "") {
-			return fmt.Errorf("%s: an exclusion names one issue or one milestone, a date and a reason", path)
+		subjects := 0
+		for _, named := range []bool{e.Issue != 0, e.Pull != 0, e.Milestone != ""} {
+			if named {
+				subjects++
+			}
+		}
+		if e.Reason == "" || subjects != 1 {
+			return fmt.Errorf("%s: an exclusion names one issue, one pull request or one milestone, a date and a reason", path)
 		}
 		for _, id := range e.Checks {
 			found := false
@@ -195,11 +214,12 @@ type linter struct {
 	out    *LintResult
 
 	issueClosed     map[int]*time.Time
+	pullMerged      map[int]*time.Time
 	milestoneClosed map[string]*time.Time
 }
 
 func newLinter(mode string, cfg *LintConfig, s *Snapshot) *linter {
-	l := &linter{cfg: cfg, out: &LintResult{Mode: mode, Findings: []Finding{}, Excluded: map[string]int{}}, issueClosed: map[int]*time.Time{}, milestoneClosed: map[string]*time.Time{}}
+	l := &linter{cfg: cfg, out: &LintResult{Mode: mode, Findings: []Finding{}, Excluded: map[string]int{}}, issueClosed: map[int]*time.Time{}, pullMerged: map[int]*time.Time{}, milestoneClosed: map[string]*time.Time{}}
 	if cfg.HistoryCutoff != nil {
 		l.cutoff, _ = time.Parse("2006-01-02", cfg.HistoryCutoff.Date)
 	}
@@ -208,6 +228,9 @@ func newLinter(mode string, cfg *LintConfig, s *Snapshot) *linter {
 			if !s.Issues[i].Open() {
 				l.issueClosed[s.Issues[i].Number] = s.Issues[i].ClosedAt
 			}
+		}
+		for _, p := range s.Pulls {
+			l.pullMerged[p.Number] = p.MergedAt
 		}
 		for _, m := range s.Milestones {
 			if m.State == "closed" {
@@ -225,7 +248,7 @@ func (l *linter) add(f Finding) {
 		f.Severity = c.Severity
 	}
 	for _, e := range l.cfg.Exclusions {
-		if (e.Issue != 0 && e.Issue == f.Issue) || (e.Milestone != "" && e.Milestone == f.Milestone && f.Issue == 0) {
+		if (e.Issue != 0 && e.Issue == f.Issue) || (e.Pull != 0 && e.Pull == f.Pull) || (e.Milestone != "" && e.Milestone == f.Milestone && f.Issue == 0) {
 			if len(e.Checks) == 0 || containsString(e.Checks, f.Check) {
 				l.out.Excluded["exclusion "+e.label()]++
 				return
@@ -236,6 +259,9 @@ func (l *linter) add(f Finding) {
 		closed := l.issueClosed[f.Issue]
 		if f.Issue == 0 && f.Milestone != "" {
 			closed = l.milestoneClosed[f.Milestone]
+		}
+		if f.Pull != 0 {
+			closed = l.pullMerged[f.Pull]
 		}
 		if closed != nil && closed.Before(l.cutoff) {
 			l.out.Excluded["history cutoff "+l.cfg.HistoryCutoff.Date+": "+l.cfg.HistoryCutoff.Reason]++
@@ -253,6 +279,9 @@ func (l *linter) result() *LintResult {
 		}
 		if a.Issue != b.Issue {
 			return a.Issue < b.Issue
+		}
+		if a.Pull != b.Pull {
+			return a.Pull < b.Pull
 		}
 		if a.Milestone != b.Milestone {
 			return a.Milestone < b.Milestone
@@ -308,7 +337,7 @@ func Completion(e *Entry) (Release, bool) {
 	return *last, true
 }
 
-func Lint(s *Snapshot, m *ReleaseMap, cfg *LintConfig) *LintResult {
+func Lint(s *Snapshot, m *ReleaseMap, pulls *PullSync, cfg *LintConfig) *LintResult {
 	l := newLinter("full", cfg, s)
 	stable := func(version string) bool { return m.HasRelease("v" + version) }
 	latestRC := map[string]Release{}
@@ -339,6 +368,11 @@ func Lint(s *Snapshot, m *ReleaseMap, cfg *LintConfig) *LintResult {
 		issue := &s.Issues[i]
 		e := m.Entry(issue.Number)
 		lintIssue(l, s, m, issue, e, stable)
+	}
+	if pulls != nil {
+		for _, f := range pulls.Findings {
+			l.add(f)
+		}
 	}
 	return l.result()
 }

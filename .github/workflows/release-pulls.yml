@@ -1,0 +1,112 @@
+name: PR sync
+run-name: PR sync ${{ inputs.scope }}
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: A release tag (v0.2.12-rc.9), open, merged, all, or pull request numbers (12,34)
+        required: true
+        type: string
+      digest:
+        description: Digest of the dry run you reviewed for this scope; required to write, optional for a dry run
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: Only plan the pull request milestones and labels; write nothing
+        required: true
+        type: boolean
+        default: true
+permissions: {}
+concurrency:
+  group: release-pulls
+  cancel-in-progress: false
+jobs:
+  authorize:
+    permissions: {}
+    uses: ./.github/workflows/release-authorize.yml
+    with:
+      dispatch: release-pulls.yml
+  plan:
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+    steps:
+      - name: Require the trusted main workflow and well-formed inputs
+        env:
+          REF: ${{ github.ref }}
+          SCOPE: ${{ inputs.scope }}
+          DIGEST: ${{ inputs.digest }}
+          LIVE: ${{ !inputs.dry_run }}
+        run: |
+          [ "$REF" = refs/heads/main ] || { echo "::error::Run release workflows from main, not $REF"; exit 1; }
+          [[ "$SCOPE" =~ ^(all|open|merged|v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?|[1-9][0-9]{0,8}(,[1-9][0-9]{0,8})*)$ ]] || { echo "::error::Expected a release tag, open, merged, all, or pull request numbers separated by commas"; exit 1; }
+          [[ "$DIGEST" =~ ^([0-9a-f]{64})?$ ]] || { echo "::error::Expected the 64-character digest of a reviewed dry run, or nothing for a dry run"; exit 1; }
+          if [ "$LIVE" = true ] && [ -z "$DIGEST" ]; then echo "::error::Nothing was written: give the digest of the dry run you reviewed"; exit 1; fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Plan the pull request milestones and labels
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCOPE: ${{ inputs.scope }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          go run ./tools/forge-triage snapshot -repo "$GITHUB_REPOSITORY" -o "$RUNNER_TEMP/snapshot.json"
+          plan=(go run ./tools/forge-triage pr-sync -snapshot "$RUNNER_TEMP/snapshot.json" -main HEAD -scope "$SCOPE")
+          "${plan[@]}" >> "$GITHUB_STEP_SUMMARY"
+          "${plan[@]}" -expect "$DIGEST" -json > "$RUNNER_TEMP/plan.json"
+          echo "changes=$(jq '.changes | length' "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
+
+  apply:
+    needs: plan
+    if: ${{ !inputs.dry_run && needs.plan.outputs.changes != '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      - name: Require the repository owner for this attempt
+        env:
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          [ "$ACTOR" = "$OWNER" ] && [ "$ACTOR_ID" = "$OWNER_ID" ] && [ "$TRIGGERING_ACTOR" = "$OWNER" ] ||
+            { echo "::error::Only the repository owner may run or rerun a release write"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Apply the reviewed plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCOPE: ${{ inputs.scope }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Nothing was written: no reviewed digest"; exit 1; }
+          if ! go run ./tools/forge-triage pr-sync -apply -expect "$DIGEST" -repo "$GITHUB_REPOSITORY" -main HEAD -scope "$SCOPE" >> "$GITHUB_STEP_SUMMARY"; then
+            echo "::error::The sync is refused or incomplete; the summary and log say what was written. Start a new dry run of the PR sync, review it and apply its digest"; exit 1
+          fi

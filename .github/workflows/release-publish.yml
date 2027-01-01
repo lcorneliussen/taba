@@ -231,4 +231,4 @@ jobs:
           bash tools/release-workflow/issues.sh "$VERSION" "$mode" "$RUNNER_TEMP/issues" "$SHA"
           go run ./tools/release-workflow issues -version "$VERSION" -repo "$GITHUB_REPOSITORY" -planned="$PLANNED" \
             -plan "$RUNNER_TEMP/issues/plan.json" >> "$GITHUB_STEP_SUMMARY"
-          cat "$RUNNER_TEMP/issues/report.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/issues/report.md" "$RUNNER_TEMP/issues/pulls.md" >> "$GITHUB_STEP_SUMMARY"

@@ -32,6 +32,9 @@ update=("$out/forge-triage" release-update -git "$checkout" -snapshot "$out/snap
 if [ -n "$lease" ]; then update+=(-lease "$lease"); fi
 "${update[@]}" -json "$tag" > "$out/plan.json"
 "${update[@]}" -expect "$(jq -r .digest "$out/plan.json")" "$tag" > "$out/report.md"
+if ! "$out/forge-triage" pr-sync -git "$checkout" -snapshot "$out/snapshot.json" -scope "$tag" > "$out/pulls.md"; then
+  printf '\n**The pull request report of %s failed**; the job log says why. The issue plan is not affected.\n' "$tag" >> "$out/pulls.md"
+fi
 echo '{}' > "$out/claim.json"
 views="$(jq -r '.views_issue // empty' "$out/plan.json")"
 if [[ "$views" =~ ^[1-9][0-9]*$ ]]; then

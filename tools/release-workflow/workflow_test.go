@@ -94,6 +94,9 @@ var releaseWriters = map[string]map[string]map[string]string{
 	"release-update.yml": {
 		"apply": {"contents": "read", "issues": "write", "pull-requests": "read"},
 	},
+	"release-pulls.yml": {
+		"apply": {"contents": "read", "issues": "read", "pull-requests": "write"},
+	},
 }
 
 func TestReleaseWorkflowsStartAsDryRunsFromMain(t *testing.T) {
@@ -153,7 +156,7 @@ func TestReleaseWorkflowPermissionsAreMinimal(t *testing.T) {
 }
 
 func TestReleaseWorkflowScriptsTakeNoExpressions(t *testing.T) {
-	for _, name := range []string{"release-prepare.yml", "release-merge.yml", "release-publish.yml", "release-update.yml", "release.yml", "release-authorize.yml", "lifecycle-check.yml"} {
+	for _, name := range []string{"release-prepare.yml", "release-merge.yml", "release-publish.yml", "release-update.yml", "release-pulls.yml", "pr-milestones.yml", "release.yml", "release-authorize.yml", "lifecycle-check.yml"} {
 		w := loadWorkflow(t, name)
 		for id, job := range w.Jobs {
 			for _, s := range job.Steps {
@@ -165,9 +168,11 @@ func TestReleaseWorkflowScriptsTakeNoExpressions(t *testing.T) {
 	}
 }
 
+var runsTriage = map[string]bool{"release-update.yml": true, "release-pulls.yml": true}
+
 func TestReleaseWriteJobsRunNoRepositoryCode(t *testing.T) {
 	for name, writers := range releaseWriters {
-		if name == "release-update.yml" {
+		if runsTriage[name] {
 			continue
 		}
 		w := loadWorkflow(t, name)
@@ -209,7 +214,7 @@ func TestReleaseWorkflowActionsArePinnedAndCheckoutsKeepNoCredentials(t *testing
 				switch creds := s.With["persist-credentials"]; {
 				case !writer && creds != "false":
 					t.Errorf("%s: read-only job %s keeps checkout credentials", name, id)
-				case name == "release-update.yml" && creds != "false":
+				case runsTriage[name] && creds != "false":
 					t.Errorf("%s: job %s keeps checkout credentials", name, id)
 				case writer && creds == "true" && s.With["ref"] != "${{ inputs.cutoff }}":
 					t.Errorf("%s: write job %s keeps credentials for ref %q", name, id, s.With["ref"])
@@ -333,6 +338,7 @@ var ownerGated = map[string]map[string]string{
 	"release-merge.yml":   {"dispatch": "release-merge.yml"},
 	"release-publish.yml": {"dispatch": "release-publish.yml"},
 	"release-update.yml":  {"dispatch": "release-update.yml"},
+	"release-pulls.yml":   {"dispatch": "release-pulls.yml"},
 	"release.yml":         {"dispatch": "release-publish.yml", "push": "release.yml"},
 }
 
@@ -397,6 +403,7 @@ func TestPrivilegedReleaseWorkflowsHaveNoForkPullRequestOrCommentTriggers(t *tes
 		"release-merge.yml":     {"workflow_dispatch"},
 		"release-publish.yml":   {"workflow_dispatch"},
 		"release-update.yml":    {"workflow_dispatch"},
+		"release-pulls.yml":     {"workflow_dispatch"},
 		"release.yml":           {"push", "workflow_call"},
 		"release-authorize.yml": {"workflow_call"},
 	} {
@@ -759,7 +766,7 @@ func TestPublishPlansTheIssueUpdateReadOnlyAfterTheRelease(t *testing.T) {
 	for planned, mode := range map[string]string{"true": "planned", "false": "published"} {
 		calls, summary, _, err := runIssueStep(t, step.Run, map[string]string{"VERSION": "0.2.12-rc.9", "SHA": "abc", "PLANNED": planned})
 		if err != nil || !strings.Contains(calls, "bash tools/release-workflow/issues.sh 0.2.12-rc.9 "+mode+" ") || !strings.Contains(calls, "-planned="+planned+" ") ||
-			strings.Contains(calls, "-live") || strings.Contains(calls, "-apply") || summary != "decision\nreport\n" {
+			strings.Contains(calls, "-live") || strings.Contains(calls, "-apply") || summary != "decision\nreport\npulls\n" {
 			t.Errorf("planned %s: %v\n%s\nsummary %q", planned, err, calls, summary)
 		}
 	}
@@ -768,7 +775,7 @@ func TestPublishPlansTheIssueUpdateReadOnlyAfterTheRelease(t *testing.T) {
 const stubIssueTool = `#!/usr/bin/env bash
 echo "$(basename "$0") $*" >> "$CALLS"
 case "$(basename "$0") $*" in
-  "bash tools/release-workflow/issues.sh "*) mkdir -p "$RUNNER_TEMP/issues"; echo report > "$RUNNER_TEMP/issues/report.md" ;;
+  "bash tools/release-workflow/issues.sh "*) mkdir -p "$RUNNER_TEMP/issues"; echo report > "$RUNNER_TEMP/issues/report.md"; echo pulls > "$RUNNER_TEMP/issues/pulls.md" ;;
   "go run ./tools/release-workflow issues "*) echo '{"action":"apply"}' > "$RUNNER_TEMP/decision.json"; echo decision; exit "${DECISION_EXIT:-0}" ;;
   "forge-triage release-update "*) echo applied; exit "${APPLY_EXIT:-0}" ;;
   *) exit 2 ;;
@@ -834,8 +841,8 @@ func TestReleaseUpdateWritesOnlyTheReviewedDigest(t *testing.T) {
 		call      string
 		summary   string
 	}{
-		"plan":             {"plan", planIssues, nil, true, "-digest " + digest + " -live=true ", "decision\nreport\n"},
-		"plan refused":     {"plan", planIssues, map[string]string{"DECISION_EXIT": "1"}, false, "-digest " + digest, "decision\nreport\n"},
+		"plan":             {"plan", planIssues, nil, true, "-digest " + digest + " -live=true ", "decision\nreport\npulls\n"},
+		"plan refused":     {"plan", planIssues, map[string]string{"DECISION_EXIT": "1"}, false, "-digest " + digest, "decision\nreport\npulls\n"},
 		"check":            {"apply", check, nil, true, "-digest " + digest + " -live -plan ", ""},
 		"check refused":    {"apply", check, map[string]string{"DECISION_EXIT": "1"}, false, "-lease 6001 -owner-id 77", ""},
 		"apply":            {"apply", apply, nil, true, "forge-triage release-update -apply -expect " + digest + " -repo " + repo + " -lease 6001 v0.2.12-rc.9", "applied\n"},

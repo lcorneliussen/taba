@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 
@@ -120,9 +121,10 @@ timelineItems(first:100,itemTypes:[CLOSED_EVENT,REOPENED_EVENT]){pageInfo{hasNex
 
 const commentsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id author{login} authorAssociation body createdAt updatedAt}}}}}`
 
-const pullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
-number title state isDraft author{login} createdAt updatedAt mergedAt headRefName baseRefName isCrossRepository mergeCommit{oid}
-closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number}}
+const pullsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){nameWithOwner pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{
+number title state isDraft author{login} createdAt updatedAt mergedAt headRefName headRefOid baseRefName isCrossRepository mergeCommit{oid} body
+milestone{title} labels(first:100){pageInfo{hasNextPage} nodes{name}}
+closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number repository{nameWithOwner}}}
 }}}}`
 
 const milestonesQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){milestones(first:100,after:$after,states:[OPEN,CLOSED]){pageInfo{hasNextPage endCursor} nodes{
@@ -130,6 +132,27 @@ number title state description dueOn closedAt issues(states:[OPEN]){totalCount}
 }}}}`
 
 const labelsQuery = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){labels(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name description color}}}}`
+
+type closingIssues struct {
+	PageInfo pageInfo `json:"pageInfo"`
+	Nodes    []struct {
+		Number     int `json:"number"`
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+		} `json:"repository"`
+	} `json:"nodes"`
+}
+
+func (c closingIssues) in(repo string) []int {
+	var out []int
+	for _, n := range c.Nodes {
+		if n.Repository.NameWithOwner == repo {
+			out = append(out, n.Number)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
 
 func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, error) {
 	owner, name, ok := strings.Cut(repo, "/")
@@ -173,7 +196,8 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 	for after := ""; ; {
 		var out struct {
 			Repository struct {
-				PullRequests struct {
+				NameWithOwner string `json:"nameWithOwner"`
+				PullRequests  struct {
 					PageInfo pageInfo `json:"pageInfo"`
 					Nodes    []struct {
 						Number      int        `json:"number"`
@@ -185,17 +209,23 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 						UpdatedAt   time.Time  `json:"updatedAt"`
 						MergedAt    *time.Time `json:"mergedAt"`
 						HeadRefName string     `json:"headRefName"`
+						HeadRefOid  string     `json:"headRefOid"`
 						BaseRefName string     `json:"baseRefName"`
 						CrossRepo   bool       `json:"isCrossRepository"`
 						MergeCommit *struct {
 							OID string `json:"oid"`
 						} `json:"mergeCommit"`
-						ClosingIssuesReferences struct {
+						Body      string `json:"body"`
+						Milestone *struct {
+							Title string `json:"title"`
+						} `json:"milestone"`
+						Labels struct {
 							PageInfo pageInfo `json:"pageInfo"`
 							Nodes    []struct {
-								Number int `json:"number"`
+								Name string `json:"name"`
 							} `json:"nodes"`
-						} `json:"closingIssuesReferences"`
+						} `json:"labels"`
+						ClosingIssuesReferences closingIssues `json:"closingIssuesReferences"`
 					} `json:"nodes"`
 				} `json:"pullRequests"`
 			} `json:"repository"`
@@ -207,7 +237,17 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 			p := Pull{
 				Number: n.Number, Title: n.Title, State: strings.ToLower(n.State), Draft: n.IsDraft,
 				Author: login(n.Author), CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt, MergedAt: n.MergedAt,
-				HeadRef: n.HeadRefName, BaseRef: n.BaseRefName, CrossRepo: n.CrossRepo,
+				HeadRef: n.HeadRefName, BaseRef: n.BaseRefName, CrossRepo: n.CrossRepo, Head: n.HeadRefOid,
+				References: References(n.Body, repo), Mentions: Mentions(n.Title, n.Body, repo), Labels: []string{},
+			}
+			if n.Milestone != nil {
+				p.Milestone = n.Milestone.Title
+			}
+			if n.Labels.PageInfo.HasNextPage {
+				return nil, fmt.Errorf("pull request #%d has more than 100 labels; the snapshot would be incomplete", n.Number)
+			}
+			for _, l := range n.Labels.Nodes {
+				p.Labels = append(p.Labels, l.Name)
 			}
 			if n.MergeCommit != nil {
 				p.MergeCommit = n.MergeCommit.OID
@@ -215,9 +255,7 @@ func TakeSnapshot(api GraphQL, git Git, repo string, now time.Time) (*Snapshot, 
 			if n.ClosingIssuesReferences.PageInfo.HasNextPage {
 				return nil, fmt.Errorf("pull request #%d closes more than 100 issues; the snapshot would be incomplete", n.Number)
 			}
-			for _, c := range n.ClosingIssuesReferences.Nodes {
-				p.ClosingIssues = append(p.ClosingIssues, c.Number)
-			}
+			p.ClosingIssues = n.ClosingIssuesReferences.in(out.Repository.NameWithOwner)
 			s.Pulls = append(s.Pulls, p)
 		}
 		if !out.Repository.PullRequests.PageInfo.HasNextPage {

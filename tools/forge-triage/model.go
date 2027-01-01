@@ -68,6 +68,11 @@ type Pull struct {
 	CrossRepo     bool       `json:"cross_repository,omitempty"`
 	MergeCommit   string     `json:"merge_commit,omitempty"`
 	ClosingIssues []int      `json:"closing_issues,omitempty"`
+	References    []int      `json:"references,omitempty"`
+	Head          string     `json:"head,omitempty"`
+	Mentions      []int      `json:"mentions,omitempty"`
+	Milestone     string     `json:"milestone,omitempty"`
+	Labels        []string   `json:"labels"`
 }
 
 type Milestone struct {
@@ -130,6 +135,8 @@ func (s *Snapshot) normalize() {
 	}
 	for i := range s.Pulls {
 		sort.Ints(s.Pulls[i].ClosingIssues)
+		sort.Ints(s.Pulls[i].References)
+		sort.Strings(s.Pulls[i].Labels)
 	}
 }
 

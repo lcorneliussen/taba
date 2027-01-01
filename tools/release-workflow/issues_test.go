@@ -197,7 +197,12 @@ func runIssueFacts(t *testing.T, f *fixture, env []string, args ...string) (stri
 	cmd.Dir = f.dir
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"GITHUB_REPOSITORY="+canonical, "GH_LOG="+log, "GH_FORGE="+f.file("forge.json", forgeWith(f.cutoff)))
-	cmd.Env = append(cmd.Env, env...)
+	for _, e := range env {
+		if path, ok := strings.CutPrefix(e, "PATH="); ok {
+			e = "PATH=" + bin + string(os.PathListSeparator) + path
+		}
+		cmd.Env = append(cmd.Env, e)
+	}
 	output, err := cmd.CombinedOutput()
 	calls, _ := os.ReadFile(log)
 	for _, write := range []string{"-X ", "--method", "--input", "mutation"} {
@@ -271,6 +276,7 @@ func TestIssuePlanKeepsItsDigestUnderTheReservationOfTheViewsIssue(t *testing.T)
 	reserved := f.file("reserved.json", forgeWith(f.cutoff, map[string]any{"author": map[string]any{"login": "github-actions"}, "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-01T10:00:00Z",
 		"body": "Edit: session-6001. <!-- work-claim:v1 actor=77 revision=6001 --> State: claimed. Expires: 2999-01-01T00:00:00Z"}))
 	plans := map[string]triagePlan{}
+	pulls := ""
 	for name, tc := range map[string]struct {
 		env  []string
 		args []string
@@ -285,6 +291,14 @@ func TestIssuePlanKeepsItsDigestUnderTheReservationOfTheViewsIssue(t *testing.T)
 			t.Fatalf("%s: %v\n%s", name, err, output)
 		}
 		plans[name] = readIssuePlan(t, out)
+		data, err := os.ReadFile(filepath.Join(out, "pulls.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pulls = string(data)
+	}
+	if !strings.Contains(pulls, "scope v0.2.12-rc.1 (dry run") || !strings.Contains(pulls, "| #201 | merged | none | set milestone 0.2.12 |") {
+		t.Errorf("the facts lack the pull request plan of the release:\n%s", pulls)
 	}
 	if plans["own lease"].Digest != plans["reviewed"].Digest || !plans["own lease"].writesViews() {
 		t.Errorf("the reservation changed the plan: %+v, reviewed %+v", plans["own lease"], plans["reviewed"])
@@ -293,6 +307,35 @@ func TestIssuePlanKeepsItsDigestUnderTheReservationOfTheViewsIssue(t *testing.T)
 		if plans[name].writesViews() {
 			t.Errorf("%s: the plan writes an issue someone else has reserved: %+v", name, plans[name])
 		}
+	}
+}
+
+func TestIssuePlanOutlivesAFailedPullRequestReport(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	r := mustRelease(t, "0.2.12-rc.1")
+	merge := f.merge(f.notesCommit(r, nil))
+	real, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	shim := "#!/bin/sh\nset -e\n\"$REAL_GO\" \"$@\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && o=\"$2\"; shift; done\nmv \"$o\" \"$o.real\"\nprintf '#!/bin/sh\\n[ \"$1\" = pr-sync ] && { echo broken >&2; exit 1; }\\nexec \"$0.real\" \"$@\"\\n' > \"$o\"\nchmod +x \"$o\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, output, err := runIssueFacts(t, f, []string{"REAL_GO=" + real, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}, r.Version, "planned", merge)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	pulls, _ := os.ReadFile(filepath.Join(out, "pulls.md"))
+	report, _ := os.ReadFile(filepath.Join(out, "report.md"))
+	claim, _ := os.ReadFile(filepath.Join(out, "claim.json"))
+	if !strings.Contains(string(pulls), "pull request report of v0.2.12-rc.1 failed") || !strings.Contains(output, "broken") {
+		t.Errorf("the failure is not reported:\n%s\n%s", pulls, output)
+	}
+	if readIssuePlan(t, out).Digest == "" || !strings.Contains(string(report), "nothing written") || len(claim) == 0 {
+		t.Errorf("the issue plan did not survive: %s\n%s", report, claim)
 	}
 }
 
