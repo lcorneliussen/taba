@@ -39,6 +39,12 @@ on:
       result:
         description: pass, fail or incomplete; error when the check wrote no report or did not run
         value: ${{ jobs.check.outputs.result }}
+      sha:
+        description: Commit the check built; empty when it checked a published release
+        value: ${{ jobs.check.outputs.sha }}
+      version:
+        description: Version reported by the binary under check
+        value: ${{ jobs.check.outputs.version }}
   pull_request:
     paths:
       - tools/lifecycle-check/**
@@ -55,6 +61,8 @@ jobs:
     timeout-minutes: 15
     outputs:
       result: ${{ steps.run.outputs.result || 'error' }}
+      sha: ${{ steps.run.outputs.sha }}
+      version: ${{ steps.run.outputs.version }}
     steps:
       - name: Accept only the modes this workflow has
         env:
@@ -97,6 +105,8 @@ jobs:
           set -e
           result="$(jq -r .result "$RUNNER_TEMP/lifecycle-check.json" 2>/dev/null || echo error)"
           echo "result=$result" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r '.binary.version // ""' "$RUNNER_TEMP/lifecycle-check.json" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+          if [ -z "${BINARY:-}" ]; then echo "sha=$(git -C build rev-parse HEAD)" >> "$GITHUB_OUTPUT"; fi
           exit "$code"
       - name: Keep the report
         if: always()
