@@ -146,7 +146,9 @@ func TestReviewEvidenceIsTheNewestTrustedReviewRecordOfTheFinalCommit(t *testing
 		"unresolved thread":                     {bot(), nil, []IssueComment{pass}, resolvedThreads(2, 1), "unresolved review threads"},
 		"threads not all read":                  {bot(), nil, []IssueComment{pass}, ReviewThreads{}.with(101, 100), "cannot prove"},
 		"github change request":                 {bot(), []map[string]any{reviewOf("other", "CHANGES_REQUESTED", head)}, []IssueComment{pass}, resolvedThreads(0, 0), "changes requested by other"},
-		"change request then comment":           {bot(), []map[string]any{reviewOf("other", "CHANGES_REQUESTED", old), reviewOf("other", "COMMENTED", head)}, []IssueComment{pass}, resolvedThreads(0, 0), ""},
+		"change request then comment":           {bot(), []map[string]any{reviewOf("other", "CHANGES_REQUESTED", old), reviewOf("other", "COMMENTED", head)}, []IssueComment{pass}, resolvedThreads(0, 0), "changes requested by other"},
+		"change request then approval":          {bot(), []map[string]any{reviewOf("other", "CHANGES_REQUESTED", old), reviewOf("other", "APPROVED", head)}, []IssueComment{pass}, resolvedThreads(0, 0), ""},
+		"dismissed change request":              {bot(), []map[string]any{reviewOf("other", "DISMISSED", old), reviewOf("other", "COMMENTED", head)}, []IssueComment{pass}, resolvedThreads(0, 0), ""},
 	} {
 		p := pull(r, "MERGED", head, head, tc.reviews...)
 		p["author"] = tc.author

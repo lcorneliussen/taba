@@ -351,7 +351,7 @@ type ReviewThreads struct {
 func CheckReviewEvidence(p Pull, data []byte, threads ReviewThreads) (string, error) {
 	latest := map[string]string{}
 	for _, rv := range p.Reviews {
-		if rv.State != "PENDING" && rv.State != "DISMISSED" {
+		if rv.State == "APPROVED" || rv.State == "CHANGES_REQUESTED" {
 			latest[rv.Author.Login] = rv.State
 		}
 	}

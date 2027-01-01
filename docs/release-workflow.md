@@ -146,8 +146,9 @@ this evidence:
   organization member, not a bot;
 - it reviewed the pull request's final commit (the full SHA), with verdict
   `pass` or `pass-with-notes` and no open blockers;
-- every review thread is resolved, and no reviewer's latest GitHub review
-  requests changes;
+- every review thread is resolved, and no reviewer has a change request
+  outstanding: a GitHub review that requests changes holds until that
+  reviewer approves or it is dismissed, not merely until a later comment;
 - the pull request came from `release/<version>` in this repository, and the
   merge commit's second parent is the reviewed commit;
 - it was merged either by the repository owner, or by GitHub Actions in a
