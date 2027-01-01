@@ -49,8 +49,8 @@ var Checks = []Check{
 	{"milestone-description", "10", Warning, "A prereleased milestone's description names its latest prerelease."},
 	{"internal-tooling-milestone", "12", Warning, "An internal-tooling issue carries no version milestone."},
 
-	{"release-milestone", "2", Error, "Every issue the tag's release notes name has the tag's version as milestone (an rc warns)."},
-	{"release-unaccounted", "5", Error, "Every delivered issue in the tag's milestone is named by its release notes (an rc warns)."},
+	{"release-milestone", "2", Error, "Every issue the tag's release notes deliver has the tag's version as milestone; a stable note names no unfinished issue (an rc warns)."},
+	{"release-unaccounted", "5", Error, "Every delivered issue in the tag's milestone is named by its release notes; for a stable tag, by the stable note itself (an rc warns)."},
 
 	{"fragment-issue", "offline", Error, "An unreleased fragment is named <issue>-<slug>.md and links that issue."},
 	{"fragment-unknown", "offline", Error, "An unreleased fragment names an existing issue (only with -snapshot)."},
@@ -170,6 +170,14 @@ type LintResult struct {
 	Mode     string         `json:"mode"`
 	Findings []Finding      `json:"findings"`
 	Excluded map[string]int `json:"excluded,omitempty"`
+
+	Partial []PartialReference `json:"partial_references,omitempty"`
+}
+
+type PartialReference struct {
+	Issue     int    `json:"issue"`
+	File      string `json:"file"`
+	Milestone string `json:"milestone,omitempty"`
 }
 
 func (r *LintResult) Errors() int {
@@ -484,6 +492,16 @@ func lastMerged(e *Entry) time.Time {
 	return t
 }
 
+func (l *linter) noteMilestone(issue *Issue, n int, file, version string, severity Severity) {
+	if issue == nil {
+		l.add(Finding{Check: "release-milestone", Severity: severity, Issue: n, File: file, Message: fmt.Sprintf("%s names #%d, which is not an issue", file, n), Fix: "link the issue the change belongs to"})
+		return
+	}
+	if issue.Milestone != version && !issue.HasLabel(labelInternalTooling) {
+		l.add(Finding{Check: "release-milestone", Severity: severity, Issue: n, File: file, Message: fmt.Sprintf("%s names it, milestone is %s", file, orNone(issue.Milestone)), Fix: "set milestone " + version + " (the first containing version)"})
+	}
+}
+
 func LintRelease(s *Snapshot, m *ReleaseMap, notes []NoteRef, tag string, cfg *LintConfig) (*LintResult, error) {
 	rel, ok := ParseReleaseTag(tag)
 	if !ok {
@@ -494,36 +512,57 @@ func LintRelease(s *Snapshot, m *ReleaseMap, notes []NoteRef, tag string, cfg *L
 	if !rel.Stable() {
 		severity = Warning
 	}
-	named := map[int]string{}
+	own, earlier := map[int]string{}, map[int]string{}
 	for _, r := range notes {
 		nr, ok := ParseNoteVersion(r.Release)
 		if !ok || nr.Version != rel.Version || rel.Less(nr) {
 			continue
 		}
+		named := own
+		if nr.Less(rel) {
+			named = earlier
+		}
 		if _, seen := named[r.Issue]; !seen {
 			named[r.Issue] = r.File
 		}
 	}
-	if len(named) == 0 {
+	if len(own) == 0 && (rel.Stable() || len(earlier) == 0) {
 		l.add(Finding{Check: "release-milestone", Severity: severity, Milestone: rel.Version, Message: fmt.Sprintf("no %s release note links an issue", rel.Version), Fix: "link the issue each entry delivers, next to its PR"})
 	}
-	for n, file := range named {
+	for n, file := range own {
 		issue := s.Issue(n)
-		if issue == nil {
-			l.add(Finding{Check: "release-milestone", Severity: severity, Issue: n, File: file, Message: fmt.Sprintf("%s names #%d, which is not an issue", file, n), Fix: "link the issue the change belongs to"})
+		if rel.Stable() && issue != nil && issue.Unfinished() && !issue.HasLabel(labelInternalTooling) {
+			l.add(Finding{Check: "release-milestone", Severity: severity, Issue: n, File: file, Message: fmt.Sprintf("%s claims it as delivered, but it is open with work remaining (milestone %s)", file, orNone(issue.Milestone)), Fix: "link the issue this entry completes, or drop the link if it is only a part; if its whole acceptance is on main, close it and set milestone " + rel.Version})
 			continue
 		}
-		if issue.Milestone != rel.Version && !issue.HasLabel(labelInternalTooling) {
-			l.add(Finding{Check: "release-milestone", Severity: severity, Issue: n, File: file, Message: fmt.Sprintf("%s names it, milestone is %s", file, orNone(issue.Milestone)), Fix: "set milestone " + rel.Version + " (the first containing version)"})
-		}
+		l.noteMilestone(issue, n, file, rel.Version, severity)
 	}
+	for n, file := range earlier {
+		if _, direct := own[n]; direct {
+			continue
+		}
+		issue := s.Issue(n)
+		if issue != nil && issue.Unfinished() {
+			l.out.Partial = append(l.out.Partial, PartialReference{Issue: n, File: file, Milestone: issue.Milestone})
+			continue
+		}
+		l.noteMilestone(issue, n, file, rel.Version, severity)
+	}
+	sort.Slice(l.out.Partial, func(i, j int) bool { return l.out.Partial[i].Issue < l.out.Partial[j].Issue })
 	for i := range s.Issues {
 		issue := &s.Issues[i]
 		if issue.Milestone != rel.Version {
 			continue
 		}
-		if _, ok := named[issue.Number]; ok {
+		if _, ok := own[issue.Number]; ok {
 			continue
+		}
+		missing := fmt.Sprintf("no %s release note names it", rel.Version)
+		if file, ok := earlier[issue.Number]; ok {
+			if !rel.Stable() {
+				continue
+			}
+			missing = fmt.Sprintf("the stable release notes do not name it (%s does)", file)
 		}
 		var state string
 		switch {
@@ -534,8 +573,8 @@ func LintRelease(s *Snapshot, m *ReleaseMap, notes []NoteRef, tag string, cfg *L
 		case issue.HasLabel(labelPrereleased):
 			state = labelPrereleased
 		}
-		if state != "" {
-			l.add(Finding{Check: "release-unaccounted", Severity: severity, Issue: issue.Number, Message: fmt.Sprintf("in milestone %s and %s, but no %s release note names it", rel.Version, state, rel.Version), Fix: "add it to the release notes, or move it to the milestone that delivers it"})
+		if state != "" && !issue.Unfinished() {
+			l.add(Finding{Check: "release-unaccounted", Severity: severity, Issue: issue.Number, Message: fmt.Sprintf("in milestone %s and %s, but %s", rel.Version, state, missing), Fix: "add it to the release notes, or move it to the milestone that delivers it"})
 		}
 	}
 	return l.result(), nil
@@ -656,6 +695,12 @@ func WriteLint(w io.Writer, r *LintResult) {
 		fmt.Fprintln(w, "|---|---|---|---|---|---|")
 		for _, f := range r.Findings {
 			fmt.Fprintf(w, "| %s | %s | %s | %s | %s | %s |\n", f.Severity, f.Rule, f.Check, f.Subject(), cell(f.Message), cell(f.Fix))
+		}
+	}
+	if len(r.Partial) > 0 {
+		fmt.Fprintln(w, "\nPartial work named only by earlier candidates (still open, not delivered by this tag):")
+		for _, p := range r.Partial {
+			fmt.Fprintf(w, "- #%d in %s, milestone %s\n", p.Issue, p.File, orNone(p.Milestone))
 		}
 	}
 	if len(r.Excluded) > 0 {

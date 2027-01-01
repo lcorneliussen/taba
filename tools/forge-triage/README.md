@@ -99,7 +99,9 @@ go run ./tools/forge-triage aftermath -apply 0.2.12              # writes; takes
   `-apply` posts one delivery comment naming the version and removes the
   label. An open issue with such a label (it breaks rule 4) is also closed as
   completed, between the comment and the label removal, so a rerun after a
-  failed write finishes the job.
+  failed write finishes the job. An open issue that carries
+  `status:in-progress`, or whose last delivery note has a `Remaining:` list, is
+  never closed, whatever other label it has.
 - **Still open in the milestone**: each with a proposal, the next open version
   milestone or none. Nothing is moved; an issue labelled `planning:human`
   needs a human decision.
@@ -141,10 +143,14 @@ It runs in three places:
   snapshot and checks the whole contract. Errors fail the job; the report is
   the job summary.
 - **Release workflow**: before a tag is published, `-release <tag>` checks that
-  every issue that version's release notes name has the version's milestone,
+  every issue that version's release notes deliver has the version's milestone,
   and that every delivered issue in the milestone (closed as completed, or
   labelled `status:awaiting-release` or `status:prereleased`) is named by them.
   A stable tag fails on errors; for an rc every finding is a warning.
+  An earlier rc's note may describe a part of an issue that is still open; the
+  report lists it as partial work (`partial_references` in `-json`), not as a
+  finding. The stable note is cumulative: it must itself name every delivered
+  issue, and naming an open issue with work remaining is an error.
 - **Pre-commit, offline**: `-offline -staged` checks only the release-note
   files staged for the commit, with no network, so another change's notes or
   someone else's forge state never block a commit. Install the hook once per
@@ -173,8 +179,8 @@ It runs in three places:
 | `milestone-state` | 9 | error | A version's milestone is open until its stable tag is published. |
 | `milestone-description` | 10 | warning | A prereleased milestone's description names its latest prerelease. |
 | `internal-tooling-milestone` | 12 | warning | An internal-tooling issue carries no version milestone. |
-| `release-milestone` | 2 | error | Every issue the tag's release notes name has the tag's version as milestone (an rc warns). |
-| `release-unaccounted` | 5 | error | Every delivered issue in the tag's milestone is named by its release notes (an rc warns). |
+| `release-milestone` | 2 | error | Every issue the tag's release notes deliver has the tag's version as milestone; a stable note names no unfinished issue (an rc warns). |
+| `release-unaccounted` | 5 | error | Every delivered issue in the tag's milestone is named by its release notes; for a stable tag, by the stable note itself (an rc warns). |
 | `fragment-issue` | offline | error | An unreleased fragment is named <issue>-<slug>.md and links that issue. |
 | `fragment-unknown` | offline | error | An unreleased fragment names an existing issue (only with -snapshot). |
 | `notes-one-version` | offline | error | Release notes and fragments do not name the same issue for two versions. |

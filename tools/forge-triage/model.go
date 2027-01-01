@@ -220,6 +220,17 @@ type Claim struct {
 	Expires *time.Time `json:"expires,omitempty"`
 }
 
+func (i *Issue) Unfinished() bool {
+	if !i.Open() {
+		return false
+	}
+	if i.HasLabel(labelInProgress) || !(i.HasLabel(labelAwaitingRelease) || i.HasLabel(labelPrereleased)) {
+		return true
+	}
+	note := i.LastDeliveryNote()
+	return note != nil && HasRemaining(note.Body)
+}
+
 func (i *Issue) ActiveClaim() *Claim {
 	var claim *Claim
 	for _, c := range i.Comments {
