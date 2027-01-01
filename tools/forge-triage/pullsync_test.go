@@ -504,6 +504,21 @@ func TestPullSyncCommand(t *testing.T) {
 	if dry.Mode != "dry run: nothing written" || dry.Tags != "checked against the forge" || len(dry.Changes) != 6 || len(f.w.calls) != 0 {
 		t.Fatalf("dry run %+v wrote %v", dry, f.w.calls)
 	}
+	all := f.plan(t, "all")
+	rules := map[string]string{}
+	for _, c := range Checks {
+		rules[c.ID] = c.Rule
+	}
+	seen := map[string]bool{}
+	for _, fd := range all.Findings {
+		seen[fd.Check] = true
+		if fd.Rule == "" || fd.Rule != rules[fd.Check] || fd.Pull == 0 || fd.Expected == "" || fd.Actual == "" || fd.Fix == "" {
+			t.Errorf("incomplete finding %+v", fd)
+		}
+	}
+	if len(seen) != 3 {
+		t.Errorf("checks seen: %v", seen)
+	}
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -630,9 +645,12 @@ func TestReferences(t *testing.T) {
 		"````\n```\nRefs #6\n```\nRefs #7\n````\nRefs #5":               {5},
 		"```\n<!--\n```\nRefs #5":                                       {5},
 		"Text `code` Refs #5":                                           nil,
-		"Refs #0":                                                       nil,
-		"Prefs #5":                                                      nil,
-		"Refs #99999999999999999999999":                                 nil,
+		"- ```sh\n  cmd\n  ```\n\nRefs #5":                              {5},
+		"1. ```\n   Refs #6\n   ```\n2. Refs #5":                        {5},
+		"- * ~~~\n    Refs #6\n    ~~~\n\nRefs #5":                      {5},
+		"Refs #0":                       nil,
+		"Prefs #5":                      nil,
+		"Refs #99999999999999999999999": nil,
 	} {
 		if got := References(body, "example/widget"); !slices.Equal(got, want) {
 			t.Errorf("References(%q) = %v, want %v", body, got, want)

@@ -74,11 +74,14 @@ type PullOptions struct {
 const (
 	pullOpen   = "open"
 	pullMerged = "merged"
+
+	pullRule   = "13"
+	fenceStart = `^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*`
 )
 
 var (
 	hiddenText = regexp.MustCompile("(?sm)<!--.*?(?:-->|\\z)" +
-		"|^[ \\t]*````.*?(?:^[ \\t]*````|\\z)|^[ \\t]*```.*?(?:^[ \\t]*```|\\z)|^[ \\t]*~~~.*?(?:^[ \\t]*~~~|\\z)" +
+		"|" + fenceStart + "````.*?(?:^[ \\t]*````|\\z)|" + fenceStart + "```.*?(?:^[ \\t]*```|\\z)|" + fenceStart + "~~~.*?(?:^[ \\t]*~~~|\\z)" +
 		"|``[^\\n]*?``|`[^`\\n]*`|^[ \\t]*>[^\\n]*")
 	scopeList  = regexp.MustCompile(`^[1-9][0-9]{0,8}(?:,[1-9][0-9]{0,8})*$`)
 	numberText = regexp.MustCompile(`#(\d+)|/issues/(\d+)`)
@@ -406,14 +409,14 @@ func (y *pullPlanner) plan(p *Pull) error {
 	case target.skip != "":
 		y.skip(p, target.skip)
 	case target.undecided != "":
-		y.out.Findings = append(y.out.Findings, Finding{Check: "pull-undecided", Severity: Warning, Pull: p.Number, Expected: "undecided", Actual: orNone(p.Milestone), Message: target.undecided, Fix: target.fix})
+		y.out.Findings = append(y.out.Findings, Finding{Rule: pullRule, Check: "pull-undecided", Severity: Warning, Pull: p.Number, Expected: "undecided", Actual: orNone(p.Milestone), Message: target.undecided, Fix: target.fix})
 	case target.milestone != p.Milestone:
 		act := PullAction{Op: OpClearMilestone}
 		if target.milestone != "" {
 			act = PullAction{Op: OpSetMilestone, Value: target.milestone, Milestone: y.s.Milestone(target.milestone).Number}
 		}
 		change.Actions = append(change.Actions, act)
-		y.out.Findings = append(y.out.Findings, Finding{Check: "pull-milestone", Severity: severity, Pull: p.Number, Expected: orNone(target.milestone), Actual: orNone(p.Milestone), Message: target.reason, Fix: fix})
+		y.out.Findings = append(y.out.Findings, Finding{Rule: pullRule, Check: "pull-milestone", Severity: severity, Pull: p.Number, Expected: orNone(target.milestone), Actual: orNone(p.Milestone), Message: target.reason, Fix: fix})
 	}
 
 	want := []string{}
@@ -432,7 +435,7 @@ func (y *pullPlanner) plan(p *Pull) error {
 		if target.inferred {
 			why = target.reason
 		}
-		y.out.Findings = append(y.out.Findings, Finding{Check: "pull-labels", Severity: severity, Pull: p.Number, Expected: orNone(strings.Join(want, ", ")), Actual: orNone(strings.Join(change.Precondition.Labels, ", ")), Message: why, Fix: fix})
+		y.out.Findings = append(y.out.Findings, Finding{Rule: pullRule, Check: "pull-labels", Severity: severity, Pull: p.Number, Expected: orNone(strings.Join(want, ", ")), Actual: orNone(strings.Join(change.Precondition.Labels, ", ")), Message: why, Fix: fix})
 		if change.Reason == "" {
 			change.Reason = why
 		}
