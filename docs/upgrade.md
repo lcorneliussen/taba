@@ -14,7 +14,7 @@ maintain. It holds one exact release, such as `0.2.12` or a release candidate
 During the rename window a harness may still carry the legacy pin file. When
 both files exist, the legacy file wins, and `taba env version` reports
 `.taba-version` as `ignored`, with a `legacy_pin_conflict` notice if their versions
-differ. Keep one file. See [rename configuration inputs](rename-config-inputs.md).
+differ. Keep one file.
 
 The `[compatibility] requires` range in `taba.toml` is not a second pin. It
 says which releases may run this harness. `taba upgrade` writes it together
@@ -28,7 +28,7 @@ with the pin, and a pin outside its own range is reported as
 | harness `.taba-version` | selector | you, or `taba upgrade` | yes, in the harness |
 | harness `taba.toml` `[compatibility] requires` | range | you, or `taba upgrade` | yes, in the harness |
 | collection `mise.toml` | derived from the pin | `taba env setup`, `taba new`, catch-up, `taba upgrade` | no (generated) |
-| project root `.mise/config.toml` | derived from the pin at the harness default ref | `taba env root`, catch-up, `taba upgrade` ([details](project-root-version.md)) | no (generated) |
+| project root `.mise/config.toml` | derived from the pin at the harness default ref | `taba env root`, catch-up, `taba upgrade` | no (generated) |
 | installed releases | applied state | `mise install` | no |
 | collection `mise.local.toml` | intentional override for this collection | you | no |
 | one-shot or followed dev build | intentional override | `taba dev install`, `taba dev mode` ([details](development.md)) | no |
@@ -117,4 +117,4 @@ error unchanged, and a harness that loads is not refused: `taba doctor` and
 - **Older collections.** A collection created before `mise.toml` was generated
   shows `generated_missing`; `taba env setup` brings it in line.
 - **Status panes.** `taba status` reports the same running-versus-pin drift in
-  its [version notices](status-version.md#version-notices).
+  its version notices.

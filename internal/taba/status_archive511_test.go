@@ -295,12 +295,6 @@ func TestStatusArchive511TWGDatesDeclineFromActivity(t *testing.T) {
 	}
 }
 
-// The decline's activity read budget. A TWG profile status cannot identify
-// (this fake twg lists none; docs/status-auth-cache.md) is refused, so its
-// declines stay unknown and cost no activity read. A known credential keys
-// the log by updated_on and reuses it past cache expiry until a reopen or
-// re-decline changes updated_on. Without updated_on, or with an incomplete
-// log, the time stays unknown.
 func TestStatusArchive511TWGDeclineReadBudget(t *testing.T) {
 	h, dir := archive511TWG(t, archive511Declined, archive511Entries("OPEN@2020-01-01T00:00:00Z", "DECLINED@2020-02-03T10:00:00Z"))
 	t.Setenv("WTC_FORGE_CACHE_AGE", "1")

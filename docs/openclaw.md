@@ -297,6 +297,12 @@ address or container name on it. A bridge network also routes out to the
 internet: restricting that is the network's job, not wtc's. Sandboxes
 already running keep their settings until `openclaw sandbox recreate`.
 
+Project discovery from a sandbox (`taba projects`) is denied by default. The
+operator allows it per agent with `projectsByAgent` in the same `sandboxGit`
+setting: `{"port":18790,"projectsByAgent":{"developer":["platform"]}}`.
+Every sandbox session of that agent sees the same project metadata; use
+separate agents where that must differ.
+
 The service answers only sandbox containers of this gateway. It takes a
 connection's address, finds the sandbox container that has it, the managed
 worktree that container works on and the session that owns it, and serves
@@ -507,6 +513,13 @@ gateway, and herdr layouts do not apply. Several projects in one collection,
 stacked rather than merged, are tracked in
 [#100](https://github.com/lcorneliussen/taba/issues/100).
 
+Repository ports (`<REPO>_PORT`) come from the project that a collection
+status refresh matches by Git origin. An explicit `aliases` list on the
+repository's local registry row controls which port variables are exported; add the project's names there yourself if they should
+also be exported. After a refresh, retry a failed service with
+`taba svc up <repo>/<service>` or its Collection control. Running services keep
+their launch environment until an explicit restart.
+
 ### Repository renames
 
 A gateway project's ID and its existing worktree paths stay stable when its
@@ -621,7 +634,10 @@ the task as a whole:
   out of the agents' commands, so that this is the only way to push. Without
   the plugin, ↑ shows what is waiting without a button; the card never asks
   the conversation to push. **Resolve** asks it to merge and commit, not to
-  push.
+  push. When the card says **Tracking pending**, the push itself succeeded but the PR
+  is not recorded yet: refresh the Collection to retry. Only if gateway storage
+  could not save the receipt, keep the returned PR URL and enlist it once
+  storage is repaired. Do not push again to repair tracking.
 - a **Collection** panel beside the conversation (⤢ on the card) with the
   collection's name, branch and folder, the same repository and service
   tables with the same actions, wtc status's pull request table (**PR Repo

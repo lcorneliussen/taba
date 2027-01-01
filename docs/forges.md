@@ -13,7 +13,7 @@ steps update this file in the same change that moves an operation.
 |---|---|---|
 | TWG CLI (`twg`) | default client for every Bitbucket read, and the default review write route (see [Writes](#writes)) | reads: the user's own TWG profile, or the host read credential for one repository (see below); writes: the user's own TWG profile only |
 | `bb` CLI | deprecated: reads and review writes only when selected explicitly | the `bb` CLI's own login |
-| direct REST (`api.bitbucket.org/2.0`) | status lists, check evidence; summary, inline and reply comment writes when explicit REST credentials are set | reads: the host read credential for one repository, else credentials from the environment, else the deprecated `bb` config-file fallback (read as a file; `bb` is not run); see [status-auth-cache.md](status-auth-cache.md). Writes: only the explicit environment credentials named under [Writes](#writes) |
+| direct REST (`api.bitbucket.org/2.0`) | status lists, check evidence; summary, inline and reply comment writes when explicit REST credentials are set | reads: the host read credential for one repository, else credentials from the environment, else the deprecated `bb` config-file fallback (read as a file; `bb` is not run). Writes: only the explicit environment credentials named under [Writes](#writes) |
 
 The clients can act as **different accounts**. Taba therefore never treats
 them as interchangeable:
@@ -60,9 +60,11 @@ review command, one catch-up) and frozen for it, so a changed selection
 applies to the next operation and nothing observed through the previous
 client is reused: the selection and the read credential are part of the
 status authenticated context, and observations made through TWG are shared
-only under a credential status can identify (see
-[status-auth-cache.md](status-auth-cache.md)). GitHub operations never
-consult the selection.
+only under a credential status can identify. GitHub operations never
+consult the selection. On GitHub, a `gh` token replaced in the keychain for the
+same account keeps the status context, even one with narrower permission
+scopes (a fine-grained token, or one without SSO authorization): it is then
+served lists cached under the earlier token.
 
 Status keys a TWG profile login by the identity TWG reports for it (#610).
 With the `twg` client, the personal credential and no `TWG_BBC_TOKEN` in the
@@ -74,7 +76,7 @@ profile `TWG_SITE` matches locally, otherwise the active environment's
 default. Its observations are then cached and shared, across refreshes and
 panes, under the `twg` configuration directory (`TWG_CONFIG_DIR`, else
 `$XDG_CONFIG_HOME/twg` or `~/.config/twg`), that profile, its account and its
-site (see [status-auth-cache.md](status-auth-cache.md)); another directory,
+site; another directory,
 profile, account or site is another context. Status still refuses the login,
 on every Bitbucket row and with a message naming the reason, when it cannot be
 identified that way: `twg` is missing or its reply is not understood, no
