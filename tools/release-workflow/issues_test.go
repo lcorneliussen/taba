@@ -197,7 +197,12 @@ func runIssueFacts(t *testing.T, f *fixture, env []string, args ...string) (stri
 	cmd.Dir = f.dir
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"GITHUB_REPOSITORY="+canonical, "GH_LOG="+log, "GH_FORGE="+f.file("forge.json", forgeWith(f.cutoff)))
-	cmd.Env = append(cmd.Env, env...)
+	for _, e := range env {
+		if path, ok := strings.CutPrefix(e, "PATH="); ok {
+			e = "PATH=" + bin + string(os.PathListSeparator) + path
+		}
+		cmd.Env = append(cmd.Env, e)
+	}
 	output, err := cmd.CombinedOutput()
 	calls, _ := os.ReadFile(log)
 	for _, write := range []string{"-X ", "--method", "--input", "mutation"} {
