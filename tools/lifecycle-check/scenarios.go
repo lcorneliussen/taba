@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -37,8 +39,19 @@ func scenarios(sb *Sandbox) []Step {
 	)
 	inspect("promote", "promoted", "promote/solo-a", []string{"promote/promote"})
 	inspect("promote", "joined", "promote/joiner", []string{"promote/join"})
-	inspect("promote", "root", "promote", []string{"promote/promote"},
-		sig(`not inside a worktree collection`, "doctor at the project root does not recognise the project", 755))
+	rootSelection := sig(`select an explicit collection for this command`, "the project root does not resolve a member name or --all", 783)
+	add(
+		Step{ID: "promote/root-status", Dir: "promote", Args: []string{"status", "--all", "--json"}, Needs: []string{"promote/promote"},
+			Known: []Signature{rootSelection}, Expect: selectsMembers("promote", "solo-a", "solo-b")},
+		Step{ID: "promote/root-catch-up", Dir: "promote", Args: []string{"catch-up", "--all", "--dry-run", "--json"}, Needs: []string{"promote/promote"},
+			Known: []Signature{rootSelection}, Expect: selectsMembers("promote", "solo-a", "solo-b")},
+		Step{ID: "promote/root-open", Dir: "promote", Args: []string{"open", "solo-b", "--runtime", "rex", "--dry-run", "--json"}, Needs: []string{"promote/promote"},
+			Env: sb.RexEnv(), Known: []Signature{rootSelection}, Expect: previewsOpen("promote", "solo-b")},
+		Step{ID: "promote/member-open", Dir: "promote/solo-b", Args: []string{"open", "--runtime", "rex", "--dry-run", "--json"}, Needs: []string{"promote/promote"},
+			Env: sb.RexEnv(), Expect: previewsOpen("promote", "solo-b")},
+		Step{ID: "promote/root-doctor", Dir: "promote", Args: []string{"doctor"}, Needs: []string{"promote/promote"}, Doctor: true,
+			Known: []Signature{sig(`not inside a worktree collection`, "doctor at the project root does not recognise the project", 755)}},
+	)
 
 	add(
 		Step{ID: "attach-map/init", Dir: "attach-map", Args: []string{"init", "--local", "--yes"}},
@@ -72,6 +85,105 @@ func scenarios(sb *Sandbox) []Step {
 		)
 	}
 	return steps
+}
+
+func selectsMembers(root string, include ...string) func(*Sandbox, string) []Finding {
+	return func(sb *Sandbox, output string) []Finding {
+		var want []string
+		entries, _ := os.ReadDir(filepath.Join(sb.WS, root))
+		for _, e := range entries {
+			if _, err := os.Stat(filepath.Join(sb.WS, root, e.Name(), ".taba", "collection.toml")); err == nil && e.IsDir() {
+				want = append(want, e.Name())
+			}
+		}
+		for _, name := range include {
+			if !slices.Contains(want, name) {
+				return []Finding{{Check: "selection", Issues: []int{783}, Message: fmt.Sprintf("%s is not a member of the project, so the selection cannot be checked", name)}}
+			}
+		}
+		got, err := selectedCollections(output)
+		if err != nil {
+			return []Finding{{Check: "selection", Issues: []int{783}, Message: "the output names no selected collections", Evidence: err.Error()}}
+		}
+		if !slices.Equal(got, want) {
+			return []Finding{{Check: "selection", Issues: []int{783},
+				Message:  fmt.Sprintf("selected %s, expected the project's members %s", strings.Join(got, ", "), strings.Join(want, ", ")),
+				Evidence: strings.Join(got, ", ")}}
+		}
+		return nil
+	}
+}
+
+func previewsOpen(root, member string) func(*Sandbox, string) []Finding {
+	return func(sb *Sandbox, output string) []Finding {
+		finding := func(message, evidence string) []Finding {
+			return []Finding{{Check: "preview", Issues: []int{783}, Message: message, Evidence: evidence}}
+		}
+		var result struct {
+			Data []struct {
+				Collection, Workspace, Error string
+				Actions                      []string
+			}
+		}
+		if err := json.Unmarshal([]byte(output), &result); err != nil {
+			return finding("the preview is not JSON", err.Error())
+		}
+		var got []string
+		for _, item := range result.Data {
+			got = append(got, item.Collection)
+		}
+		if !slices.Equal(got, []string{member}) {
+			return finding(fmt.Sprintf("the preview selected %s, expected only %s", strings.Join(got, ", "), member), strings.Join(got, ", "))
+		}
+		item := result.Data[0]
+		if item.Error != "" || item.Workspace != "" || len(item.Actions) != 1 || !strings.HasPrefix(item.Actions[0], "would create workspace") {
+			return finding("the preview does not plan one new workspace", strings.Join(append(item.Actions, item.Error), "; "))
+		}
+		records, err := filepath.Glob(filepath.Join(sb.WS, root, "*", ".*", "agent-runtime"))
+		if err != nil || len(records) != 0 {
+			return finding("the preview recorded a runtime", strings.Join(records, ", "))
+		}
+		calls, err := sb.RexCalls()
+		if err != nil {
+			return finding("the preview did not ask the synthetic Rex", err.Error())
+		}
+		for _, call := range calls {
+			if call != "--autostart=false ls --json" {
+				return finding("the preview did more in Rex than list sessions", call)
+			}
+		}
+		return nil
+	}
+}
+
+func selectedCollections(output string) ([]string, error) {
+	var result struct {
+		Repos    *[]struct{ Collection string } `json:"repos"`
+		Outcomes *[]struct {
+			Collection, Outcome, Reason string
+		} `json:"outcomes"`
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return nil, err
+	}
+	var got []string
+	switch {
+	case result.Repos != nil:
+		for _, r := range *result.Repos {
+			got = append(got, r.Collection)
+		}
+	case result.Outcomes != nil:
+		for _, o := range *result.Outcomes {
+			if o.Outcome == "failed" {
+				return nil, fmt.Errorf("%s: %s", o.Collection, o.Reason)
+			}
+			got = append(got, o.Collection)
+		}
+	default:
+		return nil, fmt.Errorf("neither repository nor outcome rows")
+	}
+	slices.Sort(got)
+	return slices.Compact(got), nil
 }
 
 func fileExists(rel, message string) func(*Sandbox) []Finding {

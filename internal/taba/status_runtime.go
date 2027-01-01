@@ -20,7 +20,7 @@ func (c *Context) statusRuntime(snapshot *StatusSnapshot, all bool) {
 		// A sweep uses this collection's trusted executable, never a binary
 		// selected by a foreign collection's manifest or hook.
 		binary, binaryErr := c.runtimeBinary()
-		dirs, err := c.WorkspaceSweepCollections()
+		dirs, err := c.selectionSweepCollections()
 		if err != nil {
 			return
 		}

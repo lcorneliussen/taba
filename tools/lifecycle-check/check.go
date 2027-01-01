@@ -20,10 +20,12 @@ type Step struct {
 	ID       string
 	Dir      string
 	Args     []string
+	Env      []string
 	Needs    []string
 	Doctor   bool
 	Known    []Signature
 	Probe    func(s *Sandbox) []Finding
+	Expect   func(s *Sandbox, output string) []Finding
 	Severity string
 }
 
@@ -182,6 +184,14 @@ func Execute(ctx context.Context, sb *Sandbox, steps []Step, stepTimeout time.Du
 				default:
 					res.ExitCode = &exit
 					findings = Evaluate(step, exit, output)
+					if exit == 0 && step.Expect != nil {
+						for _, f := range step.Expect(sb, output) {
+							f.Scenario, f.Step = step.Scenario(), step.ID
+							f.Message, f.Evidence = sb.Redact(f.Message), sb.Redact(f.Evidence)
+							f.Severity = cmp.Or(f.Severity, "error")
+							findings = append(findings, f)
+						}
+					}
 				}
 			}
 			res.Duration = time.Since(began).Milliseconds()
@@ -210,6 +220,7 @@ func runStep(ctx context.Context, sb *Sandbox, step Step, limit time.Duration, n
 		return 0, "", false, err
 	}
 	cmd := sb.command(sctx, dir, sb.Taba, step.Args...)
+	cmd.Env = append(cmd.Env, step.Env...)
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	ownProcessGroup(cmd)

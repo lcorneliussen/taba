@@ -144,7 +144,7 @@ func TestStatus455BlockedDiscoveryPaintsLoadingAndQuits(t *testing.T) {
 	terminal := status455OpenTerminal(t)
 	status543StderrOnto(t, terminal.slave)
 	gate := newStatus455Gate(t)
-	statusDiscover = func(ctx context.Context, _ string) (*taba.Context, error) {
+	statusDiscover = func(ctx context.Context, _ string, _ taba.SelectionRequest) (*taba.Context, error) {
 		return nil, gate.hold(ctx)
 	}
 	statusOpenStandalone = func(context.Context, string) (*taba.Context, bool, error) {
@@ -255,7 +255,7 @@ func TestStatus455StandaloneOpenCancelsAndFallsBack(t *testing.T) {
 		statusOpenStandalone = func(ctx context.Context, _ string) (*taba.Context, bool, error) {
 			return nil, false, gate.hold(ctx)
 		}
-		statusDiscover = func(context.Context, string) (*taba.Context, error) {
+		statusDiscover = func(context.Context, string, taba.SelectionRequest) (*taba.Context, error) {
 			t.Error("a canceled open fell through to discovery")
 			return nil, context.Canceled
 		}
@@ -277,7 +277,7 @@ func TestStatus455StandaloneOpenCancelsAndFallsBack(t *testing.T) {
 	})
 
 	t.Run("not a work tree", func(t *testing.T) {
-		statusOpenStandalone, statusDiscover = taba.OpenStandaloneContext, taba.DiscoverContext
+		statusOpenStandalone, statusDiscover = taba.OpenStandaloneContext, taba.DiscoverSelection
 		terminal := status455OpenTerminal(t)
 		status543StderrOnto(t, terminal.slave)
 		keys, done := status455StartCommand(t, terminal, "status", "--tui", "--watch=3600")
@@ -373,7 +373,9 @@ esac
 	pane562Write(t, mode, "block", 0600)
 	status455Restore(t)
 	discover := statusDiscover
-	statusDiscover = func(ctx context.Context, _ string) (*taba.Context, error) { return discover(ctx, root) }
+	statusDiscover = func(ctx context.Context, _ string, req taba.SelectionRequest) (*taba.Context, error) {
+		return discover(ctx, root, req)
+	}
 	// start runs the live view with the provider held until the subtest ends.
 	start := func(t *testing.T, terminal *status543Terminal) *status455Program {
 		_ = os.Remove(entered)

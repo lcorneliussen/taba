@@ -69,7 +69,7 @@ func newSandbox(ctx context.Context, binary, work string) (*Sandbox, error) {
 	}
 	s.Home, s.Bin, s.Remotes = s.path("home"), s.path("bin"), s.path("remotes")
 	s.WS, s.Logs, s.Taba = s.path("ws"), s.path("logs"), s.path("bin", "taba")
-	for _, dir := range []string{s.Home, s.Bin, s.Remotes, s.WS, s.Logs, s.path("tmp")} {
+	for _, dir := range []string{s.Home, s.Bin, s.Remotes, s.WS, s.Logs, s.path("tmp"), s.path("rex")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
@@ -84,6 +84,9 @@ func newSandbox(ctx context.Context, binary, work string) (*Sandbox, error) {
 			}
 			s.Tools = append(s.Tools, tool)
 		}
+	}
+	if err := os.WriteFile(s.path("rex", "rex"), []byte(syntheticRex), 0o755); err != nil {
+		return nil, err
 	}
 	gitconfig := "[user]\n\tname = Lifecycle Check\n\temail = lifecycle-check@example.invalid\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n"
 	if err := os.WriteFile(s.path("home", ".gitconfig"), []byte(gitconfig), 0o644); err != nil {
@@ -105,6 +108,22 @@ func newSandbox(ctx context.Context, binary, work string) (*Sandbox, error) {
 
 func (s *Sandbox) path(elem ...string) string {
 	return filepath.Join(append([]string{s.Work}, elem...)...)
+}
+
+const syntheticRex = `#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/rex-calls.log"
+if [ "$*" = "--autostart=false ls --json" ]; then echo '{"sessions":[]}'; exit; fi
+echo "the synthetic Rex only lists sessions" >&2
+exit 1
+`
+
+func (s *Sandbox) RexEnv() []string {
+	return []string{"PATH=" + s.Bin + string(os.PathListSeparator) + s.path("rex")}
+}
+
+func (s *Sandbox) RexCalls() ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(s.Home, "rex-calls.log"))
+	return strings.Split(strings.TrimSpace(string(data)), "\n"), err
 }
 
 func (s *Sandbox) Remote(name string) string {
