@@ -328,26 +328,41 @@ type Claim struct {
 	Item     string `json:"item"`
 	Kind     string `json:"kind"`
 	Open     bool   `json:"open"`
+	Conflict string `json:"conflict,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 var claimID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 
-func CheckClaim(data []byte, number int, lease, ownerID string, live bool) (*Claim, error) {
+const claimCommand = "python3 -I tools/ci/work_claim.py OWNER/REPO"
+
+type claimItem struct{ kind, name, write string }
+
+var (
+	pullItem  = claimItem{"pr", "pull request", "merge"}
+	issueItem = claimItem{"issue", "issue", "issue update"}
+)
+
+func CheckClaim(data []byte, item claimItem, number int, lease, ownerID string, live bool) (*Claim, error) {
+	name := fmt.Sprintf("%s #%d", item.name, number)
 	var c Claim
 	if err := json.Unmarshal(data, &c); err != nil {
-		return nil, fmt.Errorf("read the work claim of pull request #%d: %w", number, err)
+		return nil, fmt.Errorf("read the work claim of %s: %w", name, err)
+	}
+	if c.Conflict != "" || c.Error != "" {
+		return nil, fmt.Errorf("the work claim of %s cannot be used: %s%s", name, c.Conflict, c.Error)
 	}
 	if c.Item != strconv.Itoa(number) {
-		return nil, fmt.Errorf("the work claim read is for %q, not pull request #%d", c.Item, number)
+		return nil, fmt.Errorf("the work claim read is for %q, not %s", c.Item, name)
 	}
 	if lease == "" {
 		switch {
 		case c.State != "unclaimed" && c.State != "released" && c.State != "claimed" && c.State != "expired":
-			return nil, fmt.Errorf("pull request #%d has the unknown work claim state %q", number, c.State)
+			return nil, fmt.Errorf("%s has the unknown work claim state %q", name, c.State)
 		case c.State == "claimed" || c.State == "expired":
-			return nil, fmt.Errorf("pull request #%d has the work claim state %s (expires %s); its writer releases the claim with work_claim.py before the merge, or gives the lease of their own edit reservation", number, c.State, c.Expires)
+			return nil, fmt.Errorf("%s has the work claim state %s (expires %s); its writer must release it with work_claim.py first. Only if it is the repository owner's own active edit reservation, give its lease ID instead", name, c.State, c.Expires)
 		case live:
-			return nil, fmt.Errorf("a live merge needs an active edit reservation; reserve pull request #%d with work_claim.py edit and give its lease ID", number)
+			return nil, fmt.Errorf("a live %s needs the repository owner's active edit reservation. Check that nobody else is writing to %s, reserve it with `%s %d edit --checked-owner --apply` and give the lease ID it prints", item.write, name, claimCommand, number)
 		}
 		return nil, nil
 	}
@@ -357,19 +372,19 @@ func CheckClaim(data []byte, number int, lease, ownerID string, live bool) (*Cla
 	case !claimID.MatchString(ownerID):
 		return nil, errors.New("-owner-id is required to check a lease")
 	case c.State == "expired":
-		return nil, fmt.Errorf("the work claim of pull request #%d expired at %s; its writer releases it, then the repository owner reserves a new edit", number, c.Expires)
+		return nil, fmt.Errorf("the work claim of %s expired at %s; its writer releases it, then the repository owner reserves a new edit", name, c.Expires)
 	case c.State != "claimed":
-		return nil, fmt.Errorf("lease %s is not active; the work claim of pull request #%d is %s", lease, number, c.State)
+		return nil, fmt.Errorf("lease %s is not active; the work claim of %s is %s", lease, name, c.State)
 	case c.Lease != lease:
-		return nil, fmt.Errorf("pull request #%d is claimed under lease %s, not %s", number, c.Lease, lease)
+		return nil, fmt.Errorf("%s is claimed under lease %s, not %s", name, c.Lease, lease)
 	case c.Purpose != "edit":
 		return nil, fmt.Errorf("lease %s is a %s, not an edit reservation", lease, c.Purpose)
 	case c.Actor != ownerID:
 		return nil, fmt.Errorf("lease %s belongs to account %s, not to the repository owner", lease, c.Actor)
-	case c.Kind != "pr" || !c.Open:
-		return nil, fmt.Errorf("lease %s is not for an open pull request", lease)
+	case c.Kind != item.kind || !c.Open:
+		return nil, fmt.Errorf("lease %s is not for an open %s", lease, item.name)
 	case !claimID.MatchString(c.Revision) || !claimID.MatchString(c.Comment):
-		return nil, fmt.Errorf("the work claim of pull request #%d has no revision or record comment", number)
+		return nil, fmt.Errorf("the work claim of %s has no revision or record comment", name)
 	}
 	if _, err := time.Parse(time.RFC3339, c.Expires); err != nil {
 		return nil, fmt.Errorf("read the expiry of lease %s: %w", lease, err)

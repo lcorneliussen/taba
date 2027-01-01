@@ -198,3 +198,37 @@ jobs:
       sha: ${{ needs.facts.outputs.sha }}
     secrets:
       HOMEBREW_TAP_SSH_PRIVATE_KEY: ${{ secrets.HOMEBREW_TAP_SSH_PRIVATE_KEY }}
+
+  issue-plan:
+    needs: [facts, gate, publish]
+    if: >-
+      ${{ !cancelled() && needs.gate.result == 'success' && (needs.publish.result == 'success' ||
+      (needs.publish.result == 'skipped' && (inputs.dry_run || needs.gate.outputs.release == 'published'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Plan the issue and milestone update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.facts.outputs.version }}
+          SHA: ${{ needs.facts.outputs.sha }}
+          PLANNED: ${{ inputs.dry_run && needs.gate.outputs.release == 'publish' }}
+        run: |
+          mode=published
+          if [ "$PLANNED" = true ]; then mode=planned; fi
+          bash tools/release-workflow/issues.sh "$VERSION" "$mode" "$RUNNER_TEMP/issues" "$SHA"
+          go run ./tools/release-workflow issues -version "$VERSION" -repo "$GITHUB_REPOSITORY" -planned="$PLANNED" \
+            -plan "$RUNNER_TEMP/issues/plan.json" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/issues/report.md" >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
 # Release workflow
 
-Release candidates and stable releases are cut by three GitHub Actions
+Release candidates and stable releases are cut by four GitHub Actions
 workflows that the repository owner starts by hand. Nobody pushes a release
 tag.
 
@@ -9,12 +9,15 @@ tag.
 | **Release prepare** (`release-prepare.yml`) | kind, version, cutoff commit, dry run | the `release/<version>` branch with one notes commit, and its pull request |
 | **Release merge** (`release-merge.yml`) | version, reviewed head commit, edit lease, dry run | the merge of that release notes pull request, and nothing else |
 | **Release publish** (`release-publish.yml`) | version, merged notes commit, dry run | one `v<version>` tag, then the release built by `release.yml` |
+| **Release update** (`release-update.yml`) | version, reviewed plan digest, edit lease, dry run | the issue and milestone updates of a published release, exactly as reviewed |
 
 **Dry run** is on by default: it runs every check, prints the plan in the run
 summary and writes nothing. The decisions are made by `tools/release-workflow`;
 the workflows collect the facts it reads and carry out its plan. Jobs that
-read and decide have read permissions only; the jobs that write are small,
-run after them, and run no repository code.
+read and decide have read permissions only; the jobs that write are small and
+run after them. They run no repository code, with one exception: the job that
+updates issues runs `tools/forge-triage` from the `main` commit the workflow
+was started on.
 
 Edge builds are a separate workflow ([edge-builds.md](edge-builds.md)) and do
 not take part in a release.
@@ -216,6 +219,7 @@ request. That commit stays the release commit even when `main` has moved on.
 | `gate` | read | collects the facts again and requires CI `success` and the lifecycle result `pass` for the same commit and version; a failed, cancelled or skipped CI, `fail`, `incomplete`, `error`, a skipped check or any other commit or version stops here |
 | `tag` | contents: write | creates the lightweight tag `v<version>` at the commit through the API, unless it already points there |
 | `publish` | contents: write | calls `release.yml` for the tag: notes validation, issue-state lint, provenance checks, GoReleaser and the Homebrew formula |
+| `issue-plan` | read | plans the issue and milestone update and adds it, with its digest, to the run summary ([below](#4-issues-and-milestones)); changes no issue |
 
 A merge made with the workflow token starts no CI push run, so publish does
 not rely on one: it runs CI itself at the release commit. A push run of the
@@ -247,7 +251,9 @@ duplicates:
 
 An existing release counts as published. If GoReleaser published the release
 but a later step such as the Homebrew formula failed, a rerun does not repeat
-it: update the formula by hand.
+it: update the formula by hand. Every rerun for a published release plans the
+issue update again. If only `issue-plan` failed, the release is out: rerun
+that job, or start **Release update** as a dry run.
 
 Pushing a `v*` tag by hand still starts `release.yml`, and it publishes only
 when the owner pushed the tag. Runs for the same tag, from a push or from the
@@ -255,13 +261,71 @@ publish workflow, wait for each other.
 
 ## 4. Issues and milestones
 
-The issue and milestone update for the release (`forge-triage
-release-update`) is not part of the publish workflow yet. Once it is on
-`main`, publish gains two jobs after the release: a dry run that records the
-plan and its digest in the summary, and an apply job with `issues: write`
-that passes that digest back (`-apply -expect <digest>`) so that a plan that
-changed since the dry run is never applied. Until then the stable release
-keeps the existing aftermath dry run in `release.yml`.
+After a release, closed issues it delivers change their release label (and for
+a stable release get a delivery comment), and the milestone and the
+planning-views issue are brought up to date. `forge-triage release-update`
+decides what changes; its rules are in
+[its README](../tools/forge-triage/README.md#release-update). No workflow
+writes any of this on its own: a person reviews a plan, and only that plan is
+applied.
+
+### Plan
+
+The `issue-plan` job of **Release publish** reads the forge and adds two
+things to the run summary: the plan's digest with the next steps, and the full
+report of every planned change and every issue left alone, with the reason.
+
+- In a dry run before the release, the tag does not exist. The job sets it in
+  a throwaway clone on the runner, at the commit to be released, and plans
+  from there. Nothing is pushed. The plan shows early what needs correcting;
+  it cannot be applied.
+- After publication, and in any run for a release that is already published,
+  the plan uses the real tag. The job first checks that the repository has the
+  tag at that commit and a published release for it.
+
+Read every change. The plan follows labels, milestones and linked pull
+requests, so an issue with a missing label or link can be planned wrongly.
+Correct it on the forge and plan again with a dry run of **Release update**.
+
+### Apply the reviewed plan
+
+1. Copy the digest of the plan you reviewed.
+2. If the plan changes the planning-views issue (the summary says so), check
+   that nobody else is writing to it and reserve it:
+
+   ```sh
+   python3 -I tools/ci/work_claim.py OWNER/REPO NUMBER edit --checked-owner --apply
+   ```
+
+3. Start **Release update** from `main` with the version, the digest, the lease
+   ID that command prints, and dry run off.
+4. Release the reservation when the run has finished:
+
+   ```sh
+   python3 -I tools/ci/work_claim.py OWNER/REPO NUMBER release --lease ID --apply
+   ```
+
+The `plan` job (read only) plans again and refuses unless the release is
+published, the plan still has exactly the reviewed digest, and the lease is
+the repository owner's active edit reservation on the planning-views issue
+with at least nine minutes left. A reservation lasts 15 minutes; if the run
+waits for a runner, renew it with `renew --lease ID --apply`. The lease ID
+stays the same.
+
+The `apply` job (`issues: write`) repeats those checks, then runs
+`release-update -apply -expect <digest>`. That plans once more from a fresh
+read and stops before any write if the digest differs. Before each write it
+reads the item again and skips one that changed or that another writer has
+claimed. Its report, with the result of every change, is added to the summary.
+
+Any change that affects the plan, such as an issue closed in the meantime,
+gives a new digest, and so does a partly applied plan. Then start a new dry
+run, review what is left and apply its digest. Changes already made are not
+repeated.
+
+A `v*` tag pushed by hand runs `release.yml` alone, without this plan. Start
+**Release update** as a dry run afterwards; a stable tag also still gets the
+older `aftermath` dry run in its summary.
 
 ## Checking the tool locally
 
@@ -273,8 +337,9 @@ The tests build throwaway Git repositories and read forge facts from JSON
 fixtures: no network and no token. They also read the workflow files and
 check their permissions, triggers, dry-run defaults, pinned actions, that
 every job waits for the owner check, and that no script expands `${{ }}`
-expressions and no write job runs repository code. The owner check and the
-merge job's script run against synthetic contexts and a stub `gh`.
+expressions and no write job but the issue update runs repository code. The
+owner check, the merge job's script and the issue update's steps run against
+synthetic contexts and stubs.
 
 The tool runs on facts saved from a repository with read access:
 
@@ -291,3 +356,14 @@ The merge plan reads its facts the same way, with `merge` as the fourth
 argument of `facts.sh` and `merge -head <sha>` with `-checks`, `-statuses`
 and `-claim` for the tool. To check a reservation as a merge does, add
 `-lease <id> -owner-id <account id> -live`.
+
+To see the issue plan for a release that does not exist yet, or for a
+published one, name an empty output directory. Both only read the forge:
+
+```sh
+GITHUB_REPOSITORY=owner/name bash tools/release-workflow/issues.sh <version> planned issues <sha>
+GITHUB_REPOSITORY=owner/name bash tools/release-workflow/issues.sh <version> published issues
+go run ./tools/release-workflow issues -version <version> -repo owner/name -plan issues/plan.json
+```
+
+Add `-planned` to the last command for a release that is not published.

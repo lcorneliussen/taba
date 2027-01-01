@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       lease:
-        description: Lease ID of your active edit reservation on the pull request (work_claim.py OWNER/REPO NUMBER edit); required to merge, optional for a dry run
+        description: Lease ID of the repository owner's active edit reservation on the pull request. Check that nobody else is writing, then reserve it with work_claim.py OWNER/REPO NUMBER edit --checked-owner --apply; required to merge, optional for a dry run
         required: false
         type: string
         default: ''

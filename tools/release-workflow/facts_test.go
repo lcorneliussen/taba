@@ -117,7 +117,7 @@ func TestFactsForAMergeReadTheOpenPullRequestAtTheHead(t *testing.T) {
 		t.Errorf("check runs of every page: %s, %v", data, err)
 	}
 	data, _ = os.ReadFile(filepath.Join(out, "claim.json"))
-	if _, err := CheckClaim(data, 902, "", "", false); err != nil {
+	if _, err := CheckClaim(data, pullItem, 902, "", "", false); err != nil {
 		t.Errorf("claim %s: %v", data, err)
 	}
 
@@ -127,7 +127,7 @@ func TestFactsForAMergeReadTheOpenPullRequestAtTheHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ = os.ReadFile(filepath.Join(out, "claim.json"))
-	if c, err := CheckClaim(data, 902, "6001", "77", true); err != nil || c.Comment != "5" || c.Revision != "6001" || c.Expires != "2999-01-01T00:00:00Z" {
+	if c, err := CheckClaim(data, pullItem, 902, "6001", "77", true); err != nil || c.Comment != "5" || c.Revision != "6001" || c.Expires != "2999-01-01T00:00:00Z" {
 		t.Errorf("the reservation work_claim.py reports: %s, %+v, %v", data, c, err)
 	}
 
@@ -141,7 +141,7 @@ func TestFactsForAMergeReadTheOpenPullRequestAtTheHead(t *testing.T) {
 	if strings.Contains(calls, "/comments") || strings.Contains(calls, "--hostname") {
 		t.Errorf("no open pull request at the head: calls\n%s\nclaim %s", calls, data)
 	}
-	if _, err := CheckClaim(data, 902, "", "", false); err == nil {
+	if _, err := CheckClaim(data, pullItem, 902, "", "", false); err == nil {
 		t.Errorf("no open pull request at the head: claim %s accepted", data)
 	}
 }

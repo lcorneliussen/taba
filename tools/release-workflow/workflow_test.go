@@ -91,6 +91,9 @@ var releaseWriters = map[string]map[string]map[string]string{
 		"tag":     {"contents": "write"},
 		"publish": {"contents": "write", "issues": "read", "pull-requests": "read"},
 	},
+	"release-update.yml": {
+		"apply": {"contents": "read", "issues": "write", "pull-requests": "read"},
+	},
 }
 
 func TestReleaseWorkflowsStartAsDryRunsFromMain(t *testing.T) {
@@ -150,7 +153,7 @@ func TestReleaseWorkflowPermissionsAreMinimal(t *testing.T) {
 }
 
 func TestReleaseWorkflowScriptsTakeNoExpressions(t *testing.T) {
-	for _, name := range []string{"release-prepare.yml", "release-merge.yml", "release-publish.yml", "release.yml", "release-authorize.yml", "lifecycle-check.yml"} {
+	for _, name := range []string{"release-prepare.yml", "release-merge.yml", "release-publish.yml", "release-update.yml", "release.yml", "release-authorize.yml", "lifecycle-check.yml"} {
 		w := loadWorkflow(t, name)
 		for id, job := range w.Jobs {
 			for _, s := range job.Steps {
@@ -164,6 +167,9 @@ func TestReleaseWorkflowScriptsTakeNoExpressions(t *testing.T) {
 
 func TestReleaseWriteJobsRunNoRepositoryCode(t *testing.T) {
 	for name, writers := range releaseWriters {
+		if name == "release-update.yml" {
+			continue
+		}
 		w := loadWorkflow(t, name)
 		for id := range writers {
 			job := w.Jobs[id]
@@ -203,6 +209,8 @@ func TestReleaseWorkflowActionsArePinnedAndCheckoutsKeepNoCredentials(t *testing
 				switch creds := s.With["persist-credentials"]; {
 				case !writer && creds != "false":
 					t.Errorf("%s: read-only job %s keeps checkout credentials", name, id)
+				case name == "release-update.yml" && creds != "false":
+					t.Errorf("%s: job %s keeps checkout credentials", name, id)
 				case writer && creds == "true" && s.With["ref"] != "${{ inputs.cutoff }}":
 					t.Errorf("%s: write job %s keeps credentials for ref %q", name, id, s.With["ref"])
 				}
@@ -309,6 +317,9 @@ func TestReleaseWorkflowKeepsTagPushesAndCanBeCalled(t *testing.T) {
 			t.Errorf("GoReleaser runs before the guards")
 		}
 	}
+	if got := steps["Release aftermath, dry run (#712)"].If; got != "${{ !inputs.tag && !contains(github.ref_name, '-') }}" {
+		t.Errorf("aftermath runs if %q; a called release gets the issue plan of the publish workflow instead", got)
+	}
 	lc := loadWorkflow(t, "lifecycle-check.yml")
 	for _, out := range []string{"result", "sha", "version"} {
 		if _, ok := lc.On.WorkflowCall.Outputs[out]; !ok {
@@ -321,6 +332,7 @@ var ownerGated = map[string]map[string]string{
 	"release-prepare.yml": {"dispatch": "release-prepare.yml"},
 	"release-merge.yml":   {"dispatch": "release-merge.yml"},
 	"release-publish.yml": {"dispatch": "release-publish.yml"},
+	"release-update.yml":  {"dispatch": "release-update.yml"},
 	"release.yml":         {"dispatch": "release-publish.yml", "push": "release.yml"},
 }
 
@@ -384,6 +396,7 @@ func TestPrivilegedReleaseWorkflowsHaveNoForkPullRequestOrCommentTriggers(t *tes
 		"release-prepare.yml":   {"workflow_dispatch"},
 		"release-merge.yml":     {"workflow_dispatch"},
 		"release-publish.yml":   {"workflow_dispatch"},
+		"release-update.yml":    {"workflow_dispatch"},
 		"release.yml":           {"push", "workflow_call"},
 		"release-authorize.yml": {"workflow_call"},
 	} {
@@ -721,5 +734,169 @@ func TestWriteJobsRecheckTheOwnerForTheirAttempt(t *testing.T) {
 		if (err == nil) != tc.ok || !tc.ok && !strings.Contains(out, "may run or rerun a release write") {
 			t.Errorf("%s: %v %s", name, err, out)
 		}
+	}
+}
+
+const planIssues = "Plan the issue and milestone update"
+
+func TestPublishPlansTheIssueUpdateReadOnlyAfterTheRelease(t *testing.T) {
+	t.Parallel()
+	job := loadWorkflow(t, "release-publish.yml").Jobs["issue-plan"]
+	if !slices.Equal(needs(job), []string{"facts", "gate", "publish"}) ||
+		!maps.Equal(job.Permissions, map[string]string{"contents": "read", "issues": "read", "pull-requests": "read"}) {
+		t.Errorf("issue-plan needs %v with permissions %v", job.Needs, job.Permissions)
+	}
+	if want := "${{ !cancelled() && needs.gate.result == 'success' && (needs.publish.result == 'success' || " +
+		"(needs.publish.result == 'skipped' && (inputs.dry_run || needs.gate.outputs.release == 'published'))) }}"; job.If != want {
+		t.Errorf("issue-plan if %q; want a dry run, a published release or one that already was", job.If)
+	}
+	step := stepScript(t, "release-publish.yml", "issue-plan", planIssues)
+	for key, expr := range map[string]string{"VERSION": "needs.facts.outputs.version", "SHA": "needs.facts.outputs.sha", "PLANNED": "inputs.dry_run && needs.gate.outputs.release == 'publish'"} {
+		if step.Env[key] != "${{ "+expr+" }}" {
+			t.Errorf("%s is %q, want %s", key, step.Env[key], expr)
+		}
+	}
+	for planned, mode := range map[string]string{"true": "planned", "false": "published"} {
+		calls, summary, _, err := runIssueStep(t, step.Run, map[string]string{"VERSION": "0.2.12-rc.9", "SHA": "abc", "PLANNED": planned})
+		if err != nil || !strings.Contains(calls, "bash tools/release-workflow/issues.sh 0.2.12-rc.9 "+mode+" ") || !strings.Contains(calls, "-planned="+planned+" ") ||
+			strings.Contains(calls, "-live") || strings.Contains(calls, "-apply") || summary != "decision\nreport\n" {
+			t.Errorf("planned %s: %v\n%s\nsummary %q", planned, err, calls, summary)
+		}
+	}
+}
+
+const stubIssueTool = `#!/usr/bin/env bash
+echo "$(basename "$0") $*" >> "$CALLS"
+case "$(basename "$0") $*" in
+  "bash tools/release-workflow/issues.sh "*) mkdir -p "$RUNNER_TEMP/issues"; echo report > "$RUNNER_TEMP/issues/report.md" ;;
+  "go run ./tools/release-workflow issues "*) echo '{"action":"apply"}' > "$RUNNER_TEMP/decision.json"; echo decision; exit "${DECISION_EXIT:-0}" ;;
+  "forge-triage release-update "*) echo applied; exit "${APPLY_EXIT:-0}" ;;
+  *) exit 2 ;;
+esac
+`
+
+func runIssueStep(t *testing.T, script string, env map[string]string) (calls, summary, output string, err error) {
+	t.Helper()
+	temp := t.TempDir()
+	for _, path := range []string{"bin/bash", "bin/go", "issues/forge-triage"} {
+		write(t, filepath.Join(temp, path), strings.Replace(stubIssueTool, "/usr/bin/env bash", "/bin/bash", 1))
+		if err := os.Chmod(filepath.Join(temp, path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env = merged(env, map[string]string{"RUNNER_TEMP": temp, "CALLS": filepath.Join(temp, "calls"), "GITHUB_REPOSITORY": repo,
+		"GITHUB_STEP_SUMMARY": filepath.Join(temp, "summary"), "GITHUB_OUTPUT": filepath.Join(temp, "output")})
+	cmd := exec.Command("/bin/bash", "-e", "-o", "pipefail", "-c", script)
+	cmd.Env = []string{"PATH=" + filepath.Join(temp, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")}
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	_, err = cmd.CombinedOutput()
+	read := func(name string) string {
+		data, _ := os.ReadFile(filepath.Join(temp, name))
+		return string(data)
+	}
+	return read("calls"), read("summary"), read("output"), err
+}
+
+func TestReleaseUpdateWritesOnlyTheReviewedDigest(t *testing.T) {
+	t.Parallel()
+	w := loadWorkflow(t, "release-update.yml")
+	for _, name := range []string{"digest", "lease"} {
+		if in := w.On.WorkflowDispatch.Inputs[name]; in.Type != "string" || in.Required || in.Default != "" {
+			t.Errorf("%s input %+v, want an optional string without a default", name, in)
+		}
+	}
+	job := w.Jobs["apply"]
+	if !slices.Equal(needs(job), []string{"plan"}) || job.If != "${{ !inputs.dry_run && needs.plan.outputs.action == 'apply' }}" {
+		t.Errorf("apply needs %v if %q", job.Needs, job.If)
+	}
+	var order []string
+	for _, s := range job.Steps {
+		order = append(order, s.Name+strings.Split(s.Uses, "@")[0])
+		if s.Env["GH_TOKEN"] != "" && s.Env["DIGEST"] != "${{ inputs.digest }}" {
+			t.Errorf("step %q has the token without the reviewed digest", s.Name)
+		}
+		if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["ref"] != "${{ github.sha }}" {
+			t.Errorf("apply runs the code of %q, not the main commit of this run", s.With["ref"])
+		}
+	}
+	const check, apply = "Check the reviewed plan and the reservation again", "Apply the reviewed plan"
+	if !slices.Equal(order, []string{ownerRecheck, "actions/checkout", "actions/setup-go", check, apply}) {
+		t.Errorf("apply steps %q", order)
+	}
+	digest := strings.Repeat("d", 64)
+	env := map[string]string{"VERSION": "0.2.12-rc.9", "DIGEST": digest, "LEASE": leaseID, "OWNER_ID": ownerAccount, "LIVE": "true"}
+	for name, tc := range map[string]struct {
+		job, step string
+		change    map[string]string
+		ok        bool
+		call      string
+		summary   string
+	}{
+		"plan":             {"plan", planIssues, nil, true, "-digest " + digest + " -live=true ", "decision\nreport\n"},
+		"plan refused":     {"plan", planIssues, map[string]string{"DECISION_EXIT": "1"}, false, "-digest " + digest, "decision\nreport\n"},
+		"check":            {"apply", check, nil, true, "-digest " + digest + " -live -plan ", ""},
+		"check refused":    {"apply", check, map[string]string{"DECISION_EXIT": "1"}, false, "-lease 6001 -owner-id 77", ""},
+		"apply":            {"apply", apply, nil, true, "forge-triage release-update -apply -expect " + digest + " -repo " + repo + " -lease 6001 v0.2.12-rc.9", "applied\n"},
+		"apply, no lease":  {"apply", apply, map[string]string{"LEASE": ""}, true, "-repo " + repo + " v0.2.12-rc.9", "applied\n"},
+		"apply incomplete": {"apply", apply, map[string]string{"APPLY_EXIT": "1"}, false, "-apply", "applied\n"},
+		"apply, no digest": {"apply", apply, map[string]string{"DIGEST": ""}, false, "", ""},
+	} {
+		step := stepScript(t, "release-update.yml", tc.job, tc.step)
+		for key, expr := range map[string]string{"VERSION": "inputs.version", "LEASE": "inputs.lease", "OWNER_ID": "github.repository_owner_id", "LIVE": "!inputs.dry_run"} {
+			if got, ok := step.Env[key]; ok && got != "${{ "+expr+" }}" {
+				t.Errorf("%s: %s is %q, want %s", name, key, got, expr)
+			}
+		}
+		calls, summary, output, err := runIssueStep(t, step.Run, merged(env, tc.change))
+		if (err == nil) != tc.ok || !strings.Contains(calls, tc.call) || tc.call == "" && calls != "" || summary != tc.summary {
+			t.Errorf("%s: %v\n%s\nsummary %q", name, err, calls, summary)
+		}
+		if tc.job == "plan" && (output == "action=apply\n") != tc.ok {
+			t.Errorf("%s: outputs %q", name, output)
+		}
+	}
+	guard := w.Jobs["plan"].Steps[0]
+	env["REF"] = "refs/heads/main"
+	for name, tc := range map[string]struct {
+		change map[string]string
+		ok     bool
+	}{
+		"live":                  {nil, true},
+		"dry run, nothing else": {map[string]string{"LIVE": "false", "DIGEST": "", "LEASE": ""}, true},
+		"live without a digest": {map[string]string{"DIGEST": ""}, false},
+		"short digest":          {map[string]string{"DIGEST": "abc123"}, false},
+		"script as digest":      {map[string]string{"DIGEST": "$(id)"}, false},
+		"script as lease":       {map[string]string{"LEASE": "1;id"}, false},
+		"edge version":          {map[string]string{"VERSION": "0.2.12-edge.1"}, false},
+		"branch":                {map[string]string{"REF": "refs/heads/topic"}, false},
+	} {
+		if out, err := runScript(t, guard.Run, merged(env, tc.change), os.Getenv("PATH")); (err == nil) != tc.ok {
+			t.Errorf("%s: %v %s", name, err, out)
+		}
+	}
+}
+
+func TestReleaseUpdateReservationOutlastsTheWrites(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/release-update.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name    string `yaml:"name"`
+				Timeout int    `yaml:"timeout-minutes"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	steps := raw.Jobs["apply"].Steps
+	last := steps[len(steps)-1]
+	if limit := time.Duration(last.Timeout) * time.Minute; limit <= 0 || limit >= issueWriteWindow {
+		t.Errorf("step %q may run %s, longer than the %s the lease must last", last.Name, limit, issueWriteWindow)
 	}
 }

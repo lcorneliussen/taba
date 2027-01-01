@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"taba.sh/taba/internal/gitref"
 )
@@ -30,8 +31,11 @@ type inputs struct {
 }
 
 func run(args []string, stdout io.Writer) error {
+	if len(args) > 0 && args[0] == "issues" {
+		return runIssues(args[1:], stdout, time.Now())
+	}
 	if len(args) == 0 || (args[0] != "prepare" && args[0] != "merge" && args[0] != "publish") {
-		return errors.New("usage: release-workflow prepare|merge|publish [flags]")
+		return errors.New("usage: release-workflow prepare|merge|publish|issues [flags]")
 	}
 	var in inputs
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -510,7 +514,7 @@ func Merge(in inputs) (Plan, error) {
 	if err != nil {
 		return p, err
 	}
-	if p.Claim, err = CheckClaim(claim, pr.Number, in.lease, in.ownerID, in.live); err != nil {
+	if p.Claim, err = CheckClaim(claim, pullItem, pr.Number, in.lease, in.ownerID, in.live); err != nil {
 		return p, err
 	}
 	p.Updated = pr.UpdatedAt
@@ -590,7 +594,7 @@ func publishSteps(p Plan) []string {
 	} else {
 		steps = append(steps, "release "+p.Tag+" is already published; skip publication")
 	}
-	return append(steps, "issue and milestone update: not part of this workflow yet")
+	return append(steps, "plan the issue and milestone update for review; the Release update workflow applies it")
 }
 
 func PullBody(p Plan) string {
