@@ -163,6 +163,10 @@ func (w *fakePulls) IssueState(n int) (*Issue, error) {
 	return &Issue{Number: n, State: state, Milestone: p.Milestone, Labels: slices.Clone(p.Labels), Body: w.bodies[n], Comments: w.comments[n]}, nil
 }
 
+func (w *fakePulls) ClosingIssues(n int) ([]int, error) {
+	return w.f.pull(n).ClosingIssues, nil
+}
+
 func (w *fakePulls) AddLabel(n int, label string) error {
 	if err := w.do("label #%d %s", n, label); err != nil {
 		return err
@@ -332,6 +336,34 @@ func TestPullSyncBuildingVersion(t *testing.T) {
 	}
 }
 
+func TestPullSyncUsesTheIssueOfTheBranch(t *testing.T) {
+	t.Parallel()
+	f := newPullFixture(t)
+	f.open(221, "", "No issue here.").HeadRef = "10-branch-only"
+	f.open(222, "", "Refs #11").HeadRef = "issue-10-other"
+	f.open(223, "", "No issue here.").HeadRef = "999-unknown"
+	f.merged(121, "@c7", "0.3.0", "main").HeadRef = "13-tooling"
+	y := f.plan(t, "121,221,222,223")
+	got := map[int]string{}
+	for _, c := range y.Changes {
+		for _, a := range c.Actions {
+			got[c.Pull] += a.Op + " " + a.Value + ";"
+		}
+	}
+	if want := map[int]string{121: "add-label internal-tooling;clear-milestone ;", 221: "set-milestone 0.3.0;"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("changes %v, want %v", got, want)
+	}
+	undecided := map[int]string{}
+	for _, fd := range y.Findings {
+		if fd.Check == "pull-undecided" {
+			undecided[fd.Pull] = fd.Message
+		}
+	}
+	if len(undecided) != 2 || !strings.Contains(undecided[222], "#10 (0.3.0), #11 (0.4.0)") || !strings.Contains(undecided[223], "no issue") {
+		t.Errorf("undecided %v", undecided)
+	}
+}
+
 func TestPullSyncNeverCreatesAMilestone(t *testing.T) {
 	t.Parallel()
 	f := newPullFixture(t)
@@ -417,6 +449,8 @@ func TestPullSyncLeavesWhatChangedSinceThePlan(t *testing.T) {
 		"tooling label added": {201, func(f *pullFixture) { f.pull(201).Labels = []string{labelInternalTooling} }, "label internal-tooling was added"},
 		"tooling removed":     {108, func(f *pullFixture) { f.pull(108).Labels = []string{"status:in-progress"} }, "label internal-tooling was removed"},
 		"body edited":         {201, func(f *pullFixture) { f.w.bodies[201] = "Refs #11" }, "the issues its body references changed"},
+		"closing link added":  {201, func(f *pullFixture) { f.pull(201).ClosingIssues = []int{11} }, "the issues it closes changed"},
+		"closing link gone":   {109, func(f *pullFixture) { f.pull(109).ClosingIssues = nil }, "the issues it closes changed"},
 		"issue moved":         {201, func(f *pullFixture) { f.s.Issue(10).Milestone = "0.4.0" }, "label of its issue #10 changed"},
 		"issue relabelled":    {109, func(f *pullFixture) { f.s.Issue(13).Labels = nil }, "label of its issue #13 changed"},
 		"claimed": {201, func(f *pullFixture) {
@@ -591,6 +625,11 @@ func TestReferences(t *testing.T) {
 		"This is mentioned in #5 and the slice is part of #6":           nil,
 		"<!-- Refs #5 -->\n```\nRefs #6\n```\n> Refs #7\nand `Refs #8`": nil,
 		"<!-- Refs #5":                                                  nil,
+		"Handles `<!--` and ``` in text.\n\nRefs #5":                    {5},
+		"Handles `` `<!--` ``.\nRefs #5":                                {5},
+		"````\n```\nRefs #6\n```\nRefs #7\n````\nRefs #5":               {5},
+		"```\n<!--\n```\nRefs #5":                                       {5},
+		"Text `code` Refs #5":                                           nil,
 		"Refs #0":                                                       nil,
 		"Prefs #5":                                                      nil,
 		"Refs #99999999999999999999999":                                 nil,
@@ -601,10 +640,10 @@ func TestReferences(t *testing.T) {
 	}
 }
 
-func TestGhWriterClearsAMilestone(t *testing.T) {
+func TestGhWriterPullRequestCalls(t *testing.T) {
 	bin := t.TempDir()
 	log := filepath.Join(bin, "calls")
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+log+"\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+log+"\ncase \"$*\" in *graphql*) echo '{\"data\":{\"repository\":{\"pullRequest\":{\"closingIssuesReferences\":{\"nodes\":[{\"number\":9},{\"number\":4}]}}}}}' ;; esac\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -612,6 +651,10 @@ func TestGhWriterClearsAMilestone(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(log)
+	closing, err := ghWriter{repo: "example/widget"}.ClosingIssues(7)
+	if err != nil || !slices.Equal(closing, []int{4, 9}) {
+		t.Errorf("ClosingIssues = %v, %v", closing, err)
+	}
 	if string(data) != "api -X PATCH repos/example/widget/issues/7 -F milestone=null\n" {
 		t.Errorf("gh was called with %q", data)
 	}

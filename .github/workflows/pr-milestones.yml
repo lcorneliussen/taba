@@ -34,4 +34,4 @@ jobs:
           "${plan[@]}" >> "$GITHUB_STEP_SUMMARY"
           "${plan[@]}" -json > "$RUNNER_TEMP/plan.json"
           findings="$(jq '.findings | length' "$RUNNER_TEMP/plan.json")"
-          if [ "$findings" != 0 ]; then echo "::warning::The milestone or labels of this pull request differ from its issues; see the job summary"; fi
+          if [ "$findings" != 0 ]; then echo "::warning::The milestone or labels of this pull request need attention; see the job summary for the reason and the fix"; fi

@@ -362,10 +362,10 @@ go test ./tools/release-workflow
 The tests build throwaway Git repositories and read forge facts from JSON
 fixtures: no network and no token. They also read the workflow files and
 check their permissions, triggers, dry-run defaults, pinned actions, that
-every job waits for the owner check, and that no script expands `${{ }}`
-expressions and no write job but the issue and pull request updates runs
-repository code. The owner check, the merge job's script and the issue update's steps run against
-synthetic contexts and stubs.
+every job waits for the owner check, that no script expands `${{ }}`
+expressions, and that only the jobs updating issues and pull requests run
+repository code among those that write. The owner check, the merge job's
+script and the steps of both updates run against synthetic contexts and stubs.
 
 The tool runs on facts saved from a repository with read access:
 

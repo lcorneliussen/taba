@@ -24,9 +24,10 @@ snapshot. Only their `-apply` writes to the forge.
 ## Commands
 
 **`snapshot`** writes the complete, paginated inventory to one JSON file:
-issues with every comment and their close and reopen events, PRs with closing
-references, the issues their body names, milestone, labels, head branch and
-merge commit, milestones, labels, and the checkout's tags. `observed_at` is the time the read started; use it, or the
+issues with every comment and their close and reopen events; PRs with their
+closing references, the issues their body names, their milestone and labels,
+head branch and merge commit; the repository's milestones and labels; and the
+checkout's tags. `observed_at` is the time the read started; use it, or the
 file itself, as the next triage's cutoff. `-repo owner/name` picks the
 repository (default `lcorneliussen/taba`).
 
@@ -215,9 +216,9 @@ It refuses `-snapshot` and needs `-expect` with the digest of the reviewed dry
 run. The digest covers the scope, every change and the state it was derived
 from. It plans again from a fresh snapshot with verified tags and stops before
 any write if the digest differs. Before writing to a pull request it reads it
-again, and the issues the change was derived from, and leaves it as it is if
-any of them changed or another writer holds its work claim. The dry run does
-not read the claims of pull requests. The run then exits non-zero; review a
+again, with its links and the issues the change was derived from, and leaves it
+as it is if any of them changed or another writer holds its work claim. The dry
+run does not read the claims of pull requests. The run then exits non-zero; review a
 new dry run to finish. Applying a plan twice writes nothing the second time.
 
 **Backfill** is a run with scope `merged`, in the same two steps.

@@ -42,6 +42,7 @@ type PullChange struct {
 	Kind         string       `json:"kind"`
 	Reason       string       `json:"reason"`
 	Precondition ItemState    `json:"precondition"`
+	Closing      []int        `json:"closing_issues,omitempty"`
 	References   []int        `json:"references,omitempty"`
 	Issues       []IssueBasis `json:"issues,omitempty"`
 	Actions      []PullAction `json:"actions"`
@@ -76,8 +77,9 @@ const (
 )
 
 var (
-	hiddenText = regexp.MustCompile("(?s)<!--.*?(?:-->|$)|```.*?(?:```|$)|~~~.*?(?:~~~|$)")
-	quotedText = regexp.MustCompile("(?m)^[ \\t]*>.*$|`[^`\\n]*`")
+	hiddenText = regexp.MustCompile("(?sm)<!--.*?(?:-->|\\z)" +
+		"|^[ \\t]*````.*?(?:^[ \\t]*````|\\z)|^[ \\t]*```.*?(?:^[ \\t]*```|\\z)|^[ \\t]*~~~.*?(?:^[ \\t]*~~~|\\z)" +
+		"|``[^\\n]*?``|`[^`\\n]*`|^[ \\t]*>[^\\n]*")
 	scopeList  = regexp.MustCompile(`^[1-9][0-9]{0,8}(?:,[1-9][0-9]{0,8})*$`)
 	numberText = regexp.MustCompile(`#(\d+)|/issues/(\d+)`)
 )
@@ -85,7 +87,7 @@ var (
 const referenceWords = `(?:[Cc]los(?:e|es|ed)|[Ff]ix(?:es|ed)?|[Rr]esolv(?:e|es|ed)|[Rr]efs?|[Rr]eferences|Part of|Implements|Delivers)`
 
 func References(body, repo string) []int {
-	text := quotedText.ReplaceAllString(hiddenText.ReplaceAllString(strings.ReplaceAll(body, "\r\n", "\n"), "\n"), " ")
+	text := hiddenText.ReplaceAllString(strings.ReplaceAll(body, "\r\n", "\n"), " ` ")
 	own := regexp.QuoteMeta(repo)
 	url := `https://github\.com/` + own + `/issues/\d+\b`
 	item := `(?:\[[^\]\n]*\]\(` + url + `\)|` + url + `|(?:` + own + `)?#\d+\b)`
@@ -393,7 +395,7 @@ func (y *pullPlanner) plan(p *Pull) error {
 	}
 	change := PullChange{Pull: p.Number, Kind: p.State, Reason: target.reason, Precondition: ItemState{State: state, Milestone: p.Milestone, Labels: pullLabels(p.Labels)}}
 	if target.inferred || p.State == pullOpen && !target.tooling && target.undecided == "" {
-		change.References, change.Issues = p.References, issues
+		change.Closing, change.References, change.Issues = p.ClosingIssues, p.References, issues
 	}
 	fix := fmt.Sprintf("the repository owner runs the PR sync workflow with scope %d", p.Number)
 
@@ -443,10 +445,42 @@ func (y *pullPlanner) plan(p *Pull) error {
 
 type PullWriter interface {
 	IssueState(n int) (*Issue, error)
+	ClosingIssues(n int) ([]int, error)
 	AddLabel(n int, label string) error
 	RemoveLabel(n int, label string) error
 	SetIssueMilestone(n, milestone int) error
 	ClearIssueMilestone(n int) error
+}
+
+const closingQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number}}}}}`
+
+func (g ghWriter) ClosingIssues(n int) ([]int, error) {
+	owner, name, _ := strings.Cut(g.repo, "/")
+	var out struct {
+		Repository struct {
+			PullRequest struct {
+				ClosingIssuesReferences struct {
+					PageInfo pageInfo `json:"pageInfo"`
+					Nodes    []struct {
+						Number int `json:"number"`
+					} `json:"nodes"`
+				} `json:"closingIssuesReferences"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := (ghGraphQL{}).Query(closingQuery, map[string]any{"owner": owner, "name": name, "number": n}, &out); err != nil {
+		return nil, err
+	}
+	refs := out.Repository.PullRequest.ClosingIssuesReferences
+	if refs.PageInfo.HasNextPage {
+		return nil, fmt.Errorf("pull request #%d closes more than 100 issues", n)
+	}
+	var closing []int
+	for _, c := range refs.Nodes {
+		closing = append(closing, c.Number)
+	}
+	sort.Ints(closing)
+	return closing, nil
 }
 
 func ApplyPullSync(y *PullSync, w PullWriter, now time.Time, leases map[string]bool) (int, error) {
@@ -483,6 +517,16 @@ func applyPull(repo string, c *PullChange, w PullWriter, now time.Time, leases m
 	why := c.stale(cur)
 	if why == "" && len(c.Issues) > 0 && !slices.Equal(References(cur.Body, repo), c.References) {
 		why = "the issues its body references changed"
+	}
+	if why == "" && len(c.Issues) > 0 {
+		closing, err := w.ClosingIssues(c.Pull)
+		if err != nil {
+			c.leave("failed: " + err.Error())
+			return 0, fmt.Errorf("PR #%d: %w", c.Pull, err)
+		}
+		if !slices.Equal(closing, c.Closing) {
+			why = "the issues it closes changed"
+		}
 	}
 	for _, b := range c.Issues {
 		if why != "" {
