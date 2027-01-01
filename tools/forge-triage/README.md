@@ -17,9 +17,9 @@ go run ./tools/forge-triage report -snapshot "$now" -milestone 0.2.12
 
 `snapshot` reads the forge through `gh api graphql`. Every other command
 works from a snapshot file, the release notes and the checkout's Git history,
-so it gives the same answer for the same inputs. The one exception is
-`aftermath -apply`: it takes its own snapshot, and it is the only command
-that writes to the forge.
+so it gives the same answer for the same inputs. The exceptions are
+`release-update` and `aftermath` without `-snapshot`: they take their own
+snapshot. Only their `-apply` writes to the forge.
 
 ## Commands
 
@@ -81,7 +81,98 @@ delivery note (a delivery checkpoint, a released claim or a comment with a
 `Remaining:` list). Open issues without a milestone come last.
 `-milestone X.Y.Z` limits it to one milestone.
 
+## release-update
+
+`release-update <tag>` brings issue labels, milestones and the release facts in
+their text up to date after a published prerelease (`vX.Y.Z-rc.N`) or stable
+release (`vX.Y.Z`)
+([#712](https://github.com/lcorneliussen/taba/issues/712)). It is a dry run
+unless `-apply` is given, and `-apply` belongs in the release workflow or to
+someone with release authorization:
+
+```sh
+go run ./tools/forge-triage release-update -snapshot "$now" v0.2.12-rc.3        # dry run, offline
+go run ./tools/forge-triage release-update -json v0.2.12-rc.3 > plan.json        # dry run from a fresh snapshot
+go run ./tools/forge-triage release-update -apply -expect "$digest" v0.2.12-rc.3 # writes
+```
+
+An issue counts as contained in the tag when the commit of every merged PR
+linked to it (closing reference, issue-named branch, or `-evidence`) is in the
+tag's history. It is complete in the latest of those PRs' first releases, not
+the first one. A closed issue with work after the tag is left alone. An issue
+whose merge commit the checkout lacks, or that has no linked PR, is listed and
+never written.
+
+**Prerelease.** For each closed, completed issue complete in an rc of this
+version: set milestone `X.Y.Z` if it has none, and replace
+`status:awaiting-release` with `status:prereleased`. Open issues with slices in
+the tag are listed with their `status:in-progress` label and whether a
+`Remaining:` list is stated. They stay open.
+
+**Stable release.** For each closed, completed issue complete in this version:
+set a missing milestone, post one delivery comment naming the version (unless
+one exists) and remove `status:awaiting-release` and `status:prereleased`. A
+release label left on an issue completed in an earlier version is removed,
+without a comment. Open issues still in the milestone are listed with a
+proposal (the next open version milestone, or none). The milestone closes,
+with the release date as due date, once it holds no open issue. Docs pinning an
+older install version are listed for filing as issues.
+
+**Generated text, both kinds.** The milestone description (version, latest
+prerelease, counts of closed, prereleased, awaiting and open issues, when it
+closes) and the body of the planning-views issue (`-views`, default
+[#722](https://github.com/lcorneliussen/taba/issues/722); `0` skips it) are
+filled from templates in `templates.go`. The default `-views` applies only to
+this repository; elsewhere pass the number. The issue must be open and titled
+"Planning views". A stable release points the views at the next open version
+milestone. Anyone editing either text by hand loses the edit at the next
+release.
+
+What it never does: create or delete milestones, move an issue that already
+has a milestone, set a milestone on a `planning:human` issue, close or reopen
+an issue, change an open issue other than the planning views, or touch
+other `internal-tooling` issues, planning labels or claim records. It lists each issue
+it would otherwise update but leaves alone, with the reason. Issues whose work
+the tag does not contain are not part of the update. Reasons cite the numbered expectations of
+[#709](https://github.com/lcorneliussen/taba/issues/709), which the lint table
+below also lists.
+
+**Applying.** `-apply` refuses `-snapshot`. It takes a fresh snapshot, checks
+every release tag in the checkout against the forge's tags (a local-only tag
+is ignored; a tag that points elsewhere stops the run) and plans again. The
+plan has a `digest`: with `-expect DIGEST` the run stops before any write
+unless the new plan matches the one reviewed in the dry run. Just before
+writing, it rereads each issue and milestone. An issue whose state, milestone
+or delivery and planning labels changed since the plan is left as it is. So is
+text changed by someone else, or an item under another writer's work claim:
+an active or expired lease of `tools/ci/work_claim.py`, or a manual `Claim:`
+comment that does not end with `State: released.`. Pass each lease the caller
+holds with `-lease ID`. Every write checks its target first, so applying
+twice, or replaying an old plan, writes nothing new. The milestone and the
+planning views are written only after every issue write succeeded. If
+anything failed or was skipped, the run exits non-zero and reports each
+action's result. A rerun finishes the job.
+
+**Evidence.** Some links cannot be derived from the forge: a PR that
+implemented an issue it does not reference, or a merge commit that was never
+fetched while an equivalent commit (same change, a verified ancestor of the
+release) is. `-evidence FILE` adds them after review, each with a reason that
+the report repeats:
+
+```json
+{
+  "links": [{"issue": 48, "pulls": [149], "reason": "named by the delivery comment"}],
+  "equivalents": [{"pull": 148, "commit": "<40-character SHA>", "reason": "second parent of the absent merge, identical tree"}]
+}
+```
+
+An entry that does not hold stops the run: a PR that is not merged, an
+equivalent for a merge commit the checkout has, or a commit it lacks.
+
 ## aftermath
+
+`release-update` supersedes `aftermath`. It stays until the release workflow
+runs `release-update`.
 
 `aftermath <X.Y.Z>` lists what follows a published stable tag
 ([#712](https://github.com/lcorneliussen/taba/issues/712)). It is a dry run
@@ -229,8 +320,9 @@ exclusion names one issue or one milestone, optionally the checks it skips
 
 ## Tests
 
-`go test ./tools/forge-triage` runs against synthetic fixtures only: a fake
-forge snapshot in `testdata/forge.json`, release notes in `testdata/notes`,
-and a temporary Git repository with fixed dates and tags built by the test.
+`go test ./tools/forge-triage` runs against synthetic fixtures only: fake
+forge snapshots in `testdata/forge.json` and `testdata/release-update.json`,
+release notes in `testdata/notes`, and a temporary Git repository with fixed
+dates and tags built by the test.
 No test reaches the network. `-update` rewrites the golden files in
 `testdata/golden`.
