@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+from html.parser import HTMLParser
 
 LABEL = "internal-tooling"
 ALLOWLIST = "tools/ci/internal-tooling-paths.txt"
@@ -13,34 +14,82 @@ SPLIT = (f"Move these changes to a separate PR, or remove the {LABEL} label "
 
 LABELS = "labels(first:100){pageInfo{hasNextPage} nodes{name}}"
 PULL_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
-              "nameWithOwner pullRequest(number:$number){title body baseRefName " + LABELS +
+              "nameWithOwner pullRequest(number:$number){title bodyHTML baseRefName " + LABELS +
               " closingIssuesReferences(first:100){pageInfo{hasNextPage} "
               "nodes{number repository{nameWithOwner}}}}}}")
 ITEM_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
               "issueOrPullRequest(number:$number){__typename ... on Issue{" + LABELS + "}}}}")
 
-REFERENCE = r"(?:(?P<repo%d>[\w.-]+/[\w.-]+)?#|https://github\.com/(?P<url%d>[\w.-]+/[\w.-]+)/issues/)(?P<number%d>[1-9]\d*)\b"
-ONE = re.compile(REFERENCE % (0, 0, 0))
-ANY = re.sub(r"\?P<\w+>", "?:", ONE.pattern)
+REFERENCE = r"(?:[\w.-]+/[\w.-]+)?#[1-9]\d*\b"
+PARTS = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+)?#(?P<number>[1-9]\d*)\b")
+ISSUE_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/([1-9]\d*)\b")
 REMARK = r"\([^()\n]*\)"
-SEQUENCE = (ANY + r"(?:[ \t]*" + REMARK + r")?(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|[ \t]+)" + ANY +
-            r"(?:[ \t]*" + REMARK + ")?)*")
+SEQUENCE = (REFERENCE + r"(?:[ ]*" + REMARK + r")?(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|[ ]+)" + REFERENCE +
+            r"(?:[ ]*" + REMARK + ")?)*")
 LINK_WORD = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|references?|part\s+of|implements?|delivers?|"
     r"relate[sd]\s+to)\b", re.I)
-INLINE = re.compile(r":?\s+(" + SEQUENCE + ")", re.I)
-ITEM = r"[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?"
-LIST = re.compile(r":?\n+(" + ITEM + r"[^\n]*(?:(?:\n+" + ITEM + r"|\n+[ \t]+|\n(?!#{1,6}[ \t]))(?=\S)[^\n]*)*)")
-BULLET = re.compile("^" + ITEM + "(" + SEQUENCE + ")", re.M | re.I)
-NOT_PROSE = re.compile(r"<!--.*?(?:-->|\Z)|^(?:" + ITEM + r")?[ \t]*(```+|~~~+)[^`\n]*$.*?(?:^[ \t]*\1|\Z)|"
-                       r"^[ \t]*>[^\n]*|(?<!`)`+[^`\n]+`+", re.S | re.M)
-MARKDOWN_LINK = re.compile(r"\[([^\[\]\n]*)\]\(([^()\s]*)\)")
-EMPHASIS = re.compile(r"\*+(?=\S)|(?<=\S)\*+|(?<!\w)_+|_+(?!\w)")
+ITEM, LIST_END, GAP = "\x01", "\x02", "\x03"
+INLINE = re.compile(r":?\s+(" + SEQUENCE + ")")
+LIST = re.compile(r":?\s*" + ITEM + "([^" + LIST_END + "]*)")
+LEADING = re.compile(r"\s*(" + SEQUENCE + ")")
 TITLE_NUMBER = re.compile(r"\s*([1-9]\d*):")
 
 
 class Unverifiable(Exception):
     pass
+
+
+class Prose(HTMLParser):
+    IGNORED = ("blockquote", "code", "pre")
+    LISTS = ("ol", "ul")
+    INLINE = ("a", "b", "del", "em", "i", "img", "input", "ins", "s", "span", "strong", "sub", "sup")
+
+    def __init__(self):
+        super().__init__()
+        self.parts, self.ignored, self.lists, self.linked = [], 0, 0, False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.IGNORED:
+            self.ignored += 1
+            self.parts.append(GAP)
+        if self.ignored:
+            return
+        if tag in self.LISTS:
+            self.lists += 1
+        elif tag == "li":
+            self.parts.append(ITEM)
+        elif tag == "a":
+            issue = ISSUE_URL.match(dict(attrs).get("href") or "")
+            self.linked = bool(issue)
+            if issue:
+                self.parts.append(f"{issue[1]}#{issue[2]}")
+        elif tag not in self.INLINE:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.IGNORED:
+            self.ignored -= 1
+        elif self.ignored:
+            return
+        elif tag in self.LISTS:
+            self.lists -= 1
+            self.parts.append("\n" if self.lists else LIST_END)
+        elif tag == "a":
+            self.linked = False
+        elif tag not in self.INLINE:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.ignored and not self.linked:
+            self.parts.append(re.sub(r"[\s\x00-\x1f]+", " ", data))
+
+
+def prose(html):
+    parser = Prose()
+    parser.feed(html)
+    parser.close()
+    return "".join(parser.parts)
 
 
 def run(args, **kwargs):
@@ -131,23 +180,19 @@ def labelled(item, what):
     return LABEL in {node["name"] for node in complete(item["labels"], what, "labels")}
 
 
-def references(title, body, repo):
-    text = NOT_PROSE.sub(" ", body.replace("\r\n", "\n"))
-    text = MARKDOWN_LINK.sub(lambda link: link[1] if ONE.search(link[1]) else link[2], text)
-    text = "\n".join(line.rstrip() for line in EMPHASIS.sub("", text).split("\n"))
-    sequences, list_end = [], 0
+def references(title, html, repo):
+    text, sequences, list_end = prose(html), [title], 0
     for word in LINK_WORD.finditer(text):
         inline = INLINE.match(text, word.end())
         listed = LIST.match(text, word.end()) if not inline and word.end() >= list_end else None
         if inline:
-            sequences.append(inline[1])
+            sequences.append(re.sub(REMARK, " ", inline[1]))
         elif listed:
-            sequences += BULLET.findall(listed[1])
+            items = filter(None, map(LEADING.match, listed[1].split(ITEM)))
+            sequences += [re.sub(REMARK, " ", item[1]) for item in items]
             list_end = listed.end()
-    found = [match for sequence in sequences for match in ONE.finditer(re.sub(REMARK, " ", sequence))]
-    found += ONE.finditer(title)
-    numbers = {int(match["number0"]) for match in found
-               if (match["repo0"] or match["url0"] or repo).lower() == repo.lower()}
+    numbers = {int(match["number"]) for sequence in sequences for match in PARTS.finditer(sequence)
+               if (match["repo"] or repo).lower() == repo.lower()}
     leading = TITLE_NUMBER.match(title)
     if leading:
         numbers.add(int(leading[1]))
@@ -159,7 +204,7 @@ def read_pull(number):
     repository = query(PULL_QUERY, number, what)
     try:
         pull, repo = repository["pullRequest"], repository["nameWithOwner"]
-        linked = references(pull["title"], pull["body"] or "", repo)
+        linked = references(pull["title"], pull["bodyHTML"], repo)
         for node in complete(pull["closingIssuesReferences"], what, "closing issues"):
             if node["repository"]["nameWithOwner"].lower() == repo.lower():
                 linked.add(node["number"])
@@ -234,8 +279,8 @@ def main(argv=None):
                "base branch come from the PR, and the output matches CI. Before the PR exists, describe it with "
                f"--labelled and --issue. The allowlist is read from {POLICY}, so a PR cannot change its own "
                "policy. Linked issues are those the PR closes, those in its title, and those after words such as "
-               "Refs, Part of, Implements or Delivers in its body; quotes, code, comments and links to other repositories are ignored. "
-               "The output names the linked issues it found; check that line, because other notations are not read. "
+               "Refs, Part of, Implements or Delivers in its body as GitHub renders it; quotes, code, comments and other "
+               "repositories are ignored. The output names the linked issues it found. "
                "Exit status: 0 passed or warned, 1 failed, 2 could not verify.")
     parser.add_argument("--pr", type=int, help="read label, links and base branch from this PR")
     parser.add_argument("--labelled", action="store_true", help=f"without --pr: the PR will have the {LABEL} label")

@@ -42,8 +42,13 @@ def issue(*names, more=False):
     return {"__typename": "Issue", "labels": labels(*names, more=more)}
 
 
+def link(number, text=None, repo=REPO):
+    url = f"https://github.com/{repo}/issues/{number}"
+    return f'<a class="issue-link js-issue-link" data-url="{url}" href="{url}">{text or f"#{number}"}</a>'
+
+
 def pull(*names, title="Synthetic change", body="", closes=(), base="main", more_labels=False, more_closes=False):
-    return {"title": title, "body": body, "baseRefName": base, "labels": labels(*names, more=more_labels),
+    return {"title": title, "bodyHTML": body, "baseRefName": base, "labels": labels(*names, more=more_labels),
             "closingIssuesReferences": connection(
                 [{"number": number, "repository": {"nameWithOwner": repo}} for number, repo in closes], more_closes)}
 
@@ -202,24 +207,23 @@ class InternalToolingTest(unittest.TestCase):
     def test_linked_issue_without_the_label_fails(self):
         self.change("tools/new.py")
         items = {12: issue(LABEL), 13: issue("enhancement"), 14: {"__typename": "PullRequest"}}
-        for form in (dict(closes=[(13, REPO)]), dict(body="Refs #13"), dict(body="Part of #12, #13."),
-                     dict(body="Delivers #12 and #13"), dict(body="Refs: example/widget#13"),
-                     dict(body="Fixes https://github.com/example/widget/issues/13"),
-                     dict(body="**Refs** #13"), dict(body="**Refs:** #13"), dict(body="_Refs_ #13"),
-                     dict(body="Refs [#13](https://example.invalid/13)"),
-                     dict(body="Refs [the issue](https://github.com/example/widget/issues/13)"),
-                     dict(body="Refs:\r\n- #12\r\n- **#13** synthetic"), dict(body="Refs\n\n* #12\n* #13"),
-                     dict(body="Refs #12 (rule 4), #13"), dict(body="```span``` text\n\nRefs #13"),
-                     dict(body="Refs #12 (part of #13)"),
-                     dict(body="## Fixes\n\n- Wrong path in the report. Refs #13"),
-                     dict(body="Refs:\n- #12\n- Closes:\n- #13"),
-                     dict(body="Refs:\n1. #12\n2. #13"), dict(body="Refs:\n\n- #12\n\n- #13"),
-                     dict(body="Refs:\n- #12 with text\n  wrapped here\n- #13"),
-                     dict(body="Refs:\n- #12 with text\nwrapped here\n- #13"), dict(body="Refs:\n- #12,\n  #13"),
-                     dict(body="Refs:\n- [x] #12\n- [ ] #13"), dict(body="Refs:  \n  \n* #12  \n  \n* #13"),
-                     dict(body="> ```\n> quoted\n\nRefs #13"), dict(body="- ```\n  code\n  ```\n\nRefs #13"),
-                     dict(body="Implements #13"), dict(body="Relates to #13"),
-                     dict(title="13: Synthetic"), dict(title="#13 Synthetic"), dict(title="Synthetic (#13)")):
+        a, b = link(12), link(13)
+        bodies = (
+            f"<p>Refs {b}</p>", f"<p>Part of {a}, {b}.</p>", f"<p>Delivers {a} and {b}</p>", "<p>Refs: example/widget#13</p>",
+            f"<p>Implements {a} {b}</p>", f"<p>Relates to {a} &amp; {b}</p>", f"<p>FIXES {a},<br>\n{b}</p>",
+            f"<p><strong>Refs</strong> {b}</p>", f"<p><em>Refs:</em> {b}</p>", f"<p>Refs {link(13, 'the issue')}</p>",
+            f"<p>Refs {a} (rule 4), {b}</p>", f"<p>Refs {a} (part of {b})</p>",
+            f"<h2>Fixes</h2>\n<ul>\n<li>Wrong path in the report. Refs {b}</li>\n</ul>",
+            f"<h2>Fixes</h2>\n<p>{b}</p>",
+            f"<p>Refs:</p>\n<ul>\n<li>{a} with text</li>\n<li><strong>{b}</strong> text</li>\n</ul>",
+            f"<p>Refs</p>\n<ol>\n<li>\n<p>{a}</p>\n</li>\n<li>\n<p>{b}</p>\n</li>\n</ol>",
+            f"<p>Refs:</p>\n<ul>\n<li>{a},<br>\n{b}</li>\n</ul>",
+            f'<p>Refs:</p>\n<ul>\n<li><input type="checkbox" disabled=""> {a}</li>\n<li><input type="checkbox"> {b}</li>\n</ul>',
+            f"<p>Refs:</p>\n<ul>\n<li>{a}\n<ul>\n<li>{b}</li>\n</ul>\n</li>\n</ul>",
+            f"<p>Refs:</p>\n<ul>\n<li>\n<pre><code>Refs #12\n</code></pre>\n</li>\n<li>{b}</li>\n</ul>",
+            f"<blockquote>\n<p>quoted</p>\n</blockquote>\n<p>Refs {b}</p>")
+        for form in (dict(closes=[(13, REPO)]), dict(title="13: Synthetic"), dict(title="#13 Synthetic"),
+                     dict(title="Synthetic (#13)"), *(dict(body=body) for body in bodies)):
             with self.subTest(form=form):
                 self.forge(pr=pull(LABEL, **form), items=items)
                 code, output = self.check("--pr", "7")
@@ -229,24 +233,28 @@ class InternalToolingTest(unittest.TestCase):
     def test_links_that_do_not_count(self):
         self.change("tools/new.py")
         items = {12: issue(LABEL), 13: issue(), 14: {"__typename": "PullRequest"}}
-        body = ("Part of #12 (stacked on #14, see #13).\n\nCloses #12\n#13 stays open.\n"
-                "Closes #12\n- #13 stays open\nRefs:\n- #12, see #13\n## Next\n- #13\n\n"
-                "Refs:\n1. #12\n\nAnother paragraph.\n\n2. #13\n\n"
-                "> Refs #13\n> ```\n> Refs:\n> - #13\n> ```\n\n"
-                "- Example:\n\n      ```\n      Refs #13\n      ```\n- ~~~\n  Refs #13\n  ~~~\n\n"
-                "Refs #14\nRefs other/project#13\n`Refs #13`\n```Refs #13```\n<!-- Refs #13 -->\n```\nRefs #13\n```\n")
+        a, b = link(12), link(13)
+        body = (f"<p>Part of {a} (stacked on #14, see {b}).</p>\n<p>Closes {a}<br>\n{b} stays open.</p>\n"
+                f"<p>Closes {a}</p>\n<ul>\n<li>{b} stays open</li>\n</ul>\n"
+                f"<p>Refs:</p>\n<ul>\n<li>{a}, see {b}</li>\n</ul>\n<ul>\n<li>{b}</li>\n</ul>\n"
+                f"<p>Refs:</p>\n<ol>\n<li>{a}</li>\n</ol>\n<p>Another paragraph.</p>\n<ol>\n<li>{b}</li>\n</ol>\n"
+                f"<p>Refs #14</p>\n<p>Refs {link(13, repo='other/project')}</p>\n<p>Refs <code>#13</code></p>\n"
+                "<pre><code>Refs #13\n</code></pre>\n"
+                f"<blockquote>\n<p>Refs {b}</p>\n<pre><code>- #13\n</code></pre>\n</blockquote>\n"
+                f"<p>Refs</p>\n<blockquote>\n<p>quoted</p>\n</blockquote>\n<p>{b} is separate</p>\n"
+                f"<ul>\n<li>\n<blockquote>\n<p>Refs {b}</p>\n</blockquote>\n</li>\n</ul>")
         self.forge(pr=pull(LABEL, title="Synthetic (#7)", body=body, closes=[(13, "other/project")]), items=items)
         self.assertEqual(self.check("--pr", "7"),
                          (0, f"{LABEL}: 1 changed path(s), label present\nlinked issues: 12\nok\n"))
 
     def test_unlabelled_pull_request_does_not_depend_on_linked_issues(self):
         self.change("cmd/widget/main.go")
-        self.forge(pr=pull(body="Refs #99"), fail="items")
+        self.forge(pr=pull(body="<p>Refs #99</p>"), fail="items")
         self.assertEqual(self.check("--pr", "7")[0], 0)
 
     def test_described_change_gives_the_same_output_as_the_pull_request(self):
         self.change("tools/new.py", "cmd/widget/main.go")
-        self.forge(pr=pull(LABEL, body="Refs #12, #13"), items={12: issue(LABEL), 13: issue()})
+        self.forge(pr=pull(LABEL, body="<p>Refs #12, #13</p>"), items={12: issue(LABEL), 13: issue()})
         hosted = self.check("--pr", "7", "--head", self.git("rev-parse", "HEAD"))
         self.assertEqual(hosted[0], 1)
         self.assertEqual(self.check("--labelled", "--issue", "12", "--issue", "13"), hosted)
@@ -270,7 +278,7 @@ class InternalToolingTest(unittest.TestCase):
 
     def test_incomplete_forge_evidence_fails(self):
         self.change("tools/new.py")
-        linked = pull(LABEL, body="Refs #12")
+        linked = pull(LABEL, body="<p>Refs #12</p>")
         repository = {"nameWithOwner": REPO, "pullRequest": pull()}
         partial = json.dumps({"data": {"repository": repository}, "errors": [{"message": "synthetic"}]})
         missing = json.dumps({"data": {"repository": dict(repository, pullRequest=None)}})
