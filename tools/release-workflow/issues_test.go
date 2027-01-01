@@ -305,6 +305,35 @@ func TestIssuePlanKeepsItsDigestUnderTheReservationOfTheViewsIssue(t *testing.T)
 	}
 }
 
+func TestIssuePlanOutlivesAFailedPullRequestReport(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	r := mustRelease(t, "0.2.12-rc.1")
+	merge := f.merge(f.notesCommit(r, nil))
+	real, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	shim := "#!/bin/sh\nset -e\n\"$REAL_GO\" \"$@\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && o=\"$2\"; shift; done\nmv \"$o\" \"$o.real\"\nprintf '#!/bin/sh\\n[ \"$1\" = pr-sync ] && { echo broken >&2; exit 1; }\\nexec \"$0.real\" \"$@\"\\n' > \"$o\"\nchmod +x \"$o\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, output, err := runIssueFacts(t, f, []string{"REAL_GO=" + real, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}, r.Version, "planned", merge)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	pulls, _ := os.ReadFile(filepath.Join(out, "pulls.md"))
+	report, _ := os.ReadFile(filepath.Join(out, "report.md"))
+	claim, _ := os.ReadFile(filepath.Join(out, "claim.json"))
+	if !strings.Contains(string(pulls), "pull request report of v0.2.12-rc.1 failed") || !strings.Contains(output, "broken") {
+		t.Errorf("the failure is not reported:\n%s\n%s", pulls, output)
+	}
+	if readIssuePlan(t, out).Digest == "" || !strings.Contains(string(report), "nothing written") || len(claim) == 0 {
+		t.Errorf("the issue plan did not survive: %s\n%s", report, claim)
+	}
+}
+
 func TestIssueFactsRefuseAReleaseThatIsNotPublishedAtItsTag(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

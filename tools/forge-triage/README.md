@@ -233,10 +233,9 @@ any write if the digest differs. Before writing to a pull request it reads it
 again, with its links, the issues the change was derived from and, for a
 tooling label, its head commit, base branch and mentioned issues. It leaves the
 pull request as it is if any of them changed or another writer holds its work
-claim. The
-apply run then exits non-zero; review a new dry run to finish. Applying a plan
-twice writes nothing the second time. The dry run does not read the claims of
-pull requests.
+claim. The apply run then exits non-zero; review a new dry run to finish.
+Applying a plan twice writes nothing the second time. The dry run does not read
+the claims of pull requests.
 
 **Backfill** is a run with scope `merged`, in the same two steps.
 

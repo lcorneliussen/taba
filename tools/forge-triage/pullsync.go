@@ -368,7 +368,7 @@ func (y *pullPlanner) mergedTarget(p *Pull) (pullTarget, error) {
 		}
 	}
 	if y.s.Milestone(version) == nil {
-		return pullTarget{undecided: reason + ", but milestone " + version + " does not exist", fix: "the planner creates the milestone, or corrects the PR's; pr-sync never creates one"}, nil
+		return pullTarget{undecided: reason + ", but milestone " + version + " does not exist", fix: "the planner creates milestone " + version + ", or sets the right milestone on the PR by hand; pr-sync never creates one"}, nil
 	}
 	return pullTarget{milestone: version, reason: reason}, nil
 }

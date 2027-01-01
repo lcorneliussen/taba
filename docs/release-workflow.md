@@ -334,7 +334,8 @@ The release's pull requests get its milestone in a separate step, with its own
 digest. Publish and every **Release update** plan add a second report to the
 run summary: the pull requests the tag contains whose milestone or labels
 differ ([rules](../tools/forge-triage/README.md#pr-sync)). The digest of the
-issue plan does not cover it, and applying one leaves the other alone.
+issue plan does not cover it, and applying one leaves the other alone. If the
+report fails, the summary says so and the issue plan goes on.
 
 1. Read the report. Correct a wrong change on the forge: the linked issue, its
    milestone, or the `internal-tooling` label.
