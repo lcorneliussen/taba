@@ -2,18 +2,76 @@ name: Release
 on:
   push:
     tags: ['v*']
-permissions:
-  contents: write
-  issues: read
-  pull-requests: read
+  workflow_call:
+    inputs:
+      tag:
+        description: Existing release tag to build and publish, e.g. v0.2.12-rc.9
+        required: true
+        type: string
+      sha:
+        description: Commit the caller checked; the tag must point at it
+        required: true
+        type: string
+    secrets:
+      HOMEBREW_TAP_SSH_PRIVATE_KEY:
+        required: true
+permissions: {}
 jobs:
+  authorize:
+    permissions: {}
+    uses: ./.github/workflows/release-authorize.yml
+    with:
+      dispatch: release-publish.yml
+      push: release.yml
   release:
+    needs: authorize
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
+    concurrency:
+      group: release-tag-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      - name: Require the repository owner for this attempt
+        env:
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          [ "$ACTOR" = "$OWNER" ] && [ "$ACTOR_ID" = "$OWNER_ID" ] && [ "$TRIGGERING_ACTOR" = "$OWNER" ] ||
+            { echo "::error::Only the repository owner may run or rerun a release write"; exit 1; }
+      - name: Require a release tag from a trusted caller
+        env:
+          CALLED: ${{ github.event_name != 'push' }}
+          REF: ${{ github.ref }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Expected a vMAJOR.MINOR.PATCH semantic version tag"; exit 1; }
+          if [ "$CALLED" = true ] && [ "$REF" != refs/heads/main ]; then echo "::error::Publish a release from main, not $REF"; exit 1; fi
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Check the checkout is the tagged commit
+        env:
+          EXPECTED: ${{ inputs.sha }}
+        run: |
+          [ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" ] || { echo "::error::HEAD is not $RELEASE_TAG"; exit 1; }
+          if [ -n "$EXPECTED" ] && [ "$(git rev-parse HEAD)" != "$EXPECTED" ]; then echo "::error::$RELEASE_TAG is not the checked commit $EXPECTED"; exit 1; fi
+      - name: Refuse a release that already exists
+        if: ${{ inputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $RELEASE_TAG already exists; releases are never replaced"; exit 1
+          fi
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -24,8 +82,6 @@ jobs:
         run: bash tools/release-provenance/verify-helper.sh
       - name: Validate committed release notes
         id: notes
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           version="${RELEASE_TAG#v}"
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || { echo "Expected a vMAJOR.MINOR.PATCH semantic version tag"; exit 1; }
@@ -39,7 +95,6 @@ jobs:
       - name: Check issue states for this release (#711)
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -o pipefail
           go run ./tools/forge-triage snapshot -repo "$GITHUB_REPOSITORY" -o "$RUNNER_TEMP/snapshot.json"
@@ -62,12 +117,11 @@ jobs:
           args: release --clean --release-notes=${{ steps.notes.outputs.path }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ inputs.tag || github.ref_name }}
           HOMEBREW_TAP_SSH_PRIVATE_KEY: ${{ secrets.HOMEBREW_TAP_SSH_PRIVATE_KEY }}
       - name: Release aftermath, dry run (#712)
-        if: ${{ !contains(github.ref_name, '-') }}
+        if: ${{ !inputs.tag && !contains(github.ref_name, '-') }}
         continue-on-error: true
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -o pipefail
           go run ./tools/forge-triage aftermath -snapshot "$RUNNER_TEMP/snapshot.json" "$RELEASE_TAG" | tee -a "$GITHUB_STEP_SUMMARY"

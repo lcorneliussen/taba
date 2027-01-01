@@ -1,0 +1,234 @@
+name: Release publish
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version without the v prefix, e.g. 0.2.12-rc.9 or 0.2.12
+        required: true
+        type: string
+      sha:
+        description: Full SHA of the merged release notes commit on main
+        required: true
+        type: string
+      dry_run:
+        description: Only run the checks and print the plan; tag and publish nothing
+        required: true
+        type: boolean
+        default: true
+permissions: {}
+concurrency:
+  group: release-publish-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  authorize:
+    permissions: {}
+    uses: ./.github/workflows/release-authorize.yml
+    with:
+      dispatch: release-publish.yml
+  facts:
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Require the trusted main workflow and well-formed inputs
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          [ "$REF" = refs/heads/main ] || { echo "::error::Run release workflows from main, not $REF"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::Expected MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected the full lowercase SHA of the release notes merge"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Collect the release facts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.sha }}
+        run: bash tools/release-workflow/facts.sh "$VERSION" "$SHA" "$RUNNER_TEMP/facts"
+      - name: Check the release notes at the commit
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          go build -o "$RUNNER_TEMP/bin/release-notes" ./tools/release-notes
+          git worktree add --quiet --detach "$RUNNER_TEMP/release" "$SHA"
+          cd "$RUNNER_TEMP/release" && "$RUNNER_TEMP/bin/release-notes" check "$VERSION"
+      - name: Plan
+        id: plan
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          go run ./tools/release-workflow publish -stage facts -version "$VERSION" -sha "$SHA" -repo "$GITHUB_REPOSITORY" -main HEAD \
+            -tags "$RUNNER_TEMP/facts/tags" -runs "$RUNNER_TEMP/facts/runs.json" -pulls "$RUNNER_TEMP/facts/pulls.json" \
+            -releases "$RUNNER_TEMP/facts/releases" -comments "$RUNNER_TEMP/facts/comments.json" -threads "$RUNNER_TEMP/facts/threads.json" \
+            -merge-runs "$RUNNER_TEMP/facts/merge-runs.json" -merge-jobs "$RUNNER_TEMP/facts/merge-jobs.json" >> "$GITHUB_STEP_SUMMARY"
+          printf 'sha=%s\nversion=%s\n' "$SHA" "$VERSION" >> "$GITHUB_OUTPUT"
+
+  lifecycle:
+    needs: facts
+    permissions:
+      contents: read
+    uses: ./.github/workflows/lifecycle-check.yml
+    with:
+      ref: ${{ needs.facts.outputs.sha }}
+      version: ${{ needs.facts.outputs.version }}
+
+  ci:
+    needs: facts
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.facts.outputs.sha }}
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+
+  gate:
+    needs: [facts, lifecycle, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      release: ${{ steps.plan.outputs.release }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Collect the release facts again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.facts.outputs.version }}
+          SHA: ${{ needs.facts.outputs.sha }}
+        run: bash tools/release-workflow/facts.sh "$VERSION" "$SHA" "$RUNNER_TEMP/facts"
+      - name: Gate on the checks
+        id: plan
+        env:
+          VERSION: ${{ needs.facts.outputs.version }}
+          SHA: ${{ needs.facts.outputs.sha }}
+          LIFECYCLE: ${{ needs.lifecycle.outputs.result }}
+          LIFECYCLE_VERSION: ${{ needs.lifecycle.outputs.version }}
+          LIFECYCLE_SHA: ${{ needs.lifecycle.outputs.sha }}
+          CI: ${{ needs.ci.result }}
+        run: |
+          go run ./tools/release-workflow publish -stage gate -version "$VERSION" -sha "$SHA" -repo "$GITHUB_REPOSITORY" -main HEAD \
+            -tags "$RUNNER_TEMP/facts/tags" -runs "$RUNNER_TEMP/facts/runs.json" -pulls "$RUNNER_TEMP/facts/pulls.json" \
+            -releases "$RUNNER_TEMP/facts/releases" -comments "$RUNNER_TEMP/facts/comments.json" -threads "$RUNNER_TEMP/facts/threads.json" \
+            -merge-runs "$RUNNER_TEMP/facts/merge-runs.json" -merge-jobs "$RUNNER_TEMP/facts/merge-jobs.json" -ci "$CI" \
+            -lifecycle "$LIFECYCLE" -lifecycle-version "$LIFECYCLE_VERSION" -lifecycle-sha "$LIFECYCLE_SHA" -json "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "action=$(jq -r .action "$RUNNER_TEMP/plan.json")"
+            echo "release=$(jq -r .release "$RUNNER_TEMP/plan.json")"
+            echo "tag=$(jq -r .tag "$RUNNER_TEMP/plan.json")"
+          } >> "$GITHUB_OUTPUT"
+
+  tag:
+    needs: [facts, gate]
+    if: ${{ !inputs.dry_run && needs.gate.outputs.action == 'create' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Require the repository owner for this attempt
+        env:
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          [ "$ACTOR" = "$OWNER" ] && [ "$ACTOR_ID" = "$OWNER_ID" ] && [ "$TRIGGERING_ACTOR" = "$OWNER" ] ||
+            { echo "::error::Only the repository owner may run or rerun a release write"; exit 1; }
+      - name: Create the tag at the checked commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          SHA: ${{ needs.facts.outputs.sha }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::Unexpected tag"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Unexpected commit"; exit 1; }
+          if gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" >/dev/null; then
+            echo "Created $TAG at $SHA" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')"; then
+            echo "::error::Could not create $TAG at $SHA, and the tag cannot be read; check the token's access to tags and rerun"; exit 1
+          fi
+          [ "$existing" = "commit $SHA" ] || { echo "::error::$TAG already exists as $existing, not at $SHA; tags are never moved"; exit 1; }
+          echo "$TAG already points at $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: [facts, gate, tag]
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.gate.result == 'success' && needs.gate.outputs.release == 'publish' &&
+      (needs.tag.result == 'success' || (needs.tag.result == 'skipped' && needs.gate.outputs.action == 'exists')) }}
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.gate.outputs.tag }}
+      sha: ${{ needs.facts.outputs.sha }}
+    secrets:
+      HOMEBREW_TAP_SSH_PRIVATE_KEY: ${{ secrets.HOMEBREW_TAP_SSH_PRIVATE_KEY }}
+
+  issue-plan:
+    needs: [facts, gate, publish]
+    if: >-
+      ${{ !cancelled() && needs.gate.result == 'success' && (needs.publish.result == 'success' ||
+      (needs.publish.result == 'skipped' && (inputs.dry_run || needs.gate.outputs.release == 'published'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Plan the issue and milestone update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.facts.outputs.version }}
+          SHA: ${{ needs.facts.outputs.sha }}
+          PLANNED: ${{ inputs.dry_run && needs.gate.outputs.release == 'publish' }}
+        run: |
+          mode=published
+          if [ "$PLANNED" = true ]; then mode=planned; fi
+          bash tools/release-workflow/issues.sh "$VERSION" "$mode" "$RUNNER_TEMP/issues" "$SHA"
+          go run ./tools/release-workflow issues -version "$VERSION" -repo "$GITHUB_REPOSITORY" -planned="$PLANNED" \
+            -plan "$RUNNER_TEMP/issues/plan.json" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/issues/report.md" >> "$GITHUB_STEP_SUMMARY"

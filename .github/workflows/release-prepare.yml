@@ -1,0 +1,192 @@
+name: Release prepare
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Release kind
+        required: true
+        type: choice
+        options: [rc, stable]
+      version:
+        description: Version without the v prefix, e.g. 0.2.12-rc.9 or 0.2.12
+        required: true
+        type: string
+      cutoff:
+        description: Full SHA of the cutoff commit on main; it must have a CI push run, and every one must be green
+        required: true
+        type: string
+      dry_run:
+        description: Only print the plan; write nothing
+        required: true
+        type: boolean
+        default: true
+permissions: {}
+concurrency:
+  group: release-prepare-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  authorize:
+    permissions: {}
+    uses: ./.github/workflows/release-authorize.yml
+    with:
+      dispatch: release-prepare.yml
+  plan:
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      tree: ${{ steps.plan.outputs.tree }}
+    steps:
+      - name: Require the trusted main workflow and well-formed inputs
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+          CUTOFF: ${{ inputs.cutoff }}
+        run: |
+          [ "$REF" = refs/heads/main ] || { echo "::error::Run release workflows from main, not $REF"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::Expected MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N"; exit 1; }
+          [[ "$CUTOFF" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected the full lowercase SHA of the cutoff"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Collect the release facts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CUTOFF: ${{ inputs.cutoff }}
+        run: |
+          bash tools/release-workflow/facts.sh "$VERSION" "$CUTOFF" "$RUNNER_TEMP/facts"
+          branch=
+          if [ -n "$(git ls-remote origin "refs/heads/release/$VERSION")" ]; then
+            git fetch --quiet --no-tags origin "refs/heads/release/$VERSION"
+            branch="$(git rev-parse FETCH_HEAD)"
+          fi
+          echo "$branch" > "$RUNNER_TEMP/facts/branch"
+      - name: Assemble the release notes at the cutoff
+        env:
+          VERSION: ${{ inputs.version }}
+          CUTOFF: ${{ inputs.cutoff }}
+        run: |
+          go build -o "$RUNNER_TEMP/bin/release-notes" ./tools/release-notes
+          go build -o "$RUNNER_TEMP/bin/release-workflow" ./tools/release-workflow
+          git worktree add --quiet --detach "$RUNNER_TEMP/cutoff" "$CUTOFF"
+          cd "$RUNNER_TEMP/cutoff"
+          "$RUNNER_TEMP/bin/release-notes" cut "$VERSION"
+          git add -A internal/taba/release-notes
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --no-verify -m "Release notes for $VERSION"
+          git branch release-notes-candidate HEAD
+          mkdir -p "$RUNNER_TEMP/notes"
+          git bundle create "$RUNNER_TEMP/notes/notes.bundle" release-notes-candidate "^$CUTOFF"
+      - name: Plan
+        id: plan
+        env:
+          KIND: ${{ inputs.kind }}
+          VERSION: ${{ inputs.version }}
+          CUTOFF: ${{ inputs.cutoff }}
+        run: |
+          candidate="$(git -C "$RUNNER_TEMP/cutoff" rev-parse HEAD)"
+          "$RUNNER_TEMP/bin/release-workflow" prepare -kind "$KIND" -version "$VERSION" -cutoff "$CUTOFF" -repo "$GITHUB_REPOSITORY" \
+            -main HEAD -tags "$RUNNER_TEMP/facts/tags" -runs "$RUNNER_TEMP/facts/runs.json" -pulls "$RUNNER_TEMP/facts/pulls.json" \
+            -candidate "$candidate" -branch "$(cat "$RUNNER_TEMP/facts/branch")" \
+            -json "$RUNNER_TEMP/notes/plan.json" -body "$RUNNER_TEMP/notes/body.md" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo
+            echo "<details><summary>Assembled notes</summary>"
+            echo
+            cat "$RUNNER_TEMP/cutoff/internal/taba/release-notes/$VERSION.md"
+            echo
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "action=$(jq -r .action "$RUNNER_TEMP/notes/plan.json")"
+            echo "tree=$(jq -r .notes_tree "$RUNNER_TEMP/notes/plan.json")"
+            echo "candidate=$candidate"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-notes-${{ inputs.version }}
+          path: ${{ runner.temp }}/notes
+          if-no-files-found: error
+          retention-days: 7
+
+  pull-request:
+    needs: plan
+    if: ${{ !inputs.dry_run && (needs.plan.outputs.action == 'create' || needs.plan.outputs.action == 'open-pr') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Require the repository owner for this attempt
+        env:
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          [ "$ACTOR" = "$OWNER" ] && [ "$ACTOR_ID" = "$OWNER_ID" ] && [ "$TRIGGERING_ACTOR" = "$OWNER" ] ||
+            { echo "::error::Only the repository owner may run or rerun a release write"; exit 1; }
+      - name: Require the planned values
+        env:
+          VERSION: ${{ inputs.version }}
+          CUTOFF: ${{ inputs.cutoff }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          TREE: ${{ needs.plan.outputs.tree }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::Unexpected version"; exit 1; }
+          for value in "$CUTOFF" "$CANDIDATE" "$TREE"; do
+            [[ "$value" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Unexpected object name"; exit 1; }
+          done
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.cutoff }}
+          fetch-depth: 1
+          persist-credentials: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-notes-${{ inputs.version }}
+          path: ${{ runner.temp }}/notes
+      - name: Push the planned notes commit
+        if: ${{ needs.plan.outputs.action == 'create' }}
+        env:
+          VERSION: ${{ inputs.version }}
+          CUTOFF: ${{ inputs.cutoff }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          TREE: ${{ needs.plan.outputs.tree }}
+        run: |
+          git fetch --quiet --no-tags "$RUNNER_TEMP/notes/notes.bundle" release-notes-candidate
+          [ "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE" ] || { echo "::error::The bundle does not hold the planned commit"; exit 1; }
+          [ "$(git rev-parse "$CANDIDATE^{tree}")" = "$TREE" ] || { echo "::error::The planned commit has another tree"; exit 1; }
+          [ "$(git rev-list --parents -n 1 "$CANDIDATE")" = "$CANDIDATE $CUTOFF" ] || { echo "::error::The planned commit is not on top of the cutoff"; exit 1; }
+          git push origin "$CANDIDATE:refs/heads/release/$VERSION"
+      - name: Open the release notes pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          open="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "release/$VERSION" --base main --state open --json url --jq '.[0].url // ""')"
+          if [ -n "$open" ]; then
+            echo "Release notes pull request already open: $open" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "release/$VERSION" \
+            --title "Release notes for $VERSION" --body-file "$RUNNER_TEMP/notes/body.md")"; then
+            echo "::error::Could not open the pull request; open it from release/$VERSION by hand and rerun to confirm"
+            echo "Open the pull request by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...release/$VERSION" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Opened $url" >> "$GITHUB_STEP_SUMMARY"

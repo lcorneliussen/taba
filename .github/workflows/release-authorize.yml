@@ -1,0 +1,52 @@
+name: Release authorization
+on:
+  workflow_call:
+    inputs:
+      dispatch:
+        description: Workflow file that the repository owner starts by hand from main
+        required: true
+        type: string
+      push:
+        description: Workflow file that a release tag pushed by the repository owner starts; empty allows no push
+        required: false
+        type: string
+        default: ''
+permissions: {}
+jobs:
+  owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the repository owner on the canonical repository
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          DISPATCH: ${{ inputs.dispatch }}
+          PUSH: ${{ inputs.push }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$REPOSITORY" = lcorneliussen/taba ] && [ "$REPOSITORY_ID" = 1395108646 ] && [ "$OWNER" = lcorneliussen ] && [ "$OWNER_ID" = 124608 ] ||
+            fail "Release workflows run only in the canonical repository"
+          [ "$ACTOR" = "$OWNER" ] && [ "$ACTOR_ID" = "$OWNER_ID" ] || fail "Only the repository owner may start a release workflow"
+          [ "$TRIGGERING_ACTOR" = "$OWNER" ] || fail "Only the repository owner may rerun a release workflow"
+          case "$EVENT" in
+            workflow_dispatch)
+              [[ "$DISPATCH" =~ ^release-[a-z]+\.yml$ ]] && [ "$REF" = refs/heads/main ] &&
+                [ "$WORKFLOW_REF" = "$REPOSITORY/.github/workflows/$DISPATCH@refs/heads/main" ] ||
+                fail "Start $DISPATCH by hand from main" ;;
+            push)
+              [ "$PUSH" = release.yml ] && [[ "$REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] &&
+                [ "$WORKFLOW_REF" = "$REPOSITORY/.github/workflows/$PUSH@$REF" ] ||
+                fail "Only a pushed release tag starts $PUSH" ;;
+            *)
+              fail "Release workflows do not run on $EVENT" ;;
+          esac

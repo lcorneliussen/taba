@@ -1,0 +1,140 @@
+name: Release update
+run-name: Release update ${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published version without the v prefix, e.g. 0.2.12-rc.9 or 0.2.12
+        required: true
+        type: string
+      digest:
+        description: Digest of the dry run you reviewed; required to write, optional for a dry run
+        required: false
+        type: string
+        default: ''
+      lease:
+        description: Lease ID of the repository owner's active edit reservation on the planning-views issue. Check that nobody else is writing, then reserve it with work_claim.py OWNER/REPO NUMBER edit --checked-owner --apply; required to write that issue
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: Only plan the issue and milestone update; write nothing
+        required: true
+        type: boolean
+        default: true
+permissions: {}
+concurrency:
+  group: release-update
+  cancel-in-progress: false
+jobs:
+  authorize:
+    permissions: {}
+    uses: ./.github/workflows/release-authorize.yml
+    with:
+      dispatch: release-update.yml
+  plan:
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+    steps:
+      - name: Require the trusted main workflow and well-formed inputs
+        env:
+          REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
+          LEASE: ${{ inputs.lease }}
+          LIVE: ${{ !inputs.dry_run }}
+        run: |
+          [ "$REF" = refs/heads/main ] || { echo "::error::Run release workflows from main, not $REF"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::Expected MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N"; exit 1; }
+          [[ "$DIGEST" =~ ^([0-9a-f]{64})?$ ]] || { echo "::error::Expected the 64-character digest of a reviewed dry run, or nothing for a dry run"; exit 1; }
+          [[ "$LEASE" =~ ^([1-9][0-9]{0,18})?$ ]] || { echo "::error::Expected the lease ID of an edit reservation, or nothing"; exit 1; }
+          if [ "$LIVE" = true ] && [ -z "$DIGEST" ]; then echo "::error::Nothing was written: give the digest of the dry run you reviewed"; exit 1; fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+      - name: Plan the issue and milestone update
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
+          LEASE: ${{ inputs.lease }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          LIVE: ${{ !inputs.dry_run }}
+        run: |
+          bash tools/release-workflow/issues.sh "$VERSION" published "$RUNNER_TEMP/issues" "" "$LEASE"
+          status=0
+          go run ./tools/release-workflow issues -version "$VERSION" -repo "$GITHUB_REPOSITORY" -digest "$DIGEST" -live="$LIVE" \
+            -plan "$RUNNER_TEMP/issues/plan.json" -claim "$RUNNER_TEMP/issues/claim.json" -lease "$LEASE" -owner-id "$OWNER_ID" \
+            -json "$RUNNER_TEMP/decision.json" >> "$GITHUB_STEP_SUMMARY" || status=$?
+          cat "$RUNNER_TEMP/issues/report.md" >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" = 0 ] || exit "$status"
+          echo "action=$(jq -r .action "$RUNNER_TEMP/decision.json")" >> "$GITHUB_OUTPUT"
+
+  apply:
+    needs: plan
+    if: ${{ !inputs.dry_run && needs.plan.outputs.action == 'apply' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Require the repository owner for this attempt
+        env:
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          [ "$ACTOR" = "$OWNER" ] && [ "$ACTOR_ID" = "$OWNER_ID" ] && [ "$TRIGGERING_ACTOR" = "$OWNER" ] ||
+            { echo "::error::Only the repository owner may run or rerun a release write"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check the reviewed plan and the reservation again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
+          LEASE: ${{ inputs.lease }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          bash tools/release-workflow/issues.sh "$VERSION" published "$RUNNER_TEMP/issues" "" "$LEASE"
+          go run ./tools/release-workflow issues -version "$VERSION" -repo "$GITHUB_REPOSITORY" -digest "$DIGEST" -live \
+            -plan "$RUNNER_TEMP/issues/plan.json" -claim "$RUNNER_TEMP/issues/claim.json" -lease "$LEASE" -owner-id "$OWNER_ID"
+      - name: Apply the reviewed plan
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
+          LEASE: ${{ inputs.lease }}
+        run: |
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Nothing was written: no reviewed digest"; exit 1; }
+          update=("$RUNNER_TEMP/issues/forge-triage" release-update -apply -expect "$DIGEST" -repo "$GITHUB_REPOSITORY")
+          if [ -n "$LEASE" ]; then update+=(-lease "$LEASE"); fi
+          if ! "${update[@]}" "v$VERSION" >> "$GITHUB_STEP_SUMMARY"; then
+            echo "::error::The update is refused or incomplete; the summary and log say what was written. Start a new dry run of the release update, review it and apply its digest"; exit 1
+          fi
