@@ -210,6 +210,9 @@ class InternalToolingTest(unittest.TestCase):
                      dict(body="Refs [the issue](https://github.com/example/widget/issues/13)"),
                      dict(body="Refs:\r\n- #12\r\n- **#13** synthetic"), dict(body="Refs\n\n* #12\n* #13"),
                      dict(body="Refs #12 (rule 4), #13"), dict(body="```span``` text\n\nRefs #13"),
+                     dict(body="Refs #12 (part of #13)"),
+                     dict(body="## Fixes\n\n- Wrong path in the report. Refs #13"),
+                     dict(body="Refs:\n- #12\n- Closes:\n- #13"),
                      dict(body="Implements #13"), dict(body="Relates to #13"),
                      dict(title="13: Synthetic"), dict(title="#13 Synthetic"), dict(title="Synthetic (#13)")):
             with self.subTest(form=form):

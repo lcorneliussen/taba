@@ -25,10 +25,11 @@ ANY = re.sub(r"\?P<\w+>", "?:", ONE.pattern)
 REMARK = r"\([^()\n]*\)"
 SEQUENCE = (ANY + r"(?:[ \t]*" + REMARK + r")?(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|[ \t]+)" + ANY +
             r"(?:[ \t]*" + REMARK + ")?)*")
-LINKED = re.compile(
+LINK_WORD = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|references?|part\s+of|implements?|delivers?|"
-    r"relate[sd]\s+to)\b(?::?\s+(?P<inline>" + SEQUENCE + r")|:?[ \t]*\n\s*(?P<list>[-*+][ \t][^\n]*"
-    r"(?:\n[ \t]*[-*+][ \t][^\n]*)*))", re.I)
+    r"relate[sd]\s+to)\b", re.I)
+INLINE = re.compile(r":?\s+(" + SEQUENCE + ")", re.I)
+LIST = re.compile(r":?[ \t]*\n\s*([-*+][ \t][^\n]*(?:\n[ \t]*[-*+][ \t][^\n]*)*)")
 BULLET = re.compile(r"^[ \t]*[-*+][ \t]+(" + SEQUENCE + ")", re.M | re.I)
 NOT_PROSE = re.compile(r"<!--.*?(?:-->|\Z)|^ {0,3}(```+|~~~+)[^`\n]*$.*?(?:^ {0,3}\1|\Z)|(?<!`)`+[^`\n]+`+", re.S | re.M)
 MARKDOWN_LINK = re.compile(r"\[([^\[\]\n]*)\]\(([^()\s]*)\)")
@@ -131,9 +132,16 @@ def labelled(item, what):
 def references(title, body, repo):
     text = NOT_PROSE.sub(" ", body.replace("\r\n", "\n"))
     text = MARKDOWN_LINK.sub(lambda link: link[1] if ONE.search(link[1]) else link[2], text)
-    sequences = []
-    for linked in LINKED.finditer(EMPHASIS.sub("", text)):
-        sequences += [linked["inline"]] if linked["inline"] else BULLET.findall(linked["list"])
+    text = EMPHASIS.sub("", text)
+    sequences, list_end = [], 0
+    for word in LINK_WORD.finditer(text):
+        inline = INLINE.match(text, word.end())
+        listed = LIST.match(text, word.end()) if not inline and word.end() >= list_end else None
+        if inline:
+            sequences.append(inline[1])
+        elif listed:
+            sequences += BULLET.findall(listed[1])
+            list_end = listed.end()
     found = [match for sequence in sequences for match in ONE.finditer(re.sub(REMARK, " ", sequence))]
     found += ONE.finditer(title)
     numbers = {int(match["number0"]) for match in found
