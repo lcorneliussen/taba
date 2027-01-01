@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("internal_tooling.py")
 ALLOWLIST = "tools/ci/internal-tooling-paths.txt"
@@ -20,6 +22,8 @@ assert sys.argv[1:3] == ["api", "graphql"] and args["query"].startswith("query("
 kind = "pulls" if "pullRequest(number" in args["query"] else "items"
 if state.get("fail") == kind or args["number"] not in state[kind]:
     sys.exit("synthetic failure")
+if "raw" in state:
+    sys.exit(print(state["raw"]))
 value = state[kind][args["number"]]
 name = "pullRequest" if kind == "pulls" else "issueOrPullRequest"
 print(json.dumps({{"data": {{"repository": {{"nameWithOwner": "example/widget", name: value}}}}}}))
@@ -135,7 +139,8 @@ class InternalToolingTest(unittest.TestCase):
         self.change("cmd/widget/main.go")
         code, output = self.check("--labelled")
         self.assertEqual(code, 1)
-        self.assertIn(f"- cmd/widget/main.go\n- {ALLOWLIST}\n", output)
+        self.assertIn("2 changed path(s) outside the tooling allowlist; the allowlist itself can never change "
+                      f"under the internal-tooling label\n- cmd/widget/main.go\n- {ALLOWLIST}\n", output)
         self.assertEqual(self.check(), (0, f"{LABEL}: 2 changed path(s), label absent\nok\n"))
 
     def test_allowlist_edit_alone_is_not_tooling_only(self):
@@ -200,6 +205,12 @@ class InternalToolingTest(unittest.TestCase):
         for form in (dict(closes=[(13, REPO)]), dict(body="Refs #13"), dict(body="Part of #12, #13."),
                      dict(body="Delivers #12 and #13"), dict(body="Refs: example/widget#13"),
                      dict(body="Fixes https://github.com/example/widget/issues/13"),
+                     dict(body="**Refs** #13"), dict(body="**Refs:** #13"), dict(body="_Refs_ #13"),
+                     dict(body="Refs [#13](https://example.invalid/13)"),
+                     dict(body="Refs [the issue](https://github.com/example/widget/issues/13)"),
+                     dict(body="Refs:\r\n- #12\r\n- **#13** synthetic"), dict(body="Refs\n\n* #12\n* #13"),
+                     dict(body="Refs #12 (rule 4), #13"), dict(body="```span``` text\n\nRefs #13"),
+                     dict(body="Implements #13"), dict(body="Relates to #13"),
                      dict(title="13: Synthetic"), dict(title="#13 Synthetic"), dict(title="Synthetic (#13)")):
             with self.subTest(form=form):
                 self.forge(pr=pull(LABEL, **form), items=items)
@@ -211,7 +222,8 @@ class InternalToolingTest(unittest.TestCase):
         self.change("tools/new.py")
         items = {12: issue(LABEL), 13: issue(), 14: {"__typename": "PullRequest"}}
         body = ("Part of #12 (stacked on #14, see #13).\n\nCloses #12\n#13 stays open.\n"
-                "Refs #14\nRefs other/project#13\n`Refs #13`\n<!-- Refs #13 -->\n```\nRefs #13\n```\n")
+                "Closes #12\n- #13 stays open\nRefs:\n- #12, see #13\n"
+                "Refs #14\nRefs other/project#13\n`Refs #13`\n```Refs #13```\n<!-- Refs #13 -->\n```\nRefs #13\n```\n")
         self.forge(pr=pull(LABEL, title="Synthetic (#7)", body=body, closes=[(13, "other/project")]), items=items)
         self.assertEqual(self.check("--pr", "7"),
                          (0, f"{LABEL}: 1 changed path(s), label present\nlinked issues: 12\nok\n"))
@@ -248,16 +260,33 @@ class InternalToolingTest(unittest.TestCase):
     def test_incomplete_forge_evidence_fails(self):
         self.change("tools/new.py")
         linked = pull(LABEL, body="Refs #12")
+        repository = {"nameWithOwner": REPO, "pullRequest": pull()}
+        partial = json.dumps({"data": {"repository": repository}, "errors": [{"message": "synthetic"}]})
+        missing = json.dumps({"data": {"repository": dict(repository, pullRequest=None)}})
         for state, reason in ((dict(), "could not read PR 7"),
-                              (dict(pr=pull(more_labels=True)), "PR 7 has more entries"),
-                              (dict(pr=pull(LABEL, more_closes=True)), "PR 7 has more entries"),
+                              (dict(pr=pull(more_labels=True)), "PR 7 has more than 100 labels"),
+                              (dict(pr=pull(LABEL, more_closes=True)), "PR 7 has more than 100 closing issues"),
                               (dict(pr=linked), "could not read linked item 12"),
                               (dict(pr=linked, items={12: None}), "incomplete answer for linked item 12"),
                               (dict(pr=linked, items={12: {"__typename": "Other"}}), "incomplete answer"),
-                              (dict(pr=linked, items={12: issue(more=True)}), "linked item 12 has more entries")):
+                              (dict(pr=linked, items={12: issue(more=True)}), "linked item 12 has more than 100 labels"),
+                              (dict(pr=linked, raw="not json"), "incomplete answer for PR 7"),
+                              (dict(pr=linked, raw=partial), "incomplete answer for PR 7"),
+                              (dict(pr=linked, raw=missing), "incomplete answer for PR 7")):
             with self.subTest(reason=reason):
                 self.forge(**state)
                 self.assertUnverifiable(reason, "--pr", "7")
+
+    def test_missing_or_hanging_tool_fails(self):
+        spec = importlib.util.spec_from_file_location("internal_tooling", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            spec.loader.exec_module(module)
+        for error, reason in ((FileNotFoundError(), "gh is not installed"),
+                              (subprocess.TimeoutExpired("gh", 60), "gh did not answer within 60 seconds")):
+            with self.subTest(reason=reason), mock.patch.object(module.subprocess, "run", side_effect=error):
+                with self.assertRaisesRegex(module.Unverifiable, reason):
+                    module.read_pull(7)
 
     def test_incomplete_git_evidence_fails(self):
         self.change("tools/new.py")

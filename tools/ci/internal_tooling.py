@@ -22,10 +22,17 @@ ITEM_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner
 REFERENCE = r"(?:(?P<repo%d>[\w.-]+/[\w.-]+)?#|https://github\.com/(?P<url%d>[\w.-]+/[\w.-]+)/issues/)(?P<number%d>[1-9]\d*)\b"
 ONE = re.compile(REFERENCE % (0, 0, 0))
 ANY = re.sub(r"\?P<\w+>", "?:", ONE.pattern)
+REMARK = r"\([^()\n]*\)"
+SEQUENCE = (ANY + r"(?:[ \t]*" + REMARK + r")?(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|[ \t]+)" + ANY +
+            r"(?:[ \t]*" + REMARK + ")?)*")
 LINKED = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|references?|part\s+of|implements?|delivers?|"
-    r"relate[sd]\s+to)\b:?\s+(" + ANY + r"(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|[ \t]+)" + ANY + ")*)", re.I)
-NOT_PROSE = re.compile(r"<!--.*?(?:-->|\Z)|^ {0,3}(```+|~~~+).*?(?:^ {0,3}\1|\Z)|`[^`\n]*`", re.S | re.M)
+    r"relate[sd]\s+to)\b(?::?\s+(?P<inline>" + SEQUENCE + r")|:?[ \t]*\n\s*(?P<list>[-*+][ \t][^\n]*"
+    r"(?:\n[ \t]*[-*+][ \t][^\n]*)*))", re.I)
+BULLET = re.compile(r"^[ \t]*[-*+][ \t]+(" + SEQUENCE + ")", re.M | re.I)
+NOT_PROSE = re.compile(r"<!--.*?(?:-->|\Z)|^ {0,3}(```+|~~~+)[^`\n]*$.*?(?:^ {0,3}\1|\Z)|(?<!`)`+[^`\n]+`+", re.S | re.M)
+MARKDOWN_LINK = re.compile(r"\[([^\[\]\n]*)\]\(([^()\s]*)\)")
+EMPHASIS = re.compile(r"\*+(?=\S)|(?<=\S)\*+|(?<!\w)_+|_+(?!\w)")
 TITLE_NUMBER = re.compile(r"\s*([1-9]\d*):")
 
 
@@ -63,7 +70,8 @@ def commit(name, revision):
 def read_allowlist(revision):
     result = git("cat-file", "blob", f"{commit('policy', revision)}:{ALLOWLIST}")
     if result.returncode:
-        raise Unverifiable(f"the policy revision has no readable {ALLOWLIST}")
+        raise Unverifiable(f"{display(revision.encode())} has no readable {ALLOWLIST}; "
+                           "run git fetch origin, or pass --policy")
     exact, prefixes = set(), []
     for line in result.stdout.splitlines():
         path = line[:-3] if line.endswith(b"/**") else line
@@ -96,11 +104,11 @@ def changed_paths(base_revision, head_revision):
     return sorted(path for path in result.stdout.split(b"\0") if path)
 
 
-def query(text, number, what):
+def query(text, number, what, hint="check the number, gh auth status and your network"):
     result = run(["gh", "api", "graphql", "-f", "query=" + text, "-F", "owner={owner}",
                   "-F", "name={repo}", "-F", f"number={number}"])
     if result.returncode:
-        raise Unverifiable(f"could not read {what}; check the number, gh auth status and your network")
+        raise Unverifiable(f"could not read {what}; {hint}")
     try:
         answer = json.loads(result.stdout)
         if answer.get("errors"):
@@ -110,19 +118,23 @@ def query(text, number, what):
         raise Unverifiable(f"GitHub returned an incomplete answer for {what}") from error
 
 
-def complete(connection, what):
+def complete(connection, what, entries):
     if connection["pageInfo"]["hasNextPage"]:
-        raise Unverifiable(f"{what} has more entries than one page")
+        raise Unverifiable(f"{what} has more than 100 {entries}, and only the first 100 are read; remove some")
     return connection["nodes"]
 
 
 def labelled(item, what):
-    return LABEL in {node["name"] for node in complete(item["labels"], what)}
+    return LABEL in {node["name"] for node in complete(item["labels"], what, "labels")}
 
 
 def references(title, body, repo):
-    text = NOT_PROSE.sub(" ", body)
-    found = [match for linked in LINKED.finditer(text) for match in ONE.finditer(linked.group(1))]
+    text = NOT_PROSE.sub(" ", body.replace("\r\n", "\n"))
+    text = MARKDOWN_LINK.sub(lambda link: link[1] if ONE.search(link[1]) else link[2], text)
+    sequences = []
+    for linked in LINKED.finditer(EMPHASIS.sub("", text)):
+        sequences += [linked["inline"]] if linked["inline"] else BULLET.findall(linked["list"])
+    found = [match for sequence in sequences for match in ONE.finditer(re.sub(REMARK, " ", sequence))]
     found += ONE.finditer(title)
     numbers = {int(match["number0"]) for match in found
                if (match["repo0"] or match["url0"] or repo).lower() == repo.lower()}
@@ -138,7 +150,7 @@ def read_pull(number):
     try:
         pull, repo = repository["pullRequest"], repository["nameWithOwner"]
         linked = references(pull["title"], pull["body"] or "", repo)
-        for node in complete(pull["closingIssuesReferences"], what):
+        for node in complete(pull["closingIssuesReferences"], what, "closing issues"):
             if node["repository"]["nameWithOwner"].lower() == repo.lower():
                 linked.add(node["number"])
         linked.discard(number)
@@ -151,7 +163,8 @@ def read_issues(numbers):
     issues = {}
     for number in sorted(numbers):
         what = f"linked item {number}"
-        repository = query(ITEM_QUERY, number, what)
+        repository = query(ITEM_QUERY, number, what, "the number comes from the PR's title, body or closing links, or "
+                           "from --issue; correct it, or check gh auth status and your network")
         try:
             item = repository["issueOrPullRequest"]
             if item["__typename"] == "Issue":
@@ -167,9 +180,12 @@ def evaluate(paths, allowed, label, issues):
     outside = [path for path in paths if not allowed(path)]
     findings = []
     if label and outside:
+        message = f"{len(outside)} changed path(s) outside the tooling allowlist"
+        if ALLOWLIST.encode() in outside:
+            message += f"; the allowlist itself can never change under the {LABEL} label"
         findings.append(dict(check="paths", rule="14", severity="error", items=[display(p) for p in outside],
                              expected="only paths in the tooling allowlist",
-                             message=f"{len(outside)} changed path(s) outside the tooling allowlist", fix=SPLIT))
+                             message=message, fix=SPLIT))
     unlabelled = [number for number in sorted(issues) if not issues[number]]
     if label and unlabelled:
         findings.append(dict(check="linked-issues", rule="14", severity="error",
