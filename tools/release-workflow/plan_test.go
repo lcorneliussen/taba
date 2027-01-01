@@ -125,7 +125,7 @@ func TestPrepareRefuses(t *testing.T) {
 		"no kind":          {prepareCase{version: "0.2.12", tags: base}, "-kind is required"},
 		"red CI":           {prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs(ciRun(1, f.cutoff, "completed", "failure"))}, "concluded failure"},
 		"CI of another":    {prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs(ciRun(1, offMain, "completed", "success"))}, "no .github"},
-		"cutoff off main":  {prepareCase{version: "0.2.12", kind: "stable", tags: base, cutoff: offMain}, "is not on refs/remotes/origin/main"},
+		"cutoff off main":  {prepareCase{version: "0.2.12", kind: "stable", tags: base, cutoff: offMain}, "is not on main"},
 		"code in notes":    {prepareCase{version: "0.2.12", kind: "stable", tags: base, extra: map[string]string{"main.go": "package evil\n"}}, "may only add"},
 		"branch differs":   {prepareCase{version: "0.2.12", kind: "stable", tags: base, branch: other}, "differs from the prepared notes"},
 		"branch not a sha": {prepareCase{version: "0.2.12", kind: "stable", tags: base, branch: "main"}, "not a full lowercase SHA"},
@@ -253,7 +253,7 @@ func TestPublishRefuses(t *testing.T) {
 		"no pull request":        {publishCase{sha: merge, tags: tags, pulls: []map[string]any{}}, "was merged into main"},
 		"stale review record":    {publishCase{sha: merge, tags: tags, pulls: pulls, comments: staleRecord}, "not its final commit"},
 		"unresolved thread":      {publishCase{sha: merge, tags: tags, pulls: pulls, threads: &unresolved}, "unresolved review threads"},
-		"merged another head":    {publishCase{sha: merge, tags: tags, pulls: otherHead, comments: []IssueComment{comment(recordLine(f.cutoff, "pass", 0), "OWNER", "maintainer", "2026-12-01T10:00:00Z")}}, "not a merge commit of the reviewed commit"},
+		"merged another head":    {publishCase{sha: merge, tags: tags, pulls: otherHead, comments: []IssueComment{comment(recordLine(f.cutoff, "pass", 0), "OWNER", "maintainer", "2026-12-01T10:00:00Z")}}, "does not merge the reviewed commit"},
 		"no review evidence":     {publishCase{sha: merge, tags: tags, pulls: pulls, comments: []IssueComment{}}, "no review record"},
 		"tag elsewhere":          {publishCase{sha: merge, tags: tags + r.Tag + " " + f.cutoff, pulls: pulls}, "never moved"},
 		"newer release exists":   {publishCase{sha: merge, tags: tags + "v0.2.12 " + f.cutoff, pulls: pulls}, "not newer"},
@@ -285,7 +285,7 @@ func TestPublishRefusesACommitOffMain(t *testing.T) {
 	f, r, merge, pulls := mergedRelease(t, "0.2.12-rc.9", nil)
 	git(t, f.dir, "update-ref", "refs/remotes/origin/main", f.cutoff)
 	_, _, err := f.publish(publishCase{version: r.Version, stage: "facts", sha: merge, tags: "", pulls: pulls})
-	if err == nil || !strings.Contains(err.Error(), "is not on refs/remotes/origin/main") {
+	if err == nil || !strings.Contains(err.Error(), "is not on main") {
 		t.Fatalf("error %v", err)
 	}
 }
@@ -341,7 +341,7 @@ func TestPublishRefusesWhenMainMovedDuringReview(t *testing.T) {
 	merge := f.merge(notes)
 	pulls := []map[string]any{pull(r, "MERGED", notes, merge)}
 	_, _, err := f.publish(publishCase{version: r.Version, stage: "facts", sha: merge, pulls: pulls})
-	if err == nil || !strings.Contains(err.Error(), "main moved past the release notes") {
+	if err == nil || !strings.Contains(err.Error(), "main moved past the start of the notes branch") {
 		t.Fatalf("main moved: %v", err)
 	}
 
@@ -360,5 +360,16 @@ func TestPublishRefusesWhenMainMovedDuringReview(t *testing.T) {
 	_, _, err = f.publish(publishCase{version: r.Version, stage: "facts", sha: merge, pulls: pulls})
 	if err == nil || !strings.Contains(err.Error(), "contains the merge commit") {
 		t.Fatalf("main merged into the notes branch: %v", err)
+	}
+}
+
+func TestPublishRefusesASquashOrRebaseMerge(t *testing.T) {
+	r := mustRelease(t, "0.2.12-rc.9")
+	f := newFixture(t)
+	notes := f.notesCommit(r, nil)
+	git(t, f.dir, "update-ref", "refs/remotes/origin/main", notes)
+	_, _, err := f.publish(publishCase{version: r.Version, stage: "facts", sha: notes, pulls: []map[string]any{pull(r, "MERGED", notes, notes)}})
+	if err == nil || !strings.Contains(err.Error(), "squashed or rebased") {
+		t.Fatalf("error %v", err)
 	}
 }

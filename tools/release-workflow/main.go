@@ -140,7 +140,7 @@ func onMain(g Git, sha, mainRef string) error {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%s is not on %s", sha, mainRef)
+		return fmt.Errorf("%s is not on main (%s)", sha, mainRef)
 	}
 	return nil
 }
@@ -189,7 +189,7 @@ func Prepare(in inputs) (Plan, error) {
 		}
 	}
 	if notesOnMain && p.Action != "merged" {
-		return p, fmt.Errorf("%s is already on %s without a merged pull request from %s; publish it or revert it first", r.Notes, in.mainRef, r.Branch)
+		return p, fmt.Errorf("%s is already on %s without a merged pull request from %s; revert it on main first", r.Notes, in.mainRef, r.Branch)
 	}
 	if p.Action == "" {
 		switch {
@@ -297,12 +297,15 @@ func Publish(in inputs) (Plan, error) {
 	if err != nil {
 		return p, err
 	}
-	if len(parents) != 2 || parents[1] != pr.HeadRefOID {
-		return p, fmt.Errorf("%s is not a merge commit of the reviewed commit %s of pull request #%d; publish the merge commit GitHub recorded for it", in.sha, pr.HeadRefOID, pr.Number)
+	switch {
+	case len(parents) == 1:
+		return p, fmt.Errorf("pull request #%d was squashed or rebased into %s; publish needs a merge commit of the reviewed commit. Revert the notes on main, prepare the release again and merge with a merge commit", pr.Number, in.sha)
+	case len(parents) != 2 || parents[1] != pr.HeadRefOID:
+		return p, fmt.Errorf("%s does not merge the reviewed commit %s of pull request #%d", in.sha, pr.HeadRefOID, pr.Number)
 	}
 	p.Cutoff = parents[0]
 	if err := checkLinearNotes(g, parents[0], parents[1]); err != nil {
-		return p, fmt.Errorf("main moved past the release notes while pull request #%d was open: %w; the tag would hold changes the notes do not describe. Revert the notes on main and prepare the release again", pr.Number, err)
+		return p, fmt.Errorf("pull request #%d: %w; the tag would hold changes the notes do not describe. Revert the notes on main and prepare the release again", pr.Number, err)
 	}
 	changes, err := g.Changes(parents[0], in.sha)
 	if err != nil {
@@ -348,7 +351,7 @@ func checkLinearNotes(g Git, base, head string) error {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("the notes branch does not start at %s, the main commit it was merged into", base)
+		return fmt.Errorf("main moved past the start of the notes branch while it was open; it was merged into %s", base)
 	}
 	commits, err := g.output("rev-list", "--parents", base+".."+head)
 	if err != nil {
@@ -356,7 +359,7 @@ func checkLinearNotes(g Git, base, head string) error {
 	}
 	for _, line := range strings.Split(strings.TrimSpace(commits), "\n") {
 		if fields := strings.Fields(line); len(fields) != 2 {
-			return fmt.Errorf("the notes branch contains the merge commit %s", fields[0])
+			return fmt.Errorf("the notes branch contains the merge commit %s; a notes branch is a line of commits without merges", fields[0])
 		}
 	}
 	return nil
@@ -436,8 +439,8 @@ func publishSteps(p Plan) []string {
 func PullBody(p Plan) string {
 	return fmt.Sprintf("Release notes for %s, assembled from the unreleased fragments at the cutoff %s.\n\n"+
 		"- Cutoff CI: %s\n- Notes: `%s`\n\n"+
-		"Review and edit the notes on this branch, without merging main into it. Merge it while main is still at the cutoff: "+
-		"publish refuses a merge that brings in changes these notes do not describe. Merging does not tag or publish anything; "+
+		"Review and edit the notes on this branch in plain commits, without merging main into it. Merge it with a merge commit "+
+		"while main is still at the cutoff: publish refuses a squash or rebase merge, and a merge that brings in changes these notes do not describe. Merging does not tag or publish anything; "+
 		"the publish workflow tags the merge commit after its checks pass.\n", p.Version, p.Cutoff, p.Evidence, p.Notes)
 }
 

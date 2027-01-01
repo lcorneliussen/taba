@@ -12,8 +12,8 @@ gh pr list --repo "$GITHUB_REPOSITORY" --head "release/$version" --state all --l
   --json number,state,url,headRefName,headRefOid,baseRefName,isCrossRepository,author,mergedBy,mergeCommit,reviews > "$out/pulls.json"
 gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
   --jq '.[] | .tag_name + " " + (if .draft then "draft" else "published" end)' > "$out/releases"
-number="$(jq -r --arg branch "release/$version" \
-  '[.[] | select(.state == "MERGED" and .headRefName == $branch and .baseRefName == "main" and (.isCrossRepository | not))] | if length == 1 then .[0].number else "" end' "$out/pulls.json")"
+number="$(jq -r --arg branch "release/$version" --arg sha "$sha" \
+  '[.[] | select(.state == "MERGED" and .mergeCommit.oid == $sha and .headRefName == $branch and .baseRefName == "main" and (.isCrossRepository | not))] | if length == 1 then .[0].number else "" end' "$out/pulls.json")"
 echo '[]' > "$out/comments.json"
 echo '{}' > "$out/threads.json"
 if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
