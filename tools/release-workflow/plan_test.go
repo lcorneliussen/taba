@@ -124,6 +124,9 @@ func TestPrepareRefuses(t *testing.T) {
 		"kind mismatch":    {prepareCase{version: "0.2.12", kind: "rc", tags: base}, "not rc"},
 		"no kind":          {prepareCase{version: "0.2.12", tags: base}, "-kind is required"},
 		"red CI":           {prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs(ciRun(1, f.cutoff, "completed", "failure"))}, "concluded failure"},
+		"no push CI":       {prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs()}, "no CI push run on main for the cutoff " + f.cutoff},
+		"CI of another":    {prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs(ciRun(1, offMain, "completed", "success"))}, "no CI push run on main for the cutoff"},
+		"pull request CI":  {prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs(prRun(1, f.cutoff, "main", "success"))}, "no CI push run on main for the cutoff"},
 		"cutoff off main":  {prepareCase{version: "0.2.12", kind: "stable", tags: base, cutoff: offMain}, "is not on main"},
 		"code in notes":    {prepareCase{version: "0.2.12", kind: "stable", tags: base, extra: map[string]string{"main.go": "package evil\n"}}, "may only add"},
 		"branch differs":   {prepareCase{version: "0.2.12", kind: "stable", tags: base, branch: other}, "differs from the prepared notes"},
@@ -132,10 +135,6 @@ func TestPrepareRefuses(t *testing.T) {
 		if _, _, err := f.prepare(tc.c); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 			t.Errorf("%s: %v, want %q", name, err, tc.wantErr)
 		}
-	}
-	p, _, err := f.prepare(prepareCase{version: "0.2.12", kind: "stable", tags: base, ci: runs(ciRun(1, offMain, "completed", "success"))})
-	if err != nil || p.Evidence != "no CI push run of "+f.cutoff {
-		t.Errorf("a cutoff without its own push run, such as a merge by the workflow token: %+v, %v", p, err)
 	}
 }
 

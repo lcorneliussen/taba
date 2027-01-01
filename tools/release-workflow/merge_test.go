@@ -20,6 +20,9 @@ type mergeCase struct {
 	checks   any
 	statuses any
 	claim    any
+	lease    string
+	owner    string
+	live     string
 }
 
 func prRun(id int64, sha, branch, conclusion string) map[string]any {
@@ -42,6 +45,17 @@ func checkRunsOf(sha string, conclusions ...string) map[string]any {
 
 func claimOf(item int, state string) map[string]any {
 	return map[string]any{"item": fmt.Sprint(item), "state": state, "expires": "2026-12-01T12:00:00Z"}
+}
+
+const leaseID, ownerAccount = "6001", "77"
+
+func reservation(changes ...any) map[string]any {
+	c := map[string]any{"purpose": "edit", "lease": leaseID, "actor": ownerAccount, "revision": "6002", "state": "claimed",
+		"expires": "2026-12-01T12:00:00Z", "comment": "7001", "item": "901", "open": true, "kind": "pr"}
+	for i := 0; i < len(changes); i += 2 {
+		c[changes[i].(string)] = changes[i+1]
+	}
+	return c
 }
 
 func openRelease(t *testing.T, version string) (*fixture, Release, string, map[string]any) {
@@ -77,6 +91,15 @@ func (f *fixture) mergePlan(r Release, tc mergeCase) (Plan, string, error) {
 		"-checks", f.file("checks.json", or(tc.checks, checkRunsOf(tc.head, "success", "skipped", "neutral"))),
 		"-statuses", f.file("statuses.json", or(tc.statuses, map[string]any{"total_count": 0, "statuses": []any{}})),
 		"-claim", f.file("claim.json", or(tc.claim, claimOf(901, "released")))}
+	if tc.lease != "" {
+		args = append(args, "-lease", tc.lease)
+	}
+	if tc.owner != "" {
+		args = append(args, "-owner-id", tc.owner)
+	}
+	if tc.live != "" {
+		args = append(args, "-live="+tc.live)
+	}
 	out := filepath.Join(f.t.TempDir(), "plan.json")
 	var stdout bytes.Buffer
 	if err := run(append(args, "-json", out), &stdout); err != nil {
@@ -101,12 +124,23 @@ func TestMergePlansOnlyTheReviewedReleasePullRequest(t *testing.T) {
 		if err != nil || p.Action != "merge" || p.Number != 901 || p.Cutoff != f.cutoff || p.Commit != head || p.Review == "" || p.Evidence == "" {
 			t.Fatalf("%s: %+v, %v", version, p, err)
 		}
-		for _, want := range []string{"merge plan", "merge pull request #901 at " + head, "while main is still at " + f.cutoff, "3 checks on " + head} {
+		for _, want := range []string{"merge plan", "merge pull request #901 at " + head, "while main is still at " + f.cutoff, "3 checks on " + head, "| Reservation | none; a live merge needs the lease"} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("%s summary lacks %q:\n%s", version, want, summary)
 			}
 		}
+		for _, live := range []string{"true", "false"} {
+			p, summary, err = f.mergePlan(r, mergeCase{head: head, tags: tags, pulls: []map[string]any{open}, claim: reservation(), lease: leaseID, owner: ownerAccount, live: live})
+			if err != nil || p.Action != "merge" || p.Updated != "2026-12-01T11:00:00Z" || p.Claim == nil || p.Claim.Lease != leaseID || p.Claim.Revision != "6002" ||
+				p.Claim.Comment != "7001" || p.Claim.Expires != "2026-12-01T12:00:00Z" || !strings.Contains(summary, "edit lease "+leaseID+" until 2026-12-01T12:00:00Z") {
+				t.Errorf("%s live %s with a reservation: %+v, %v", version, live, p, err)
+			}
+		}
 		merged := pull(r, "MERGED", head, strings.Repeat("9", 40))
+		p, _, err = f.mergePlan(r, mergeCase{head: head, tags: tags, pulls: []map[string]any{merged}, claim: "{}", lease: leaseID, owner: ownerAccount, live: "true"})
+		if err != nil || p.Action != "merged" {
+			t.Errorf("%s live rerun after the merge: %+v, %v", version, p, err)
+		}
 		p, _, err = f.mergePlan(r, mergeCase{head: head, tags: tags, pulls: []map[string]any{merged}})
 		if err != nil || p.Action != "merged" {
 			t.Errorf("%s rerun after the merge: %+v, %v", version, p, err)
@@ -125,38 +159,71 @@ func TestMergeRefuses(t *testing.T) {
 	fork := pull(r, "OPEN", head, "")
 	fork["isCrossRepository"], fork["mergeable"] = true, "MERGEABLE"
 	unresolved := resolvedThreads(2, 1)
+	reserved := func(c mergeCase) mergeCase {
+		c.head, c.tags, c.lease, c.owner, c.live = head, tags, leaseID, ownerAccount, "true"
+		if c.pulls == nil {
+			c.pulls = pulls
+		}
+		if c.claim == nil {
+			c.claim = reservation()
+		}
+		return c
+	}
 	for name, tc := range map[string]struct {
 		c       mergeCase
 		wantErr string
 	}{
-		"short head":           {mergeCase{head: head[:12], tags: tags, pulls: pulls}, "not a full lowercase SHA"},
-		"already tagged":       {mergeCase{head: head, tags: tags + r.Tag + " " + f.cutoff, pulls: pulls}, "already tagged"},
-		"skips an rc":          {mergeCase{head: head, tags: "v0.2.12-rc.7 " + f.cutoff, pulls: pulls}, "is rc.8"},
-		"no pull request":      {mergeCase{head: head, tags: tags, pulls: []map[string]any{}}, "no open release notes pull request"},
-		"fork":                 {mergeCase{head: head, tags: tags, pulls: []map[string]any{fork}}, "no open release notes pull request"},
-		"head moved":           {mergeCase{head: head, tags: tags, pulls: []map[string]any{moved}}, "not the reviewed commit"},
-		"conflict":             {mergeCase{head: head, tags: tags, pulls: []map[string]any{conflict}}, "CONFLICTING"},
-		"stale review":         {mergeCase{head: head, tags: tags, pulls: pulls, comments: []IssueComment{comment(recordLine(f.cutoff, "pass", 0), "OWNER", "maintainer", "2026-12-01T10:00:00Z")}}, "not its final commit"},
-		"no review":            {mergeCase{head: head, tags: tags, pulls: pulls, comments: []IssueComment{}}, "no review record"},
-		"unresolved thread":    {mergeCase{head: head, tags: tags, pulls: pulls, threads: &unresolved}, "unresolved review threads"},
-		"changes requested":    {mergeCase{head: head, tags: tags, pulls: []map[string]any{withReviews(open, reviewOf("other", "CHANGES_REQUESTED", head))}}, "changes requested"},
-		"no pull request CI":   {mergeCase{head: head, tags: tags, pulls: pulls, ci: runs()}, "close and reopen it"},
-		"push CI only":         {mergeCase{head: head, tags: tags, pulls: pulls, ci: runs(ciRun(1, head, "completed", "success"))}, "no .github/workflows/ci.yml pull_request run"},
-		"red pull request CI":  {mergeCase{head: head, tags: tags, pulls: pulls, ci: runs(prRun(5, head, r.Branch, "failure"))}, "concluded failure"},
-		"failed check":         {mergeCase{head: head, tags: tags, pulls: pulls, checks: checkRunsOf(head, "success", "failure")}, "concluded failure"},
-		"running check":        {mergeCase{head: head, tags: tags, pulls: pulls, checks: checkRunsOf(head, "success", "")}, "wait for it"},
-		"waiting approval":     {mergeCase{head: head, tags: tags, pulls: pulls, checks: checkRunsOf(head, "action_required")}, "concluded action_required"},
-		"check of other":       {mergeCase{head: head, tags: tags, pulls: pulls, checks: checkRunsOf(f.cutoff, "success")}, "is for " + f.cutoff},
-		"checks not all read":  {mergeCase{head: head, tags: tags, pulls: pulls, checks: map[string]any{"total_count": 101, "check_runs": []any{}}}, "cannot prove"},
-		"failed status":        {mergeCase{head: head, tags: tags, pulls: pulls, statuses: map[string]any{"total_count": 1, "statuses": []any{map[string]string{"context": "ext", "state": "pending"}}}}, "is pending"},
-		"active claim":         {mergeCase{head: head, tags: tags, pulls: pulls, claim: claimOf(901, "claimed")}, "work claim state claimed"},
-		"expired claim":        {mergeCase{head: head, tags: tags, pulls: pulls, claim: claimOf(901, "expired")}, "work claim state expired"},
-		"claim of another":     {mergeCase{head: head, tags: tags, pulls: pulls, claim: claimOf(7, "released")}, "not pull request #901"},
-		"unreadable claim":     {mergeCase{head: head, tags: tags, pulls: pulls, claim: "not json"}, "read the work claim"},
-		"unknown claim state":  {mergeCase{head: head, tags: tags, pulls: pulls, claim: claimOf(901, "editing")}, "unknown work claim state"},
-		"checks not JSON":      {mergeCase{head: head, tags: tags, pulls: pulls, checks: "[]"}, "read check runs"},
-		"statuses not JSON":    {mergeCase{head: head, tags: tags, pulls: pulls, statuses: "[]"}, "read commit statuses"},
-		"threads not all read": {mergeCase{head: head, tags: tags, pulls: pulls, threads: ptr(ReviewThreads{}.with(101, 100))}, "cannot prove"},
+		"short head":            {mergeCase{head: head[:12], tags: tags, pulls: pulls}, "not a full lowercase SHA"},
+		"already tagged":        {mergeCase{head: head, tags: tags + r.Tag + " " + f.cutoff, pulls: pulls}, "already tagged"},
+		"skips an rc":           {mergeCase{head: head, tags: "v0.2.12-rc.7 " + f.cutoff, pulls: pulls}, "is rc.8"},
+		"no pull request":       {mergeCase{head: head, tags: tags, pulls: []map[string]any{}}, "no open release notes pull request"},
+		"fork":                  {mergeCase{head: head, tags: tags, pulls: []map[string]any{fork}}, "no open release notes pull request"},
+		"head moved":            {mergeCase{head: head, tags: tags, pulls: []map[string]any{moved}}, "not the reviewed commit"},
+		"conflict":              {mergeCase{head: head, tags: tags, pulls: []map[string]any{conflict}}, "CONFLICTING"},
+		"stale review":          {mergeCase{head: head, tags: tags, pulls: pulls, comments: []IssueComment{comment(recordLine(f.cutoff, "pass", 0), "OWNER", "maintainer", "2026-12-01T10:00:00Z")}}, "not its final commit"},
+		"no review":             {mergeCase{head: head, tags: tags, pulls: pulls, comments: []IssueComment{}}, "no review record"},
+		"unresolved thread":     {mergeCase{head: head, tags: tags, pulls: pulls, threads: &unresolved}, "unresolved review threads"},
+		"changes requested":     {mergeCase{head: head, tags: tags, pulls: []map[string]any{withReviews(open, reviewOf("other", "CHANGES_REQUESTED", head))}}, "changes requested"},
+		"no pull request CI":    {mergeCase{head: head, tags: tags, pulls: pulls, ci: runs()}, "choose Approve workflows to run"},
+		"push CI only":          {mergeCase{head: head, tags: tags, pulls: pulls, ci: runs(ciRun(1, head, "completed", "success"))}, "no .github/workflows/ci.yml pull_request run"},
+		"red pull request CI":   {mergeCase{head: head, tags: tags, pulls: pulls, ci: runs(prRun(5, head, r.Branch, "failure"))}, "concluded failure"},
+		"PR CI needs approval":  {mergeCase{head: head, tags: tags, pulls: pulls, ci: runs(prRun(5, head, r.Branch, "action_required"))}, "choose Approve workflows to run"},
+		"draft":                 {mergeCase{head: head, tags: tags, pulls: []map[string]any{with(open, "isDraft", true)}}, "is a draft"},
+		"live draft":            {reserved(mergeCase{pulls: []map[string]any{with(open, "isDraft", true)}}), "is a draft"},
+		"draft state unknown":   {mergeCase{head: head, tags: tags, pulls: []map[string]any{with(open, "isDraft", nil)}}, "cannot tell whether"},
+		"last change unknown":   {mergeCase{head: head, tags: tags, pulls: []map[string]any{with(open, "updatedAt", nil)}}, "cannot tell when"},
+		"live, no lease":        {mergeCase{head: head, tags: tags, pulls: pulls, owner: ownerAccount, live: "true"}, "needs an active edit reservation"},
+		"live, lease not given": {mergeCase{head: head, tags: tags, pulls: pulls, owner: ownerAccount, live: "true", claim: reservation()}, "gives the lease of their own"},
+		"lease released":        {reserved(mergeCase{claim: reservation("state", "released")}), "is not active"},
+		"lease never taken":     {reserved(mergeCase{claim: map[string]any{"item": "901", "state": "unclaimed", "lease": "0", "revision": "0"}}), "is not active"},
+		"lease expired":         {reserved(mergeCase{claim: reservation("state", "expired")}), "expired at 2026-12-01T12:00:00Z"},
+		"another lease":         {reserved(mergeCase{claim: reservation("lease", "6005")}), "under lease 6005, not 6001"},
+		"work claim lease":      {reserved(mergeCase{claim: reservation("purpose", "claim")}), "not an edit reservation"},
+		"lease of a writer":     {reserved(mergeCase{claim: reservation("actor", "78")}), "belongs to account 78"},
+		"lease of an issue":     {reserved(mergeCase{claim: reservation("kind", "issue")}), "not for an open pull request"},
+		"lease on a closed PR":  {reserved(mergeCase{claim: reservation("open", false)}), "not for an open pull request"},
+		"lease of another PR":   {reserved(mergeCase{claim: reservation("item", "902")}), "not pull request #901"},
+		"lease, no revision":    {reserved(mergeCase{claim: reservation("revision", "")}), "no revision"},
+		"lease, no comment":     {reserved(mergeCase{claim: reservation("comment", "")}), "no revision or record comment"},
+		"lease, no expiry":      {reserved(mergeCase{claim: reservation("expires", "")}), "read the expiry"},
+		"lease not an ID":       {mergeCase{head: head, tags: tags, pulls: pulls, claim: reservation(), lease: "6001;x", owner: ownerAccount, live: "true"}, "is not a lease ID"},
+		"lease, no owner":       {mergeCase{head: head, tags: tags, pulls: pulls, claim: reservation(), lease: leaseID, live: "true"}, "-owner-id is required"},
+		"dry run, bad lease":    {mergeCase{head: head, tags: tags, pulls: pulls, claim: reservation("lease", "6005"), lease: leaseID, owner: ownerAccount, live: "false"}, "under lease 6005"},
+		"live not a boolean":    {mergeCase{head: head, tags: tags, pulls: pulls, live: "maybe"}, "invalid boolean"},
+		"failed check":          {mergeCase{head: head, tags: tags, pulls: pulls, checks: checkRunsOf(head, "success", "failure")}, "concluded failure"},
+		"running check":         {mergeCase{head: head, tags: tags, pulls: pulls, checks: checkRunsOf(head, "success", "")}, "wait for it"},
+		"waiting approval":      {mergeCase{head: head, tags: tags, pulls: pulls, checks: checkRunsOf(head, "action_required")}, "concluded action_required"},
+		"check of other":        {mergeCase{head: head, tags: tags, pulls: pulls, checks: checkRunsOf(f.cutoff, "success")}, "is for " + f.cutoff},
+		"checks not all read":   {mergeCase{head: head, tags: tags, pulls: pulls, checks: map[string]any{"total_count": 101, "check_runs": []any{}}}, "cannot prove"},
+		"failed status":         {mergeCase{head: head, tags: tags, pulls: pulls, statuses: map[string]any{"total_count": 1, "statuses": []any{map[string]string{"context": "ext", "state": "pending"}}}}, "is pending"},
+		"active claim":          {mergeCase{head: head, tags: tags, pulls: pulls, claim: claimOf(901, "claimed")}, "work claim state claimed"},
+		"expired claim":         {mergeCase{head: head, tags: tags, pulls: pulls, claim: claimOf(901, "expired")}, "work claim state expired"},
+		"claim of another":      {mergeCase{head: head, tags: tags, pulls: pulls, claim: claimOf(7, "released")}, "not pull request #901"},
+		"unreadable claim":      {mergeCase{head: head, tags: tags, pulls: pulls, claim: "not json"}, "read the work claim"},
+		"unknown claim state":   {mergeCase{head: head, tags: tags, pulls: pulls, claim: claimOf(901, "editing")}, "unknown work claim state"},
+		"checks not JSON":       {mergeCase{head: head, tags: tags, pulls: pulls, checks: "[]"}, "read check runs"},
+		"statuses not JSON":     {mergeCase{head: head, tags: tags, pulls: pulls, statuses: "[]"}, "read commit statuses"},
+		"threads not all read":  {mergeCase{head: head, tags: tags, pulls: pulls, threads: ptr(ReviewThreads{}.with(101, 100))}, "cannot prove"},
 	} {
 		if _, _, err := f.mergePlan(r, tc.c); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 			t.Errorf("%s: %v, want %q", name, err, tc.wantErr)
@@ -166,13 +233,17 @@ func TestMergeRefuses(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
-func withReviews(p map[string]any, reviews ...map[string]any) map[string]any {
+func with(p map[string]any, key string, value any) map[string]any {
 	q := map[string]any{}
 	for k, v := range p {
 		q[k] = v
 	}
-	q["reviews"] = reviews
+	q[key] = value
 	return q
+}
+
+func withReviews(p map[string]any, reviews ...map[string]any) map[string]any {
+	return with(p, "reviews", reviews)
 }
 
 func TestMergeRefusesABranchMainHasMovedPastOrThatChangesCode(t *testing.T) {

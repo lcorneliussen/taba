@@ -14,7 +14,7 @@ const stubGH = `#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
   *"--hostname github.com repos/example-owner/example-repo/issues/902/comments"*"--slurp"*) echo "${GH_CLAIM_COMMENTS:-[[]]}" ;;
-  *"--hostname github.com repos/example-owner/example-repo/issues/902 "*) echo '{"repository_url":"https://api.github.com/repos/example-owner/example-repo","number":902,"comments":0,"state":"open","labels":[],"assignees":[],"pull_request":{}}' ;;
+  *"--hostname github.com repos/example-owner/example-repo/issues/902 "*) echo '{"repository_url":"https://api.github.com/repos/example-owner/example-repo","number":902,"comments":'"${GH_COMMENT_COUNT:-0}"',"state":"open","labels":[],"assignees":[],"pull_request":{}}' ;;
   *actions/workflows/ci.yml/runs*) echo '{"workflow_runs":[]}' ;;
   *"/check-runs?"*) printf '{"total_count":2,"check_runs":[{"name":"a"}]}\n{"total_count":2,"check_runs":[{"name":"b"}]}\n' ;;
   *"/status?"*) echo '{"total_count":0,"statuses":[]}' ;;
@@ -102,7 +102,7 @@ func TestFactsForAMergeReadTheOpenPullRequestAtTheHead(t *testing.T) {
 	open := pull(r, "OPEN", head, "")
 	open["number"] = 902
 	out, calls := runFacts(t, f, head, []map[string]any{closed, open}, "merge")
-	for _, want := range []string{"ci.yml/runs?head_sha=" + head + "&event=pull_request", "commits/" + head + "/check-runs", "commits/" + head + "/status",
+	for _, want := range []string{"isDraft,updatedAt,", "ci.yml/runs?head_sha=" + head + "&event=pull_request", "commits/" + head + "/check-runs", "commits/" + head + "/status",
 		"issues/902/comments", "number=902", "--hostname github.com repos/" + repo + "/issues/902 "} {
 		if !strings.Contains(calls, want) {
 			t.Errorf("gh calls lack %q:\n%s", want, calls)
@@ -117,19 +117,32 @@ func TestFactsForAMergeReadTheOpenPullRequestAtTheHead(t *testing.T) {
 		t.Errorf("check runs of every page: %s, %v", data, err)
 	}
 	data, _ = os.ReadFile(filepath.Join(out, "claim.json"))
-	if err := CheckClaim(data, 902); err != nil {
+	if _, err := CheckClaim(data, 902, "", "", false); err != nil {
 		t.Errorf("claim %s: %v", data, err)
 	}
 
-	_, _, err := factsRun(t, f, head, []map[string]any{closed, open}, []string{`GH_CLAIM_COMMENTS=[[{"id":1}]]`}, "merge")
+	reserved := `GH_CLAIM_COMMENTS=[[{"id":5,"body":"Edit: session-6001. <!-- work-claim:v1 actor=77 revision=6001 --> State: claimed. Expires: 2999-01-01T00:00:00Z","user":{"id":41898282,"login":"github-actions[bot]"}}]]`
+	out, _, err := factsRun(t, f, head, []map[string]any{closed, open}, []string{reserved, "GH_COMMENT_COUNT=1"}, "merge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(filepath.Join(out, "claim.json"))
+	if c, err := CheckClaim(data, 902, "6001", "77", true); err != nil || c.Comment != "5" || c.Revision != "6001" || c.Expires != "2999-01-01T00:00:00Z" {
+		t.Errorf("the reservation work_claim.py reports: %s, %+v, %v", data, c, err)
+	}
+
+	_, _, err = factsRun(t, f, head, []map[string]any{closed, open}, []string{`GH_CLAIM_COMMENTS=[[{"id":1}]]`}, "merge")
 	if err == nil || !strings.Contains(err.Error(), "the work claim of pull request #902 cannot be read") || !strings.Contains(err.Error(), `"conflict"`) {
 		t.Errorf("a refused claim status: %v", err)
 	}
 
 	out, calls = runFacts(t, f, strings.Repeat("c", 40), []map[string]any{closed, open}, "merge")
 	data, _ = os.ReadFile(filepath.Join(out, "claim.json"))
-	if strings.Contains(calls, "/comments") || strings.Contains(calls, "--hostname") || CheckClaim(data, 902) == nil {
+	if strings.Contains(calls, "/comments") || strings.Contains(calls, "--hostname") {
 		t.Errorf("no open pull request at the head: calls\n%s\nclaim %s", calls, data)
+	}
+	if _, err := CheckClaim(data, 902, "", "", false); err == nil {
+		t.Errorf("no open pull request at the head: claim %s accepted", data)
 	}
 }
 

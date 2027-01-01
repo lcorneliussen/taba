@@ -130,6 +130,7 @@ func pull(r Release, state, head, merge string, reviews ...map[string]any) map[s
 	p := map[string]any{
 		"number": 901, "state": state, "url": "https://github.com/" + repo + "/pull/901",
 		"headRefName": r.Branch, "headRefOid": head, "baseRefName": "main", "isCrossRepository": false,
+		"isDraft": false, "updatedAt": "2026-12-01T11:00:00Z",
 		"author": bot(), "reviews": reviews,
 	}
 	if reviews == nil {

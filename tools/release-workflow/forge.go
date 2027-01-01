@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"taba.sh/taba/internal/taba"
 )
@@ -51,7 +52,7 @@ func CIEvidence(data []byte, sha, repo string) (string, error) {
 func PullRequestCI(data []byte, sha, repo, branch string) (string, error) {
 	url, err := ciEvidence(data, sha, repo, "pull_request", branch)
 	if err == nil && url == "" {
-		err = fmt.Errorf("no %s pull_request run of this repository for %s; if a workflow opened the pull request, close and reopen it to start its checks", ciWorkflow, sha)
+		err = fmt.Errorf("no %s pull_request run of this repository for %s; if a workflow opened the pull request, choose Approve workflows to run on it to start its checks", ciWorkflow, sha)
 	}
 	return url, err
 }
@@ -83,6 +84,9 @@ func ciEvidence(data []byte, sha, repo, event, branch string) (string, error) {
 	for _, r := range matched {
 		if r.Status != "completed" {
 			return "", fmt.Errorf("CI run %d for %s is %s; wait for it to complete", r.ID, sha, r.Status)
+		}
+		if r.Conclusion == "action_required" {
+			return "", fmt.Errorf("CI run %d for %s concluded action_required; choose Approve workflows to run on the pull request and wait for it to complete", r.ID, sha)
 		}
 		if r.Conclusion != "success" {
 			return "", fmt.Errorf("CI run %d for %s concluded %s", r.ID, sha, r.Conclusion)
@@ -121,6 +125,8 @@ type Pull struct {
 	HeadRefOID        string   `json:"headRefOid"`
 	BaseRefName       string   `json:"baseRefName"`
 	IsCrossRepository bool     `json:"isCrossRepository"`
+	IsDraft           *bool    `json:"isDraft"`
+	UpdatedAt         string   `json:"updatedAt"`
 	Mergeable         string   `json:"mergeable"`
 	Author            account  `json:"author"`
 	MergedBy          *account `json:"mergedBy"`
@@ -179,6 +185,12 @@ func OpenNotesPull(pulls []Pull, r Release, head string) (Pull, bool, error) {
 		return Pull{}, false, fmt.Errorf("%d open pull requests from %s; expected one", len(open), r.Branch)
 	case open[0].HeadRefOID != head:
 		return Pull{}, false, fmt.Errorf("pull request #%d is at %s, not the reviewed commit %s", open[0].Number, open[0].HeadRefOID, head)
+	case open[0].IsDraft == nil:
+		return Pull{}, false, fmt.Errorf("cannot tell whether pull request #%d is a draft", open[0].Number)
+	case *open[0].IsDraft:
+		return Pull{}, false, fmt.Errorf("pull request #%d is a draft; mark it ready for review after its review passes", open[0].Number)
+	case open[0].UpdatedAt == "":
+		return Pull{}, false, fmt.Errorf("cannot tell when pull request #%d last changed", open[0].Number)
 	case open[0].Mergeable != "MERGEABLE":
 		return Pull{}, false, fmt.Errorf("pull request #%d is %s, not MERGEABLE; wait for GitHub to compute it or resolve the conflict", open[0].Number, open[0].Mergeable)
 	}
@@ -305,24 +317,64 @@ func CheckCommitChecks(sha string, checks, statuses []byte) (int, error) {
 	return len(cr.CheckRuns) + len(cs.Statuses), nil
 }
 
-func CheckClaim(data []byte, number int) error {
-	var claim struct {
-		State   string `json:"state"`
-		Expires string `json:"expires"`
-		Item    string `json:"item"`
+type Claim struct {
+	Purpose  string `json:"purpose"`
+	Lease    string `json:"lease"`
+	Actor    string `json:"actor"`
+	Revision string `json:"revision"`
+	State    string `json:"state"`
+	Expires  string `json:"expires"`
+	Comment  string `json:"comment"`
+	Item     string `json:"item"`
+	Kind     string `json:"kind"`
+	Open     bool   `json:"open"`
+}
+
+var claimID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+
+func CheckClaim(data []byte, number int, lease, ownerID string, live bool) (*Claim, error) {
+	var c Claim
+	if err := json.Unmarshal(data, &c); err != nil {
+		return nil, fmt.Errorf("read the work claim of pull request #%d: %w", number, err)
 	}
-	if err := json.Unmarshal(data, &claim); err != nil {
-		return fmt.Errorf("read the work claim of pull request #%d: %w", number, err)
+	if c.Item != strconv.Itoa(number) {
+		return nil, fmt.Errorf("the work claim read is for %q, not pull request #%d", c.Item, number)
+	}
+	if lease == "" {
+		switch {
+		case c.State != "unclaimed" && c.State != "released" && c.State != "claimed" && c.State != "expired":
+			return nil, fmt.Errorf("pull request #%d has the unknown work claim state %q", number, c.State)
+		case c.State == "claimed" || c.State == "expired":
+			return nil, fmt.Errorf("pull request #%d has the work claim state %s (expires %s); its writer releases the claim with work_claim.py before the merge, or gives the lease of their own edit reservation", number, c.State, c.Expires)
+		case live:
+			return nil, fmt.Errorf("a live merge needs an active edit reservation; reserve pull request #%d with work_claim.py edit and give its lease ID", number)
+		}
+		return nil, nil
 	}
 	switch {
-	case claim.Item != strconv.Itoa(number):
-		return fmt.Errorf("the work claim read is for %q, not pull request #%d", claim.Item, number)
-	case claim.State == "unclaimed" || claim.State == "released":
-		return nil
-	case claim.State == "claimed" || claim.State == "expired":
-		return fmt.Errorf("pull request #%d has the work claim state %s (expires %s); its writer releases the claim with work_claim.py before the merge", number, claim.State, claim.Expires)
+	case !claimID.MatchString(lease):
+		return nil, fmt.Errorf("lease %q is not a lease ID", lease)
+	case !claimID.MatchString(ownerID):
+		return nil, errors.New("-owner-id is required to check a lease")
+	case c.State == "expired":
+		return nil, fmt.Errorf("the work claim of pull request #%d expired at %s; its writer releases it, then the repository owner reserves a new edit", number, c.Expires)
+	case c.State != "claimed":
+		return nil, fmt.Errorf("lease %s is not active; the work claim of pull request #%d is %s", lease, number, c.State)
+	case c.Lease != lease:
+		return nil, fmt.Errorf("pull request #%d is claimed under lease %s, not %s", number, c.Lease, lease)
+	case c.Purpose != "edit":
+		return nil, fmt.Errorf("lease %s is a %s, not an edit reservation", lease, c.Purpose)
+	case c.Actor != ownerID:
+		return nil, fmt.Errorf("lease %s belongs to account %s, not to the repository owner", lease, c.Actor)
+	case c.Kind != "pr" || !c.Open:
+		return nil, fmt.Errorf("lease %s is not for an open pull request", lease)
+	case !claimID.MatchString(c.Revision) || !claimID.MatchString(c.Comment):
+		return nil, fmt.Errorf("the work claim of pull request #%d has no revision or record comment", number)
 	}
-	return fmt.Errorf("pull request #%d has the unknown work claim state %q", number, claim.State)
+	if _, err := time.Parse(time.RFC3339, c.Expires); err != nil {
+		return nil, fmt.Errorf("read the expiry of lease %s: %w", lease, err)
+	}
+	return &c, nil
 }
 
 type IssueComment struct {

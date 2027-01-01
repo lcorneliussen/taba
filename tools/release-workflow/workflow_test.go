@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -493,6 +495,7 @@ echo "$*" >> "$GH_LOG"
 case "$*" in
   "api repos/example-owner/example-repo/pulls/901 --jq if .merged"*) [ "$GH_PR_STATE" != fail ] || exit 1; echo "$GH_PR_STATE" ;;
   "api repos/example-owner/example-repo/pulls/901 "*) echo "$GH_PR" ;;
+  "api repos/example-owner/example-repo/issues/comments/7001 "*) [ "$GH_CLAIM" != fail ] || exit 1; echo "$GH_CLAIM" ;;
   "api repos/example-owner/example-repo/git/ref/heads/main "*) echo "$GH_TIP" ;;
   "api --method PUT repos/example-owner/example-repo/pulls/901/merge "*) [ -z "$GH_PUT_FAILS" ] || exit 1; echo "$GH_MERGED" ;;
   "api repos/example-owner/example-repo/commits/"*" --jq .commit.message")
@@ -509,7 +512,9 @@ esac
 
 func TestMergeJobMergesOnlyThePlannedCommitWhileMainIsAtTheBase(t *testing.T) {
 	step := stepScript(t, "release-merge.yml", "merge", "Merge the reviewed commit while main is at the planned base")
-	for key, expr := range map[string]string{"VERSION": "inputs.version", "HEAD_SHA": "inputs.head", "NUMBER": "needs.plan.outputs.number", "BASE": "needs.plan.outputs.base"} {
+	for key, expr := range map[string]string{"VERSION": "inputs.version", "HEAD_SHA": "inputs.head", "NUMBER": "needs.plan.outputs.number", "BASE": "needs.plan.outputs.base",
+		"UPDATED": "needs.plan.outputs.updated", "LEASE": "inputs.lease", "OWNER_ID": "github.repository_owner_id", "CLAIM_COMMENT": "needs.plan.outputs.claim_comment",
+		"CLAIM_REVISION": "needs.plan.outputs.claim_revision", "CLAIM_EXPIRES": "needs.plan.outputs.claim_expires"} {
 		if step.Env[key] != "${{ "+expr+" }}" {
 			t.Errorf("%s is %q, want %s", key, step.Env[key], expr)
 		}
@@ -519,9 +524,18 @@ func TestMergeJobMergesOnlyThePlannedCommitWhileMainIsAtTheBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	head, base, merge := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	const updated, ready = "2026-12-01T11:00:00Z", "false 2026-12-01T11:00:00Z "
+	expires := time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339)
+	soon := time.Now().UTC().Add(30 * time.Second).Format(time.RFC3339)
+	record := func(format string, args ...any) string {
+		return "https://api.github.com/repos/" + repo + "/issues/901 41898282 " + fmt.Sprintf(format, args...)
+	}
+	const claimText = "%s: session-%s. <!-- work-claim:v1 actor=%s revision=%s --> State: %s. Expires: %s"
 	env := map[string]string{"VERSION": "0.2.12-rc.9", "HEAD_SHA": head, "NUMBER": "901", "BASE": base,
+		"UPDATED": updated, "LEASE": leaseID, "OWNER_ID": ownerAccount, "CLAIM_COMMENT": "7001", "CLAIM_REVISION": "6002", "CLAIM_EXPIRES": expires,
+		"GH_CLAIM":          record(claimText, "Edit", leaseID, ownerAccount, "6002", "claimed", expires),
 		"GITHUB_REPOSITORY": repo, "GITHUB_REPOSITORY_OWNER": "example-owner", "GITHUB_RUN_ID": "4242",
-		"GH_PR":  "open release/0.2.12-rc.9 " + head + " " + repo + " main " + repo,
+		"GH_PR":  ready + "open release/0.2.12-rc.9 " + head + " " + repo + " main " + repo,
 		"GH_TIP": base, "GH_MERGED": merge, "GH_PARENTS": base + " " + head}
 	for name, tc := range map[string]struct {
 		change  map[string]string
@@ -529,16 +543,33 @@ func TestMergeJobMergesOnlyThePlannedCommitWhileMainIsAtTheBase(t *testing.T) {
 		merges  bool
 	}{
 		"planned":               {nil, "", true},
-		"head moved":            {map[string]string{"GH_PR": "open release/0.2.12-rc.9 " + base + " " + repo + " main " + repo}, "no longer the planned", false},
-		"closed":                {map[string]string{"GH_PR": "closed release/0.2.12-rc.9 " + head + " " + repo + " main " + repo}, "no longer the planned", false},
-		"other branch":          {map[string]string{"GH_PR": "open topic " + head + " " + repo + " main " + repo}, "no longer the planned", false},
-		"fork":                  {map[string]string{"GH_PR": "open release/0.2.12-rc.9 " + head + " someone/fork main " + repo}, "no longer the planned", false},
+		"head moved":            {map[string]string{"GH_PR": ready + "open release/0.2.12-rc.9 " + base + " " + repo + " main " + repo}, "no longer the planned", false},
+		"closed":                {map[string]string{"GH_PR": ready + "closed release/0.2.12-rc.9 " + head + " " + repo + " main " + repo}, "no longer the planned", false},
+		"other branch":          {map[string]string{"GH_PR": ready + "open topic " + head + " " + repo + " main " + repo}, "no longer the planned", false},
+		"fork":                  {map[string]string{"GH_PR": ready + "open release/0.2.12-rc.9 " + head + " someone/fork main " + repo}, "no longer the planned", false},
+		"became a draft":        {map[string]string{"GH_PR": "true " + updated + " open release/0.2.12-rc.9 " + head + " " + repo + " main " + repo}, "is a draft", false},
+		"draft state unknown":   {map[string]string{"GH_PR": "null " + updated + " open release/0.2.12-rc.9 " + head + " " + repo + " main " + repo}, "is a draft", false},
+		"changed after plan":    {map[string]string{"GH_PR": "false 2026-12-01T11:00:01Z open release/0.2.12-rc.9 " + head + " " + repo + " main " + repo}, "after the plan read it", false},
+		"no lease":              {map[string]string{"LEASE": ""}, "needs the lease", false},
+		"lease not an ID":       {map[string]string{"LEASE": "6001 x"}, "needs the lease", false},
+		"no claim in the plan":  {map[string]string{"CLAIM_COMMENT": "", "CLAIM_REVISION": "", "CLAIM_EXPIRES": ""}, "needs the lease", false},
+		"no expiry in the plan": {map[string]string{"CLAIM_EXPIRES": ""}, "Unexpected time", false},
+		"no update time":        {map[string]string{"UPDATED": ""}, "Unexpected time", false},
+		"claim released":        {map[string]string{"GH_CLAIM": record(claimText, "Edit", leaseID, ownerAccount, "6003", "released", expires)}, "changed after the plan", false},
+		"claim renewed":         {map[string]string{"GH_CLAIM": record(claimText, "Edit", leaseID, ownerAccount, "6003", "claimed", expires)}, "changed after the plan", false},
+		"claim taken over":      {map[string]string{"GH_CLAIM": record(claimText, "Edit", "6003", "78", "6003", "claimed", expires)}, "changed after the plan", false},
+		"claim is no edit":      {map[string]string{"GH_CLAIM": record(claimText, "Claim", leaseID, ownerAccount, "6002", "claimed", expires)}, "changed after the plan", false},
+		"claim by another user": {map[string]string{"GH_CLAIM": strings.Replace(record(claimText, "Edit", leaseID, ownerAccount, "6002", "claimed", expires), " 41898282 ", " 77 ", 1)}, "changed after the plan", false},
+		"claim on another item": {map[string]string{"GH_CLAIM": strings.Replace(record(claimText, "Edit", leaseID, ownerAccount, "6002", "claimed", expires), "/901 ", "/902 ", 1)}, "changed after the plan", false},
+		"claim unreadable":      {map[string]string{"GH_CLAIM": "fail"}, "", false},
+		"claim expired":         {map[string]string{"CLAIM_EXPIRES": updated, "GH_CLAIM": record(claimText, "Edit", leaseID, ownerAccount, "6002", "claimed", updated)}, "reservation ends at", false},
+		"claim ends too soon":   {map[string]string{"CLAIM_EXPIRES": soon, "GH_CLAIM": record(claimText, "Edit", leaseID, ownerAccount, "6002", "claimed", soon)}, "reservation ends at", false},
 		"main moved":            {map[string]string{"GH_TIP": merge}, "main moved", false},
 		"merged on another tip": {map[string]string{"GH_PARENTS": merge + " " + head}, "publish will refuse it", true},
 		"no merge commit":       {map[string]string{"GH_MERGED": ""}, "returned no commit", true},
 		"response lost":         {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE": "Merge pull request #901\n\nRelease notes for 0.2.12-rc.9\n\nRelease-merge-run: 4242"}, "", true},
 		"merged by another run": {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE": "Merge\n\nRelease-merge-run: 7"}, "not by this run", true},
-		"not merged":            {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "open"}, "Nothing was merged; rerun", true},
+		"not merged":            {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "open"}, "Nothing was merged; start the release merge again", true},
 		"message read retried":  {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE_FAILS": "1", "GH_MESSAGE": "Merge\n\nRelease-merge-run: 4242"}, "", true},
 		"message unreadable":    {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE_FAILS": "3", "GH_MESSAGE": "Merge\n\nRelease-merge-run: 4242"}, "Could not tell whether", true},
 		"state unreadable":      {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "fail"}, "Could not tell whether", true},
@@ -551,7 +582,7 @@ func TestMergeJobMergesOnlyThePlannedCommitWhileMainIsAtTheBase(t *testing.T) {
 		log := filepath.Join(t.TempDir(), "gh.log")
 		out, err := runScript(t, strings.ReplaceAll(step.Run, "sleep 5", "true"), merged(merged(env, tc.change), map[string]string{"GH_LOG": log, "GITHUB_STEP_SUMMARY": filepath.Join(t.TempDir(), "summary")}), bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		calls, _ := os.ReadFile(log)
-		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(out, tc.wantErr)) {
+		if refused := tc.wantErr != "" || !tc.merges; refused != (err != nil) || !strings.Contains(out, tc.wantErr) {
 			t.Errorf("%s: %v %s, want %q", name, err, out, tc.wantErr)
 		}
 		put := strings.Contains(string(calls), "--method PUT")
@@ -568,6 +599,35 @@ func TestMergeJobMergesOnlyThePlannedCommitWhileMainIsAtTheBase(t *testing.T) {
 	w := loadWorkflow(t, "release-merge.yml")
 	if job := w.Jobs["merge"]; !slices.Equal(needs(job), []string{"plan"}) || job.If != "${{ !inputs.dry_run && needs.plan.outputs.action == 'merge' }}" {
 		t.Errorf("merge job needs %v if %q", job.Needs, job.If)
+	}
+}
+
+func TestReleaseMergePlansWithTheLeaseOfTheOwnerAndPassesItOn(t *testing.T) {
+	w := loadWorkflow(t, "release-merge.yml")
+	lease := w.On.WorkflowDispatch.Inputs["lease"]
+	if lease.Type != "string" || lease.Required || lease.Default != "" {
+		t.Errorf("lease input %+v, want an optional string without a default lease", lease)
+	}
+	plan := stepScript(t, "release-merge.yml", "plan", "Plan")
+	for key, expr := range map[string]string{"LEASE": "inputs.lease", "OWNER_ID": "github.repository_owner_id", "LIVE": "!inputs.dry_run"} {
+		if plan.Env[key] != "${{ "+expr+" }}" {
+			t.Errorf("plan %s is %q, want %s", key, plan.Env[key], expr)
+		}
+	}
+	if !strings.Contains(plan.Run, `-lease "$LEASE" -owner-id "$OWNER_ID" -live="$LIVE"`) {
+		t.Errorf("the plan does not check the lease:\n%s", plan.Run)
+	}
+	for out, field := range map[string]string{"updated": ".pull_request_updated", "claim_comment": ".claim.comment", "claim_revision": ".claim.revision", "claim_expires": ".claim.expires"} {
+		if w.Jobs["plan"].Outputs[out] != "${{ steps.plan.outputs."+out+" }}" || !strings.Contains(plan.Run, `echo "`+out+`=$(jq -r '`+field+` // ""'`) {
+			t.Errorf("the plan does not pass %s on", out)
+		}
+	}
+	guard := w.Jobs["plan"].Steps[0]
+	env := map[string]string{"REF": "refs/heads/main", "VERSION": "0.2.12-rc.9", "HEAD_SHA": strings.Repeat("a", 40)}
+	for lease, ok := range map[string]bool{"": true, leaseID: true, "0": false, "6001 6002": false, "$(id)": false, "12345678901234567890": false} {
+		if out, err := runScript(t, guard.Run, merged(env, map[string]string{"LEASE": lease}), os.Getenv("PATH")); (err == nil) != ok {
+			t.Errorf("lease %q: %v %s", lease, err, out)
+		}
 	}
 }
 

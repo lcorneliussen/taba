@@ -11,6 +11,11 @@ on:
         description: Full SHA of the reviewed head commit of the release notes pull request
         required: true
         type: string
+      lease:
+        description: Lease ID of your active edit reservation on the pull request (work_claim.py OWNER/REPO NUMBER edit); required to merge, optional for a dry run
+        required: false
+        type: string
+        default: ''
       dry_run:
         description: Only run the checks and print the plan; merge nothing
         required: true
@@ -41,16 +46,22 @@ jobs:
       action: ${{ steps.plan.outputs.action }}
       number: ${{ steps.plan.outputs.number }}
       base: ${{ steps.plan.outputs.base }}
+      updated: ${{ steps.plan.outputs.updated }}
+      claim_comment: ${{ steps.plan.outputs.claim_comment }}
+      claim_revision: ${{ steps.plan.outputs.claim_revision }}
+      claim_expires: ${{ steps.plan.outputs.claim_expires }}
     steps:
       - name: Require the trusted main workflow and well-formed inputs
         env:
           REF: ${{ github.ref }}
           VERSION: ${{ inputs.version }}
           HEAD_SHA: ${{ inputs.head }}
+          LEASE: ${{ inputs.lease }}
         run: |
           [ "$REF" = refs/heads/main ] || { echo "::error::Run release workflows from main, not $REF"; exit 1; }
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::Expected MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N"; exit 1; }
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected the full lowercase SHA of the reviewed head"; exit 1; }
+          [[ "$LEASE" =~ ^([1-9][0-9]{0,18})?$ ]] || { echo "::error::Expected the lease ID of an edit reservation, or nothing for a dry run"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
@@ -74,16 +85,24 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           HEAD_SHA: ${{ inputs.head }}
+          LEASE: ${{ inputs.lease }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          LIVE: ${{ !inputs.dry_run }}
         run: |
           go run ./tools/release-workflow merge -version "$VERSION" -head "$HEAD_SHA" -repo "$GITHUB_REPOSITORY" -main HEAD \
             -tags "$RUNNER_TEMP/facts/tags" -pulls "$RUNNER_TEMP/facts/pulls.json" -runs "$RUNNER_TEMP/facts/runs.json" \
             -comments "$RUNNER_TEMP/facts/comments.json" -threads "$RUNNER_TEMP/facts/threads.json" \
             -checks "$RUNNER_TEMP/facts/checks.json" -statuses "$RUNNER_TEMP/facts/statuses.json" -claim "$RUNNER_TEMP/facts/claim.json" \
+            -lease "$LEASE" -owner-id "$OWNER_ID" -live="$LIVE" \
             -json "$RUNNER_TEMP/plan.json" >> "$GITHUB_STEP_SUMMARY"
           {
             echo "action=$(jq -r .action "$RUNNER_TEMP/plan.json")"
             echo "number=$(jq -r .number "$RUNNER_TEMP/plan.json")"
             echo "base=$(jq -r .cutoff "$RUNNER_TEMP/plan.json")"
+            echo "updated=$(jq -r '.pull_request_updated // ""' "$RUNNER_TEMP/plan.json")"
+            echo "claim_comment=$(jq -r '.claim.comment // ""' "$RUNNER_TEMP/plan.json")"
+            echo "claim_revision=$(jq -r '.claim.revision // ""' "$RUNNER_TEMP/plan.json")"
+            echo "claim_expires=$(jq -r '.claim.expires // ""' "$RUNNER_TEMP/plan.json")"
           } >> "$GITHUB_OUTPUT"
 
   merge:
@@ -112,16 +131,36 @@ jobs:
           HEAD_SHA: ${{ inputs.head }}
           NUMBER: ${{ needs.plan.outputs.number }}
           BASE: ${{ needs.plan.outputs.base }}
+          UPDATED: ${{ needs.plan.outputs.updated }}
+          LEASE: ${{ inputs.lease }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          CLAIM_COMMENT: ${{ needs.plan.outputs.claim_comment }}
+          CLAIM_REVISION: ${{ needs.plan.outputs.claim_revision }}
+          CLAIM_EXPIRES: ${{ needs.plan.outputs.claim_expires }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "::error::Unexpected version"; exit 1; }
           [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Unexpected pull request number"; exit 1; }
           for value in "$HEAD_SHA" "$BASE"; do
             [[ "$value" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Unexpected object name"; exit 1; }
           done
-          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[.state, .head.ref, .head.sha, .head.repo.full_name, .base.ref, .base.repo.full_name] | join(" ")')"
+          for value in "$LEASE" "$OWNER_ID" "$CLAIM_COMMENT" "$CLAIM_REVISION"; do
+            [[ "$value" =~ ^[1-9][0-9]{0,18}$ ]] || { echo "::error::A merge needs the lease of an active edit reservation on the pull request"; exit 1; }
+          done
+          for value in "$UPDATED" "$CLAIM_EXPIRES"; do
+            [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "::error::Unexpected time"; exit 1; }
+          done
+          state="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '[(.draft | tostring), .updated_at, .state, .head.ref, .head.sha, .head.repo.full_name, .base.ref, .base.repo.full_name] | join(" ")')"
+          read -r draft updated pr <<< "$state"
           [ "$pr" = "open release/$VERSION $HEAD_SHA $GITHUB_REPOSITORY main $GITHUB_REPOSITORY" ] || { echo "::error::Pull request #$NUMBER is no longer the planned release notes pull request"; exit 1; }
+          [ "$draft" = false ] || { echo "::error::Nothing was merged: pull request #$NUMBER is a draft"; exit 1; }
+          [ "$updated" = "$UPDATED" ] || { echo "::error::Nothing was merged: pull request #$NUMBER changed at $updated, after the plan read it. Check what changed and start the release merge again"; exit 1; }
           tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           [ "$tip" = "$BASE" ] || { echo "::error::Nothing was merged: main moved to $tip after the plan. Close pull request #$NUMBER, delete release/$VERSION and prepare the release again with a new cutoff"; exit 1; }
+          record="https://api.github.com/repos/$GITHUB_REPOSITORY/issues/$NUMBER 41898282 Edit: session-$LEASE. <!-- work-claim:v1 actor=$OWNER_ID revision=$CLAIM_REVISION --> State: claimed. Expires: $CLAIM_EXPIRES"
+          claim="$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/$CLAIM_COMMENT" --jq '[.issue_url, (.user.id | tostring), .body] | join(" ")')"
+          [ "$claim" = "$record" ] || { echo "::error::Nothing was merged: the edit reservation of pull request #$NUMBER changed after the plan. Check its work claim before starting the release merge again"; exit 1; }
+          jq -en --arg expires "$CLAIM_EXPIRES" '($expires | fromdateiso8601) > now + 60' > /dev/null ||
+            { echo "::error::Nothing was merged: the edit reservation ends at $CLAIM_EXPIRES. Release it, reserve a new edit and start the release merge with the new lease"; exit 1; }
           if ! merged="$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/merge" -f merge_method=merge -f "sha=$HEAD_SHA" \
             -f "commit_title=Merge pull request #$NUMBER from $GITHUB_REPOSITORY_OWNER/release/$VERSION" \
             -f "commit_message=Release notes for $VERSION
@@ -142,11 +181,11 @@ jobs:
               done
             fi
             if [ "$state" = open ]; then
-              echo "::error::Nothing was merged; rerun the release merge to retry"; exit 1
+              echo "::error::Nothing was merged; start the release merge again to retry"; exit 1
             elif [ -n "$message" ] && [[ "$message" != *"Release-merge-run: $GITHUB_RUN_ID" ]]; then
               echo "::error::Pull request #$NUMBER was merged as $merged, not by this run; publish accepts that merge only from the owner or a release merge run"; exit 1
             elif [ -z "$message" ]; then
-              echo "::error::Could not tell whether pull request #$NUMBER was merged. If it is open, rerun the release merge; if it is merged, revert the notes on main and prepare the release again"; exit 1
+              echo "::error::Could not tell whether pull request #$NUMBER was merged. If it is open, start the release merge again; if it is merged, revert the notes on main and prepare the release again"; exit 1
             fi
           fi
           [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The merge returned no commit; if pull request #$NUMBER is merged, revert the notes on main and prepare the release again"; exit 1; }

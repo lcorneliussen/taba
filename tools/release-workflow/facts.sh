@@ -9,7 +9,7 @@ mkdir -p "$out"
 git for-each-ref 'refs/tags/v*' \
   --format='%(refname:strip=2) %(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)' > "$out/tags"
 gh pr list --repo "$GITHUB_REPOSITORY" --head "release/$version" --state all --limit 100 \
-  --json number,state,url,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,mergedBy,mergeCommit,reviews > "$out/pulls.json"
+  --json number,state,url,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,updatedAt,mergeable,author,mergedBy,mergeCommit,reviews > "$out/pulls.json"
 gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
   --jq '.[] | .tag_name + " " + (if .draft then "draft" else "published" end)' > "$out/releases"
 if [ "$mode" = merge ]; then

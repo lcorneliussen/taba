@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       cutoff:
-        description: Full SHA of the cutoff commit on main; its CI push run must be green
+        description: Full SHA of the cutoff commit on main; it must have a CI push run, and every one must be green
         required: true
         type: string
       dry_run:

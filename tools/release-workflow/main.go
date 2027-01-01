@@ -25,7 +25,8 @@ type inputs struct {
 	cutoff, candidate, branch, body                                  string
 	sha, releases, stage, lifecycle, lifecycleVersion, lifecycleSHA  string
 	comments, threads, ci, mergeRuns, mergeJobs                      string
-	head, checks, statuses, claim                                    string
+	head, checks, statuses, claim, lease, ownerID                    string
+	live                                                             bool
 }
 
 func run(args []string, stdout io.Writer) error {
@@ -53,6 +54,9 @@ func run(args []string, stdout io.Writer) error {
 		fs.StringVar(&in.checks, "checks", "", "check runs JSON of the head commit")
 		fs.StringVar(&in.statuses, "statuses", "", "combined commit status JSON of the head commit")
 		fs.StringVar(&in.claim, "claim", "", "work claim status JSON of the pull request")
+		fs.StringVar(&in.lease, "lease", "", "lease ID of the repository owner's edit reservation on the pull request")
+		fs.StringVar(&in.ownerID, "owner-id", "", "account ID of the repository owner")
+		fs.BoolVar(&in.live, "live", false, "plan for a run that merges; requires -lease")
 	case "prepare":
 		fs.StringVar(&in.cutoff, "cutoff", "", "full SHA of the cutoff commit on main")
 		fs.StringVar(&in.candidate, "candidate", "", "commit holding the assembled release notes on top of the cutoff")
@@ -121,6 +125,8 @@ type Plan struct {
 	Number    int      `json:"number,omitempty"`
 	Review    string   `json:"review,omitempty"`
 	Checks    string   `json:"checks,omitempty"`
+	Updated   string   `json:"pull_request_updated,omitempty"`
+	Claim     *Claim   `json:"claim,omitempty"`
 	Merger    string   `json:"merger,omitempty"`
 	CI        string   `json:"ci,omitempty"`
 	Action    string   `json:"action"`
@@ -141,11 +147,7 @@ func readEvidence(in inputs, sha string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	url, err := CIEvidence(data, sha, in.repo)
-	if err == nil && url == "" {
-		url = "no CI push run of " + sha
-	}
-	return url, err
+	return CIEvidence(data, sha, in.repo)
 }
 
 func readPulls(in inputs, r Release) ([]Pull, error) {
@@ -198,6 +200,9 @@ func Prepare(in inputs) (Plan, error) {
 	}
 	if p.Evidence, err = readEvidence(in, in.cutoff); err != nil {
 		return p, err
+	}
+	if p.Evidence == "" {
+		return p, fmt.Errorf("no CI push run on main for the cutoff %s; a merge by the workflow token starts none. Choose a later commit on main whose push run passed", in.cutoff)
 	}
 	if p.Tree, err = checkCandidate(g, r, in.cutoff, in.candidate); err != nil {
 		return p, err
@@ -290,7 +295,7 @@ func prepareSteps(p Plan) []string {
 	case "open-pr":
 		return []string{p.Branch + " already holds these notes; open the release notes pull request into main"}
 	case "exists":
-		return []string{"the release notes pull request is open: " + p.Pull + "; review it, then run the release merge workflow for its reviewed commit"}
+		return []string{"the release notes pull request is open: " + p.Pull + "; review it, mark it ready, reserve an edit on it, then run the release merge workflow for its reviewed commit"}
 	default:
 		return []string{"the release notes pull request is merged: " + p.Pull + "; run the publish workflow for its merge commit"}
 	}
@@ -354,6 +359,9 @@ func Publish(in inputs) (Plan, error) {
 	}
 	if p.Evidence, err = readEvidence(in, in.sha); err != nil {
 		return p, err
+	}
+	if p.Evidence == "" {
+		p.Evidence = "no CI push run of " + in.sha
 	}
 	tags, err := ReadTags(in.tags)
 	if err != nil {
@@ -502,12 +510,13 @@ func Merge(in inputs) (Plan, error) {
 	if err != nil {
 		return p, err
 	}
-	if err := CheckClaim(claim, pr.Number); err != nil {
+	if p.Claim, err = CheckClaim(claim, pr.Number, in.lease, in.ownerID, in.live); err != nil {
 		return p, err
 	}
+	p.Updated = pr.UpdatedAt
 	p.Action = "merge"
 	p.Steps = []string{
-		fmt.Sprintf("merge pull request #%d at %s with a merge commit, only while main is still at %s", pr.Number, in.head, p.Cutoff),
+		fmt.Sprintf("merge pull request #%d at %s with a merge commit, only while main is still at %s, the pull request is unchanged since this plan and the edit reservation is active", pr.Number, in.head, p.Cutoff),
 		"run the publish workflow for the merge commit; it runs CI and the lifecycle check at that commit before tagging",
 	}
 	return p, nil
@@ -588,7 +597,7 @@ func PullBody(p Plan) string {
 	return fmt.Sprintf("Release notes for %s, assembled from the unreleased fragments at the cutoff %s.\n\n"+
 		"- Cutoff CI: %s\n- Notes: `%s`\n\n"+
 		"Review and edit the notes on this branch in plain commits, without merging main into it. After the review, the repository owner "+
-		"runs the release merge workflow for the reviewed commit, or merges it by hand with a merge commit while main is still at the cutoff: "+
+		"marks it ready, reserves an edit on it and runs the release merge workflow for the reviewed commit, or merges it by hand with a merge commit while main is still at the cutoff: "+
 		"publish refuses a squash or rebase merge, and a merge that brings in changes these notes do not describe. Merging does not tag or publish anything; "+
 		"the publish workflow tags the merge commit after its checks pass.\n", p.Version, p.Cutoff, p.Evidence, p.Notes)
 }
@@ -611,6 +620,13 @@ func (p Plan) Markdown() string {
 	row("Pull request", p.Pull)
 	row("Review", p.Review)
 	row("Checks", p.Checks)
+	if p.Action == "merge" {
+		reservation := "none; a live merge needs the lease of an active edit reservation"
+		if p.Claim != nil {
+			reservation = "edit lease " + p.Claim.Lease + " until " + p.Claim.Expires
+		}
+		row("Reservation", reservation)
+	}
 	row("Merged", p.Merger)
 	row("CI in this run", p.CI)
 	row("Lifecycle check", p.Lifecycle)

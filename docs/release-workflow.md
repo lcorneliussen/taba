@@ -7,7 +7,7 @@ tag.
 | Workflow | Starts with | Writes |
 | --- | --- | --- |
 | **Release prepare** (`release-prepare.yml`) | kind, version, cutoff commit, dry run | the `release/<version>` branch with one notes commit, and its pull request |
-| **Release merge** (`release-merge.yml`) | version, reviewed head commit, dry run | the merge of that release notes pull request, and nothing else |
+| **Release merge** (`release-merge.yml`) | version, reviewed head commit, edit lease, dry run | the merge of that release notes pull request, and nothing else |
 | **Release publish** (`release-publish.yml`) | version, merged notes commit, dry run | one `v<version>` tag, then the release built by `release.yml` |
 
 **Dry run** is on by default: it runs every check, prints the plan in the run
@@ -73,10 +73,11 @@ The plan job has read access only. It refuses to go on unless:
   candidate of that version (`rc.1` when there is none). A candidate after its
   stable release is refused.
 - no `v<version>` tag exists.
-- the cutoff is on `main`, and every CI push run of exactly that commit has
-  completed successfully. A cutoff without a push run, such as a release
-  notes merge made by the workflow token, is noted in the plan; publish runs
-  CI at the release commit in any case.
+- the cutoff is on `main`, it has a CI push run of exactly that commit, and
+  every such run has completed successfully. A cutoff without a push run is
+  refused. A merge made with the workflow token, such as a release notes merge
+  by **Release merge**, starts no push run, so it cannot be a cutoff itself:
+  choose a later commit on `main` whose push run passed.
 
 It then assembles the notes with `release-notes cut <version>` in a worktree
 of the cutoff and commits them on top of it. The commit may only add
@@ -102,22 +103,27 @@ Two repository facts shape this job:
   ("Allow GitHub Actions to create and approve pull requests"). If it does
   not, the job fails with a link to open the pull request by hand, and a
   rerun confirms it.
-- A pull request opened with the workflow token starts no `pull_request`
-  workflows. Closing and reopening it as a maintainer starts its checks.
+- The checks of a pull request opened with the workflow token wait for
+  approval. Choose **Approve workflows to run** in its merge box; an account
+  with write access can do that.
 
 ## 2. Review and merge
 
 The notes pull request is reviewed like any other: edit the notes on the
 branch and run the local review (`taba review`, see
-[review-agents.md](review-agents.md)). A pull request opened with the
-workflow token has no checks until the owner closes and reopens it.
+[review-agents.md](review-agents.md)). If the workflow token opened the pull
+request, its checks start after **Approve workflows to run**. Mark the pull
+request ready when the review has passed.
 
-Then the owner starts **Release merge** with the version and the full SHA of
-the reviewed head commit. It merges only the release notes pull request from
-`release/<version>`, and only when all of this holds at that exact commit:
+Then the owner reserves an edit on the pull request and starts **Release
+merge** with the version, the full SHA of the reviewed head commit and the
+lease ID of the reservation ([below](#reserve-the-pull-request)). It merges
+only the release notes pull request from `release/<version>`, and only when
+all of this holds at that exact commit:
 
-- the pull request is open, from this repository into `main`, at that head,
-  and GitHub reports it mergeable;
+- the pull request is open and not a draft, from this repository into `main`,
+  at that head, and GitHub reports it mergeable. A dry run refuses a draft
+  too;
 - `main` is still the commit the branch starts from, and the branch is a line
   of commits without merges that only adds the notes (for a stable release,
   also removes the consumed fragments);
@@ -125,21 +131,54 @@ the reviewed head commit. It merges only the release notes pull request from
 - a CI pull request run for the head has passed, every check run on the head
   has completed as success, neutral or skipped, and every commit status is
   success;
-- nobody holds a work claim on the pull request (an expired claim counts as
-  held until its writer releases it);
+- the work claim of the pull request is the owner's active edit reservation
+  with the given lease ID. A dry run without a lease ID accepts a pull request
+  that nobody has claimed (an expired claim counts as held until its writer
+  releases it); a dry run with one checks it like a merge;
 - no `v<version>` tag exists, and the version is the next one.
 
-Without dry run, the `merge` job reads the pull request and `main` again and
-merges only if neither moved, through the GitHub API with a merge commit and
-the expected head SHA. The merge commit message ends with
+Without dry run, the `merge` job reads the pull request, `main` and the record
+of the reservation again. It merges only if the pull request is still open,
+ready and unchanged since the plan read it (no push, comment, review or edit),
+`main` has not moved, and the reservation is the one the plan checked and lasts
+at least another minute. It merges through the GitHub API with a merge commit
+and the expected head SHA. The merge commit message ends with
 `Release-merge-run: <run id>`. The job then checks that the merge commit's
 parents are the planned base and the reviewed head. Rerunning after the merge
 plans `merged` and does nothing. The workflow never approves a pull request
 and does not bypass any review or merge rule.
 
+### Reserve the pull request
+
+The reservation is the repository's normal one-writer record, made with the
+**Work claim** workflow. From a clean checkout of `main`, with the number of
+the pull request:
+
+```sh
+python3 -I tools/ci/work_claim.py OWNER/REPO NUMBER status
+python3 -I tools/ci/work_claim.py OWNER/REPO NUMBER edit --checked-owner --apply
+python3 -I tools/ci/work_claim.py OWNER/REPO NUMBER status --lease ID
+```
+
+Use `--checked-owner` only after checking that nobody else is writing to the
+pull request. `edit` prints the lease ID and reserves the pull request for 15
+minutes; do every other change first, then start **Release merge** with that
+ID. When the run has finished, merged or not, release the reservation:
+
+```sh
+python3 -I tools/ci/work_claim.py OWNER/REPO NUMBER release --lease ID --apply
+```
+
+Release merge only reads the record. It never reserves, renews, releases or
+takes over one. A renewal or any other change to the pull request during the
+run stops the merge, and so does a reservation that runs out. Release your
+expired reservation, reserve a new edit and start the workflow again with the
+new lease; rerunning only the failed job keeps the old one. If someone else
+holds the claim, wait for them to release it.
+
 The owner can still merge the pull request by hand with a merge commit under
-the same conditions. The publish workflow later accepts the merge only with
-this evidence:
+the same conditions, reservation included. The publish workflow later accepts
+the merge only with this evidence:
 
 - the newest review record on the pull request (the gate record line that
   `taba review status` reads) was posted by the repository owner or an
@@ -182,7 +221,7 @@ A merge made with the workflow token starts no CI push run, so publish does
 not rely on one: it runs CI itself at the release commit. A push run of the
 commit, when there is one, must also have passed; a failed or unfinished one
 stops the run. The same holds for a release commit merged by hand earlier,
-even when `main` has moved on since.
+even when `main` has moved on since. Only prepare insists on a push run.
 
 Without dry run only `tag` and `publish` write. A tag created with the
 workflow token starts no workflow, so `publish` calls `release.yml` directly
@@ -250,4 +289,5 @@ go run ./tools/release-workflow publish -stage facts -version <version> -sha <sh
 
 The merge plan reads its facts the same way, with `merge` as the fourth
 argument of `facts.sh` and `merge -head <sha>` with `-checks`, `-statuses`
-and `-claim` for the tool.
+and `-claim` for the tool. To check a reservation as a merge does, add
+`-lease <id> -owner-id <account id> -live`.
