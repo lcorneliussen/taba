@@ -198,7 +198,7 @@ func TestSnapshotPaginates(t *testing.T) {
 			`{"repository":{"issues":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":1,"title":"One","state":"CLOSED","stateReason":"NOT_PLANNED","author":null,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","labels":{"nodes":[]},"comments":{"pageInfo":{"hasNextPage":false},"nodes":[]},"timelineItems":{"nodes":[]}}]}}}`,
 		},
 		"issue(number": {
-			`{"repository":{"issue":{"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"x2","author":{"login":"b"},"body":"second","createdAt":"2026-01-03T00:00:00Z","updatedAt":"2026-01-03T00:00:00Z"}]}}}}`,
+			`{"repository":{"issue":{"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"x2","author":{"login":"b"},"authorAssociation":"MEMBER","body":"second","createdAt":"2026-01-03T00:00:00Z","updatedAt":"2026-01-03T00:00:00Z"}]}}}}`,
 		},
 		"pullRequests(": {
 			`{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":3,"title":"Three","state":"MERGED","author":{"login":"a"},"createdAt":"2026-01-02T00:00:00Z","updatedAt":"2026-01-02T00:00:00Z","mergedAt":"2026-01-02T00:00:00Z","headRefName":"2-two","baseRefName":"main","mergeCommit":{"oid":"abc"},"closingIssuesReferences":{"nodes":[{"number":2}]}}]}}}`,
@@ -218,6 +218,12 @@ func TestSnapshotPaginates(t *testing.T) {
 		t.Fatalf("issues = %+v", s.Issues)
 	}
 	two := s.Issues[1]
+	if !strings.Contains(issuesQuery, "author{login} authorAssociation body") || !strings.Contains(commentsQuery, "author{login} authorAssociation body") {
+		t.Error("the snapshot queries do not request the comment author association")
+	}
+	if two.Comments[1].Role != "MEMBER" || two.Comments[0].Role != "" {
+		t.Errorf("author association of the comments: %q, %q", two.Comments[0].Role, two.Comments[1].Role)
+	}
 	if len(two.Comments) != 2 || two.Comments[1].Body != "second" || two.Milestone != "0.2.0" || !two.Reopened() {
 		t.Errorf("issue 2 = %+v", two)
 	}
