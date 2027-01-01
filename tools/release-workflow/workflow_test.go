@@ -491,12 +491,15 @@ func merged(base map[string]string, change map[string]string) map[string]string 
 const stubMergeGH = `#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
-  "api repos/example-owner/example-repo/pulls/901 --jq if .merged"*) echo "$GH_PR_MERGED" ;;
+  "api repos/example-owner/example-repo/pulls/901 --jq if .merged"*) [ "$GH_PR_STATE" != fail ] || exit 1; echo "$GH_PR_STATE" ;;
   "api repos/example-owner/example-repo/pulls/901 "*) echo "$GH_PR" ;;
   "api repos/example-owner/example-repo/git/ref/heads/main "*) echo "$GH_TIP" ;;
   "api --method PUT repos/example-owner/example-repo/pulls/901/merge "*) [ -z "$GH_PUT_FAILS" ] || exit 1; echo "$GH_MERGED" ;;
   "api repos/example-owner/example-repo/commits/"*" --jq .commit.message") echo "$GH_MESSAGE" ;;
-  "api repos/example-owner/example-repo/commits/"*) echo "$GH_PARENTS" ;;
+  "api repos/example-owner/example-repo/commits/"*)
+    echo x >> "$GH_LOG.parents"
+    [ "$(wc -l < "$GH_LOG.parents")" -gt "${GH_PARENTS_FAILS:-0}" ] || exit 1
+    echo "$GH_PARENTS" ;;
   *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
 `
@@ -530,15 +533,18 @@ func TestMergeJobMergesOnlyThePlannedCommitWhileMainIsAtTheBase(t *testing.T) {
 		"main moved":            {map[string]string{"GH_TIP": merge}, "main moved", false},
 		"merged on another tip": {map[string]string{"GH_PARENTS": merge + " " + head}, "publish will refuse it", true},
 		"no merge commit":       {map[string]string{"GH_MERGED": ""}, "returned no commit", true},
-		"response lost":         {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_MERGED": merge, "GH_MESSAGE": "Merge pull request #901\n\nRelease notes for 0.2.12-rc.9\n\nRelease-merge-run: 4242"}, "", true},
-		"merged by another run": {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_MERGED": merge, "GH_MESSAGE": "Merge\n\nRelease-merge-run: 7"}, "did not merge", true},
-		"not merged":            {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_MERGED": ""}, "did not merge", true},
+		"response lost":         {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE": "Merge pull request #901\n\nRelease notes for 0.2.12-rc.9\n\nRelease-merge-run: 4242"}, "", true},
+		"merged by another run": {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE": "Merge\n\nRelease-merge-run: 7"}, "not by this run", true},
+		"not merged":            {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "open"}, "Nothing was merged; rerun", true},
+		"state unreadable":      {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "fail"}, "Could not tell whether", true},
+		"parents read retried":  {map[string]string{"GH_PARENTS_FAILS": "1"}, "", true},
+		"parents unreadable":    {map[string]string{"GH_PARENTS_FAILS": "3"}, "publish will refuse it", true},
 		"bad number":            {map[string]string{"NUMBER": "901;x"}, "Unexpected pull request number", false},
 		"short base":            {map[string]string{"BASE": base[:12]}, "Unexpected object name", false},
 		"bad version":           {map[string]string{"VERSION": "0.2.12-beta"}, "Unexpected version", false},
 	} {
 		log := filepath.Join(t.TempDir(), "gh.log")
-		out, err := runScript(t, step.Run, merged(merged(env, tc.change), map[string]string{"GH_LOG": log, "GITHUB_STEP_SUMMARY": filepath.Join(t.TempDir(), "summary")}), bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := runScript(t, strings.ReplaceAll(step.Run, "sleep 5", "true"), merged(merged(env, tc.change), map[string]string{"GH_LOG": log, "GITHUB_STEP_SUMMARY": filepath.Join(t.TempDir(), "summary")}), bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		calls, _ := os.ReadFile(log)
 		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(out, tc.wantErr)) {
 			t.Errorf("%s: %v %s, want %q", name, err, out, tc.wantErr)
@@ -644,6 +650,7 @@ func TestWriteJobsRecheckTheOwnerForTheirAttempt(t *testing.T) {
 		"rerun by another account": {map[string]string{"TRIGGERING_ACTOR": "writer"}, false},
 		"started by another":       {map[string]string{"ACTOR": "writer", "ACTOR_ID": "77"}, false},
 		"another id":               {map[string]string{"ACTOR_ID": "77"}, false},
+		"another login":            {map[string]string{"ACTOR": "writer"}, false},
 	} {
 		out, err := runScript(t, script, merged(ownerContext, tc.change), os.Getenv("PATH"))
 		if (err == nil) != tc.ok || !tc.ok && !strings.Contains(out, "may run or rerun a release write") {

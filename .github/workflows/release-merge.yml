@@ -127,10 +127,27 @@ jobs:
             -f "commit_message=Release notes for $VERSION
 
           Release-merge-run: $GITHUB_RUN_ID" --jq .sha)"; then
-            merged="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq 'if .merged then .merge_commit_sha else "" end')" || merged=
-            message=
-            if [[ "$merged" =~ ^[0-9a-f]{40}$ ]]; then message="$(gh api "repos/$GITHUB_REPOSITORY/commits/$merged" --jq .commit.message)" || message=; fi
-            [[ "$message" == *"Release-merge-run: $GITHUB_RUN_ID" ]] || { echo "::error::This run did not merge pull request #$NUMBER; rerun the release merge to retry"; exit 1; }
+            state='' message=''
+            for attempt in 1 2 3; do
+              if state="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq 'if .merged then "merged " + .merge_commit_sha else .state end')"; then break; fi
+              state=
+              [ "$attempt" = 3 ] || sleep 5
+            done
+            merged="${state#merged }"
+            if [[ "$state" == "merged "* && "$merged" =~ ^[0-9a-f]{40}$ ]]; then
+              for attempt in 1 2 3; do
+                if message="$(gh api "repos/$GITHUB_REPOSITORY/commits/$merged" --jq .commit.message)"; then break; fi
+                message=
+                [ "$attempt" = 3 ] || sleep 5
+              done
+            fi
+            if [ "$state" = open ]; then
+              echo "::error::Nothing was merged; rerun the release merge to retry"; exit 1
+            elif [ -n "$message" ] && [[ "$message" != *"Release-merge-run: $GITHUB_RUN_ID" ]]; then
+              echo "::error::Pull request #$NUMBER was merged as $merged, not by this run; publish accepts that merge only from the owner or a release merge run"; exit 1
+            elif [ -z "$message" ]; then
+              echo "::error::Could not tell whether pull request #$NUMBER was merged. If it is open, rerun the release merge; if it is merged, revert the notes on main and prepare the release again"; exit 1
+            fi
           fi
           [[ "$merged" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The merge returned no commit; if pull request #$NUMBER is merged, revert the notes on main and prepare the release again"; exit 1; }
           parents=

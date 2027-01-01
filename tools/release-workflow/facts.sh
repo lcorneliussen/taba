@@ -36,7 +36,11 @@ if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
     -F "query=@$(dirname "$0")/threads.graphql" \
     > "$out/threads.json"
   if [ "$mode" = merge ]; then
-    python3 -I "$(dirname "$0")/../ci/work_claim.py" "$GITHUB_REPOSITORY" "$number" status > "$out/claim.json"
+    if ! python3 -I "$(dirname "$0")/../ci/work_claim.py" "$GITHUB_REPOSITORY" "$number" status > "$out/claim.json"; then
+      echo "facts.sh: the work claim of pull request #$number cannot be read:" >&2
+      cat "$out/claim.json" >&2
+      exit 1
+    fi
   fi
 fi
 echo '{"jobs":[]}' > "$out/merge-jobs.json"

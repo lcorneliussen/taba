@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 const stubGH = `#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$*" in
-  *"--hostname github.com repos/example-owner/example-repo/issues/902/comments"*"--slurp"*) echo '[[]]' ;;
+  *"--hostname github.com repos/example-owner/example-repo/issues/902/comments"*"--slurp"*) echo "${GH_CLAIM_COMMENTS:-[[]]}" ;;
   *"--hostname github.com repos/example-owner/example-repo/issues/902 "*) echo '{"repository_url":"https://api.github.com/repos/example-owner/example-repo","number":902,"comments":0,"state":"open","labels":[],"assignees":[],"pull_request":{}}' ;;
   *actions/workflows/ci.yml/runs*) echo '{"workflow_runs":[]}' ;;
   *"/check-runs?"*) printf '{"total_count":2,"check_runs":[{"name":"a"}]}\n{"total_count":2,"check_runs":[{"name":"b"}]}\n' ;;
@@ -29,6 +30,15 @@ esac
 
 func runFacts(t *testing.T, f *fixture, sha string, pulls []map[string]any, mode ...string) (string, string) {
 	t.Helper()
+	out, calls, err := factsRun(t, f, sha, pulls, nil, mode...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, calls
+}
+
+func factsRun(t *testing.T, f *fixture, sha string, pulls []map[string]any, env []string, mode ...string) (string, string, error) {
+	t.Helper()
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(stubGH), 0o755); err != nil {
 		t.Fatal(err)
@@ -43,14 +53,15 @@ func runFacts(t *testing.T, f *fixture, sha string, pulls []map[string]any, mode
 	cmd.Dir = f.dir
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"GITHUB_REPOSITORY="+repo, "GH_LOG="+log, "GH_PULLS="+f.file("pulls.json", pulls))
+	cmd.Env = append(cmd.Env, env...)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("facts.sh: %v\n%s", err, output)
+		return out, "", fmt.Errorf("facts.sh: %w\n%s", err, output)
 	}
 	calls, err := os.ReadFile(log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return out, string(calls)
+	return out, string(calls), nil
 }
 
 func TestFactsFetchReviewEvidenceOfThePullRequestMergedAsTheCommit(t *testing.T) {
@@ -108,6 +119,11 @@ func TestFactsForAMergeReadTheOpenPullRequestAtTheHead(t *testing.T) {
 	data, _ = os.ReadFile(filepath.Join(out, "claim.json"))
 	if err := CheckClaim(data, 902); err != nil {
 		t.Errorf("claim %s: %v", data, err)
+	}
+
+	_, _, err := factsRun(t, f, head, []map[string]any{closed, open}, []string{`GH_CLAIM_COMMENTS=[[{"id":1}]]`}, "merge")
+	if err == nil || !strings.Contains(err.Error(), "the work claim of pull request #902 cannot be read") || !strings.Contains(err.Error(), `"conflict"`) {
+		t.Errorf("a refused claim status: %v", err)
 	}
 
 	out, calls = runFacts(t, f, strings.Repeat("c", 40), []map[string]any{closed, open}, "merge")
