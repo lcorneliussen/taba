@@ -1,0 +1,4 @@
+.githooks/**
+.github/workflows/**
+docs/development.md
+tools/**
