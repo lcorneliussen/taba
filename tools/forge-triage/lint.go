@@ -498,7 +498,11 @@ func (l *linter) noteMilestone(issue *Issue, n int, file, version string, severi
 		return
 	}
 	if issue.Milestone != version && !issue.HasLabel(labelInternalTooling) {
-		l.add(Finding{Check: "release-milestone", Severity: severity, Issue: n, File: file, Message: fmt.Sprintf("%s names it, milestone is %s", file, orNone(issue.Milestone)), Fix: "set milestone " + version + " (the first containing version)"})
+		fix := "set milestone " + version + " (the first containing version)"
+		if issue.Unfinished() {
+			fix = "if the entry delivers only a part, leave the open issue as it is; if it delivers the whole issue, close it and " + fix
+		}
+		l.add(Finding{Check: "release-milestone", Severity: severity, Issue: n, File: file, Message: fmt.Sprintf("%s names it, milestone is %s", file, orNone(issue.Milestone)), Fix: fix})
 	}
 }
 

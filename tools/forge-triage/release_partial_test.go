@@ -53,6 +53,15 @@ func TestLaterCandidateListsAnEarlierPartialReference(t *testing.T) {
 	}
 }
 
+func TestCandidateNoteNamingAPartWarnsWithoutAskingForAMilestone(t *testing.T) {
+	w := partialWorld()
+	w.release = "v1.1.0-rc.1"
+	r := w.lint(t)
+	if len(r.Findings) != 1 || r.Errors() != 0 || r.Findings[0].Issue != 2 || !strings.HasPrefix(r.Findings[0].Fix, "if the entry delivers only a part, leave the open issue") {
+		t.Errorf("findings = %+v", r.Findings)
+	}
+}
+
 func TestReleaseGateKeepsRealFindings(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change  func(*world)
