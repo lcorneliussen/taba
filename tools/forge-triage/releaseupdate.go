@@ -198,7 +198,7 @@ func PlanReleaseUpdate(s *Snapshot, m *ReleaseMap, anc Ancestry, tag string, opt
 
 		if issue.Open() {
 			if labelled && (issue.Milestone == version || len(inTag) > 0) {
-				block(issue, "open with a release label (rule 4): close it when its acceptance is on main, or replace the label with status:in-progress; release-update never closes or relabels an open issue")
+				block(issue, "open with a release label (#709 rule 4): close it when its acceptance is on main, or replace the label with status:in-progress; release-update never closes or relabels an open issue")
 			}
 			if issue.Milestone == version && u.Kind == KindStable {
 				u.Remaining = append(u.Remaining, remainingMove(s, issue, e, version))
@@ -265,7 +265,7 @@ func PlanReleaseUpdate(s *Snapshot, m *ReleaseMap, anc Ancestry, tag string, opt
 			switch {
 			case issue.Milestone == version:
 			case issue.Milestone != "":
-				block(issue, fmt.Sprintf("milestone %s, but its work is complete in %s (rule 2): a human or triage decides; release-update never moves a milestone", issue.Milestone, done.Name))
+				block(issue, fmt.Sprintf("milestone %s, but its work is complete in %s (#709 rule 2): a human or triage decides; release-update never moves a milestone", issue.Milestone, done.Name))
 				continue
 			case issue.HasLabel("planning:human"):
 				block(issue, fmt.Sprintf("planning:human without a milestone, complete in %s: needs a human decision", done.Name))
@@ -364,19 +364,19 @@ func (u *ReleaseUpdate) planMilestone(s *Snapshot, m *ReleaseMap, ms *Milestone,
 	item := "milestone " + ms.Title
 	before := ItemState{State: ms.State, Text: ms.Description}
 	if !d.Stable && ms.State != "open" {
-		u.Blocked = append(u.Blocked, Blocked{Milestone: ms.Title, Reason: fmt.Sprintf("closed although v%s is not published (rule 9): reopen it (planning); its description is not regenerated", u.Version)})
+		u.Blocked = append(u.Blocked, Blocked{Milestone: ms.Title, Reason: fmt.Sprintf("closed although v%s is not published (#709 rule 9): reopen it (planning); its description is not regenerated", u.Version)})
 		return
 	}
 	if ms.Description != text {
-		u.Actions = append(u.Actions, Action{Item: item, Milestone: ms.Number, Op: OpDescription, Value: text, Reason: "generated from the snapshot (rule 10)", Precondition: before})
+		u.Actions = append(u.Actions, Action{Item: item, Milestone: ms.Number, Op: OpDescription, Value: text, Reason: "generated from the snapshot (#709 rule 10)", Precondition: before})
 	}
 	if d.Stable && ms.State == "open" {
 		if sum.Open > 0 {
-			u.Blocked = append(u.Blocked, Blocked{Milestone: ms.Title, Reason: fmt.Sprintf("stays open: %d open issue(s) need a decision first (rule 6)", sum.Open)})
+			u.Blocked = append(u.Blocked, Blocked{Milestone: ms.Title, Reason: fmt.Sprintf("stays open: %d open issue(s) need a decision first (#709 rule 6)", sum.Open)})
 			return
 		}
 		due := u.Released.UTC()
-		u.Actions = append(u.Actions, Action{Item: item, Milestone: ms.Number, Op: OpCloseMilestone, DueOn: &due, Reason: fmt.Sprintf("v%s is published and the milestone holds no open issue (rules 6, 9)", u.Version), Precondition: before})
+		u.Actions = append(u.Actions, Action{Item: item, Milestone: ms.Number, Op: OpCloseMilestone, DueOn: &due, Reason: fmt.Sprintf("v%s is published and the milestone holds no open issue (#709 rules 6 and 9)", u.Version), Precondition: before})
 	}
 }
 
@@ -409,7 +409,7 @@ func (u *ReleaseUpdate) planViews(s *Snapshot, m *ReleaseMap, opt UpdateOptions)
 		u.Blocked = append(u.Blocked, Blocked{Issue: vi.Number, Title: vi.Title, Reason: "work claim: " + reason})
 		return nil
 	}
-	u.Actions = append(u.Actions, Action{Item: fmt.Sprintf("#%d", vi.Number), Issue: vi.Number, Op: OpBody, Value: body, Reason: "planning views generated for milestone " + orNone(d.Version) + " (rule 10)", Precondition: ItemState{State: vi.State, Text: vi.Body}})
+	u.Actions = append(u.Actions, Action{Item: fmt.Sprintf("#%d", vi.Number), Issue: vi.Number, Op: OpBody, Value: body, Reason: "planning views generated for milestone " + orNone(d.Version) + " (#709 rule 10)", Precondition: ItemState{State: vi.State, Text: vi.Body}})
 	return nil
 }
 

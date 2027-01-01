@@ -2,7 +2,7 @@
 
 Tag v0.3.0-rc.1, published 2026-01-12. Release tags: from the snapshot's checkout, not checked against the forge.
 
-Plan digest `02abc412347f3f92985a1068617d55b864d1d3b33c878db90dc3f3f5bf68179b` (`-apply -expect` refuses any other plan).
+Plan digest `653443b343b426eabbaf2beedb9a62fe70b39b856e2e9ca79fd788bc7e33ba87` (`-apply -expect` refuses any other plan).
 
 ## Issue updates (3)
 
@@ -14,11 +14,11 @@ Plan digest `02abc412347f3f92985a1068617d55b864d1d3b33c878db90dc3f3f5bf68179b` (
 
 ## Not changed: needs a decision, evidence or a retry (6)
 
-- #44 Human target elsewhere: milestone 0.4.0, but its work is complete in v0.3.0-rc.1 (rule 2): a human or triage decides; release-update never moves a milestone
+- #44 Human target elsewhere: milestone 0.4.0, but its work is complete in v0.3.0-rc.1 (#709 rule 2): a human or triage decides; release-update never moves a milestone
 - #45 Human target without a milestone: planning:human without a milestone, complete in v0.3.0-rc.1: needs a human decision
 - #47 Merge commit absent from the checkout: the merge commit of PR #148 is absent from the checkout: fetch it, or record a verified equivalent commit in -evidence
 - #48 Linked only by a delivery comment: no merged PR is linked, so its ancestry cannot be verified: link the PRs in -evidence, or leave it to triage
-- #51 Open with a release label: open with a release label (rule 4): close it when its acceptance is on main, or replace the label with status:in-progress; release-update never closes or relabels an open issue
+- #51 Open with a release label: open with a release label (#709 rule 4): close it when its acceptance is on main, or replace the label with status:in-progress; release-update never closes or relabels an open issue
 - #54 Claimed while closed: work claim: an active claim lease session-900 until 2026-01-25T04:00:00Z
 
 ## Open, with slices in 0.3.0: they stay open (3)

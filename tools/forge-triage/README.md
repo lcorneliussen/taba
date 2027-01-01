@@ -132,7 +132,9 @@ What it never does: create or delete milestones, move an issue that already
 has a milestone, set a milestone on a `planning:human` issue, close or reopen
 an issue, change an open issue other than the planning views, or touch
 other `internal-tooling` issues, planning labels or claim records. It lists each case
-it leaves alone, with the reason.
+it leaves alone, with the reason. Reasons cite the numbered expectations of
+[#709](https://github.com/lcorneliussen/taba/issues/709), which the lint table
+below also lists.
 
 **Applying.** `-apply` refuses `-snapshot`. It takes a fresh snapshot, checks
 every release tag in the checkout against the forge's tags (a local-only tag

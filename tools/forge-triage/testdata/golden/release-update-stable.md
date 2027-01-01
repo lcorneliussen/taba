@@ -2,7 +2,7 @@
 
 Tag v0.3.0, published 2026-01-16. Release tags: from the snapshot's checkout, not checked against the forge.
 
-Plan digest `d010b605a7a18de6899a64f47380779ec8469d66fdfcae02bc497abca6005954` (`-apply -expect` refuses any other plan).
+Plan digest `1b5279258c7339d742903efa759ecfe28dc1cdc8c571b4d0ee32f56b5e466e37` (`-apply -expect` refuses any other plan).
 
 ## Issue updates (6)
 
@@ -17,13 +17,13 @@ Plan digest `d010b605a7a18de6899a64f47380779ec8469d66fdfcae02bc497abca6005954` (
 
 ## Not changed: needs a decision, evidence or a retry (7)
 
-- #44 Human target elsewhere: milestone 0.4.0, but its work is complete in v0.3.0-rc.1 (rule 2): a human or triage decides; release-update never moves a milestone
+- #44 Human target elsewhere: milestone 0.4.0, but its work is complete in v0.3.0-rc.1 (#709 rule 2): a human or triage decides; release-update never moves a milestone
 - #45 Human target without a milestone: planning:human without a milestone, complete in v0.3.0-rc.1: needs a human decision
 - #47 Merge commit absent from the checkout: the merge commit of PR #148 is absent from the checkout: fetch it, or record a verified equivalent commit in -evidence
 - #48 Linked only by a delivery comment: no merged PR is linked, so its ancestry cannot be verified: link the PRs in -evidence, or leave it to triage
-- #51 Open with a release label: open with a release label (rule 4): close it when its acceptance is on main, or replace the label with status:in-progress; release-update never closes or relabels an open issue
+- #51 Open with a release label: open with a release label (#709 rule 4): close it when its acceptance is on main, or replace the label with status:in-progress; release-update never closes or relabels an open issue
 - #54 Claimed while closed: work claim: an active claim lease session-900 until 2026-01-25T04:00:00Z
-- milestone 0.3.0: stays open: 2 open issue(s) need a decision first (rule 6)
+- milestone 0.3.0: stays open: 2 open issue(s) need a decision first (#709 rule 6)
 
 ## Open, with slices in 0.3.0: they stay open (2)
 

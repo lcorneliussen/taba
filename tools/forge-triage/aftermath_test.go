@@ -142,8 +142,8 @@ func TestGhWriterCalls(t *testing.T) {
 	bin := t.TempDir()
 	log := filepath.Join(bin, "calls")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\ncase \"$*\" in\n" +
-		"*'issues/15 --jq'*) printf '%s' '{\"state\":\"open\",\"state_reason\":\"\",\"labels\":[\"status:awaiting-release\",\"bug\"]}' ;;\n" +
-		"*comments?per_page=100*) printf '%s\\n' '{\"body\":\"Delivery checkpoint\\n\\nRemaining:\\n- docs\"}' '{\"body\":\"second\"}' ;;\n" +
+		"*'issues/15 --jq'*) printf '%s' '{\"state\":\"open\",\"state_reason\":\"\",\"labels\":[\"status:awaiting-release\",\"bug\"],\"milestone\":\"0.3.0\",\"body\":\"Issue text\"}' ;;\n" +
+		"*comments?per_page=100*) printf '%s\\n' '{\"body\":\"Delivery checkpoint\\n\\nRemaining:\\n- docs\",\"author\":\"example-user\",\"created_at\":\"2026-01-20T00:00:00Z\"}' '{\"body\":\"second\",\"author\":\"github-actions[bot]\",\"created_at\":\"2026-01-21T00:00:00Z\"}' ;;\n" +
 		"*'issues?milestone=3&state=open'*) printf '8\\n9\\n' ;;\n" +
 		"*'milestones/3 --jq'*) printf 'open\\n' ;;\n" +
 		"*DELETE*) echo 'HTTP 404: Label does not exist' >&2; exit 1 ;;\n" +
@@ -156,6 +156,9 @@ func TestGhWriterCalls(t *testing.T) {
 	issue, err := w.IssueState(15)
 	if err != nil || !issue.Open() || strings.Join(issue.Labels, ",") != "status:awaiting-release,bug" || len(issue.Comments) != 2 || issue.Comments[1].Body != "second" || !issue.Unfinished() {
 		t.Fatalf("IssueState = %+v %v", issue, err)
+	}
+	if issue.Milestone != "0.3.0" || issue.Body != "Issue text" || issue.Comments[1].Author != "github-actions[bot]" || !issue.Comments[1].CreatedAt.Equal(time.Date(2026, 1, 21, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("IssueState lost the fields the apply guards read: milestone %q, body %q, comment %+v", issue.Milestone, issue.Body, issue.Comments[1])
 	}
 	if held, err := w.MilestoneOpenIssues(3); err != nil || len(held) != 2 || held[1] != 9 {
 		t.Fatalf("MilestoneOpenIssues = %v %v", held, err)
