@@ -495,7 +495,10 @@ case "$*" in
   "api repos/example-owner/example-repo/pulls/901 "*) echo "$GH_PR" ;;
   "api repos/example-owner/example-repo/git/ref/heads/main "*) echo "$GH_TIP" ;;
   "api --method PUT repos/example-owner/example-repo/pulls/901/merge "*) [ -z "$GH_PUT_FAILS" ] || exit 1; echo "$GH_MERGED" ;;
-  "api repos/example-owner/example-repo/commits/"*" --jq .commit.message") echo "$GH_MESSAGE" ;;
+  "api repos/example-owner/example-repo/commits/"*" --jq .commit.message")
+    echo x >> "$GH_LOG.message"
+    if [ "$(wc -l < "$GH_LOG.message")" -le "${GH_MESSAGE_FAILS:-0}" ]; then echo "Release-merge-run: 4242"; exit 1; fi
+    echo "$GH_MESSAGE" ;;
   "api repos/example-owner/example-repo/commits/"*)
     echo x >> "$GH_LOG.parents"
     [ "$(wc -l < "$GH_LOG.parents")" -gt "${GH_PARENTS_FAILS:-0}" ] || exit 1
@@ -536,6 +539,8 @@ func TestMergeJobMergesOnlyThePlannedCommitWhileMainIsAtTheBase(t *testing.T) {
 		"response lost":         {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE": "Merge pull request #901\n\nRelease notes for 0.2.12-rc.9\n\nRelease-merge-run: 4242"}, "", true},
 		"merged by another run": {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE": "Merge\n\nRelease-merge-run: 7"}, "not by this run", true},
 		"not merged":            {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "open"}, "Nothing was merged; rerun", true},
+		"message read retried":  {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE_FAILS": "1", "GH_MESSAGE": "Merge\n\nRelease-merge-run: 4242"}, "", true},
+		"message unreadable":    {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "merged " + merge, "GH_MESSAGE_FAILS": "3", "GH_MESSAGE": "Merge\n\nRelease-merge-run: 4242"}, "Could not tell whether", true},
 		"state unreadable":      {map[string]string{"GH_PUT_FAILS": "1", "GH_PR_STATE": "fail"}, "Could not tell whether", true},
 		"parents read retried":  {map[string]string{"GH_PARENTS_FAILS": "1"}, "", true},
 		"parents unreadable":    {map[string]string{"GH_PARENTS_FAILS": "3"}, "publish will refuse it", true},
