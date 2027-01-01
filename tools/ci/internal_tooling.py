@@ -29,9 +29,9 @@ SEQUENCE = (REFERENCE + r"(?:[ ]*" + REMARK + r")?(?:(?:\s*,\s*(?:and\s+)?|\s+an
 LINK_WORD = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?|references?|part\s+of|implements?|delivers?|"
     r"relate[sd]\s+to)\b", re.I)
-ITEM, LIST_END, GAP = "\x01", "\x02", "\x03"
+ITEM, LIST_START, LIST_END, GAP = "\x01", "\x02", "\x03", "\x04"
 INLINE = re.compile(r":?\s+(" + SEQUENCE + ")")
-LIST = re.compile(r":?\s*" + ITEM + "([^" + LIST_END + "]*)")
+LIST = re.compile(r":?\s*" + LIST_START)
 LEADING = re.compile(r"\s*(" + SEQUENCE + ")")
 TITLE_NUMBER = re.compile(r"\s*([1-9]\d*):")
 
@@ -41,31 +41,29 @@ class Unverifiable(Exception):
 
 
 class Prose(HTMLParser):
-    IGNORED = ("blockquote", "code", "pre")
+    IGNORED = {"blockquote": GAP, "code": " ", "pre": GAP}
     LISTS = ("ol", "ul")
     INLINE = ("a", "b", "del", "em", "i", "img", "input", "ins", "s", "span", "strong", "sub", "sup")
 
     def __init__(self):
         super().__init__()
-        self.parts, self.ignored, self.lists, self.linked = [], 0, 0, False
+        self.parts, self.ignored, self.issue, self.label = [], 0, None, []
 
     def handle_starttag(self, tag, attrs):
         if tag in self.IGNORED:
+            if not self.ignored:
+                self.emit(self.IGNORED[tag])
             self.ignored += 1
-            self.parts.append(GAP)
-        if self.ignored:
+        elif self.ignored:
             return
-        if tag in self.LISTS:
-            self.lists += 1
+        elif tag in self.LISTS:
+            self.emit(LIST_START)
         elif tag == "li":
-            self.parts.append(ITEM)
+            self.emit(ITEM)
         elif tag == "a":
-            issue = ISSUE_URL.match(dict(attrs).get("href") or "")
-            self.linked = bool(issue)
-            if issue:
-                self.parts.append(f"{issue[1]}#{issue[2]}")
+            self.issue, self.label = ISSUE_URL.match(dict(attrs).get("href") or ""), []
         elif tag not in self.INLINE:
-            self.parts.append("\n")
+            self.emit("\n")
 
     def handle_endtag(self, tag):
         if tag in self.IGNORED:
@@ -73,23 +71,35 @@ class Prose(HTMLParser):
         elif self.ignored:
             return
         elif tag in self.LISTS:
-            self.lists -= 1
-            self.parts.append("\n" if self.lists else LIST_END)
-        elif tag == "a":
-            self.linked = False
+            self.emit(LIST_END)
+        elif tag == "a" and self.issue:
+            words = list(LINK_WORD.finditer(PARTS.sub("", "".join(self.label)).rstrip(" :")))
+            target = f"{self.issue[1]}#{self.issue[2]}"
+            labelled_link = words and words[-1].end() == len(words[-1].string)
+            self.issue = None
+            self.emit(f"{words[-1][0]} {target}" if labelled_link else target)
         elif tag not in self.INLINE:
-            self.parts.append("\n")
+            self.emit("\n")
 
     def handle_data(self, data):
-        if not self.ignored and not self.linked:
-            self.parts.append(re.sub(r"[\s\x00-\x1f]+", " ", data))
+        if not self.ignored:
+            self.emit(re.sub(r"[\s\x00-\x1f]+", " ", data))
+
+    def emit(self, text):
+        (self.label if self.issue else self.parts).append(text)
 
 
 def prose(html):
     parser = Prose()
     parser.feed(html)
     parser.close()
-    return "".join(parser.parts)
+    text, opened, ends = "".join(parser.parts), [], {}
+    for match in re.finditer(f"[{LIST_START}{LIST_END}]", text):
+        if match[0] == LIST_START:
+            opened.append(match.end())
+        elif opened:
+            ends[opened.pop()] = match.start()
+    return text, ends
 
 
 def run(args, **kwargs):
@@ -181,16 +191,17 @@ def labelled(item, what):
 
 
 def references(title, html, repo):
-    text, sequences, list_end = prose(html), [title], 0
+    text, ends = prose(html)
+    sequences, list_end = [title], 0
     for word in LINK_WORD.finditer(text):
         inline = INLINE.match(text, word.end())
         listed = LIST.match(text, word.end()) if not inline and word.end() >= list_end else None
         if inline:
             sequences.append(re.sub(REMARK, " ", inline[1]))
         elif listed:
-            items = filter(None, map(LEADING.match, listed[1].split(ITEM)))
+            list_end = ends.get(listed.end(), len(text))
+            items = filter(None, map(LEADING.match, text[listed.end():list_end].split(ITEM)))
             sequences += [re.sub(REMARK, " ", item[1]) for item in items]
-            list_end = listed.end()
     numbers = {int(match["number"]) for sequence in sequences for match in PARTS.finditer(sequence)
                if (match["repo"] or repo).lower() == repo.lower()}
     leading = TITLE_NUMBER.match(title)

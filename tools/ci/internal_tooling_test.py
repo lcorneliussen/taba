@@ -221,7 +221,10 @@ class InternalToolingTest(unittest.TestCase):
             f'<p>Refs:</p>\n<ul>\n<li><input type="checkbox" disabled=""> {a}</li>\n<li><input type="checkbox"> {b}</li>\n</ul>',
             f"<p>Refs:</p>\n<ul>\n<li>{a}\n<ul>\n<li>{b}</li>\n</ul>\n</li>\n</ul>",
             f"<p>Refs:</p>\n<ul>\n<li>\n<pre><code>Refs #12\n</code></pre>\n</li>\n<li>{b}</li>\n</ul>",
-            f"<blockquote>\n<p>quoted</p>\n</blockquote>\n<p>Refs {b}</p>")
+            f"<blockquote>\n<p>quoted</p>\n</blockquote>\n<p>Refs {b}</p>",
+            f"<p>Fixes <code>widget</code> {b}</p>", f"<p>Refs {a} <code>widget</code>, {b}</p>",
+            f"<p>{link(13, 'Fixes #13')}</p>", f"<p>{link(13, 'Part of')}</p>",
+            f"<p>Refs {link(13, '<code>#13</code>')}</p>")
         for form in (dict(closes=[(13, REPO)]), dict(title="13: Synthetic"), dict(title="#13 Synthetic"),
                      dict(title="Synthetic (#13)"), *(dict(body=body) for body in bodies)):
             with self.subTest(form=form):
@@ -242,6 +245,8 @@ class InternalToolingTest(unittest.TestCase):
                 "<pre><code>Refs #13\n</code></pre>\n"
                 f"<blockquote>\n<p>Refs {b}</p>\n<pre><code>- #13\n</code></pre>\n</blockquote>\n"
                 f"<p>Refs</p>\n<blockquote>\n<p>quoted</p>\n</blockquote>\n<p>{b} is separate</p>\n"
+                f"<ul>\n<li>Refs:\n<ul>\n<li>{a}</li>\n</ul>\n</li>\n<li>{b} is a sibling</li>\n</ul>\n"
+                f"<p>See {link(13, 'Fix the synthetic crash')}</p>\n"
                 f"<ul>\n<li>\n<blockquote>\n<p>Refs {b}</p>\n</blockquote>\n</li>\n</ul>")
         self.forge(pr=pull(LABEL, title="Synthetic (#7)", body=body, closes=[(13, "other/project")]), items=items)
         self.assertEqual(self.check("--pr", "7"),
