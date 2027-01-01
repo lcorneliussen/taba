@@ -32,8 +32,8 @@ INLINE = re.compile(r":?\s+(" + SEQUENCE + ")", re.I)
 ITEM = r"[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?"
 LIST = re.compile(r":?\n+(" + ITEM + r"[^\n]*(?:(?:\n+" + ITEM + r"|\n+[ \t]+|\n(?!#{1,6}[ \t]))(?=\S)[^\n]*)*)")
 BULLET = re.compile("^" + ITEM + "(" + SEQUENCE + ")", re.M | re.I)
-QUOTE = re.compile(r"(?:[ \t]*>)+[ \t]?")
-NOT_PROSE = re.compile(r"<!--.*?(?:-->|\Z)|^ {0,3}(```+|~~~+)[^`\n]*$.*?(?:^ {0,3}\1|\Z)|(?<!`)`+[^`\n]+`+", re.S | re.M)
+NOT_PROSE = re.compile(r"<!--.*?(?:-->|\Z)|^(?:" + ITEM + r")?[ \t]*(```+|~~~+)[^`\n]*$.*?(?:^[ \t]*\1|\Z)|"
+                       r"^[ \t]*>[^\n]*|(?<!`)`+[^`\n]+`+", re.S | re.M)
 MARKDOWN_LINK = re.compile(r"\[([^\[\]\n]*)\]\(([^()\s]*)\)")
 EMPHASIS = re.compile(r"\*+(?=\S)|(?<=\S)\*+|(?<!\w)_+|_+(?!\w)")
 TITLE_NUMBER = re.compile(r"\s*([1-9]\d*):")
@@ -134,8 +134,7 @@ def labelled(item, what):
 def references(title, body, repo):
     text = NOT_PROSE.sub(" ", body.replace("\r\n", "\n"))
     text = MARKDOWN_LINK.sub(lambda link: link[1] if ONE.search(link[1]) else link[2], text)
-    text = "\n".join(QUOTE.sub("", line.rstrip(), count=1) if QUOTE.match(line) else line.rstrip()
-                     for line in EMPHASIS.sub("", text).split("\n"))
+    text = "\n".join(line.rstrip() for line in EMPHASIS.sub("", text).split("\n"))
     sequences, list_end = [], 0
     for word in LINK_WORD.finditer(text):
         inline = INLINE.match(text, word.end())
@@ -235,7 +234,7 @@ def main(argv=None):
                "base branch come from the PR, and the output matches CI. Before the PR exists, describe it with "
                f"--labelled and --issue. The allowlist is read from {POLICY}, so a PR cannot change its own "
                "policy. Linked issues are those the PR closes, those in its title, and those after words such as "
-               "Refs, Part of, Implements or Delivers in its body; links to other repositories are ignored. "
+               "Refs, Part of, Implements or Delivers in its body; quotes, code, comments and links to other repositories are ignored. "
                "The output names the linked issues it found; check that line, because other notations are not read. "
                "Exit status: 0 passed or warned, 1 failed, 2 could not verify.")
     parser.add_argument("--pr", type=int, help="read label, links and base branch from this PR")
