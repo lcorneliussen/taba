@@ -73,11 +73,12 @@ class Prose(HTMLParser):
         elif tag in self.LISTS:
             self.emit(LIST_END)
         elif tag == "a" and self.issue:
-            words = list(LINK_WORD.finditer(PARTS.sub("", "".join(self.label)).rstrip(" :")))
-            target = f"{self.issue[1]}#{self.issue[2]}"
-            labelled_link = words and words[-1].end() == len(words[-1].string)
+            number, label = self.issue[2], "".join(self.label)
+            target = f"{self.issue[1]}#{number}"
+            shown = any(match["number"] == number for match in PARTS.finditer(label))
             self.issue = None
-            self.emit(f"{words[-1][0]} {target}" if labelled_link else target)
+            self.emit(PARTS.sub(lambda match: target if match["number"] == number else match[0], label)
+                      if shown else target)
         elif tag not in self.INLINE:
             self.emit("\n")
 

@@ -223,7 +223,7 @@ class InternalToolingTest(unittest.TestCase):
             f"<p>Refs:</p>\n<ul>\n<li>\n<pre><code>Refs #12\n</code></pre>\n</li>\n<li>{b}</li>\n</ul>",
             f"<blockquote>\n<p>quoted</p>\n</blockquote>\n<p>Refs {b}</p>",
             f"<p>Fixes <code>widget</code> {b}</p>", f"<p>Refs {a} <code>widget</code>, {b}</p>",
-            f"<p>{link(13, 'Fixes #13')}</p>", f"<p>{link(13, 'Part of')}</p>",
+            f"<p>{link(13, 'Fixes #13')}</p>", f"<p>{link(13, 'Fixes #13 (synthetic).')}</p>",
             f"<p>Refs {link(13, '<code>#13</code>')}</p>")
         for form in (dict(closes=[(13, REPO)]), dict(title="13: Synthetic"), dict(title="#13 Synthetic"),
                      dict(title="Synthetic (#13)"), *(dict(body=body) for body in bodies)):
@@ -246,7 +246,9 @@ class InternalToolingTest(unittest.TestCase):
                 f"<blockquote>\n<p>Refs {b}</p>\n<pre><code>- #13\n</code></pre>\n</blockquote>\n"
                 f"<p>Refs</p>\n<blockquote>\n<p>quoted</p>\n</blockquote>\n<p>{b} is separate</p>\n"
                 f"<ul>\n<li>Refs:\n<ul>\n<li>{a}</li>\n</ul>\n</li>\n<li>{b} is a sibling</li>\n</ul>\n"
-                f"<p>See {link(13, 'Fix the synthetic crash')}</p>\n"
+                f"<p>See {link(13, 'Fix the synthetic crash')}, {link(13, 'the fix')}, "
+                f"{link(13, 'Fix <code>widget</code>')} and {link(13, 'does not close')}</p>\n"
+                f"<p>{link(13, 'Refs #13', repo='other/project')}</p>\n"
                 f"<ul>\n<li>\n<blockquote>\n<p>Refs {b}</p>\n</blockquote>\n</li>\n</ul>")
         self.forge(pr=pull(LABEL, title="Synthetic (#7)", body=body, closes=[(13, "other/project")]), items=items)
         self.assertEqual(self.check("--pr", "7"),
