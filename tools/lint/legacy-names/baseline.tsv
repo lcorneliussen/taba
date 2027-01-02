@@ -27,7 +27,7 @@
 9	cmd/taba/main_test.go
 2	cmd/taba/mcp_test.go
 1	cmd/taba/new.go
-5	cmd/taba/open.go
+4	cmd/taba/open.go
 1	cmd/taba/open_agent_start_replay_test.go
 11	cmd/taba/open_collection.go
 3	cmd/taba/open_panes.go
@@ -95,16 +95,15 @@
 1	cmd/taba/status_tui.go
 12	cmd/taba/status_tui_test.go
 4	cmd/taba/status_twg_profile_test.go
-3	cmd/taba/terminal_host.go
 23	cmd/taba/terminal_panes_test.go
-51	cmd/taba/terminal_rex_test.go
+50	cmd/taba/terminal_rex_test.go
 4	cmd/taba/testdata/status-refresh424/native.py
 6	cmd/taba/upgrade.go
 13	cmd/taba/upgrade_contract_test.go
 5	cmd/taba/upgrade_doctor450_test.go
 4	cmd/taba/workspace_sweep531_test.go
 1	docs/catch-up-diagnostics.md
-112	docs/commands.md
+106	docs/commands.md
 1	docs/configuration-requirements.md
 12	docs/demos/README.md
 2	docs/demos/cleanup.cast
@@ -249,9 +248,9 @@
 5	internal/taba/defaults/instructions/openclaw-recovery.md
 46	internal/taba/defaults/instructions/openclaw.md
 2	internal/taba/defaults/instructions/pr-follow-through.md
-4	internal/taba/defaults/instructions/rex.md
+2	internal/taba/defaults/instructions/rex.md
 29	internal/taba/defaults/instructions/runtime.md
-33	internal/taba/defaults/instructions/secrets.md
+32	internal/taba/defaults/instructions/secrets.md
 5	internal/taba/defaults/instructions/skills.md
 10	internal/taba/defaults/instructions/worktree-workspace.md
 2	internal/taba/defaults/openclaw-AGENTS.md
@@ -259,7 +258,7 @@
 2	internal/taba/defaults/prompts/launch/handoff.md
 1	internal/taba/defaults/prompts/next/batch.md
 1	internal/taba/defaults/review/prompts/lead.md
-10	internal/taba/defaults/setup.md
+9	internal/taba/defaults/setup.md
 5	internal/taba/defaults/skills/taba-add-repo/SKILL.md
 3	internal/taba/defaults/skills/taba-browse/SKILL.md
 12	internal/taba/defaults/skills/taba-catch-up/SKILL.md
@@ -339,7 +338,6 @@
 2	internal/taba/release-notes/unreleased/375-doctor-repo-references.md
 1	internal/taba/release-notes/unreleased/375-legacy-names-ratchet.md
 6	internal/taba/release-notes/unreleased/547-doctor-skill-boundary.md
-1	internal/taba/release-notes/unreleased/552-rex-terminal.md
 1	internal/taba/release-notes/unreleased/562-list-first.md
 1	internal/taba/release-notes/unreleased/562-recorded-declines.md
 1	internal/taba/release-notes/unreleased/575-local-project-inspection.md

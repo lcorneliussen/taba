@@ -18,7 +18,7 @@ taba releases; it holds both `taba` and `wtc`), checked against
 | --- | --- | --- |
 | **Terminal** | `taba host` prints `terminal` | a folder of worktrees, used from any shell or editor |
 | **herdr** | `taba host` prints `herdr`, or the person works in herdr panes | the same folder, opened as a herdr workspace with `taba open` |
-| **Rex** | `taba host` prints `rex`, or the person works in Rex terminals | the same folder, opened as a Rex session with `taba open`; with herdr installed, only after `WTC_MULTIPLEXER=rex` (`taba docs instructions/rex.md`) |
+| **Rex** | `taba host` prints `rex`, or the person works in Rex terminals | `taba open --runtime rex` opens the folder as a tab in the project's Rex session. `TABA_MULTIPLEXER=rex` sets the default for collections without a recorded runtime (`taba docs instructions/rex.md`). |
 | **OpenClaw** | `taba host` prints `openclaw`, or the target is an OpenClaw gateway | managed worktrees of the gateway, one conversation per task, with a card and a Collection panel in the Control UI |
 
 `taba host` describes the machine you run on. If you are preparing another

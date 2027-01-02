@@ -123,9 +123,9 @@ func collectionMultiplexer(c *taba.Context, name string) (string, error) {
 }
 
 func machineMultiplexer(c *taba.Context) (string, error) {
-	setting := envcompat.Getenv("WTC_MULTIPLEXER")
+	setting := envcompat.Getenv("TABA_MULTIPLEXER")
 	if c != nil {
-		setting = statusSetting(c, "WTC_MULTIPLEXER")
+		setting = statusSetting(c, "TABA_MULTIPLEXER")
 	}
 	return chooseMultiplexer(setting, os.Getenv("REX_BLOCK") != "", herdrInstalled())
 }
@@ -141,7 +141,11 @@ func chooseMultiplexer(setting string, inRexTerminal, herdrInstalled bool) (stri
 		}
 		return "herdr", nil
 	}
-	return "", fmt.Errorf("WTC_MULTIPLEXER is %q; expected herdr or rex", setting)
+	names := "TABA_MULTIPLEXER"
+	if envcompat.Legacy() {
+		names += " or its legacy alias WTC_MULTIPLEXER" // taba:allow-wtc: the invalid value may come from the legacy setting
+	}
+	return "", fmt.Errorf("invalid multiplexer %q (expected herdr or rex). Check %s", setting, names)
 }
 
 func herdrInstalled() bool {

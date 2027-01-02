@@ -20,8 +20,6 @@ import (
 	"taba.sh/taba/internal/taba"
 )
 
-// rexHost keeps each collection in a Rex session labelled
-// "<session>/<collection>"; its Rex windows are tabs and its blocks panes.
 type rexHost struct {
 	session string
 	// ctx bounds every rex call; nil is no bound beyond each call's own.
