@@ -731,24 +731,24 @@ func ApplyInit(plan InitPlan) (InitPlan, error) {
 			return plan, JoinSecretRefusal(err, refused)
 		}
 	case InitPromote:
+		if plan.Promote == nil {
+			return plan, errors.New("no promotion planned")
+		}
+		if err := checkInheritedRoots(plan.Promote.roots); err != nil {
+			return plan, fmt.Errorf("the promotion was not started: %w. Nothing was changed", err)
+		}
+		defer withoutStaleRoots(plan.Promote.roots...)()
 		if err := deferSecretRefusal(applyPromote(plan), &refused); err != nil {
-			return plan, JoinSecretRefusal(err, refused)
+			return plan, JoinSecretRefusal(stoppedPromotion(plan.Promote, err), refused)
 		}
-		stale := []string{filepath.Join(plan.Promote.Source, ".config")}
-		for _, jp := range plan.Joins {
-			stale = append(stale, jp.Secrets)
-		}
-		restore := withoutStaleRoots(stale...)
-		err := deferSecretRefusal(applyJoins(plan.Joins), &refused)
-		restore()
-		if err != nil {
-			return plan, JoinSecretRefusal(fmt.Errorf("the project at %s is set up with %s, but not every ad-hoc collection beside it joined: %w", plan.Promote.Root, plan.Promote.Name, err), refused)
+		if err := deferSecretRefusal(applyJoins(plan.Joins, true), &refused); err != nil {
+			return plan, JoinSecretRefusal(stoppedJoins(plan.Promote, err), refused)
 		}
 	case InitJoin:
 		if err := updateRootPin(plan.Directory, plan.RootPin); err != nil {
 			return plan, err
 		}
-		if err := deferSecretRefusal(applyJoins(plan.Joins), &refused); err != nil {
+		if err := deferSecretRefusal(applyJoins(plan.Joins, false), &refused); err != nil {
 			return plan, JoinSecretRefusal(err, refused)
 		}
 	default:

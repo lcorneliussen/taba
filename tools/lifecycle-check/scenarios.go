@@ -53,6 +53,19 @@ func scenarios(sb *Sandbox) []Step {
 			Known: []Signature{sig(`not inside a worktree collection`, "doctor at the project root does not recognise the project", 755)}},
 	)
 
+	members := []string{"solo-a", "solo-b"}
+	add(
+		Step{ID: "promote-shell/solo-a", Dir: "promote-shell", Args: []string{"new", "--standalone", "solo-a", alpha}},
+		Step{ID: "promote-shell/solo-b", Dir: "promote-shell", Args: []string{"new", "--standalone", "solo-b", beta}},
+		Step{ID: "promote-shell/preview", Dir: "promote-shell", Args: []string{"init", "--promote", "--dry-run"}, EnvFrom: "promote-shell/solo-b", Needs: []string{"promote-shell/solo-a", "promote-shell/solo-b"}},
+		Step{ID: "promote-shell/promote", Dir: "promote-shell", Args: []string{"init", "--promote", "--yes"}, EnvFrom: "promote-shell/solo-b", Needs: []string{"promote-shell/preview"}},
+	)
+	for _, m := range members {
+		inspect("promote-shell", m, "promote-shell/"+m, []string{"promote-shell/promote"})
+		add(Step{ID: "promote-shell/" + m + "-member", Dir: "promote-shell", Needs: []string{"promote-shell/promote"},
+			Probe: fileExists("promote-shell/"+m+"/.taba/collection.toml", m+" did not become a member of the project")})
+	}
+
 	add(
 		Step{ID: "attach-map/init", Dir: "attach-map", Args: []string{"init", "--local", "--yes"}},
 		Step{ID: "attach-map/new", Dir: "attach-map", Args: []string{"new", "one", "--no-open"}, Needs: []string{"attach-map/init"}},
@@ -74,7 +87,7 @@ func scenarios(sb *Sandbox) []Step {
 		Step{ID: "attach-checkout/attach", Dir: "attach-checkout", Args: []string{"init", "--remote", hub, "--yes"},
 			Needs: []string{"attach-checkout/add-one", "attach-checkout/add-two"}},
 	)
-	members := []string{"one", "two"}
+	members = []string{"one", "two"}
 	add(Step{ID: "attach-checkout/one-checkout", Dir: "attach-checkout", Needs: []string{"attach-checkout/attach"},
 		Probe: oneCheckout("attach-checkout", "hub", members)})
 	for _, m := range members {

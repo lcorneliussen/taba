@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"taba.sh/taba/internal/envcompat"
 )
 
 type Step struct {
@@ -21,6 +23,7 @@ type Step struct {
 	Dir      string
 	Args     []string
 	Env      []string
+	EnvFrom  string
 	Needs    []string
 	Doctor   bool
 	Known    []Signature
@@ -221,6 +224,15 @@ func runStep(ctx context.Context, sb *Sandbox, step Step, limit time.Duration, n
 	}
 	cmd := sb.command(sctx, dir, sb.Taba, step.Args...)
 	cmd.Env = append(cmd.Env, step.Env...)
+	if step.EnvFrom != "" {
+		generated, err := os.ReadFile(filepath.Join(sb.WS, step.EnvFrom, ".env.collection"))
+		if err != nil {
+			return 0, "", false, err
+		}
+		for name, value := range envcompat.Assignments(generated) {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+	}
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	ownProcessGroup(cmd)
