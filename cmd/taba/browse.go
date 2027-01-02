@@ -182,7 +182,7 @@ func browseHere(c *taba.Context) error {
 }
 
 func browseView(c *taba.Context) ([]byte, error) {
-	override := filepath.Join(c.Harness, "overlays", "browse", "wtc-browse.lua")
+	override, _ := c.BrowseOverlay()
 	if info, err := os.Stat(override); err == nil {
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("browse overlay is not a regular file: %s", override)

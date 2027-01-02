@@ -174,23 +174,23 @@ func (c *Context) namedTunnelTarget(d *NamedTunnelDiagnostic, e tunnelEffectiveE
 		break
 	}
 	if literal == "" {
-		d.problem("service "+service+" declares no local URL or port", "declare x-wtc.port_env or x-wtc.url on "+service)
+		d.problem("service "+service+" declares no local URL or port", "declare x-taba.port_env or x-taba.url on "+service)
 		return
 	}
 	d.Target = literal
 	local, err := url.Parse(literal)
 	if err != nil || local.Hostname() != "localhost" && local.Hostname() != "127.0.0.1" && local.Hostname() != "::1" {
 		d.Target = ""
-		d.problem("the local target of "+service+" is not a loopback URL", "point x-wtc.url on "+service+" at localhost or 127.0.0.1")
+		d.problem("the local target of "+service+" is not a loopback URL", "point x-taba.url on "+service+" at localhost or 127.0.0.1")
 		return
 	}
 	port, err := strconv.Atoi(local.Port())
 	explicitPort := err == nil && port >= 1 && port <= 65535
 	if e.Policy.Provider == "devtunnel" && (!explicitPort || local.Scheme != "http" || local.Path != "" && local.Path != "/" || local.Hostname() == "::1") {
-		d.problem("devtunnel needs an IPv4 or localhost HTTP target with a port and no path other than /", "set x-wtc.url on "+service+" to http://127.0.0.1:<port>, or declare x-wtc.port_env")
+		d.problem("devtunnel needs an IPv4 or localhost HTTP target with a port and no path other than /", "set x-taba.url on "+service+" to http://127.0.0.1:<port>, or declare x-taba.port_env")
 	}
 	if e.Policy.Provider == "tailscale" && !tailscaleExplicitPort(literal) {
-		d.problem("Tailscale Serve needs a target with an explicit port", "add the port to x-wtc.url on "+service+", or declare x-wtc.port_env")
+		d.problem("Tailscale Serve needs a target with an explicit port", "add the port to x-taba.url on "+service+", or declare x-taba.port_env")
 	}
 }
 
@@ -219,7 +219,7 @@ func (c *Context) namedTunnelDeclaredURLs(dir string) map[string]namedTunnelURLs
 		return out
 	}
 	for name, task := range sources.tasks {
-		if metadata, ok := task.spec["x-wtc"].(map[string]any); ok {
+		if metadata, ok := task.spec[taskMetadataKey].(map[string]any); ok {
 			env, _ := metadata["url_env"].(string)
 			literal, _ := metadata["url"].(string)
 			out[dir+"/"+name] = namedTunnelURLs{env, literal}

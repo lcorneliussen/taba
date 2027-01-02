@@ -61,10 +61,10 @@ var Conventions = []Convention{
 		Migrate: "`git mv` each digest file to `.taba-base.sha256` in the same folder."},
 	{ID: "harness-skills", Area: "harness", Old: "`skills/wtc-<name>`, `overlays/skills/wtc-<name>`", New: "`taba-<name>`", Support: SupportBoth, Owner: "you", Checked: true,
 		Migrate: "Rename each folder to `taba-<name>` and update its `name:`; section patches and their base digest move with the folder. Until then the old-name override still wins and `taba-<name>` points to it."},
-	{ID: "harness-hooks", Area: "harness", Old: "`hooks/wtc/`", New: "`hooks/taba/` (planned)", Support: SupportOldOnly, Owner: "you", Checked: true,
-		Migrate: "No new name yet (#375). Keep `hooks/wtc/`."},
-	{ID: "browse-overlay", Area: "harness", Old: "`overlays/browse/wtc-browse.lua`", New: "`taba-browse.lua` (planned)", Support: SupportOldOnly, Owner: "you", Checked: true,
-		Migrate: "No new name yet (#375). Keep the old file name."},
+	{ID: "harness-hooks", Area: "harness", Old: "`hooks/wtc/`", New: "`hooks/taba/`", Support: SupportBothNewWins, Owner: "you", Checked: true,
+		Migrate: "`git mv hooks/wtc hooks/taba` in the harness, then commit and merge it as usual. Once `hooks/taba/` exists, the old folder is no longer used."},
+	{ID: "browse-overlay", Area: "harness", Old: "`overlays/browse/wtc-browse.lua`", New: "`overlays/browse/taba-browse.lua`", Support: SupportBothNewWins, Owner: "you", Checked: true,
+		Migrate: "Rename it to `taba-browse.lua` in the same folder, then commit and merge it as usual."},
 	{ID: "harness-references", Area: "harness", Old: "`WTC_*` variables, `wtc …` commands and `wtc-*` skill names in harness files", New: "`TABA_*`, `taba …` and `taba-*`", Support: SupportBothNewWins, Owner: "you", Checked: true,
 		SupportNote: "Variables: both, the new one wins. Commands: both ship. Skill names: the old ones are shims",
 		Migrate:     "Replace `WTC_X` with `TABA_X`, `wtc` with `taba`, and old skill names such as `/wtc-start` with `/taba-start` in hooks, scripts, skills and instructions, at the lines listed. Other mentions of wtc, such as \"a wtc collection\" or a link to `wtc-cli`, usually become taba too; a file with only those is marked *review*, and a sentence that explains the rename can stay. Generated environments set both prefixes and ship both commands during 0.2.x. A few variables have no `TABA_` form yet: `WTC_GATEWAY_GIT`, `WTC_RETIRE_*`, `WTC_REVIEW_STATS_FILE`, `WTC_AGENT_ENV` and `WTC_DEV_*` (except `WTC_DEV_BUILD`)."},
@@ -87,8 +87,8 @@ var Conventions = []Convention{
 	{ID: "repo-references", Area: "repository", Old: "`WTC_*` variables, `wtc …` commands, `wtc-*` skill names and other mentions of wtc in a repository's docs, scripts, configuration and CI", New: "`TABA_*`, `taba …`, `taba-*` and taba", Support: SupportBothNewWins, Owner: "you", Checked: true,
 		SupportNote: "Variables: both, the new one wins. Commands: both ship. Skill names: the old ones are shims",
 		Migrate:     "Replace them at the lines listed and merge the change through the repository's normal review. Source code is not checked, nor are changelogs and release notes. A file with only other mentions of wtc is marked *review*; a sentence that explains the rename can stay."},
-	{ID: "task-metadata", Area: "repository", Old: "`x-wtc` in `.harness/dekit.tasks.yaml`", New: "`x-taba` (planned)", Support: SupportOldOnly, Owner: "you", Checked: true,
-		Migrate: "No new name yet (#375). Keep `x-wtc`."},
+	{ID: "task-metadata", Area: "repository", Old: "`x-wtc` in `.harness/dekit.tasks.yaml`", New: "`x-taba`", Support: SupportBothNewWins, Owner: "you", Checked: true,
+		Migrate: "Rename it to `x-taba` once everyone working on the repository runs taba 0.2.12 or later; earlier releases read only the old name. A task with both uses `x-taba`."},
 	{ID: "command", Area: "tooling", Old: "`wtc` command", New: "`taba`", Support: SupportBothShip, Owner: "taba", Checked: false,
 		Migrate: "Both commands ship in 0.2.x. Call `taba` in scripts; harness files are covered by the harness-references check."},
 	{ID: "openclaw-plugin", Area: "OpenClaw", Old: "plugin id `wtc`, package `openclaw-plugin-wtc`, config `plugins.entries.wtc`, gateway state under `wtc/`", New: "`taba`", Support: SupportOldOnly, Owner: "taba", Checked: false,
@@ -219,10 +219,10 @@ func harnessConventionFindings(harness string) ([]ConventionFinding, error) {
 		}
 	}
 	if p := filepath.Join(harness, "hooks", "wtc"); conventionPathExists(p) {
-		out = append(out, conventionFinding("harness-hooks", rel(p), ""))
+		out = append(out, conventionFinding("harness-hooks", rel(p), ignoredBeside(filepath.Join(harness, "hooks", "taba"), "hooks/taba/")))
 	}
 	if p := filepath.Join(harness, "overlays", "browse", "wtc-browse.lua"); conventionPathExists(p) {
-		out = append(out, conventionFinding("browse-overlay", rel(p), ""))
+		out = append(out, conventionFinding("browse-overlay", rel(p), ignoredBeside(filepath.Join(harness, "overlays", "browse", "taba-browse.lua"), "taba-browse.lua")))
 	}
 	refs, err := scanReferences(harness, rel)
 	if err != nil {
@@ -426,8 +426,6 @@ func (r references) detail() string {
 
 // countMentions counts the word wtc, leaving out names a harness cannot
 // change yet because taba itself still writes or reads them:
-//   - `x-wtc` has no taba name yet; task-metadata reports it in
-//     `.harness/dekit.tasks.yaml`.
 //   - taba's status cache directory `wtc-status-<uid>` (#547).
 //   - dot-prefixed collection state such as `.wtc/` and `.wtc-status.json`,
 //     which taba moves itself (#375).

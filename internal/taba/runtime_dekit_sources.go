@@ -163,7 +163,11 @@ func (c *Context) runtimeRepoSources(repoPath, dir string, checkParents bool) (r
 		}
 		out.resources = append(out.resources, runtimeResourceFile{path: path, fragment: fragment})
 		tasks := map[string]runtimeDeclaredTask{}
+		compat := c.WTCCompat()
 		for name, task := range fragment.Tasks {
+			if err := normalizeTaskMetadata(task, compat); err != nil {
+				return nil, fmt.Errorf("%s: task %s: %w", path, name, err)
+			}
 			tasks[name] = runtimeDeclaredTask{spec: task, source: path, decl: decl}
 		}
 		return tasks, nil
@@ -536,8 +540,10 @@ func (l *runtimeDekitLoader) addTasks(abs, mount string, tasks map[string]any) e
 		if !ok || !runtimeTaskPath(full) {
 			return l.errorf(abs, "invalid task %q", name)
 		}
-		if _, set := spec["x-wtc"]; set {
-			return l.errorf(abs, "task %s: x-wtc is not a dekit task field and dekit refuses it in dekit.yaml and every file it loads; a .harness/dekit.tasks.yaml that carries x-wtc must not be loaded from dekit.yaml", name)
+		for _, key := range []string{taskMetadataKey, legacyTaskMetadataKey} {
+			if _, set := spec[key]; set {
+				return l.errorf(abs, "task %s: %s is not a dekit task field and dekit refuses it in dekit.yaml and every file it loads; a .harness/dekit.tasks.yaml that carries %s must not be loaded from dekit.yaml", name, key, key)
+			}
 		}
 		if old, dup := l.tasks[full]; dup {
 			return l.errorf(abs, "task %s is also declared in %s", full, old.decl.File)

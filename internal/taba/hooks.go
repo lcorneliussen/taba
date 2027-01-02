@@ -20,7 +20,8 @@ func (c *Context) RunHook(event string, values map[string]string) error {
 	if event == "" || strings.ContainsAny(event, "/\\") || strings.Contains(event, "..") {
 		return fmt.Errorf("invalid hook event %q", event)
 	}
-	path := filepath.Join(c.Harness, "hooks", "wtc", event+".sh")
+	dir, ignored := c.HarnessHooksDir()
+	path := filepath.Join(dir, event+".sh")
 	post := strings.HasSuffix(event, ".post")
 	fail := func(err error) error {
 		if post {
@@ -29,6 +30,12 @@ func (c *Context) RunHook(event string, values map[string]string) error {
 			return nil
 		}
 		return fmt.Errorf("hook %s failed: %w", event, err)
+	}
+	if ignored != "" {
+		if _, err := os.Lstat(filepath.Join(ignored, event+".sh")); err == nil {
+			c.reportProgress("")
+			fmt.Fprintf(os.Stderr, branding.Text("{{command}}: warning: hook %s in %s not run: %s is used; move the hook there\n"), event, ignored, dir)
+		}
 	}
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {

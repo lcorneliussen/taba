@@ -8,7 +8,7 @@
 3	cmd/taba/add_repo.go
 5	cmd/taba/adhoc_test.go
 18	cmd/taba/branding_test.go
-7	cmd/taba/browse.go
+6	cmd/taba/browse.go
 11	cmd/taba/browse_test.go
 8	cmd/taba/dev.go
 62	cmd/taba/dev_test.go
@@ -16,7 +16,7 @@
 7	cmd/taba/doctor_conventions.go
 12	cmd/taba/doctor_conventions_test.go
 1	cmd/taba/doctor_named_tunnels.go
-7	cmd/taba/doctor_named_tunnels_test.go
+3	cmd/taba/doctor_named_tunnels_test.go
 7	cmd/taba/doctor_requirements_test.go
 10	cmd/taba/env_repair_test.go
 7	cmd/taba/env_sweep_test.go
@@ -88,7 +88,7 @@
 1	cmd/taba/status_resource_test.go
 2	cmd/taba/status_resource_view_test.go
 3	cmd/taba/status_retained_closure545_test.go
-2	cmd/taba/status_runtime.go
+1	cmd/taba/status_runtime.go
 3	cmd/taba/status_runtime_test.go
 4	cmd/taba/status_startup.go
 3	cmd/taba/status_stderr543_test.go
@@ -144,18 +144,15 @@
 1	docs/review-audiences.md
 4	docs/review-pane.md
 1	docs/review-progress-errors.md
-7	docs/root-dekit-declarations.md
+2	docs/root-dekit-declarations.md
 10	docs/sandbox-projects.md
 2	docs/service-discovery.md
 1	docs/squash-status.md
 1	docs/status-discovered-prs.md
 1	docs/status-mergeability.md
 8	docs/status.md
-5	docs/tunnel-doctor.md
-4	docs/tunnel-project-defaults.md
 1	docs/tunnel-provider-availability.md
 14	docs/upgrade-rehearsal.md
-2	examples/runtime/.harness/dekit.tasks.yaml
 3	examples/runtime/.harness/runtime-provision.sh
 2	examples/runtime/.harness/runtime-teardown.sh
 12	examples/runtime/README.md
@@ -233,7 +230,8 @@
 19	internal/taba/config_inputs_test.go
 1	internal/taba/config_requirements_adapter_test.go
 3	internal/taba/context_test.go
-131	internal/taba/conventions.go
+4	internal/taba/convention_names.go
+129	internal/taba/conventions.go
 88	internal/taba/conventions_test.go
 4	internal/taba/defaults/agent-envrc
 4	internal/taba/defaults/bootstrap.md
@@ -241,7 +239,7 @@
 17	internal/taba/defaults/collection-AGENTS.md
 2	internal/taba/defaults/collection-SCOPE.md
 11	internal/taba/defaults/instructions/collection-context.md
-18	internal/taba/defaults/instructions/customize.md
+17	internal/taba/defaults/instructions/customize.md
 1	internal/taba/defaults/instructions/development-workflows.md
 20	internal/taba/defaults/instructions/herdr.md
 11	internal/taba/defaults/instructions/hooks-and-env.md
@@ -250,7 +248,7 @@
 46	internal/taba/defaults/instructions/openclaw.md
 2	internal/taba/defaults/instructions/pr-follow-through.md
 4	internal/taba/defaults/instructions/rex.md
-29	internal/taba/defaults/instructions/runtime.md
+27	internal/taba/defaults/instructions/runtime.md
 33	internal/taba/defaults/instructions/secrets.md
 5	internal/taba/defaults/instructions/skills.md
 10	internal/taba/defaults/instructions/worktree-workspace.md
@@ -275,7 +273,7 @@
 4	internal/taba/defaults/skills/taba-pr/SKILL.openclaw.md
 6	internal/taba/defaults/skills/taba-retire/SKILL.md
 17	internal/taba/defaults/skills/taba-start/SKILL.md
-15	internal/taba/defaults/skills/taba-status/SKILL.md
+14	internal/taba/defaults/skills/taba-status/SKILL.md
 1	internal/taba/defaults/skills/taba-svc/SKILL.md
 21	internal/taba/dev_build.go
 17	internal/taba/dev_build_test.go
@@ -295,7 +293,6 @@
 1	internal/taba/gateway_publication_test.go
 3	internal/taba/harness_init.go
 5	internal/taba/harness_init_test.go
-1	internal/taba/hooks.go
 1	internal/taba/hooks_test.go
 2	internal/taba/instructions_render.go
 7	internal/taba/inventory_test.go
@@ -389,10 +386,8 @@
 2	internal/taba/review_status.go
 2	internal/taba/review_status_test.go
 3	internal/taba/runtime.go
-13	internal/taba/runtime_config.go
-3	internal/taba/runtime_dekit_sources.go
+5	internal/taba/runtime_config.go
 5	internal/taba/runtime_dekit_sources_test.go
-3	internal/taba/runtime_discovery.go
 2	internal/taba/runtime_discovery_cache.go
 1	internal/taba/runtime_discovery_test.go
 8	internal/taba/runtime_docker_test.go
@@ -405,7 +400,7 @@
 4	internal/taba/runtime_paths.go
 11	internal/taba/runtime_paths_test.go
 6	internal/taba/runtime_reload_test.go
-5	internal/taba/runtime_svc.go
+4	internal/taba/runtime_svc.go
 3	internal/taba/runtime_svc_integration_test.go
 1	internal/taba/runtime_tags553_test.go
 9	internal/taba/runtime_test.go
@@ -422,7 +417,6 @@
 12	internal/taba/status_auth_context_test.go
 15	internal/taba/status_branch_test.go
 3	internal/taba/status_build_forge_test.go
-1	internal/taba/status_build_hook.go
 7	internal/taba/status_build_hook_test.go
 5	internal/taba/status_cache.go
 11	internal/taba/status_cache_test.go
@@ -469,13 +463,12 @@
 4	internal/taba/tunnel_controller_test.go
 1	internal/taba/tunnel_derived.go
 5	internal/taba/tunnel_derived_test.go
-13	internal/taba/tunnel_doctor.go
-8	internal/taba/tunnel_doctor_test.go
+5	internal/taba/tunnel_doctor.go
+2	internal/taba/tunnel_doctor_test.go
 1	internal/taba/tunnel_host_recovery_test.go
 8	internal/taba/tunnel_old_client_test.go
 1	internal/taba/tunnel_owner581_test.go
 3	internal/taba/tunnel_policy_project_test.go
-2	internal/taba/tunnel_policy_runtime.go
 2	internal/taba/tunnel_policy_runtime_test.go
 3	internal/taba/tunnel_project_configure_test.go
 2	internal/taba/tunnel_provider_devtunnel_test.go

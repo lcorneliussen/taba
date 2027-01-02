@@ -129,10 +129,10 @@ func (c *Context) runtimeRepoDeclarationsInputs(repo runtimeRepo) ([]RuntimeItem
 		if err := runtimeTags(&item, task); err != nil {
 			return nil, sources.inputs, err
 		}
-		if value, exists := task["x-wtc"]; exists {
+		if value, exists := task[taskMetadataKey]; exists {
 			meta, ok := value.(map[string]any)
 			if !ok {
-				return nil, sources.inputs, fmt.Errorf("%s: x-wtc must be an object", item.Path)
+				return nil, sources.inputs, fmt.Errorf("%s: x-taba must be an object", item.Path)
 			}
 			item.Mark, _ = meta["mark"].(string)
 			item.PortEnv, _ = meta["port_env"].(string)
@@ -147,7 +147,7 @@ func (c *Context) runtimeRepoDeclarationsInputs(repo runtimeRepo) ([]RuntimeItem
 		}
 		// Rendering shows a literal ready.http when nothing else names the
 		// URL; discovery can tell that only without url_env or port_env.
-		meta, _ := task["x-wtc"].(map[string]any)
+		meta, _ := task[taskMetadataKey].(map[string]any)
 		if item.URL == "" && meta["url_env"] == nil && meta["port_env"] == nil {
 			if ready, ok := task["ready"].(map[string]any); ok {
 				if probe, _ := ready["http"].(string); runtimeURLSafe(probe) == nil {

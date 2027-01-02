@@ -15,14 +15,14 @@ doctor reports one of these states:
 It checks:
 
 - **The service and its local target.** The service must be declared in the
-  repository's task declarations. A literal `x-wtc.url` must be a loopback URL,
+  repository's task declarations. A literal `x-taba.url` must be a loopback URL,
   with a non-default port for Tailscale Serve, and an IPv4 or `localhost`
   HTTP URL with a port and no path other than `/` for devtunnel. A target
-  from `x-wtc.port_env` or `x-wtc.url_env` is shown by variable name, for
+  from `x-taba.port_env` or `x-taba.url_env` is shown by variable name, for
   example `http://127.0.0.1:$WIDGET_PORT`; doctor assumes the variable holds
   a usable value. When a `port_env` variable is unset, the action instead
-  uses the next task of the service that has a target. A service with none of these gets "declare `x-wtc.port_env` or
-  `x-wtc.url` on `widget/web`".
+  uses the next task of the service that has a target. A service with none of these gets "declare `x-taba.port_env` or
+  `x-taba.url` on `widget/web`".
 - **Provider values a project default fixes for every collection.** A project
   default that sets `options.listener_port` for a Tailscale Serve tunnel whose
   target comes from `port_env` or `url_env`, or

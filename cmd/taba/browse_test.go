@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"taba.sh/taba/internal/envcompat"
 	"taba.sh/taba/internal/taba"
 )
 
@@ -107,6 +108,25 @@ func TestBrowseViewAllowsHarnessOverlay(t *testing.T) {
 	body, err := browseView(&taba.Context{Harness: harness})
 	if err != nil || string(body) != "vim.g.custom_browse = true\n" {
 		t.Fatalf("harness browse overlay ignored: %q, %v", body, err)
+	}
+}
+
+func TestBrowseViewPrefersTheTabaOverlay(t *testing.T) {
+	t.Setenv(envcompat.SwitchName, "")
+	harness := filepath.Join(t.TempDir(), "harness")
+	dir := filepath.Join(harness, "overlays", "browse")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "wtc-browse.lua"), []byte("old\n"), 0644); err != nil { // taba:allow-wtc: the old name under test
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "taba-browse.lua"), []byte("new\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	body, err := browseView(&taba.Context{Harness: harness})
+	if err != nil || string(body) != "new\n" {
+		t.Fatalf("taba-browse.lua not preferred: %q, %v", body, err)
 	}
 }
 

@@ -87,16 +87,16 @@ func TestNamedTunnelDiagnosticsTarget(t *testing.T) {
 	for _, tc := range []struct {
 		name, metadata, target, problem, fix string
 	}{
-		{"no url or port", "", "", "service widget/web declares no local URL or port", "declare x-wtc.port_env or x-wtc.url on widget/web"},
+		{"no url or port", "", "", "service widget/web declares no local URL or port", "declare x-taba.port_env or x-taba.url on widget/web"},
 		{"port_env by name", "{port_env: WIDGET_PORT}", "http://127.0.0.1:$WIDGET_PORT", "", ""},
 		{"url_env by name", "{url_env: WIDGET_URL}", "$WIDGET_URL", "", ""},
 		{"url_env wins over literal", "{url: 'http://127.0.0.1:3000', url_env: WIDGET_URL}", "$WIDGET_URL", "", ""},
 		{"literal url", "{url: 'http://127.0.0.1:3000'}", "http://127.0.0.1:3000", "", ""},
 		{"literal url wins over port_env", "{url: 'http://127.0.0.1:3000', port_env: WIDGET_PORT}", "http://127.0.0.1:3000", "", ""},
-		{"not loopback", "{url: 'http://198.51.100.7:3000'}", "", "is not a loopback URL", "point x-wtc.url on widget/web at localhost"},
-		{"no port for tailscale", "{url: 'http://127.0.0.1'}", "http://127.0.0.1", "needs a target with an explicit port", "declare x-wtc.port_env"},
-		{"default port for tailscale", "{url: 'http://127.0.0.1:80'}", "http://127.0.0.1:80", "needs a target with an explicit port", "declare x-wtc.port_env"},
-		{"default https port for tailscale", "{url: 'https://localhost:443'}", "https://localhost:443", "needs a target with an explicit port", "declare x-wtc.port_env"},
+		{"not loopback", "{url: 'http://198.51.100.7:3000'}", "", "is not a loopback URL", "point x-taba.url on widget/web at localhost"},
+		{"no port for tailscale", "{url: 'http://127.0.0.1'}", "http://127.0.0.1", "needs a target with an explicit port", "declare x-taba.port_env"},
+		{"default port for tailscale", "{url: 'http://127.0.0.1:80'}", "http://127.0.0.1:80", "needs a target with an explicit port", "declare x-taba.port_env"},
+		{"default https port for tailscale", "{url: 'https://localhost:443'}", "https://localhost:443", "needs a target with an explicit port", "declare x-taba.port_env"},
 		{"port_env wins over ready probe", "{port_env: WIDGET_PORT}\n  ready: {http: 'http://example.test/health'}", "http://127.0.0.1:$WIDGET_PORT", "", ""},
 		{"ready probe when nothing else", "{mark: w}\n  ready: {http: 'http://127.0.0.1:3000/health'}", "http://127.0.0.1:3000/health", "", ""},
 	} {

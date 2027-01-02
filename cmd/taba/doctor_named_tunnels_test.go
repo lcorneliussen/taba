@@ -95,7 +95,7 @@ listener_port = 8443
 `)
 	r := row()
 	data, _ := json.Marshal(r)
-	if r["ok"] != false || r["detail"] != "1 configured, 1 with problems" || !strings.Contains(string(data), "declare x-wtc.port_env or x-wtc.url on widget/web") {
+	if r["ok"] != false || r["detail"] != "1 configured, 1 with problems" || !strings.Contains(string(data), "declare x-taba.port_env or x-taba.url on widget/web") {
 		t.Fatalf("broken tunnel: %s", data)
 	}
 	for _, private := range []string{socket, "synthetic-node", "node.synthetic.ts.net"} {
@@ -107,7 +107,7 @@ listener_port = 8443
 	if err != nil {
 		t.Fatalf("doctor: %v\n%s", err, text)
 	}
-	for _, want := range []string{"named-tunnels   problem  1 configured, 1 with problems", "widget/web/tailnet", "service widget/web declares no local URL or port", "fix: declare x-wtc.port_env or x-wtc.url on widget/web"} {
+	for _, want := range []string{"named-tunnels   problem  1 configured, 1 with problems", "widget/web/tailnet", "service widget/web declares no local URL or port", "fix: declare x-taba.port_env or x-taba.url on widget/web"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("doctor text lacks %q:\n%s", want, text)
 		}

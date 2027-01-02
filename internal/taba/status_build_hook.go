@@ -52,7 +52,8 @@ func (c *Context) statusBuildHookPath() (string, error) {
 		// Build hooks belong to a harness; a standalone checkout has none.
 		return "", nil
 	}
-	path := filepath.Join(c.Harness, "hooks", "wtc", "status.build.sh")
+	dir, _ := c.HarnessHooksDir()
+	path := filepath.Join(dir, "status.build.sh")
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return "", nil

@@ -51,7 +51,9 @@ and credentials in `.env.collection.local`, which the generator preserves.
 
 ## Harness hooks
 
-Executable scripts in `harness/hooks/wtc/` run from the collection root. The
+Executable scripts in `harness/hooks/taba/` run from the collection root. A
+harness that still has `hooks/wtc/` keeps working while the old names are on;
+once `hooks/taba/` exists, only that folder is used. The
 CLI sends one JSON object on stdin with `event`, `collection`, `harness`,
 `workspace`, and `values`. It also sets `WTC_COLLECTION` and
 `WTC_CONFIG_ROOT`, plus the same values as `TABA_COLLECTION` and
@@ -138,7 +140,7 @@ tier, so a repository without CI shows no build columns.
 
 #### Customizing with `status.build.sh`
 
-An executable `harness/hooks/wtc/status.build.sh` replaces the built-in
+An executable `harness/hooks/taba/status.build.sh` replaces the built-in
 provider for the whole harness. It is a read-only data provider, not a
 lifecycle hook, called once per repository and tier, with up to four calls
 running at a time. It receives JSON on stdin:
@@ -172,7 +174,8 @@ the provider cannot answer. A build cell is a terminal hyperlink; with
 
 `taba browse` ships its Neovim collection view inside the CLI release. To
 replace that view for one harness, check in
-`harness/overlays/browse/wtc-browse.lua`. The command loads the overlay in
+`harness/overlays/browse/taba-browse.lua` (the older `wtc-browse.lua` is read
+while the old names are on and no `taba-browse.lua` exists). The command loads the overlay in
 place of the bundled view. Keep the file workspace-agnostic: the selected
 collection path is available in `vim.g.wtc_browse_root`.
 
