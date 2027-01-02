@@ -150,9 +150,9 @@ func TestPromotionRefusesRootsOfNoMemberBeforeChangingAnything(t *testing.T) {
 	}
 }
 
-func interruptPromotion(t *testing.T, f promoteFixture, step string) error {
+func interruptPromotion(t *testing.T, dir, step string) error {
 	t.Helper()
-	plan, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
+	plan, err := PlanInit(InitOptions{Dir: dir, Choice: InitPromote})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +170,24 @@ func interruptPromotion(t *testing.T, f promoteFixture, step string) error {
 		t.Fatalf("not interrupted at %s: %v", step, err)
 	}
 	return err
+}
+
+func forgetJournalRoots(t *testing.T, root string) {
+	t.Helper()
+	path := filepath.Join(root, promoteStaging, promoteJournalFile)
+	var journal map[string]any
+	if err := json.Unmarshal(mustRead(t, path), &journal); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := journal["roots"]; !ok {
+		t.Fatal("the journal does not record the verified roots")
+	}
+	delete(journal, "roots")
+	data, err := json.Marshal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, path, string(data), 0o600)
 }
 
 func TestGroupPromotionResumesFromAnyMembersShell(t *testing.T) {
@@ -191,22 +209,12 @@ func TestGroupPromotionResumesFromAnyMembersShell(t *testing.T) {
 		t.Run(c.member+"/"+c.step+map[bool]string{true: "", false: "/older journal"}[c.recorded], func(t *testing.T) {
 			f := newPromoteFixture(t, false)
 			inheritRoots(t, generatedRoot(t, filepath.Join(f.workspace, c.member)))
-			err := interruptPromotion(t, f, c.step)
+			err := interruptPromotion(t, f.workspace, c.step)
 			if msg := err.Error(); strings.Contains(msg, "no files changed") || !strings.Contains(msg, "stopped partway") || !strings.Contains(msg, "init --promote") || !strings.Contains(msg, f.workspace) {
 				t.Fatalf("the error misreports a partial promotion: %v", err)
 			}
 			if !c.recorded {
-				path := filepath.Join(f.workspace, promoteStaging, promoteJournalFile)
-				var journal map[string]any
-				if err := json.Unmarshal(mustRead(t, path), &journal); err != nil {
-					t.Fatal(err)
-				}
-				delete(journal, "roots")
-				data, err := json.Marshal(journal)
-				if err != nil {
-					t.Fatal(err)
-				}
-				fixtureFile(t, path, string(data), 0o600)
+				forgetJournalRoots(t, f.workspace)
 			}
 			plan, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
 			if err != nil {
@@ -222,9 +230,62 @@ func TestGroupPromotionResumesFromAnyMembersShell(t *testing.T) {
 	}
 }
 
+func TestOlderJournalKeepsAnExternalSecretsRoot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("replays a whole promotion once per interruption point")
+	}
+	for _, c := range []struct {
+		crowded, relative bool
+		step              string
+	}{
+		{false, false, "owners"},
+		{false, false, "config"},
+		{true, false, "owners"},
+		{true, true, "staged"},
+		{true, false, "moved"},
+		{true, true, "config"},
+	} {
+		t.Run(map[bool]string{false: "parent/", true: "move-down/"}[c.crowded]+c.step, func(t *testing.T) {
+			f := newPromoteFixture(t, c.crowded)
+			vault := filepath.Join(f.base, "vault")
+			if err := os.Rename(filepath.Join(f.source, ".config"), vault); err != nil {
+				t.Fatal(err)
+			}
+			configured := vault
+			dir, _ := f.collection(c.crowded)
+			if c.relative {
+				var err error
+				if configured, err = filepath.Rel(filepath.Join(dir, ".taba", "config"), vault); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings := mustConfigInput(filepath.Join(f.source, AdHocConfigDir))
+			fixtureFile(t, settings, string(mustRead(t, settings))+"\n[secrets]\nroot = \""+configured+"\"\nallow_external = true\n", 0o644)
+			if _, err := RepairGeneratedEnvironment(f.source, false); err != nil {
+				t.Fatal(err)
+			}
+			inheritRoots(t, vault)
+			_ = interruptPromotion(t, dir, c.step)
+			forgetJournalRoots(t, dir)
+			inheritRoots(t, filepath.Join(f.base, "elsewhere"))
+			if _, err := PlanInit(InitOptions{Dir: dir, Choice: InitPromote}); err == nil || !strings.Contains(err.Error(), "no collection in this promotion") {
+				t.Fatalf("an unrelated root was not refused: %v", err)
+			}
+			inheritRoots(t, vault)
+			plan, err := PlanInit(InitOptions{Dir: dir, Choice: InitPromote})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ApplyInit(plan); err != nil {
+				t.Fatalf("rerun: %v", err)
+			}
+		})
+	}
+}
+
 func TestResumedPromotionStillRefusesAnUnrelatedRoot(t *testing.T) {
 	f := newPromoteFixture(t, false)
-	interruptPromotion(t, f, "config")
+	_ = interruptPromotion(t, f.workspace, "config")
 	before := joinTestSnapshot(t, f.workspace)
 	inheritRoots(t, filepath.Join(f.base, "elsewhere"))
 	if _, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote}); err == nil || !strings.Contains(err.Error(), "no collection in this promotion") {

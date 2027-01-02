@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BurntSushi/toml"
 	"taba.sh/taba/internal/branding"
 )
 
@@ -16,7 +17,7 @@ func (p *PromotePlan) RefreshHint() string {
 	if !slices.ContainsFunc(p.roots, func(old string) bool { return !sameCanonicalPath(old, p.roots[0]) }) {
 		return ""
 	}
-	return refreshShells + " — in every shell opened before the promotion, or open a new one: those still name an old secrets root"
+	return refreshShells + " — in every shell opened before the promotion, which still names an old secrets root, or open a new shell"
 }
 
 func checkInheritedRoots(roots []string) error {
@@ -60,15 +61,32 @@ func olderJournalRoots(root string, j *promoteJournal) []string {
 	if j.OldSecrets != "" {
 		return []string{filepath.Join(root, ".config"), j.OldSecrets}
 	}
-	receiver := ReceivingContext{Collection: j.Source}
-	if config := filepath.Join(root, ".taba", "config"); fileExists(config) {
-		receiver = ReceivingContext{Project: &ProjectContext{Root: root, ConfigDir: config, Mode: "legacy"}}
+	config := filepath.Join(root, ".taba", "config")
+	projectSecrets := filepath.Join(root, ".config")
+	for _, dir := range []string{config, filepath.Join(j.Source, j.Config), filepath.Join(j.collection(root), j.Config), filepath.Join(root, promoteStaging, "tree", j.Config)} {
+		if !fileExists(dir) {
+			continue
+		}
+		path, err := configInput(dir)
+		if err != nil {
+			break
+		}
+		var cfg struct {
+			Secrets SecretPolicy `toml:"secrets"`
+		}
+		if _, err := toml.DecodeFile(path, &cfg); err != nil || cfg.Secrets.Root == "" {
+			break
+		}
+		selected := cfg.Secrets.Root
+		if !filepath.IsAbs(selected) {
+			selected = filepath.Join(config, selected)
+		}
+		if withinPath(root, selected) || cfg.Secrets.AllowExternal {
+			projectSecrets = selected
+		}
+		break
 	}
-	scope, err := receiver.resolveEnvironment(false, false)
-	if err != nil {
-		return []string{filepath.Join(root, ".config")}
-	}
-	return []string{scope.Root}
+	return []string{projectSecrets}
 }
 
 type partialPromotionError struct {
