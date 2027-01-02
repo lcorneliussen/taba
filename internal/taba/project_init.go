@@ -741,14 +741,14 @@ func ApplyInit(plan InitPlan) (InitPlan, error) {
 		if err := deferSecretRefusal(applyPromote(plan), &refused); err != nil {
 			return plan, JoinSecretRefusal(stoppedPromotion(plan.Promote, err), refused)
 		}
-		if err := deferSecretRefusal(applyJoins(plan.Joins), &refused); err != nil {
+		if err := deferSecretRefusal(applyJoins(plan.Joins, true), &refused); err != nil {
 			return plan, JoinSecretRefusal(stoppedJoins(plan.Promote, err), refused)
 		}
 	case InitJoin:
 		if err := updateRootPin(plan.Directory, plan.RootPin); err != nil {
 			return plan, err
 		}
-		if err := deferSecretRefusal(applyJoins(plan.Joins), &refused); err != nil {
+		if err := deferSecretRefusal(applyJoins(plan.Joins, false), &refused); err != nil {
 			return plan, JoinSecretRefusal(err, refused)
 		}
 	default:

@@ -298,18 +298,32 @@ func TestResumedPromotionStillRefusesAnUnrelatedRoot(t *testing.T) {
 
 func TestPromotionSaysHowToFinishAnInterruptedJoin(t *testing.T) {
 	f := newPromoteFixture(t, false)
+	third := filepath.Join(f.workspace, "third")
+	if _, err := InitAdHoc(third); err != nil {
+		t.Fatal(err)
+	}
+	joinTestAdd(t, third, "file://"+filepath.Join(f.base, "remotes", "app.git"))
 	inheritRoots(t, generatedRoot(t, f.other))
 	plan, err := PlanInit(InitOptions{Dir: f.workspace, Choice: InitPromote})
 	if err != nil {
 		t.Fatal(err)
 	}
 	stop := errors.New("interrupted; no files changed")
-	joinCheckpoint = func(string) error { return stop }
+	joined := 0
+	joinCheckpoint = func(at string) error {
+		if at == "registry" {
+			joined++
+		}
+		if joined == 2 {
+			return stop
+		}
+		return nil
+	}
 	t.Cleanup(func() { joinCheckpoint = func(string) error { return nil } })
 	_, err = ApplyInit(plan)
 	joinCheckpoint = func(string) error { return nil }
-	if !errors.Is(err, stop) || strings.Contains(err.Error(), "no files changed") || !strings.Contains(err.Error(), "unset ") || !strings.Contains(err.Error(), "init --join") {
-		t.Fatalf("the error does not say how to finish: %v", err)
+	if !errors.Is(err, stop) || strings.Contains(err.Error(), "no files changed") || !strings.Contains(err.Error(), "unset ") || !strings.Contains(err.Error(), "other joined the project before it") || strings.Count(err.Error(), "init --join") != 1 {
+		t.Fatalf("the error does not say once how to finish: %v", err)
 	}
 	inheritRoots(t, "")
 	if plan, err = PlanInit(InitOptions{Dir: f.workspace, Choice: InitJoin}); err != nil {
@@ -318,7 +332,7 @@ func TestPromotionSaysHowToFinishAnInterruptedJoin(t *testing.T) {
 	if _, err := ApplyInit(plan); err != nil {
 		t.Fatal(err)
 	}
-	checkMembers(t, f.workspace, f.source, f.other)
+	checkMembers(t, f.workspace, f.source, f.other, third)
 }
 
 func TestPromotionInPlaceOfItsSecretsNeedsNoRefresh(t *testing.T) {

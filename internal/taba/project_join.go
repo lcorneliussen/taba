@@ -1073,7 +1073,7 @@ func startJoin(plan *JoinPlan) (*joinJournal, error) {
 	return j, nil
 }
 
-func applyJoins(joins []*JoinPlan) error {
+func applyJoins(joins []*JoinPlan, promoting bool) error {
 	var stale error
 	if len(joins) > 0 {
 		carried, err := joinAllSettings(joins[0].Root, joins)
@@ -1095,7 +1095,10 @@ func applyJoins(joins []*JoinPlan) error {
 				err = fmt.Errorf("%w; its settings %s are already merged into the project's, as the plan listed, and stay there", err, strings.Join(keys, ", "))
 			}
 			if i > 0 {
-				err = fmt.Errorf("%w; %s joined the project before it, and %s init --join at %s continues with the rest", err, joinedNames(joins[:i]), branding.Name(), jp.Root)
+				err = fmt.Errorf("%w; %s joined the project before it", err, joinedNames(joins[:i]))
+				if !promoting {
+					err = fmt.Errorf("%w, and %s init --join at %s continues with the rest", err, branding.Name(), jp.Root)
+				}
 			}
 			return JoinSecretRefusal(errors.Join(err, stale), refused)
 		}
