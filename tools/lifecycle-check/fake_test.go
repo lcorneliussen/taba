@@ -145,6 +145,9 @@ func fakeTaba(mode string, args []string) int {
 		if err := checkout(cwd, filepath.Join(cwd, args[2]), args[3], repoName(args[3])); err != nil {
 			return fail("%v", err)
 		}
+		root := filepath.Join(cwd, args[2], ".config")
+		_ = os.WriteFile(filepath.Join(cwd, args[2], ".env.collection"), []byte("TABA_CONFIG_ROOT='"+root+"'\n"), 0o644)
+	case cmd == "init --promote --dry-run":
 	case len(args) == 3 && args[0] == "new":
 		_ = os.MkdirAll(filepath.Join(cwd, args[1]), 0o755)
 	case args[0] == "add-repo":
@@ -154,8 +157,15 @@ func fakeTaba(mode string, args []string) int {
 			}
 		}
 	case cmd == "init --promote --yes":
-		_ = os.MkdirAll(filepath.Join(filepath.Dir(cwd), ".taba", "config"), 0o755)
-		for _, m := range members(filepath.Dir(cwd)) {
+		root := cwd
+		if !isRoot(root) {
+			root = filepath.Dir(cwd)
+		}
+		if mode == "stale" && os.Getenv("TABA_CONFIG_ROOT") == filepath.Join(root, "solo-b", ".config") {
+			return fail("TABA_CONFIG_ROOT in inherited environment conflicts with receiving secrets policy")
+		}
+		_ = os.MkdirAll(filepath.Join(root, ".taba", "config"), 0o755)
+		for _, m := range members(root) {
 			describe(m)
 		}
 	case cmd == "init --join --yes":
@@ -359,6 +369,16 @@ func TestFakeRootSelection(t *testing.T) {
 				t.Errorf("exit %d, want %q, got %+v", code, want, f)
 			}
 		})
+	}
+}
+
+func TestFakePromotionFromTheOtherMembersShell(t *testing.T) {
+	rep, code, _, _ := runFake(t, "stale")
+	if f := findingsFor(rep, "promote-shell/promote"); code != exitFindings || len(f) != 1 || f[0].Check != "exit-code" || len(rep.Findings) != 1 {
+		t.Fatalf("exit %d, findings %+v", code, rep.Findings)
+	}
+	if got := stepStatus(rep, "promote-shell/solo-b-doctor"); got != "skipped" {
+		t.Fatalf("doctor after the failed promotion is %s, want skipped", got)
 	}
 }
 

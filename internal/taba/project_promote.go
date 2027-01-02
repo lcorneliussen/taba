@@ -54,6 +54,7 @@ type PromotePlan struct {
 	configWhy      string
 	sourceSecrets  string
 	projectSecrets string
+	roots          []string
 }
 
 type PromoteEntry struct {
@@ -84,6 +85,7 @@ type promoteJournal struct {
 	Name       string               `json:"name"`
 	Config     string               `json:"config"`
 	OldSecrets string               `json:"old_secrets"`
+	Roots      []string             `json:"roots,omitempty"`
 	Entries    []string             `json:"entries,omitempty"`
 	Repos      []promoteJournalRepo `json:"repos"`
 	Linked     bool                 `json:"linked,omitempty"`
@@ -667,6 +669,13 @@ func planPromote(plan *InitPlan, opt InitOptions) error {
 			p.GroupBlocking = groupBlocking
 		}
 	}
+	p.roots = []string{p.projectSecrets, p.sourceSecrets}
+	for _, jp := range p.joins {
+		p.roots = append(p.roots, jp.secretsWas)
+	}
+	if err := checkInheritedRoots(p.roots); err != nil {
+		blocking = append(blocking, err.Error())
+	}
 	plan.Promote = p
 	if p.Layout == PromoteParent {
 		pin, err := checkRootPin(p.Root)
@@ -728,6 +737,11 @@ func planResumedPromote(plan *InitPlan, opt InitOptions) error {
 		p.Repos = append(p.Repos, repo)
 	}
 	plan.Promote, plan.Directory, plan.Target = p, root, p.Collection
+	p.roots = journalRoots(root, j)
+	if err := checkInheritedRoots(p.roots); err != nil {
+		plan.Blocking = []string{err.Error()}
+		return fmt.Errorf("the promotion cannot be completed: %w. Nothing was changed", err)
+	}
 	if p.Layout == PromoteParent {
 		pin, err := checkRootPin(root)
 		plan.RootPin = pin
@@ -844,6 +858,9 @@ func promoteSteps(plan *InitPlan, p *PromotePlan) {
 		branding.Text("{{command}} project show — this project and its repositories"),
 		branding.Text("{{command}} init --remote <url> — from the project root, attach an existing project repository later"),
 	)
+	if hint := p.RefreshHint(); hint != "" {
+		next = append(next, hint)
+	}
 	plan.Next = next
 }
 
@@ -1083,8 +1100,6 @@ func applyPromote(plan InitPlan) error {
 	if err := os.Remove(filepath.Join(collection, ".env.collection")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	restore := withoutStaleRoots(j.OldSecrets)
-	defer restore()
 	c, err := OpenCollection(collection)
 	if err != nil {
 		return err
@@ -1124,7 +1139,7 @@ func startPromotion(plan InitPlan) (*promoteJournal, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := &promoteJournal{Version: 1, Layout: string(p.Layout), Source: p.Source, Name: p.Name, Config: p.Config, Repos: []promoteJournalRepo{}}
+	j := &promoteJournal{Version: 1, Layout: string(p.Layout), Source: p.Source, Name: p.Name, Config: p.Config, Roots: p.roots, Repos: []promoteJournalRepo{}}
 	if withinPath(p.Source, scope.Root) {
 		j.OldSecrets = scope.Root
 	}
@@ -1526,7 +1541,7 @@ func PromoteThenNew(plan InitPlan, opt NewOptions) (InitPlan, NewResult, *Contex
 	if err := deferSecretRefusal(err, &refused); err != nil {
 		return applied, NewResult{}, nil, JoinSecretRefusal(err, refused)
 	}
-	restore := withoutStaleRoots(filepath.Join(plan.Promote.Source, ".config"))
+	restore := withoutStaleRoots(plan.Promote.roots...)
 	defer restore()
 	result, creating, err := NewCollectionInLocalProject(plan.Promote.Root, opt)
 	if err := deferSecretRefusal(err, &refused); err != nil {

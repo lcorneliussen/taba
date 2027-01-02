@@ -222,6 +222,9 @@ func newFromAdHoc(source *taba.Context, opt taba.NewOptions, promote bool, name 
 		return refusal
 	}
 	summary := fmt.Sprintf("done: promoted the ad-hoc collection to the project at %s; it is now %s\ndone: %s", applied.Promote.Root, applied.Promote.Collection, result.Collection)
+	if hint := applied.Promote.RefreshHint(); hint != "" {
+		summary += "\nnext: " + hint
+	}
 	return emit(envelope{OK: true, Data: data, Summary: summary}, asJSON)
 }
 
